@@ -233,6 +233,9 @@ pub struct World {
     /// their buildings we killed (def, frame first known): their builders' time went into them as into those standing
     /// (`Brain::update`, their commander's chain). One per building killed: bounded by what they built
     pub killed_static: Vec<(i32, i32)>,
+    /// where extractors of theirs stood that we killed, and the frame the first one there was known: a spot they had
+    /// taken, though a look finds it empty now (`est::claims::look`). One per spot: bounded by the map's spots
+    pub killed_mex: Vec<(Vec3, i32)>,
     /// their constructors we killed (frame first known, frame killed): each worked for them between the two
     /// (`Brain::update`, their commander's chain). One per constructor killed
     pub killed_builders: Vec<(i32, i32)>,
@@ -796,7 +799,11 @@ impl World {
                 let held = kept.as_ref().filter(|k| k.def >= 0);
                 // asked of the engine when it comes into sight: one that died out of sight tells no event, and its id can
                 // come back as another unit
-                let d = held.map_or_else(|| g.unit_def_now(id), |k| k.def);
+                let d = held.map_or_else(
+                    // one its shot unmasked is still shown as a wall when it comes back into sight: known for what it is
+                    || defs.behind(self.known.get(&id).copied().unwrap_or(-1), g.unit_def_now(id)),
+                    |k| k.def,
+                );
                 if held.is_none() || e.team < 0 {
                     e.team = g.unit_team_now(id);
                 }
@@ -952,6 +959,14 @@ impl World {
                 }
                 if !d.mobile {
                     self.killed_static.push((d.id, e.since));
+                    if d.is_mex() {
+                        // one built again on the same spot is the same claim: the first stays
+                        let r = (d.xsize.max(d.zsize) * 8) as f32;
+                        match self.killed_mex.iter_mut().find(|k| k.0.d2(&e.pos) <= r) {
+                            Some(k) => k.1 = k.1.min(e.since),
+                            None => self.killed_mex.push((e.pos, e.since)),
+                        }
+                    }
                 }
             }
         }

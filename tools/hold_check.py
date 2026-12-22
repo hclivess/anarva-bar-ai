@@ -54,7 +54,8 @@ def from_truth(path, team, defs):
     units, their, end = {}, {}, 0
     for line in open(path, encoding="utf-8"):
         w = line.split()
-        if len(w) < 7:
+        # only the lines of a unit's place or life: `shot`, `hit` and `rate` hold other fields, read as one they ended the tool
+        if w[:1] and w[0] not in ("pos", "born", "done", "dead") or len(w) < 7:
             continue
         kind, f, t, u, d, x, z = w[0], int(w[1]), int(w[2]), int(w[3]), w[4], float(w[5]), float(w[6])
         end = max(end, f)

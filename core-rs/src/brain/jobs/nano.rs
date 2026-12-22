@@ -1,6 +1,7 @@
 //! The builder's nano jobs: kind `nano` of `JOB_KINDS`, weighed for each option in `Brain::jobs`.
 
 use crate::brain::Brain;
+use crate::brain::command::Work;
 use crate::brain::econ::{Eco, Pick};
 use crate::brain::jobs::{JobCtx, Then};
 use crate::defs::Def;
@@ -25,6 +26,105 @@ pub(crate) struct LabHelp {
     /// the help is given (`Brain::counted_on`)
     pub taker: Option<i32>,
     pub note: String,
+}
+
+/// A job as `side_loss` hands it out over the crew: its kind, its site, its value begun now, and the builder whose share
+/// or plan holds it
+#[derive(Clone, Copy, Debug)]
+struct Due {
+    def: i32,
+    pos: Vec3,
+    v: f32,
+    by: i32,
+}
+
+/// The jobs waiting on the crew: `lead` first, then the rest of the helper's own share (`mine`), then what the others hold
+/// (`held`), each with its work as the split keys it (`Brain::work`).
+/// - the helper's whole share, not its lead alone: every job behind the lead waits for the help too. With the lead alone,
+///   Construction Vehicle #1210, 14 jobs in its share of the round and the first an extractor `v=1934 t=46`, was sent to
+///   the Vehicle Plant's Rover for `v=1037` over the same 46 s at `side=194`, one job 46 s later of a 462 s horizon. It
+///   stood there from 2:36 to 3:12 and went to a Solar. In four games to 6:00 a help put off 27 extractors, and 9 were
+///   begun within a minute of when `side_loss` had them begun (sims nR_0-3, runs/sim/help_close.py; the energy put off
+///   10 of 10). We had 8-10 extractors at 6:00, the same-map winners 13-15 (57d1df6a, 18a2046b, ea25036b)
+/// - a place is one job whoever holds it; a need (energy, a lab, sight) is one job to each holder, its best a second:
+///   a Solar and an Advanced Solar in one share answer the same shortage, and only one of them is built for it
+fn waiting(lead: (Work, Due), mine: Vec<(Work, Due)>, held: Vec<(Work, Due)>) -> Vec<Due> {
+    let mut seen: std::collections::BTreeSet<(Work, i32)> = std::collections::BTreeSet::new();
+    std::iter::once(lead)
+        .chain(mine)
+        .chain(held)
+        .filter(|(w, j)| j.v > 0.0 && seen.insert((*w, if matches!(w, Work::Site(..)) { 0 } else { j.by })))
+        .map(|x| x.1)
+        .collect()
+}
+
+/// What the crew gets done of a list of jobs over the horizon `h`: whoever is free first takes the job worth most a second
+/// to it, and a job begun later is worth that much less. `crew`: (id, when it is free, where it stands then); `free`: the
+/// builders that may be given any job, the rest take only their own; `busy`: a builder's seconds from a place to a job and
+/// at it, none where it can't build it - with the last argument false the least they can be, by the line, without a walk.
+/// Each choice walks only to the jobs that can still be the best a second (`nearest_of`): every builder walked to every
+/// job, twice an ask, was 2.09 million of the 11.3 million walks of v1a80 replayed to 31:11 (owner, 2026-12-22: "1000 is
+/// too many"). A job no way leads to is nobody's. With the sum, who takes the first job (`jobs[0]`, the lead) and when
+fn crew_total(
+    mut jobs: Vec<Due>,
+    mut crew: Vec<(i32, f32, Vec3)>,
+    free: &std::collections::BTreeSet<i32>,
+    h: f32,
+    busy: &dyn Fn(i32, Vec3, &Due, bool) -> Option<f32>,
+) -> (f32, Option<(i32, f32)>) {
+    let mut sum = 0.0;
+    let lead_at = jobs.first().map(|j| (j.def, j.pos.x as i32, j.pos.z as i32));
+    let mut taker = None;
+    while !jobs.is_empty() {
+        let Some(w) = (0..crew.len()).min_by(|&a, &b| crew[a].1.total_cmp(&crew[b].1)) else { break };
+        let (id, t, at) = crew[w];
+        if t >= h {
+            break;
+        }
+        let any = free.contains(&id);
+        // the seconds each job costs per metal it is worth, the least first: the most a second, asked as a shortest walk
+        let per = |i: usize, walked: bool| {
+            busy(id, at, &jobs[i], walked).map_or(f32::INFINITY, |s| s.max(1.0 / crate::brain::FPS) / jobs[i].v)
+        };
+        let open: Vec<usize> = (0..jobs.len()).filter(|&i| any || jobs[i].by == id).collect();
+        let best = crate::brain::est::walk::nearest_of(open.len(), |n| per(open[n], false), |n| per(open[n], true))
+            .filter(|b| b.0.is_finite())
+            .map(|(p, n)| (open[n], p * jobs[open[n]].v));
+        match best {
+            Some((i, secs)) => {
+                sum += jobs[i].v * (1.0 - t / h);
+                if lead_at == Some((jobs[i].def, jobs[i].pos.x as i32, jobs[i].pos.z as i32)) {
+                    taker = Some((id, t));
+                }
+                crew[w].1 = t + secs;
+                crew[w].2 = jobs[i].pos;
+                jobs.swap_remove(i);
+            }
+            None => {
+                crew.swap_remove(w);
+            }
+        }
+    }
+    (sum, taker)
+}
+
+/// What the crew loses with builder `bid` away `secs` seconds from now: what it gets done with it, less without it
+fn absence(
+    jobs: Vec<Due>,
+    crew: Vec<(i32, f32, Vec3)>,
+    free: &std::collections::BTreeSet<i32>,
+    h: f32,
+    bid: i32,
+    secs: f32,
+    busy: &dyn Fn(i32, Vec3, &Due, bool) -> Option<f32>,
+) -> (f32, Option<(i32, f32)>) {
+    let mut away = crew.clone();
+    if let Some(me) = away.iter_mut().find(|w| w.0 == bid) {
+        me.1 += secs;
+    }
+    let (with, _) = crew_total(jobs.clone(), crew, free, h, busy);
+    let (without, taker) = crew_total(jobs, away, free, h, busy);
+    ((with - without).max(0.0), taker)
 }
 
 impl Brain {
@@ -67,7 +167,7 @@ impl Brain {
                 .sum();
             // what a turret at lab `ldef` (at `lp`) working from `start` seconds on makes over the horizon: (made, kept,
             // energy bought, note); none when it starts too late to work
-            let worth = |ldef: &Def, lp: Vec3, start: f32| -> Option<(f32, f32, f32, String)> {
+            let worth = |eco: &Eco, ldef: &Def, lp: Vec3, start: f32| -> Option<(f32, f32, f32, String)> {
                 let (ldm, _) = self.lab_draw(ldef);
                 let dm = ldm * d.build_speed / ldef.build_speed;
                 let left = (h - start).max(0.0);
@@ -148,7 +248,7 @@ impl Brain {
             }
             // - joined where this builder comes before the frame is done without it: the build power on it now (the
             // builders given it, the turrets helping it), this builder's own left out, each frame at the lab it serves
-            let mut join: Option<(f32, f32, Vec3, String)> = None;
+            let mut join: Option<((f32, f32), f32, Vec3, String)> = None;
             let mut joinable = false;
             for &(fp, part, fid) in &open {
                 let on: f32 = self
@@ -183,23 +283,22 @@ impl Brain {
                 joinable = true;
                 // the work left when it comes, done at the joint power
                 let with = tt + self.build_secs(eco, on + b.build_speed, d) * rest * (1.0 - tt / alone).clamp(0.0, 1.0);
-                let Some((made, kept, e_bought, note)) = worth(ldef, lp, with) else { continue };
+                let Some((_, _, _, note)) = worth(eco, ldef, lp, with) else { continue };
                 // what it adds is the turret sooner: the same turret done by the others alone, at their finish, is the
                 // side's without it, and its metal is paid either way. A frame nobody works on is all its own, the
                 // metal left in it included
-                let v = match worth(ldef, lp, alone) {
-                    Some((m0, k0, e0, _)) if alone.is_finite() => (made - kept - e_bought) - (m0 - k0 - e0),
-                    _ if alone.is_finite() => made - kept - e_bought,
-                    _ => made - kept - e_bought - eco.cost(d) * rest,
-                };
-                if join.as_ref().is_none_or(|j| v > j.0) {
+                let v = eco.valued(|e| {
+                    let net = |start: f32| worth(e, ldef, lp, start).map_or(0.0, |(made, kept, bought, _)| made - kept - bought);
+                    if alone.is_finite() { net(with) - net(alone) } else { net(with) - e.cost(d) * rest }
+                });
+                if join.as_ref().is_none_or(|j| v.0 > j.0 .0) {
                     join = Some((v, with, fp, format!("[join {} on={on:.0} part={part:.2} alone={alone:.0} with={with:.0} {note}]", fid.map_or("planned".into(), |f| format!("#{f}")))));
                 }
             }
             if joinable {
                 // no second site while one going up takes this builder sooner: the turret after it is begun once it stands
-                if let Some((v, busy, pos, note)) = join {
-                    out.push(Pick { def: opt, pos, value: v, face: v, busy, what: "nano", note, from: 0.0, pair: None, risk: 0.0 });
+                if let Some(((v, face), busy, pos, note)) = join {
+                    out.push(Pick { def: opt, pos, value: v, face, busy, what: "nano", note, from: 0.0, pair: None, risk: 0.0 });
                 } else {
                     self.kind_why.borrow_mut().insert(opt, "joined".into());
                 }
@@ -207,7 +306,7 @@ impl Brain {
                 // at once.. if you build one by one in the earlier stages the rest gets build faster"): no new site here
                 return Then::NextOption;
             }
-            let mut cands: Vec<(f32, f32, String, i32, Vec3)> = Vec::new();
+            let mut cands: Vec<((f32, f32), f32, String, i32, Vec3)> = Vec::new();
             for &(ld, lp) in &labs {
                 let Some(ldef) = self.def(ld) else { continue };
                 let tt = self.travel_secs(g, b, o.pos, lp);
@@ -215,11 +314,13 @@ impl Brain {
                     continue;
                 }
                 let tb = self.build_secs(eco, b.build_speed, d);
-                let Some((made, kept, e_bought, note)) = worth(ldef, lp, tt + tb) else { continue };
-                let v = made - kept - eco.cost(d) - e_bought;
+                let Some((_, _, _, note)) = worth(eco, ldef, lp, tt + tb) else { continue };
+                let v = eco.valued(|e| {
+                    worth(e, ldef, lp, tt + tb).map_or(0.0, |(made, kept, bought, _)| made - kept - e.cost(d) - bought)
+                });
                 cands.push((v, tb, format!("[{note}]"), ld, lp));
             }
-            cands.sort_by(|a, b| b.0.total_cmp(&a.0));
+            cands.sort_by(|a, b| b.0 .0.total_cmp(&a.0 .0));
             // why no lab gave the turret a pick, said in `[ANV-BELOW] no job of` in place of `unpriced` (sim gate,
             // 4326248: every builder read `armnanotc:unpriced` from 7:00 with the metal store full and the plant making
             // Rovers on the metal no job spent, and the log could not say which step dropped the turret)
@@ -251,7 +352,7 @@ impl Brain {
             if best.is_none() && !why.is_empty() {
                 self.kind_why.borrow_mut().insert(opt, why.join("/"));
             }
-            if let Some((v, busy, pos, note)) = best {
+            if let Some(((v, face), busy, pos, note)) = best {
                 // a site at one lab is the turret's site: `site` marks a miss at each lab it searched, and the pick line
                 // read `nosite=armnanotc` beside the turret it took at another lab (v2a03 team 1, 20-30 min: 79 picks,
                 // `nosite=...armnanotc | nano:armnanotc@1144,792 v=680`)
@@ -260,7 +361,7 @@ impl Brain {
                     def: opt,
                     pos,
                     value: v,
-                    face: v,
+                    face,
                     busy,
                     what: "nano",
                     note,
@@ -304,10 +405,11 @@ impl Brain {
     }
 
     /// What our whole side loses when builder `bid` gives `secs` seconds to a lab instead of beginning `lead` now: every
-    /// job our builders' kept plans hold, `lead` among them, handed out over all our builders twice - with `bid` free now,
+    /// job our builders' kept plans and shares of this round hold, `lead` and the rest of `bid`'s own share (`mine`) among
+    /// them (`waiting`), handed out over all our builders twice - with `bid` free now,
     /// and with it free only after the help - and the value of the first less that of the second. Whoever is free first
-    /// takes the job worth most a second to it, and a job begun later in the horizon is worth that much less. Never more
-    /// than `lead` itself. A builder guarding a lab is the lab's and takes none.
+    /// takes the job worth most a second to it, and a job begun later in the horizon is worth that much less. A builder
+    /// guarding a lab is the lab's and takes none, unless this round prices it.
     /// Weighed against its own best job as if nobody else could do it, the help lost nearly every time: seven builders each
     /// kept its own job and the plant worked alone, 4.5-6 metal a second of units from 3:00 to 5:00 with ~1,000 metal lying
     /// in store, army 273 at 5:00 (sims cal14_1-16; the 3 same-map winners' plants 7-11, army 468-815, 120-250 in store).
@@ -319,39 +421,48 @@ impl Brain {
     ///   nobody did: builder #2050 6 times 8:13-10:31, the turret first in 44 picks 5:00-11:00 and the first one begun at
     ///   10:36, our real draw 33.8 metal a second against 57.1 made and the store at 1,300-2,450 from 8:00 (the gate's
     ///   game 2026-12-15, the `spill` stop at 11:00; the 3 same-map winners' first turrets 5:33-6:48, runs/replays.db)
-    /// Read from the kept plans and the positions the world holds: no engine question. With the loss, the builder the
+    /// - nor by one the round has already given a share (`Brain::offers`), which is weighed after `bid`: it takes its own
+    ///   jobs. Read as holding no plan, the commander was counted on for Construction Vehicle #1161's extractor at once
+    ///   (`v=3124 ... v=455 over the lead, side=0 taker=#1000@0`) in the round whose split had given it another one,
+    ///   where it went one frame later (sim nR_0 f=5747-5751)
+    /// Read from the kept plans, the shares and the positions the world holds: no engine question. With the loss, the builder the
     /// lead goes to and when, with `bid` away (logged in the help's `side=` note, to see whom the help counts on)
-    pub(crate) fn side_loss(&self, g: &Game, bid: i32, lead: &Pick, secs: f32) -> (f32, Option<(i32, f32)>) {
+    pub(crate) fn side_loss(&self, g: &Game, bid: i32, lead: &Pick, mine: &[Pick], secs: f32) -> (f32, Option<(i32, f32)>) {
         let h = self.horizon(g).max(f32::EPSILON);
-        // the jobs, one to a site: (kind, site, value begun now, the builder whose plan holds it)
-        let mut jobs: Vec<(i32, Vec3, f32, i32)> = vec![(lead.def, lead.pos, lead.value, bid)];
-        let mut sites: std::collections::BTreeSet<(i32, i32)> = [(lead.pos.x as i32, lead.pos.z as i32)].into();
-        for (&u, p) in &self.plans {
-            for (j, _) in &p.jobs {
-                if j.value > 0.0 && sites.insert((j.pos.x as i32, j.pos.z as i32)) {
-                    jobs.push((j.def, j.pos, j.value, u));
-                }
-            }
-        }
-        // the builders that hold no plan: the round's to price (`split`), so any job is theirs to be given
+        let due = |j: &Pick, by: i32| (self.work(j), Due { def: j.def, pos: j.pos, v: j.value, by });
+        // its own share, the best a second first: the first of each need is the one it is counted by (`waiting`)
+        let rate = |j: &Pick| j.value / j.busy.max(1.0 / crate::brain::FPS);
+        let mut own: Vec<&Pick> = mine.iter().filter(|j| j.value > 0.0).collect();
+        own.sort_by(|a, b| rate(b).total_cmp(&rate(a)));
+        let mut jobs = waiting(
+            due(lead, bid),
+            own.into_iter().map(|j| due(j, bid)).collect(),
+            self.plans
+                .iter()
+                .flat_map(|(&u, p)| p.jobs.iter().map(move |(j, _)| (j, u)))
+                .chain(self.offers.iter().filter(|(u, _)| **u != bid).flat_map(|(&u, of)| of.jobs.iter().map(move |j| (j, u))))
+                .map(|(j, u)| due(j, u))
+                .collect(),
+        );
+        // the builders that hold no plan and no share of this round: any job is theirs to be given
         let planless: std::collections::BTreeSet<i32> = self
             .world
             .own
             .keys()
             .copied()
-            .filter(|u| *u != bid && self.plans.get(u).is_none_or(|p| p.jobs.is_empty()))
+            .filter(|u| *u != bid && !self.offers.contains_key(u) && self.plans.get(u).is_none_or(|p| p.jobs.is_empty()))
             .collect();
         // our builders: when each is free, and where it stands then
-        let mut crew: Vec<(i32, &Def, f32, Vec3)> = Vec::new();
+        let mut crew: Vec<(i32, f32, Vec3)> = Vec::new();
         for o in self.world.own.values().filter(|o| o.done && !self.army.has(o.id)) {
             let Some(d) = self.def(o.def).filter(|d| d.builder && d.mobile && d.build_speed > 0.0) else { continue };
             if o.id == bid {
-                crew.push((o.id, d, 0.0, o.pos));
+                crew.push((o.id, 0.0, o.pos));
                 continue;
             }
             match &o.job {
                 crate::world::Job::Assist(t)
-                    if self.world.own.get(t).is_some_and(|q| q.done && self.def(q.def).is_some_and(|x| x.factory)) => {}
+                    if !self.offers.contains_key(&o.id) && self.world.own.get(t).is_some_and(|q| q.done && self.def(q.def).is_some_and(|x| x.factory)) => {}
                 // its time left from the frame it raises: what the frame lacks at the builder's draw. Timed from the
                 // job's order (`job_frame`), the walk to the site was counted as building: Construction Vehicle #1154,
                 // sent at f=8853 to a Solar 24 s away, read free at f=10008 with its Solar half up, and every helper
@@ -367,7 +478,7 @@ impl Brain {
                             _ => self.travel_line_secs(d, o.pos, *pos) + b.build_time / d.build_speed,
                         }
                     });
-                    crew.push((o.id, d, left, *pos));
+                    crew.push((o.id, left, *pos));
                 }
                 // any other work holds it too: till its kept plan resumes (`Plan::frame`, put off while wrecks or a lab's
                 // help come first), and at least the walk to where it goes. Read as free now, Construction Vehicle #1105
@@ -385,68 +496,28 @@ impl Brain {
                         crate::world::Job::Reclaim(p) | crate::world::Job::Move(p) => (self.travel_line_secs(d, o.pos, *p), *p),
                         _ => (0.0, o.pos),
                     };
-                    crew.push((o.id, d, wait.max(walk), at));
+                    crew.push((o.id, wait.max(walk), at));
                 }
             }
         }
-        let total = |late: f32| {
-            let mut crew = crew.clone();
-            if let Some(me) = crew.iter_mut().find(|w| w.0 == bid) {
-                me.2 += late;
-            }
-            self.side_total(jobs.clone(), crew, &planless, h)
+        // with nobody who may take another's job, each builder does its own list whatever `bid` does: only its own counts
+        if !crew.iter().any(|c| planless.contains(&c.0)) {
+            crew.retain(|c| c.0 == bid);
+            jobs.retain(|j| j.by == bid);
+        }
+        // (a walk asked for the crew with `bid` is the same walk for the crew without it: kept for both runs)
+        let walks: std::cell::RefCell<crate::det::HashMap<(i32, [u32; 4]), f32>> = Default::default();
+        let busy = |u: i32, at: Vec3, j: &Due, walked: bool| {
+            let d = self.world.own.get(&u).and_then(|o| self.def(o.def)).filter(|d| d.options.contains(&j.def))?;
+            let walk = if walked {
+                let key = (d.id, [at.x.to_bits(), at.z.to_bits(), j.pos.x.to_bits(), j.pos.z.to_bits()]);
+                *walks.borrow_mut().entry(key).or_insert_with(|| self.travel_line_secs(d, at, j.pos))
+            } else {
+                self.line_own(d, at, j.pos, d.build_distance)
+            };
+            Some(walk + self.def(j.def)?.build_time / d.build_speed)
         };
-        let (late, taker) = total(secs);
-        ((total(0.0).0 - late).clamp(0.0, lead.value.max(0.0)), taker)
-    }
-
-    /// What our builders get done of a list of jobs over the horizon: whoever is free first takes the job worth most a
-    /// second to it, and a job begun later is worth that much less. `jobs`: (kind, site, value begun now); `crew`: (id,
-    /// kind, when it is free, where it stands then). A builder's absence is read from it (`side_loss`)
-    /// `planless`: the builders that may be given any job; the rest take only the jobs their own plan holds. With the
-    /// sum, who takes the first job (`jobs[0]`, the lead) and when it begins it
-    fn side_total(
-        &self,
-        mut jobs: Vec<(i32, Vec3, f32, i32)>,
-        mut crew: Vec<(i32, &Def, f32, Vec3)>,
-        planless: &std::collections::BTreeSet<i32>,
-        h: f32,
-    ) -> (f32, Option<(i32, f32)>) {
-        let mut sum = 0.0;
-        let lead_at = jobs.first().map(|j| (j.0, j.1.x as i32, j.1.z as i32));
-        let mut taker = None;
-        while !jobs.is_empty() {
-            let Some(w) = (0..crew.len()).min_by(|&a, &b| crew[a].2.total_cmp(&crew[b].2)) else { break };
-            let (id, d, t, at) = crew[w];
-            if t >= h {
-                break;
-            }
-            let free = planless.contains(&id);
-            let best = jobs
-                .iter()
-                .enumerate()
-                .filter(|(_, j)| d.options.contains(&j.0) && (free || j.3 == id))
-                .filter_map(|(i, j)| {
-                    let busy = self.travel_line_secs(d, at, j.1) + self.def(j.0)?.build_time / d.build_speed;
-                    Some((i, j.2 * (1.0 - t / h), busy.max(1.0 / crate::brain::FPS)))
-                })
-                .max_by(|a, b| (a.1 / a.2).total_cmp(&(b.1 / b.2)));
-            match best {
-                Some((i, v, busy)) => {
-                    sum += v;
-                    if lead_at == Some((jobs[i].0, jobs[i].1.x as i32, jobs[i].1.z as i32)) {
-                        taker = Some((id, t));
-                    }
-                    crew[w].2 = t + busy;
-                    crew[w].3 = jobs[i].1;
-                    jobs.swap_remove(i);
-                }
-                None => {
-                    crew.swap_remove(w);
-                }
-            }
-        }
-        (sum, taker)
+        absence(jobs, crew, &planless, h, bid, secs, &busy)
     }
 
     /// A builder's build power at a lab of ours that is producing, over `window` seconds of its time: the units it adds,
@@ -454,7 +525,7 @@ impl Brain {
     /// The lab `(id, value, note)` worth most. A player puts spare constructors on the lab when the store fills; the
     /// builder was sent to a lab only when no job paid, and then to the nearest unfinished building first (self59-62:
     /// the metal store full from 6:00 to the end, the Bot Lab at its own 150 build power).
-    /// `lead` is the job it would do instead, at what the whole side loses when it does not (`side_loss`). Two helps are weighed at each lab, and the one furthest over
+    /// `lead` is the job it would do instead and `mine` the rest of its share, at what the whole side loses when it does not (`side_loss`). Two helps are weighed at each lab, and the one furthest over
     /// what it costs the lead is given:
     /// - the constructor in its yard finished sooner: over with that unit, so the lead is only put off by those seconds;
     /// - more of what the lab makes, as long as it stays: it is done in place of the lead.
@@ -463,7 +534,7 @@ impl Brain {
     /// does not give its job up for the lab's output. Weighed with both and handed the best, the plan was handed the
     /// lab's output (`over=234`), refused it, and never saw the Construction Vehicle in the yard 14 s sooner worth 44: the
     /// commander walked 59 s to an extractor and the vehicle was done alone (sim ln5 f=2326, the boost stop gate at 1:38)
-    pub(crate) fn assist_lab(&self, g: &Game, eco: &Eco, bid: i32, window: f32, lead: Option<&Pick>, finish_only: bool) -> Option<LabHelp> {
+    pub(crate) fn assist_lab(&self, g: &Game, eco: &Eco, bid: i32, window: f32, lead: Option<&Pick>, mine: &[Pick], finish_only: bool) -> Option<LabHelp> {
         let o = self.world.own.get(&bid)?;
         let b = self.def(o.def).filter(|b| b.builder && b.mobile && b.build_speed > 0.0)?;
         // a builder another's help counted on to take the job it put off (`counted_on`) is given no help of its own while
@@ -621,7 +692,7 @@ impl Brain {
                     // up, a constructor out 6 s sooner was worth 18 against an extractor's 1,212 and the commander never
                     // boosted one while an extractor was open
                     // - and who the side counts on to take the lead meanwhile (`taker=`, as the lab help's note has it)
-                    let (side, taker) = lead.map_or((0.0, None), |l| self.side_loss(g, bid, l, tt + with));
+                    let (side, taker) = lead.map_or((0.0, None), |l| self.side_loss(g, bid, l, mine, tt + with));
                     let puts_off = lead.map_or(0.0, |l| (l.value.max(0.0) / h * (tt + with)).min(side));
                     let counts_on = taker.map(|(u, _)| u).filter(|u| *u != bid);
                     let taker = taker.map_or("none".to_string(), |(u, t)| format!("#{u}@{t:.0}"));
@@ -689,7 +760,7 @@ impl Brain {
                 let secs = crate::brain::army::REDECIDE_FRAMES as f32 / crate::brain::FPS;
                 let paid = (eco.m_cur - owed).max(0.0) / secs + (eco.m_inc - (eco.spend_m - o.spend)).max(0.0);
                 let short = self.help_short(g, eco, o, b, q.id, tt, de * (paid / dm.max(f32::EPSILON)).min(1.0));
-                let (side, taker) = lead.map_or((0.0, None), |l| self.side_loss(g, bid, l, tt + left));
+                let (side, taker) = lead.map_or((0.0, None), |l| self.side_loss(g, bid, l, mine, tt + left));
                 let counts_on = taker.map(|(u, _)| u).filter(|u| *u != bid);
                 let taker = taker.map_or("none".to_string(), |(u, t)| format!("#{u}@{t:.0}"));
                 LabHelp {
@@ -715,5 +786,100 @@ impl Brain {
             }
         }
         best
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{absence, waiting, Due};
+    use crate::brain::command::Work;
+    use crate::game::Vec3;
+    use std::collections::BTreeSet;
+
+    const ME: i32 = 1210;
+    const COM: i32 = 1000;
+    const H: f32 = 460.0;
+
+    /// a job waiting: site `n`, worth `v`, held by builder `by`
+    fn job(n: i32, v: f32, by: i32) -> (Work, Due) {
+        (Work::Site(n, 0), Due { def: n, pos: Vec3::new(n as f32, 0.0, 0.0), v, by })
+    }
+
+    /// every job 46 s, walk and build
+    fn cost(lead: (Work, Due), mine: Vec<(Work, Due)>, held: Vec<(Work, Due)>, free: &[i32]) -> (f32, Option<(i32, f32)>) {
+        let crew = vec![(ME, 0.0, Vec3::default()), (COM, 0.0, Vec3::default())];
+        absence(waiting(lead, mine, held), crew, &free.iter().copied().collect::<BTreeSet<_>>(), H, ME, 46.0, &|_, _, _, _| Some(46.0))
+    }
+
+    /// 60 jobs along a line and 12 builders: the walks asked, and the sum, with `past` the walk to a job as a share of the line
+    fn crew_walks(past: impl Fn(i32) -> f32) -> (usize, f32, Option<(i32, f32)>) {
+        let asked = std::cell::Cell::new(0usize);
+        let jobs: Vec<Due> =
+            (0..60).map(|n| Due { def: n, pos: Vec3::new(n as f32 * 100.0, 0.0, 0.0), v: 1000.0, by: ME }).collect();
+        let crew: Vec<(i32, f32, Vec3)> = (0..12).map(|c| (c, 0.0, Vec3::new(c as f32 * 500.0, 0.0, 0.0))).collect();
+        let (sum, taker) = super::crew_total(jobs, crew, &(0..12).collect(), H, &|_, at, j, walked| {
+            let line = at.d2(&j.pos) / 50.0;
+            Some(if walked { asked.set(asked.get() + 1); line * past(j.def) } else { line } + 20.0)
+        });
+        (asked.get(), sum, taker)
+    }
+
+    /// A choice walks to the jobs that can be its best, not to all of them: 60 jobs took 1,830 walks
+    #[test]
+    fn a_choice_walks_only_to_what_can_win() {
+        let (asked, sum, _) = crew_walks(|_| 1.0);
+        assert!(sum > 0.0);
+        assert!(asked <= 4 * 60, "{asked} walks for 60 jobs");
+    }
+
+    /// The opposite: a job near by the line and far by the ground is not taken for its line, and one no way leads to is
+    /// never taken
+    #[test]
+    fn a_job_behind_a_cliff_is_no_near_job() {
+        let two = |past: f32| {
+            let jobs = vec![
+                Due { def: 1, pos: Vec3::new(100.0, 0.0, 0.0), v: 1000.0, by: ME },
+                Due { def: 2, pos: Vec3::new(-300.0, 0.0, 0.0), v: 1000.0, by: ME },
+            ];
+            super::crew_total(jobs, vec![(ME, 0.0, Vec3::default())], &BTreeSet::new(), 30.0, &|_, at, j, walked| {
+                Some(at.d2(&j.pos) / 50.0 * if walked && j.def == 1 { past } else { 1.0 } + 20.0)
+            })
+        };
+        // walked straight, job 1 is first; ten times round, job 2 is
+        assert_eq!(two(1.0).1, Some((ME, 0.0)));
+        assert_ne!(two(10.0).1, Some((ME, 0.0)));
+        assert_eq!(two(f32::INFINITY).1, None);
+    }
+
+    /// Ten jobs of 1,000 waiting, 46 s of ten times 46: the help costs a job, not the tenth of one the lead alone read
+    /// (sim nR_0 f=4698, `side=194` with 14 jobs in its share)
+    #[test]
+    fn a_help_puts_off_every_job_of_the_share() {
+        let mine = (1..10).map(|n| job(n, 1000.0, ME)).collect();
+        let (side, _) = cost(job(0, 1000.0, ME), mine, vec![], &[]);
+        assert!((side - 1000.0).abs() < 1.0, "{side}");
+    }
+
+    /// The opposite: a builder with one job left costs that job's delay only, and goes on helping
+    #[test]
+    fn a_help_with_one_job_left_puts_off_that_job() {
+        let (side, _) = cost(job(0, 1000.0, ME), vec![], vec![], &[]);
+        assert!((side - 100.0).abs() < 1.0, "{side}");
+    }
+
+    /// A builder with a share of its own takes that, not the helper's lead; one with nothing takes the lead
+    #[test]
+    fn only_a_builder_with_nothing_of_its_own_takes_the_lead() {
+        let (side, taker) = cost(job(0, 3124.0, ME), vec![], vec![job(1, 1621.0, COM)], &[]);
+        assert!(side > 300.0 && taker.is_some_and(|t| t.0 == ME), "{side} {taker:?}");
+        let (side, taker) = cost(job(0, 3124.0, ME), vec![], vec![], &[COM]);
+        assert!(side < 1.0 && taker.is_some_and(|t| t.0 == COM), "{side} {taker:?}");
+    }
+
+    /// Two answers to one need are one job: a Solar and an Advanced Solar in one share
+    #[test]
+    fn one_need_is_one_job() {
+        let e = |n: i32| (Work::Role("energy"), Due { def: n, pos: Vec3::new(n as f32, 0.0, 0.0), v: 500.0, by: ME });
+        assert_eq!(waiting(e(1), vec![e(1), e(2), job(3, 9.0, ME)], vec![]).len(), 2);
     }
 }

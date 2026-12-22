@@ -154,9 +154,9 @@ on any minute whose `over` is above 0, that is on any frame over 33.3 ms. For ea
 heaviest minute and that minute's parts, and for each failing minute its worst frame's ten heaviest jobs. It also fails a
 replay that froze: a minute in which the live game picked and the replay neither picked, took a planned job, nor ended a
 search (`[ANV-SEARCH] total=`: a helper that weighed and kept helping decided too), and any part (`[ANV-TIME] jobs`
-`name=ms/calls`) called 13,000 times or more in one game minute (`CALLS_MAX`, owner 2026-12-08: "nothing is allowed to
-run 13k a minute"; a kept answer read again is a map lookup and is not a part, the work is its miss: `cv.hold_miss`, not
-the read); any part called more than once a frame on the minute (`PART_MAX`, 2,160) and all parts together over 35,000 calls a game minute (`ALL_MAX`; owner, 2026-12-10 at 15,000, 2026-12-15 to 35,000); engine walks are one per 10 frames (`engine_walk`, `WALK_FRAMES`). The default set is rs266,
+`name=ms/calls`) called 390 times or more in one game minute (`PART_MAX`; owner, 2026-12-22; a kept answer read again is
+a map lookup and is not a part, the work is its miss: `cv.hold_miss`, not the read; a walk asked is counted at its door
+whoever asks, `ask.*`; `tools/calls_gate.py` holds the same limit on a late game) and all parts together over 35,000 calls a game minute (`ALL_MAX`; owner, 2026-12-10 at 15,000, 2026-12-15 to 35,000); engine walks are one per 10 frames (`engine_walk`, `WALK_FRAMES`). The default set is rs266,
 both teams (the game that froze). It is run before every install that touches the brain.
 
 Result on 800fce3 (PROGRESS.md, 2026-12-02): PASS, slowest frame 31 ms at 1:00, heaviest minute 7.1 s of AI at 36:00

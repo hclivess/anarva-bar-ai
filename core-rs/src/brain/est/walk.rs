@@ -10,6 +10,128 @@ pub const WALK_FRAMES: i32 = 10;
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
+/// Many places, and the one search that says from anywhere how far the nearest of them is (`Brain::nearest_to`)
+pub struct Places {
+    at: Vec<Vec3>,
+    /// `None`: the walker flies, or the ground doesn't know its move type
+    field: Option<crate::brain::ground::Nearest>,
+}
+
+/// How far the raid from their home walks to each place asked (`Brain::raid_home`): the longest of its move types' ways,
+/// as they come together. A fact of the ground for as long as their home is taken to stand where it does and their raid
+/// is of the same move types; either one changing starts a new generation, and no answer of the last is read again.
+/// Kept while in use (`Forget::Unused`): the sites weighed are many
+pub struct HomeWalks {
+    /// the clock `kinds` was read at (`Brain::now`, its bits)
+    clock: Option<u32>,
+    /// their raid's move types, each with a kind that walks it
+    kinds: Vec<(i32, i32)>,
+    /// their home the kept answers are to (its bits)
+    home: (u32, u32),
+    gen: u32,
+    lens: crate::brain::memo::Memo<(u32, u32, u32), f32>,
+}
+
+impl Default for HomeWalks {
+    /// Nothing read, nothing kept
+    fn default() -> Self {
+        HomeWalks {
+            clock: None,
+            kinds: Vec::new(),
+            home: (0, 0),
+            gen: 0,
+            lens: crate::brain::memo::Memo::new("home_walks", crate::brain::memo::Forget::Unused),
+        }
+    }
+}
+
+impl HomeWalks {
+    /// The move types of their raid as read at `clock`: a new generation only when they differ from the last read, as a
+    /// further unit of a kind already counted walks no other way
+    fn kinds_now(&mut self, clock: u32, kinds: Vec<(i32, i32)>) {
+        self.clock = Some(clock);
+        if !self.kinds.iter().map(|k| k.0).eq(kinds.iter().map(|k| k.0)) {
+            self.gen += 1;
+        }
+        self.kinds = kinds;
+    }
+
+    /// The walk between `at` and `home`, `walk` asked for one kind of each move type when the place is new; INFINITY when
+    /// they have no kind that walks (as `walk_group` answers)
+    fn len(&mut self, period: i64, home: Vec3, at: Vec3, walk: impl Fn(i32) -> f32) -> f32 {
+        let h = (home.x.to_bits(), home.z.to_bits());
+        if self.home != h {
+            self.home = h;
+            self.gen += 1;
+        }
+        let k = (self.gen, at.x.to_bits(), at.z.to_bits());
+        if let Some(l) = self.lens.get(period, &k) {
+            return l;
+        }
+        let l = if at.d2(&home) <= 0.0 {
+            0.0
+        } else if self.kinds.is_empty() {
+            f32::INFINITY
+        } else {
+            self.kinds.iter().map(|x| walk(x.1)).fold(0.0, f32::max)
+        };
+        self.lens.put(k, l);
+        l
+    }
+}
+
+#[cfg(test)]
+mod home_walk_tests {
+    use super::HomeWalks;
+    use crate::game::Vec3;
+    use std::cell::Cell;
+
+    /// A place on the ground at height 0
+    fn at(x: f32, z: f32) -> Vec3 {
+        Vec3::new(x, 0.0, z)
+    }
+
+    // The failure it holds off (v1a80 replayed): every building's walk measured anew each time the front was worked out
+    #[test]
+    fn a_building_is_walked_to_once() {
+        let mut h = HomeWalks::default();
+        h.kinds_now(1, vec![(0, 10), (3, 11)]);
+        let walks = Cell::new(0);
+        for t in 0..390 {
+            // the clock moves on, their kinds stay
+            h.kinds_now(t, vec![(0, 10), (3, 12)]);
+            for i in 0..291 {
+                let p = at(i as f32 * 16.0, 400.0);
+                let l = h.len(t as i64 / 15, at(9000.0, 400.0), p, |k| {
+                    walks.set(walks.get() + 1);
+                    p.d2(&at(9000.0, 400.0)) + k as f32
+                });
+                assert_eq!(l, p.d2(&at(9000.0, 400.0)) + 12.0, "the longest way, as first walked");
+            }
+        }
+        assert_eq!(walks.get(), 291 * 2);
+    }
+
+    // The opposite: their home found elsewhere, or a move type more in their raid, is walked at once, and going back to
+    // the first home reads no answer kept for another
+    #[test]
+    fn a_new_home_or_move_type_is_walked_anew() {
+        let mut h = HomeWalks::default();
+        h.kinds_now(1, vec![(0, 10)]);
+        let p = at(100.0, 100.0);
+        let to = |home: Vec3| move |k: i32| p.d2(&home) * if k == 11 { 2.0 } else { 1.0 };
+        let (a, b) = (at(1100.0, 100.0), at(600.0, 100.0));
+        assert_eq!(h.len(0, a, p, to(a)), 1000.0);
+        assert_eq!(h.len(0, b, p, to(b)), 500.0);
+        assert_eq!(h.len(0, a, p, to(a)), 1000.0);
+        h.kinds_now(2, vec![(0, 10), (3, 11)]);
+        assert_eq!(h.len(0, a, p, to(a)), 2000.0);
+        h.kinds_now(3, vec![]);
+        assert_eq!(h.len(0, a, p, to(a)), f32::INFINITY);
+        assert_eq!(h.len(0, p, p, to(p)), 0.0);
+    }
+}
+
 impl Brain {
     /// The one door for how long a unit of `d` takes from `from` until `to` is within `reach`, at `speed` (its own, or a
     /// group's slowest): along the ground its move type walks (`start::walk_len_now`, the ground read once, no engine
@@ -28,16 +150,33 @@ impl Brain {
         (self.walk_len(d, from, to) - reach).max(0.0) / speed
     }
 
+    /// Counts one question asked at a door the timed parts share (`ask.walk`, `ask.home`, `ask.reach`), in all and by the
+    /// part asking, on the `[ANV-TIME] jobs` line: no time is taken, the count alone is what the gates hold (`PART_MAX`).
+    /// Uncounted, 892,130 walks from their home in 11 minutes stood behind a `raid.front` told as 390 calls a minute
+    /// (v1a80 replayed; owner, 2026-12-22: "completely unacceptable and your gates should tell you taht")
+    pub(crate) fn tally(&self, name: &'static str) {
+        self.job_ms.borrow_mut().entry(name).or_insert((0.0, 0)).1 += 1;
+        let by = self.scope.borrow().last().copied().unwrap_or("-");
+        self.asked_by.borrow_mut().entry((name, by)).or_insert((0.0, 0)).1 += 1;
+    }
+
     /// The one door for how far a unit of `d` walks from `from` to `to` (`walk_secs` is this over a speed): the ground's
     /// length for its move type (`start::walk_len_now`), never shorter than the line; INFINITY where the ground has no way;
     /// the line for what flies. A ground unit whose move type the ground doesn't know is measured straight and counted
     /// (`line`, `[ANV-LINE]`): the game ends on it
     pub(crate) fn walk_len(&self, d: &Def, from: Vec3, to: Vec3) -> f32 {
+        self.walk_len_by(d, from, to, crate::brain::start::walk_len_now)
+    }
+
+    /// `walk_len` with the ground's length read by `len`: either end's field (`walk_len_now`), or always the one at `to`
+    /// (`walk_len_to`, for an answer that is kept)
+    fn walk_len_by(&self, d: &Def, from: Vec3, to: Vec3, len: fn(&Brain, i32, Vec3, Vec3) -> Option<Option<f32>>) -> f32 {
+        self.tally("ask.walk");
         let straight = from.d2(&to);
         if d.flies || d.path_type < 0 {
             return straight;
         }
-        match crate::brain::start::walk_len_now(self, d.path_type, from, to) {
+        match len(self, d.path_type, from, to) {
             Some(Some(l)) => l,
             Some(None) => f32::INFINITY,
             None => {
@@ -59,6 +198,29 @@ impl Brain {
                 straight
             }
         }
+    }
+
+    /// One search over the ground of `d` from all of `at` at once (counted: `ask.flood`), to be read by `nearest_secs` from
+    /// as many places as are asked. For a question of many against many: a walk each is their product
+    pub(crate) fn nearest_to(&self, d: &Def, at: Vec<Vec3>) -> Places {
+        self.tally("ask.flood");
+        let field = if d.flies || d.path_type < 0 { None } else { crate::brain::start::nearest_now(self, d.path_type, &at) };
+        Places { at, field }
+    }
+
+    /// The seconds a unit of `d` walks from `from` to the nearest of `p`, a search made for its move type; INFINITY for
+    /// none reached. A read of the search, counted as one question (`ask.near`)
+    pub(crate) fn nearest_secs(&self, d: &Def, p: &Places, from: Vec3) -> f32 {
+        self.tally("ask.near");
+        let len = match &p.field {
+            Some(f) => crate::brain::start::to_nearest(self, d.path_type, f, from).unwrap_or(f32::INFINITY),
+            // what flies goes to the nearest on the line; the same walk's door counts a ground unit measured so (`line`)
+            None => match p.at.iter().min_by(|a, b| a.d2(&from).total_cmp(&b.d2(&from))) {
+                Some(to) => self.walk_len(d, from, *to),
+                None => f32::INFINITY,
+            },
+        };
+        if len <= 0.0 { 0.0 } else { len / d.speed.max(f32::EPSILON) }
     }
 
     /// `walk_secs` for a group that moves together at `speed` (its slowest): the longest of its members' walks, as each
@@ -88,18 +250,63 @@ impl Brain {
     /// seconds until a raid from their base, ready in `ready` seconds and walking at `raider`, has `at` in reach: its walk
     /// from their home over the ground of the kinds it can be (`raid_kinds`). Timed as the line from their home, every
     /// raid read a cliff as open ground (owner, 2026-12-15: "i remember you running into cliffs")
+    /// The walk's length is kept for each place (`HomeWalks`): the front asks it of every building of ours each time it is
+    /// worked out, 892,130 times in 11 minutes, 9.3 of the 12.7 s the front took (v1a80 replayed, 20:00-31:11)
     pub(crate) fn raid_home(&self, at: Vec3, ready: f32, raider: f32) -> f32 {
+        self.tally("ask.home");
         let key = self.now.to_bits();
-        let ids = {
-            let kept = self.raid_ids.borrow();
-            kept.as_ref().filter(|k| k.0 == key).map(|k| k.1.clone())
-        };
-        let ids = ids.unwrap_or_else(|| {
-            let ids: Vec<i32> = self.raid_kinds().into_iter().map(|k| k.0).collect();
-            *self.raid_ids.borrow_mut() = Some((key, ids.clone()));
-            ids
+        let mut kept = self.home_walks.borrow_mut();
+        if kept.clock != Some(key) {
+            // their kinds as the clock reads them now, one for each move type: those of one type walk one way
+            let mut kinds: Vec<(i32, i32)> = Vec::new();
+            for d in self.raid_kinds().into_iter().filter_map(|k| self.def(k.0)) {
+                let pt = if d.flies { -1 } else { d.path_type };
+                if !kinds.iter().any(|k| k.0 == pt) {
+                    kinds.push((pt, d.id));
+                }
+            }
+            kinds.sort_unstable();
+            kept.kinds_now(key, kinds);
+        }
+        // asked from `at` to their home, the same steps the other way: `walk_len_now` makes the field at the end walked to
+        // unless only the other's is kept, and their home's, the one end every place shares, was never made. Each place the
+        // commander might pass made its own for every move type: 1,681 of the 2,704 fields of one frame, 1.3-2.2 s (g8v8b
+        // replayed, f=11103, the call stack of each field)
+        let home = self.enemy_home;
+        let len = kept.len(self.stamp_of(crate::brain::memo::Forget::Unused), home, at, |i| {
+            self.def(i).map_or(0.0, |d| self.walk_len_by(d, at, home, crate::brain::start::walk_len_to))
         });
-        ready + self.walk_kinds(&ids, self.enemy_home, at, 0.0, raider.max(f32::EPSILON))
+        ready + len / raider.max(f32::EPSILON)
+    }
+
+    /// The least `walk_own` can be, asking no ground: the line's seconds (`walk_len` is never under the line)
+    pub(crate) fn line_own(&self, d: &Def, from: Vec3, to: Vec3, reach: f32) -> f32 {
+        let straight = from.d2(&to);
+        if straight <= reach {
+            0.0
+        } else if d.speed <= 0.0 {
+            f32::INFINITY
+        } else {
+            // along: a bound below every walk, never an answer: it says which walks need no asking
+            (straight - reach).max(0.0) / d.speed
+        }
+    }
+
+    /// Whether `walk_own` takes at most `t` seconds: not walked where even the line takes longer
+    pub(crate) fn walks_by(&self, d: &Def, from: Vec3, to: Vec3, reach: f32, t: f32) -> bool {
+        self.line_own(d, from, to, reach) <= t && self.walk_own(d, from, to, reach) <= t
+    }
+
+    /// The seconds until the first of these units has `at` in reach, each from where it stands, INFINITY for none: only
+    /// those are walked that can still be first (`nearest_of`). Each of our fighters walked for every place asked about,
+    /// this was 4.7 million walks of a 31-minute game (v1a80 replayed; owner, 2026-12-22: "completely unacceptable")
+    pub(crate) fn first_in(&self, units: &[(Vec3, &Def)], at: Vec3) -> f32 {
+        nearest_of(
+            units.len(),
+            |i| self.line_own(units[i].1, units[i].0, at, units[i].1.range_ground),
+            |i| self.walk_own(units[i].1, units[i].0, at, units[i].1.range_ground),
+        )
+        .map_or(f32::INFINITY, |x| x.0)
     }
 
     /// `walk_secs` at the unit's own speed
@@ -115,11 +322,25 @@ impl Brain {
     pub(crate) fn travel_secs(&self, g: &Game, b: &Def, from: Vec3, to: Vec3) -> f32 {
         // the ground is read once, a fixed fact, before the first walk is weighed on it
         let _ = crate::brain::start::ground_of(self, g);
+        // no ground it moves on comes within its build reach of the site: no trip
+        if !self.can_work(b, from, to) {
+            return f32::INFINITY;
+        }
         // a site a builder of this move type walked at and never came closer to is not reached by walking there
         if b.speed > 0.0 && self.no_reach.iter().any(|(pt, p)| *pt == b.path_type && p.d2(&to) <= b.build_distance) {
             return f32::INFINITY;
         }
         self.walk_secs(b, from, to, b.build_distance, b.speed)
+    }
+
+    /// Whether builder kind `b` can work at `to` coming from `from`: in its build reach already, or some ground it moves on
+    /// comes within that reach of `to` (`start::works_at`). Without it a trip ended at the ground nearest `to` however far
+    /// off, and every tree and spot inland was a ship's (owner, 2026-12-22: "you are sending sea constructors to land")
+    fn can_work(&self, b: &Def, from: Vec3, to: Vec3) -> bool {
+        b.flies
+            || b.path_type < 0
+            || from.d2(&to) <= b.build_distance
+            || crate::brain::start::works_at(self, b.path_type, from, to, b.build_distance)
     }
 
     /// `travel_secs` for a part that walks from one place to many (a builder's reclaim pick, every tree in reach): the
@@ -138,6 +359,10 @@ impl Brain {
         if from.d2(&to) <= b.build_distance {
             return 0.0;
         }
+        // (the same ground as `travel_secs` asks for)
+        if !self.can_work(b, from, to) {
+            return f32::INFINITY;
+        }
         let Some(l) = crate::brain::start::walk_len_read(self, g, b.path_type, to, from, 0.0) else {
             return f32::INFINITY;
         };
@@ -146,6 +371,9 @@ impl Brain {
 
     /// `travel_secs` with no look at the ground's fields taken past the door's own (`walk_secs`): the same walk
     pub(crate) fn travel_line_secs(&self, b: &Def, from: Vec3, to: Vec3) -> f32 {
+        if !self.can_work(b, from, to) {
+            return f32::INFINITY;
+        }
         self.walk_secs(b, from, to, b.build_distance, b.speed)
     }
 
@@ -401,5 +629,93 @@ impl Brain {
         let kept = if r.len() >= 2 { r.clone() } else { vec![from] };
         self.route_cache.borrow_mut().entry(key).or_default().push((half, kept, g.frame));
         r
+    }
+}
+
+/// When one of their claims stands on a spot: `t` seconds in, or a build after our look at `empty` saw none there
+pub(crate) fn claim_up(empty: f32, t: f32, build: f32) -> f32 {
+    if empty >= t { empty + build } else { t }
+}
+
+/// The least `claim_up` can be with a walk that ends no sooner than `t`: a later walk may end past our look
+pub(crate) fn claim_least(empty: f32, t: f32) -> f32 {
+    t.max(empty)
+}
+
+/// The place of `n` with the shortest walk, the first of equals: the same one as walking to all of them. `least(i)` is never
+/// over `walk(i)`, so the places are walked to from the least up, and once the next one's least is over the best walk found
+/// none after it can be nearer. Its walk, and which it is
+pub(crate) fn nearest_of(n: usize, least: impl Fn(usize) -> f32, walk: impl Fn(usize) -> f32) -> Option<(f32, usize)> {
+    let mut order: Vec<(f32, usize)> = (0..n).map(|i| (least(i), i)).collect();
+    order.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut best: Option<(f32, usize)> = None;
+    for (l, i) in order {
+        if best.is_some_and(|b| l > b.0) {
+            break;
+        }
+        let w = walk(i);
+        if best.is_none_or(|b| w.total_cmp(&b.0).then(i.cmp(&b.1)).is_lt()) {
+            best = Some((w, i));
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod nearest_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// 60 sites on a line and a fighter at each of 150 places: the walk is the line, or three times it past a cliff
+    fn walks(cliff: impl Fn(usize, usize) -> bool) -> usize {
+        let asked = Cell::new(0usize);
+        for f in 0..150usize {
+            let line = |i: usize| (i as f32 * 100.0 - f as f32 * 40.0).abs();
+            let walk = |i: usize| line(i) * if cliff(f, i) { 3.0 } else { 1.0 };
+            let all = (0..60).map(walk).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0);
+            let got = nearest_of(60, line, |i| {
+                asked.set(asked.get() + 1);
+                walk(i)
+            }).map(|x| x.1);
+            assert_eq!(got, all, "fighter {f}");
+        }
+        asked.get()
+    }
+
+    // The failure it holds off: every fighter walked to every site at every tower setup, 9,000 walks here, frames of 4-5 s
+    // in the owner's game of 2026-12-22
+    #[test]
+    fn a_fighter_is_not_walked_to_every_site() {
+        let n = walks(|_, _| false);
+        assert!(n < 9000 / 10, "{n} walks of 9000");
+    }
+
+    // The opposite: the site nearest on the map but behind a cliff is not the nearest one, nor is one no ground leads to
+    #[test]
+    fn the_nearest_by_the_line_is_not_taken_behind_a_cliff() {
+        walks(|f, i| (f * 40 + 50) / 100 == i);
+        assert_eq!(nearest_of(3, |i| i as f32, |i| if i == 0 { f32::INFINITY } else { i as f32 + 1.0 }), Some((2.0, 1)));
+        assert_eq!(nearest_of(2, |_| 0.0, |_| f32::INFINITY), Some((f32::INFINITY, 0)));
+        assert_eq!(nearest_of(0, |_| 0.0, |_| 0.0), None);
+    }
+
+    // The failure it holds off: every spot left walked to at every claim of theirs, 8.5 million walks in a 31-minute game
+    // (v1a80 replayed). With a look that saw the spot empty the claim is not in the order of the walks: the same pick still
+    #[test]
+    fn a_claim_is_not_walked_to_every_spot() {
+        let asked = Cell::new(0usize);
+        for c in 0..100usize {
+            let line = |i: usize| (i as f32 * 100.0 - c as f32 * 80.0).abs() / 50.0;
+            let walk = |i: usize| line(i) * if i % 7 == 3 { 2.5 } else { 1.0 };
+            let empty = |i: usize| if i % 5 == 0 { (c % 40) as f32 } else { f32::NEG_INFINITY };
+            let up = |i: usize| claim_up(empty(i), walk(i) + 20.0, 20.0);
+            let all = (0..80).map(|i| (up(i), i)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            let got = nearest_of(80, |i| claim_least(empty(i), line(i) + 20.0), |i| {
+                asked.set(asked.get() + 1);
+                up(i)
+            });
+            assert_eq!(got, Some(all), "claim {c}");
+        }
+        assert!(asked.get() < 8000 / 10, "{} walks of 8000", asked.get());
     }
 }

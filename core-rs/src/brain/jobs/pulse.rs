@@ -67,12 +67,12 @@ impl Brain {
         let aims = self.pulse_aims(g, w.aoe, shots * (have + 1), floor, h);
         let mine: Vec<f32> = aims.iter().skip(shots * have).map(|a| a.1).collect();
         let worth: f32 = mine.iter().sum::<f32>() * eco.p_m;
-        let v = worth - mine.len() as f32 * e_shot - eco.cost(d);
+        let (v, face) = eco.valued(|e| mine.iter().sum::<f32>() * e.p_m - mine.len() as f32 * e_shot - e.cost(d));
         cx.out.push(Pick {
             def: opt,
             pos,
             value: v,
-            face: v,
+            face,
             busy: tt + tb,
             what: "pulse",
             note: format!(

@@ -127,8 +127,6 @@ enum Want {
     Wrecks(Vec3, f32),
     /// what a wreck is and where (`feature_facts`)
     Wreck(c_int),
-    /// the share of it left (`feature_left`)
-    WreckLeft(c_int),
     /// the unit it raises into (`feature_rez_def`)
     WreckUnit(c_int),
     /// the orders a unit has (`unit_orders`)
@@ -196,6 +194,12 @@ impl Handed {
     }
 }
 
+/// Whether an order for the unit's queue is among those made and not sent yet: a stop is one, a state (its fire, its
+/// cloak) is not
+fn order_made(acts: &[Handed], u: i32) -> bool {
+    acts.iter().any(|h| h.u == u && h.queues())
+}
+
 pub struct Game {
     /// Command is sending: only then does an order method reach the engine (`Brain::carry_out`).
     pub commanded: Cell<bool>,
@@ -237,6 +241,9 @@ pub struct Game {
     /// radius alone was 3.3M callbacks a game minute in the extractor pick and the winds and tides 0.6M (rs274 21:00,
     /// `q:Map_getExtractorRadius@mex`)
     facts: std::cell::OnceCell<MapFacts>,
+    /// the most units the engine holds (`Unit_getMax`), a fixed fact read once at the start: an order's target from this
+    /// number up is a wreck, below it a unit (`resurrect_feature`)
+    max_units: i32,
     /// the converter level (`mm_level`), read once
     mm_level: std::cell::OnceCell<f32>,
     /// the heightmap's vertices, read once (`corners`)
@@ -353,11 +360,15 @@ pub struct Game {
     asking: std::cell::RefCell<Option<(std::rc::Rc<std::cell::Cell<bool>>, i32)>>,
     /// The facts a cut pick waits for, taken whole by `answer_wants`
     wants: std::cell::RefCell<Vec<Want>>,
+    /// the wrecks a pick weighed on a share read more than 10 s before: read again before the next pick, which none waits
+    /// for (`feature_left`). A set, emptied at each pick: never more than one pick weighed
+    left_later: RefCell<std::collections::BTreeSet<c_int>>,
     /// how many facts the pick under way has waited for, and the last of them (`[ANV-CUTS]`): a pick that asks the same
     /// one again and again ended the game unseen (sim vs3 f=24587: 43 attempts over 46 frames, its builder idle)
     waited: std::cell::RefCell<(u32, String)>,
-    /// The wreck lists read for the pick under way, by centre and radius; emptied when a pick begins
-    feats_read: std::cell::RefCell<Vec<((u32, u32, u32), Vec<c_int>)>>,
+    /// The wreck lists read for the pick under way: centre, radius, whether the circle holds the whole map, and what lay
+    /// in it; emptied when a pick begins
+    feats_read: std::cell::RefCell<Vec<(Vec3, f32, bool, Vec<c_int>)>>,
     /// The wrecks the pick under way was told are gone (`feature_facts`): its list was read before they went. Not kept,
     /// a pick would ask for the same gone wreck at every retry. Read from the code; no game has shown it: sim cal17_15
     /// f=24136-24224 searched one order 86 times, cause not traced, and no pick looped in cal18_1-16 without this
@@ -478,6 +489,7 @@ impl Game {
             hits_told: Default::default(),
             asking: Default::default(),
             wants: Default::default(),
+            left_later: Default::default(),
             waited: Default::default(),
             feats_read: Default::default(),
             feats_gone: Default::default(),
@@ -485,6 +497,7 @@ impl Game {
             pads: Default::default(),
             pad_seen: Default::default(),
             orders_last: Default::default(),
+            max_units: 0,
             mm_level: Default::default(),
             orders_told: Default::default(),
             orders_sent: Default::default(),
@@ -521,6 +534,7 @@ impl Game {
         let e = CString::new("Energy").unwrap();
         g.res_m = cb!(g, getResourceByName, m.as_ptr());
         g.res_e = cb!(g, getResourceByName, e.as_ptr());
+        g.max_units = cb!(g, Unit_getMax);
         g
     }
 
@@ -653,6 +667,15 @@ impl Game {
     /// decided, and not sent yet
     pub fn order_held(&self, u: c_int) -> bool {
         self.acts.borrow().iter().any(|h| h.u == u && (h.queues() || matches!(h.act, Act::Produce(..))))
+    }
+
+    /// A unit with no order at all: none made in this round and still held here (`acts`, sent by `Brain::carry_out` when
+    /// the round closes), none on its way, none in its queue. Whoever commands it gives it back only then. Asked of the
+    /// engine alone, an order made in the same look read as none: safety gave the commander back in the look that sent it
+    /// out, and command refused the walk (`not sent: #1000 Move ... told by safe, now under job`, 51 of 1,295 leaves of 12
+    /// games; sim ev_3 f=25290, 1,492 hp, killed 12 s later at (3655,2547), the game lost at 14:15)
+    pub fn no_order(&self, u: c_int) -> bool {
+        !order_made(&self.acts.borrow(), u) && !self.order_on_way(u) && self.unit_order_count(u) == 0
     }
 
     /// Sends one order handed up: the same method again, with the door open. Only `Brain::carry_out` calls it.
@@ -804,10 +827,12 @@ impl Game {
     /// are weighed, so a gone one kept is never offered; its id given to another feature is told when it is weighed
     /// (`feature_left`: more share, or another place). Bounded by the engine's feature ids, which it gives out again
     pub fn features_in(&mut self, p: Vec3, r: f32, _sees: impl Fn(Vec3) -> bool) -> Vec<c_int> {
-        let key = (p.x.to_bits(), p.z.to_bits(), r.to_bits());
+        // a circle inside one read for this pick is answered from it: what lies in it is that list's, by the places kept
+        // with each wreck (`read_wrecks`)
         if self.asking.borrow().is_some() {
-            if let Some(x) = self.feats_read.borrow().iter().find(|x| x.0 == key) {
-                return x.1.clone();
+            if let Some(x) = self.feats_read.borrow().iter().find(|x| x.2 || p.d2(&x.0) + r <= x.1) {
+                let seen = self.feature_seen.borrow();
+                return x.3.iter().copied().filter(|f| seen.get(f).is_some_and(|k| k.pos.d2(&p) <= r)).collect();
             }
         }
         if self.wait_for(|| Want::Wrecks(p, r)) {
@@ -816,9 +841,22 @@ impl Game {
         let mut a = p.arr();
         let v = self.list(move |g, ids, n| cb!(g, getFeaturesIn, a.as_mut_ptr(), r, false, ids, n));
         if self.asking.borrow().is_some() {
-            self.feats_read.borrow_mut().push((key, v.clone()));
+            self.feats_read.borrow_mut().push((p, r, false, v.clone()));
         }
         v
+    }
+    /// The world read's look at the wrecks for the builder whose pick begins next, before it begins (`Brain::read_wrecks`),
+    /// each with its own facts; `whole`: the circle holds the whole map. Left to the pick, the list was asked after the
+    /// decision had begun, which cut it there and began it anew the next frame: 4,360 cuts in 3,186 picks (sims n8_0-3),
+    /// 1,021 in the 627 of the real v1a79, all but 4 of the sims' for the wrecks, and 53-60% of all finished build-order
+    /// searches were the one just done
+    pub fn read_wrecks(&mut self, p: Vec3, r: f32, whole: bool) {
+        for x in self.features_in(p, r, |_| true) {
+            self.feature_kept(x);
+        }
+        if let Some(x) = self.feats_read.borrow_mut().last_mut() {
+            x.2 = whole;
+        }
     }
     /// A pick begins or goes on (`Some`: the flag that cuts it, the frame it began) or ends (`None`)
     pub fn ask_for(&self, pick: Option<(std::rc::Rc<std::cell::Cell<bool>>, i32)>) {
@@ -860,6 +898,9 @@ impl Game {
     /// The world read's answers to what the cut pick waits for, each kept where its asker looks. Called in a `Reader`,
     /// with the pick set (`ask_for`)
     pub fn answer_wants(&mut self) {
+        for x in std::mem::take(&mut *self.left_later.borrow_mut()) {
+            self.feature_left(x);
+        }
         let wants = std::mem::take(&mut *self.wants.borrow_mut());
         for w in wants {
             match w {
@@ -871,9 +912,6 @@ impl Game {
                 }
                 Want::Wreck(x) => {
                     self.feature_kept(x);
-                }
-                Want::WreckLeft(x) => {
-                    self.feature_left(x);
                 }
                 Want::WreckUnit(x) => {
                     self.feature_rez_def(x);
@@ -2189,11 +2227,18 @@ impl Game {
         if x.left_frame == self.frame {
             return x.left;
         }
-        // read since the pick under way began: the pick decides on that
-        if !crate::cause::reading() && self.asking.borrow().as_ref().is_some_and(|a| x.left_frame >= a.1) {
+        // read since the pick under way began, or within the 10 s a decision stands (`REDECIDE_FRAMES`): the pick decides on
+        // that. A share falls only while something reclaims it, and one of ours reclaiming it is known (`reclaim_best`,
+        // `taken`); asked at every pick, the best wreck cut each of them a second time (1,000 of 4,360 cuts, sims n8_0-3)
+        let known = |a: &(std::rc::Rc<std::cell::Cell<bool>>, i32)| x.left_frame >= a.1 - crate::brain::army::REDECIDE_FRAMES;
+        if !crate::cause::reading() && self.asking.borrow().as_ref().is_some_and(known) {
             return x.left;
         }
-        if self.wait_for(|| Want::WreckLeft(f)) {
+        // older than that: the pick still decides on it, and the world read looks again before the next pick. Waiting for
+        // it cut the pick and weighed every job a second time: 113 times in two real games, and 4 of the shares had changed,
+        // the places by 16 elmos at most (v1a79, v1a80 replayed)
+        if self.picking() {
+            self.left_later.borrow_mut().insert(f);
             return x.left;
         }
         let left = cb!(self, Feature_getReclaimLeft, f);
@@ -2567,6 +2612,10 @@ impl Game {
         };
         self.order(u, COMMAND_UNIT_RECLAIM_AREA, &mut c, || format!("{u} {p:?} {r} {opt}"))
     }
+    /// Raises the wreck `f`. The engine takes the order's target as a unit below its unit limit and as a wreck from there
+    /// up (Recoil 2026.09.03 `CBuilderCAI::ExecuteResurrect`), and adds the limit itself for a reclaim
+    /// (`AISCommands.cpp:652`) but not for a raise (`:713`): sent as the bare wreck, every raise was over the moment it
+    /// arrived and none was ever made. v1a79 and v1a80 ordered 104 and 110 raises and raised nothing (`rev=0`)
     #[track_caller]
     pub fn resurrect_feature(&self, u: c_int, f: c_int, opt: i16) -> c_int {
         if !self.commanded.get() {
@@ -2577,7 +2626,7 @@ impl Game {
             groupId: -1,
             options: opt | self.leave(u),
             timeOut: NO_TIMEOUT,
-            toResurrectFeatureId: f,
+            toResurrectFeatureId: self.max_units + f,
         };
         self.order(u, COMMAND_UNIT_RESURRECT, &mut c, || format!("{u} {f} {opt}"))
     }
@@ -2835,6 +2884,154 @@ pub fn wind_forecast(chain: &WindChain, (lo, hi): (f32, f32), bin: usize, steps:
         p = q;
     }
     sum / steps as f32
+}
+
+#[cfg(test)]
+mod wreck_order_tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    thread_local! { static SENT: RefCell<Vec<(c_int, c_int)>> = const { RefCell::new(Vec::new()) }; }
+    const LIMIT: c_int = 32000;
+
+    unsafe extern "C" fn zero(_: c_int) -> c_int {
+        0
+    }
+    unsafe extern "C" fn limit(_: c_int) -> c_int {
+        LIMIT
+    }
+    unsafe extern "C" fn resource(_: c_int, _: *const std::os::raw::c_char) -> c_int {
+        0
+    }
+    unsafe extern "C" fn log(_: c_int, _: *const std::os::raw::c_char) {}
+    /// the engine's end of an order: its topic and the target it was sent with
+    unsafe extern "C" fn sent(_: c_int, _: c_int, _: c_int, topic: c_int, data: *mut c_void) -> c_int {
+        let to = match topic {
+            COMMAND_UNIT_RESURRECT => (*(data as *const SResurrectUnitCommand)).toResurrectFeatureId,
+            COMMAND_UNIT_RECLAIM_FEATURE => (*(data as *const SReclaimFeatureUnitCommand)).toReclaimFeatureId,
+            _ => -1,
+        };
+        SENT.with(|s| s.borrow_mut().push((topic, to)));
+        0
+    }
+
+    fn game() -> Game {
+        // an empty engine table (every entry an `Option` of a function: none), with the few an order needs
+        let mut cb: SSkirmishAICallback = unsafe { std::mem::zeroed() };
+        cb.Game_getMyTeam = Some(zero);
+        cb.Game_getMyAllyTeam = Some(zero);
+        cb.getResourceByName = Some(resource);
+        cb.Log_log = Some(log);
+        cb.Unit_getMax = Some(limit);
+        cb.Engine_handleCommand = Some(sent);
+        let g = Game::new(0, Box::leak(Box::new(cb)));
+        g.commanded.set(true);
+        g
+    }
+
+    /// The user's Lazarus #7212 was sent to raise #17427 four times and never raised it (DSD 8 Way, 2026-12-22,
+    /// f=55594-57262): the target has to come past the engine's unit limit. The opposite: a reclaim goes bare, the
+    /// engine adds the limit to it itself
+    #[test]
+    fn a_raise_names_its_wreck_past_the_units_and_a_reclaim_does_not() {
+        let g = game();
+        g.resurrect_feature(7212, 17427, 0);
+        g.reclaim_feature(7212, 17427, 0);
+        let got = SENT.with(|s| s.take());
+        assert_eq!(got, vec![(COMMAND_UNIT_RESURRECT, LIMIT + 17427), (COMMAND_UNIT_RECLAIM_FEATURE, 17427)]);
+    }
+
+    /// two wrecks, at x = 100 and x = 5000
+    unsafe extern "C" fn two(_: c_int, _: *mut f32, _: f32, _: bool, ids: *mut c_int, _: c_int) -> c_int {
+        *ids = 1;
+        *ids.add(1) = 2;
+        2
+    }
+    /// a pick under way with both wrecks read at frame 1000, and the flag that cuts it
+    fn picking(whole: bool) -> (Game, std::rc::Rc<std::cell::Cell<bool>>) {
+        let mut cb: SSkirmishAICallback = unsafe { std::mem::zeroed() };
+        cb.Game_getMyTeam = Some(zero);
+        cb.Game_getMyAllyTeam = Some(zero);
+        cb.getResourceByName = Some(resource);
+        cb.Log_log = Some(log);
+        cb.Unit_getMax = Some(limit);
+        cb.getFeaturesIn = Some(two);
+        let mut g = Game::new(0, Box::leak(Box::new(cb)));
+        g.frame = 1000;
+        for (f, x) in [(1, 100.0), (2, 5000.0)] {
+            let k = FeatFacts { def: 7, pos: Vec3::new(x, 0.0, 0.0), left: 1.0, left_frame: 1000, rez: Some(-1) };
+            g.feature_seen.borrow_mut().insert(f, k);
+        }
+        g.fdef_seen.borrow_mut().insert(7, (100.0, 0.0, 100.0));
+        let cut = std::rc::Rc::new(std::cell::Cell::new(false));
+        g.fresh_pick();
+        g.ask_for(Some((cut.clone(), 1000)));
+        {
+            let _r = crate::cause::Reader::new();
+            g.read_wrecks(Vec3::new(0.0, 0.0, 0.0), 6000.0, whole);
+        }
+        (g, cut)
+    }
+
+    /// The wrecks read before a pick answer it whole: from where it stands, from its next job's place inside the circle,
+    /// and from anywhere once the circle holds the map (sims n8_0-3: 4,360 cuts in 3,186 picks)
+    #[test]
+    fn a_pick_is_not_cut_for_wrecks_already_read() {
+        let (mut g, cut) = picking(false);
+        assert_eq!(g.features_in(Vec3::new(0.0, 0.0, 0.0), 6000.0, |_| true), vec![1, 2]);
+        assert_eq!(g.features_in(Vec3::new(500.0, 0.0, 0.0), 1000.0, |_| true), vec![1]);
+        assert!(!cut.get());
+        let (mut g, cut) = picking(true);
+        assert_eq!(g.features_in(Vec3::new(9000.0, 0.0, 0.0), 6000.0, |_| true), vec![2]);
+        assert!(!cut.get());
+    }
+
+    /// The opposite: a circle past what was read is asked, never answered as empty ground
+    #[test]
+    fn a_circle_past_the_one_read_is_asked() {
+        let (mut g, cut) = picking(false);
+        g.features_in(Vec3::new(9000.0, 0.0, 0.0), 6000.0, |_| true);
+        assert!(cut.get());
+    }
+
+    /// A share read 9 s before the pick stands; the opposite, one read 11 s before is read again before the next pick.
+    /// Neither cuts the pick under way
+    #[test]
+    fn a_share_stands_for_ten_seconds() {
+        for (ago, asked) in [(270, false), (330, true)] {
+            let (g, cut) = picking(true);
+            g.feature_seen.borrow_mut().get_mut(&1).unwrap().left_frame = 1000 - ago;
+            g.feature_left(1);
+            assert_eq!(g.left_later.borrow().contains(&1), asked, "{ago} frames");
+            assert!(!cut.get(), "{ago} frames");
+        }
+    }
+}
+
+#[cfg(test)]
+mod order_made_tests {
+    use super::*;
+
+    fn handed(u: i32, act: Act) -> Handed {
+        Handed { u, from: Some("safe"), act, at: std::panic::Location::caller() }
+    }
+
+    /// the commander's walk out of sim ev_3 f=25290, made and not sent yet: it has its order, and is not given back
+    #[test]
+    fn a_walk_made_this_look_is_an_order() {
+        let walk = [handed(1000, Act::Move(Vec3::new(2923.5, 243.1, 2288.6), 0))];
+        assert!(order_made(&walk, 1000));
+        assert!(order_made(&[handed(1000, Act::Stop)], 1000));
+    }
+
+    /// the opposite: a unit nothing was made for, or only a state, has none and goes back to the pick at once (sim vj9
+    /// f=28320, the commander beside an Aggravator, the idle stop at 15:46)
+    #[test]
+    fn a_state_or_anothers_order_is_none() {
+        assert!(!order_made(&[], 1000));
+        assert!(!order_made(&[handed(7, Act::Stop)], 1000));
+        assert!(!order_made(&[handed(1000, Act::FireState(2)), handed(1000, Act::Custom(37382, vec![1.0], 0))], 1000));
+    }
 }
 
 #[cfg(test)]

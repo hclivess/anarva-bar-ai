@@ -129,7 +129,7 @@ per 10 frames max" / "NOTHING EVER UNDER 1 PER FRAME" / "NOT MORE THAN 250 WHATE
 
 - A change that breaks these rates is not done. `perf_check` fails on any of them:
   - one engine walk per 10 frames, all askers together (`WALK_FRAMES`);
-  - no part more than once a frame (`PART_MAX`);
+  - no part 390 times a game minute or more (`PART_MAX`; owner, 2026-12-22: "you are not allowed to call anything 390 times a minute, your gates should tell you that");
   - at most 35,000 calls a game minute all together (`ALL_MAX`; owner, 2026-12-15: "move it form 18000 to 35000").
 
   An event's work is spread over slots, never done all in its frame.
@@ -220,6 +220,23 @@ sure you always follow this - make it perfect in memory, then fix real game code
 - A real game is played when it answers what memory can't (§ Real games).
 - Every finding goes back everywhere in the same step: `sim.rs`, the estimators, the Brain, the tools, the docs.
 
+## Fight the attacks that decided top players' games: a routine
+
+Owner, 2026-12-22: "play a few games against players - pick up at different times of best player top player replays and
+go from there" / "use pupeteer to replay specific user attacks and advances that decided the game and try to fight
+them" / "make this a routine, note it down in claude.md".
+
+- Done routinely, not once: take the best players' 1v1 replays, find the attacks and advances that decided each game,
+  and have Anarvā fight them.
+- The puppeteer (`tools/puppet.py`) gives both players' recorded orders up to shortly before the attack. Then Anarvā
+  takes the defender's side, and the attacker's recorded orders go on. Pick up at different times: early raids, the
+  middle game, the last push.
+- First check the position against the record at the handover: units, extractors, stores. One that has drifted from the
+  record proves nothing about that attack.
+- Measure against the player who stood there: metal lost and killed in the same seconds, extractors and Commander kept.
+- A recorded attacker doesn't answer what we do. Judge the attack itself, and never call it a win against that player.
+- An attack that beats us is traced and fixed like any other large fault, with its test, and is fought again.
+
 ## Work ethic
 
 Owner, 2026-11-24: "FOCUS ON IMPROVEMENTS AND AFTER YOU HAVE REACHED A REASONABLE JUSTIFIABLE IMPROVEMENT ONLY THEN YOU
@@ -228,6 +245,15 @@ CAN TEST".
 - **Fix what a strong player would call obviously wrong, first.** Every owner remark is a bug, worked at once.
 - **Tests confirm reasoned improvements; they are not progress.** Judge a change first by its mechanism in the logs,
   and by results only for large effects.
+- **Every failure fixed gets a test, in the same step, so it can't creep back.** Owner, 2026-12-22: "can you add a test
+  so this failure doesnt creep back in? you should add a rule to alway sdo that".
+  - The test is run on the code without the fix and must fail there; a test never seen failing proves nothing. Say both
+    results in chat and in the commit.
+  - It also holds the opposite case, so the fix can't be overdone (walks read straight over open ground, and still round
+    a cliff: `walk_tests` in `ground.rs`).
+  - It runs in `gate.py`: a `#[test]` in `core-rs` where the code can be asked directly, else a gate over the game's log.
+    A test nothing runs is no test.
+  - A fix without its test is not finished and is not committed.
 - **Design interdependent parts as one.** The opening changed one term at a time broke itself eleven times.
 - **Trust no inherited code.** Read what actually decides before adding on top of it.
 - **Know every unit from its facts, decided live.** No counter table, from BARb or from replays (owner: "stop
@@ -298,11 +324,13 @@ WHY".
   generic: no kind, no subsystem where avoidable. Never weaken one without the owner's word.
 - **No install without `python -I tools/gate.py`**. In order, it runs:
   1. the comment gate;
-  2. the build;
-  3. the 36-minute in-memory game;
-  4. the stop gates;
-  5. the decision gate's ratchet (`tools/gate_baseline.json`; work printed largest first);
-  6. `perf_check` on both tapes.
+  2. the tests (`cargo test` and `tools/tool_tests.py`: no fixed failure is back);
+  3. the calls gate (`tools/calls_gate.py`: nothing 390 times a game minute, inner questions too, on a late game);
+  4. the build;
+  5. the 36-minute in-memory game;
+  6. the stop gates;
+  7. the decision gate's ratchet (`tools/gate_baseline.json`; work printed largest first);
+  8. `perf_check` on both tapes.
 
   It stamps on a pass; `install.ps1` refuses without the stamp.
 - **The decision gate** (`tools/decision_gate.py`) runs on every sim before install and on every real game. A decision
@@ -353,6 +381,10 @@ WHY".
   - army units dying outmatched where they fought while our whole army outweighed theirs, more than any same-map
     winner's (`alone`; owner, 2026-12-19: "in the engagements, every unit of yours walks on its own, no coherence -
     resulting in losses"; the winners 2/42, 0/114, 20/163 army deaths, memory 32-53 of ~170).
+  - buildings that can stand anywhere (energy, converters, storages) shot down, over every same-map winner's share
+    (`exposed`; Solars put up beside a forward extractor, 7 of 8 memory games by 4:00, the winners none before 14:00).
+  - any order made and never sent, its unit given back in the same round by the branch that made it (`unsent`; the
+    commander's walk out of fire refused at 14:03, dead 12 s later, sim ev_3).
   - any decision-gate fault found again in at least half of the game's peers: its batch's other seeds, or the 10 real
     games before it (`recurring`; owner, 2026-12-18: "especially add gates on recurring issues").
 

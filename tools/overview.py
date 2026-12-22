@@ -109,6 +109,21 @@ def steps(run):
         ("fight_close", "each army fight's forecast closed with what happened: what the squad sent was forecast to lose and "
          "kill, against what it lost and what died at the place (CLAUDE.md: close every forecast)",
          PY + [t("fight_close.py"), g, "--worst", "8"], ROOT, None),
+        ("join_close", "each fight micro joined, closed unit by unit: the damage and loss forecast against what the fight's "
+         "units did, and the units that never hit, by which assumption broke (needs truth.txt: memory games)",
+         PY + [t("join_close.py"), os.path.join("runs", run), "--worst", "8"], ROOT, None),
+        ("com_close", "the commander's priced risk against the fighters that stood on the trip (needs truth.txt: memory "
+         "games)", PY + [t("com_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("walk_close", "each builder's walk forecast against the walk it made, over the Brain's pieces and the fine field "
+         "(needs truth.txt with bpos rows: memory games)", PY + [t("walk_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("pick_close", "each job's forecast finish against when the building was done (needs truth.txt: memory games)",
+         PY + [t("pick_close.py"), g], ROOT, None),
+        ("finish_close", "the same jobs, split by how many frames of ours stood open at once (needs truth.txt: memory games)",
+         PY + [t("finish_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("claim_close", "the extractors we forecast them to have against those that stood (needs truth.txt: memory games)",
+         PY + [t("claim_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("bomb_close", "each bomber run: what it was forecast to kill and lose against what it did (needs truth.txt: "
+         "memory games)", PY + [t("bomb_close.py"), os.path.join("runs", run)], ROOT, None),
         ("trade", "the trade by metal: what each kind of ours lost and to what, what each kind of ours killed; frames lost "
          "counted apart (CLAUDE.md: rank the faults by metal lost)", PY + [t("trade.py"), g], ROOT, None),
         ("micro", "micro faults, ours beside the opponent's in the same game: damage turned into kills, fire taken unanswered "
@@ -135,6 +150,10 @@ def steps(run):
     ] if os.path.exists(os.path.join(ROOT, g, "play.txt")) else [])
 
 
+# the tools that close a forecast against the in-memory world's truth.txt (a real game leaves none)
+NEEDS_TRUTH = {"com_close", "walk_close", "pick_close", "finish_close", "claim_close", "bomb_close"}
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run")
@@ -156,13 +175,16 @@ def main():
         if only and name not in only:
             continue
         t0 = time.time()
-        if memory(a.run) and name in NOT_IN_MEMORY:
-            text, rc = f"skipped on a memory game: {NOT_IN_MEMORY[name]}\n", 0
+        # the closings that read the world's own truth have nothing to read on a real game: said, not crashed
+        no_truth = name in NEEDS_TRUTH and not os.path.exists(os.path.join(ROOT, "runs", a.run, "g00", "truth.txt"))
+        if no_truth or memory(a.run) and name in NOT_IN_MEMORY:
+            why = "no truth.txt (a real game)" if no_truth else f"a memory game: {NOT_IN_MEMORY[name]}"
+            text, rc = f"skipped: {why}\n", 0
             with open(os.path.join(out, name + ".txt"), "w", encoding="utf-8") as fh:
                 fh.write(text)
             index[name] = {"name": name, "what": what, "cmd": " ".join(cmd), "rc": "skip", "secs": 0.0,
                            "at": time.strftime("%Y-%m-%d %H:%M:%S")}
-            print(f"{name:12s} skipped (memory game)")
+            print(f"{name:12s} skipped: {why}")
             continue
         try:
             r = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",

@@ -8928,6 +8928,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_isAbleToCapture = Some(w_UnitDef_isAbleToCapture);
     c.UnitDef_isLevelGround = Some(w_UnitDef_isLevelGround);
     c.UnitDef_getMaxThisUnit = Some(w_UnitDef_getMaxThisUnit);
+    c.UnitDef_getDecoyDef = Some(w_UnitDef_getDecoyDef);
     c.UnitDef_getBuildOptions = Some(w_UnitDef_getBuildOptions);
     c.UnitDef_getCustomParams = Some(w_UnitDef_getCustomParams);
     c.UnitDef_isMoveDataAvailable = Some(w_UnitDef_isMoveDataAvailable);
@@ -8943,6 +8944,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.UnitDef_WeaponMount_getMainDir = Some(w_UnitDef_WeaponMount_getMainDir);
     c.UnitDef_WeaponMount_getMaxAngleDif = Some(w_UnitDef_WeaponMount_getMaxAngleDif);
     c.UnitDef_WeaponMount_getOnlyTargetCategory = Some(w_UnitDef_WeaponMount_getOnlyTargetCategory);
+    c.Unit_getMax = Some(w_Unit_getMax);
     c.getEnemyUnits = Some(w_getEnemyUnits);
     c.getEnemyUnitsInRadarAndLos = Some(w_getEnemyUnitsInRadarAndLos);
     c.getFriendlyUnits = Some(w_getFriendlyUnits);

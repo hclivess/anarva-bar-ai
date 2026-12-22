@@ -187,13 +187,24 @@ impl Brain {
             let reach = |(p, ud): &(Vec3, &Def), at: Vec3| {
                 self.walk_own(ud, *p, at, ud.range_ground)
             };
-            // each fighter's nearest site, each walk worked out once: compared pair by pair, every walk was asked twice,
-            // fighters x sites x 2 at every setup (sim gx_3 32:00: `tower.setup=7410/231` ms/calls, 32 ms each, an army of
-            // some 150 and 60 sites)
+            // each fighter's nearest site, walked to in the order of the least each walk can be (`nearest_of`): every fighter
+            // walked to every site made a setup 300-490 ms late in the owner's DSD game, 2.9 s of one frame for six of them
+            // (2026-12-22, f=54000-65790)
             let nearest = |f: &(Vec3, &Def)| -> Option<usize> {
-                cands.iter().map(|&c| reach(f, c)).enumerate().min_by(|a, b| a.1.total_cmp(&b.1)).map(|x| x.0)
+                let (p, ud) = f;
+                let least = |i: usize| {
+                    let gap = (p.d2(&cands[i]) - ud.range_ground).max(0.0);
+                    // along: a bound below every walk (`walk_len` is never under the line), it only orders the walks
+                    if gap > 0.0 { gap / ud.speed.max(0.0) } else { 0.0 }
+                };
+                crate::brain::est::walk::nearest_of(cands.len(), least, |i| reach(f, cands[i])).map(|x| x.1)
             };
-            let holds: Vec<usize> = fighters.iter().map(|f| nearest(f).unwrap_or(0)).collect();
+            // (fighters of a kind on one piece of ground go to the same site: asked once a clump)
+            let mut near: crate::det::HashMap<(i32, i32, i32), usize> = Default::default();
+            let holds: Vec<usize> = fighters
+                .iter()
+                .map(|f| *near.entry(crate::brain::clump(f.1.id, f.0)).or_insert_with(|| nearest(f).unwrap_or(0)))
+                .collect();
             // what the tower's metal makes instead: the fighters our lab turns it into (its best fighter by the share it
             // moves, as the extractor job prices metal), which hold the site too if they get there in time, and every
             // other site and the attack besides. A player puts a tower only where the army it would have been can't be

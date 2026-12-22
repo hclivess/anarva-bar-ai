@@ -232,14 +232,14 @@ impl Brain {
         let _r1 = TimeOnDrop::new(self, "rt.hold");
         let mut t: f32 = 0.0;
         // the fighters that hold the spot, found once for both the time and the fight (each walk asked every unit again)
-        let mut holding: Vec<&Def> = Vec::new();
+        let mut holding: Vec<(i32, f32)> = Vec::new();
         let lists = self.own_lists();
-        for &(pos, ud) in &lists.fighters {
+        for &(pos, ud, n) in &lists.clumps {
             let Some(ud) = self.def(ud) else { continue };
             if !self.holds_spot(pos, ud, at, raid) {
                 continue;
             }
-            holding.push(ud);
+            holding.push((ud.id, n as f32));
             t = t.max(self.walk_own(ud, pos, at, ud.range_ground));
         }
         // what we meet there: the raid, and what of theirs holds the place by the time we arrive
@@ -254,8 +254,7 @@ impl Brain {
         let _r3 = TimeOnDrop::new(self, "rt.force");
         // the holders weighed as the one group they are, each kind once (`force_of`): summed a unit at a time, every
         // one read as a lone walker under the whole raid's fire (v1a49: 35 Pawns read 642 against 13 Grunts)
-        let units: Vec<(i32, f32)> = holding.iter().map(|ud| (ud.id, 1.0)).collect();
-        let have = self.force_of(&units, &them);
+        let have = self.force_of(&holding, &them);
         drop(_r3);
         let _r4 = TimeOnDrop::new(self, "rt.str");
         let en = self.raid_strength(&them);
@@ -440,11 +439,10 @@ impl Brain {
         // their fire, none finished (sim gy2 f=19923-21334, the unfinished stop at 11:51)
         let _h1 = TimeOnDrop::new(self, "held.def");
         let lists = self.own_lists();
-        let first = lists
-            .fighters
-            .iter()
-            .filter_map(|&(pos, ud)| self.def(ud).map(|ud| self.walk_own(ud, pos, at, ud.range_ground)))
-            .fold(f32::INFINITY, f32::min);
+        let first = self.first_in(
+            &lists.clumps.iter().filter_map(|&(pos, ud, _)| self.def(ud).map(|ud| (pos, ud))).collect::<Vec<_>>(),
+            at,
+        );
         // with no fighter of ours there is no answer to wait for: what stands there already, as before any was made
         let first = if first.is_finite() { first } else { 0.0 };
         let mut them = raid;
@@ -471,11 +469,11 @@ impl Brain {
         drop(_h4);
         let _h5 = TimeOnDrop::new(self, "held.walk");
         let mut walk: Vec<(f32, i32)> = lists
-            .fighters
+            .clumps
             .iter()
-            .filter_map(|&(pos, ud)| self.def(ud).map(|ud| (pos, ud)))
-            .filter(|&(pos, ud)| self.holds_spot(pos, ud, at, &them))
-            .map(|(pos, ud)| (self.walk_own(ud, pos, at, ud.range_ground), ud.id))
+            .filter_map(|&(pos, ud, n)| self.def(ud).map(|ud| (pos, ud, n)))
+            .filter(|&(pos, ud, _)| self.holds_spot(pos, ud, at, &them))
+            .flat_map(|(pos, ud, n)| std::iter::repeat_n((self.walk_own(ud, pos, at, ud.range_ground), ud.id), n as usize))
             .collect();
         walk.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let hp = them.iter().filter_map(|&(k, n)| self.def(k).map(|d| d.health * n)).sum();
@@ -533,11 +531,11 @@ impl Brain {
         let mut fighter = false;
         // the fighters in time, weighed as one group (`force_of`)
         let mut units: Vec<(i32, f32)> = Vec::new();
-        for &(pos, ud) in &self.own_lists().fighters {
+        for &(pos, ud, n) in &self.own_lists().clumps {
             let Some(ud) = self.def(ud) else { continue };
             let from = if ud.commander { self.home } else { pos };
-            if self.walk_own(ud, from, at, ud.range_ground) <= t_kill {
-                units.push((ud.id, 1.0));
+            if self.walks_by(ud, from, at, ud.range_ground, t_kill) {
+                units.push((ud.id, n as f32));
                 fighter |= !ud.commander;
             }
         }

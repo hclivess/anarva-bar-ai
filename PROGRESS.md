@@ -7,6 +7,141 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: v0.4.0 (candidate n19) installed and released on the owner's word, without the install gate's pass
+
+- **Gate:** FAILED at the calls gate (168 parts or questions at 390 calls a game minute or more; the walk questions alone
+  833,132 in the worst minute). The comment, line and decider gates and both test suites passed; the later steps were not run.
+- **Speed**, v1a80's first 31:11 replayed, build `in` (installed 2026-12-22 11:43) -> n19: slow frames 813 -> 300, job planning
+  49.1 s -> 21.8 s. The walk questions went from 48.6 million to 6.3 million over the redesign.
+- **Real engine**, Armada against Cortex, BARb hard_aggressive (its load line seen), Avalanche 3.4, stopped at 15:00, four each:
+  `in` lost two (13:17, 12:49) and was behind in the two unfinished; n19 won one (6:17), lost one (10:47), two unfinished.
+  One more n19 game stopped at 12:00 was far behind (13.0 against 63.5 metal a second; lost 3,314, killed 630). No spectator.
+- **In memory** (not wins against BARb): 16 of 16 seeds, mean 21:24.
+- **Known open:** orders that land late and are written off in long large games, the calls gate, fights that trade badly.
+
+## 2026-12-22: v1a79, the first real win against BARb hard_aggressive (v0.3.0)
+
+Won at 23:55 (`[HARNESS] RESULT winners=0`, f=43236), Armada against Cortex on Comet Catcher Remake 1.8; BARb's load line
+names `script\hard_aggressive\init.as`. The installed v0.3.0 played (core 26a1f2b; `code.json` names 5d26feb, whose brain
+is the same): nothing of the uncommitted work of 2026-12-22 was in it. One game, so no verdict on the version: its other
+real game against this profile, runs/owner_1221, was lost.
+
+| minute | our metal income | theirs | our army metal | theirs | killed | lost |
+|---|---|---|---|---|---|---|
+| 4:00 | 12.2 | 13.5 | 251 | 318 | 120 | 181 |
+| 8:00 | 29.5 | 22.7 | 1,765 | 1,975 | 547 | 764 |
+| 12:00 | 62.0 | 31.5 | 5,612 | 4,270 | 1,027 | 1,790 |
+| 16:00 | 79.3 | 43.3 | 10,976 | 4,530 | 3,957 | 5,346 |
+| 20:00 | 179.6 | 38.7 | 15,100 | 1,660 | 14,162 | 13,211 |
+| 24:00 | 228.9 | 0 | 14,344 | 0 | 31,615 | 29,534 |
+
+Under the same-map winners' median from 1:00 on metal income and extractors, 2:00 on army. Gates failed: `idle` (the
+Commander, 3:02), `repeat` 3:42, `dither` 5:36, `unfinished` 13:14, `churn` 14:56, `duplab` 18:31. Spectator's note:
+`docs/spectator/v1a79.md`.
+
+## 2026-12-22: six versions on the same seeds; the commander's danger forecast is wrong both ways and not fixed
+
+Memory games of 60 minutes against BARb_det hard_aggressive, seeds 0-3, one game a seed (deterministic). They are not wins
+against BARb.
+
+| version | what it changes | seed 0 | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|---|---|
+| nR | before | won 33:04 | won 23:15 | won 31:18 | lost 41:29 |
+| **st** | a building's site weighed by what is lost there (`stand_loss`, `goes_back`) | won 18:34 | won 18:17 | won 17:53 | lost 44:38 |
+| es | on top of st, dropped | won 25:18 | won 22:16 | won 19:49 | lost 34:34 |
+| rq | experiment: an extractor's raid refusal at 0.14 of its weight | won 18:21 | won 17:19 | won 17:40 | lost 32:54 |
+| w3 | experiment: the winners' opening held | won 21:06 | stopped at 34:00 | stopped at 33:00 | lost 36:03 |
+| op | an unseen raider counted at one of our places, not at all of them | lost 13:51 | won 17:43 | won 26:27 | lost 25:04 |
+
+- **st is the best so far** (seeds 4-7 won too: 17:17, 16:56, 20:44, 27:38) and is what the working copy holds. Spending
+  energy more slowly (nE) went 5-3 over 8 seeds and is out.
+- **Less fear did not bring extractors sooner.** rq and op both lowered it; standing at 10:00 rq had 22, 23, 22, 26, op 23,
+  20, 25, 21, st 27, 25, 26, 25.
+- **Finding, open: `com_risk` is far too fearful at home.** Closed against the truth (an armed enemy within 400 of the
+  site before the job's end), 4 seeds: at home it said 0.18 at 1:00-6:40 and 0.10 at 7:00-20:00, and one came in at most 1
+  of 1,863 rows. In sim sb_0 every home job was refused 3:46-5:50 (`com_risk=29577` for a Solar 4 s away). Away from home
+  it is near the truth later (said 0.55, came 0.51) and too high in the opening (0.46 against 0.31).
+- **Four models tried on those rows, none holds over the whole game** (squared error, opening / 7:00-20:00): now 0.140 /
+  0.123; one of all our places 0.094 / 0.148; the raid's road past the site 0.239 / 0.151; places met first 0.265 / 0.158.
+  op was built on the opening's rows alone, and its seed 0 was lost to what those rows did not hold: 28 of theirs coming
+  as one group on the commander at (2894,432), 13:50.
+- **Finding, open: the commander's stake follows the energy price of the second.** Everything we own is priced at `p_e`
+  now, so the same life read 398k at 3:14 and 16k at 3:23 (st_0), and 76k at 10:44 and 13.6M at 11:46 (op_0).
+- **Where the winners' extractors come from** (sims sb_0-3, 1:30-6:00): our constructors put up 9-13 extractors at 45-56 s
+  each and 4-7 Solars; the winners' 9-16 at 33-40 s and 1-3 Solars, their commander building 8-9 of the Solars.
+
+## 2026-12-22 (later): the commander's risk against a raid it can't see
+
+Memory games against BARb_det hard_aggressive, not wins against BARb. Each version is built on the one before it.
+
+| version | what it changes | seed 0 | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|---|---|
+| sr | the spots weighed one a frame after a constructor's news | won 21:55 | won 27:10 | won 25:31 | won 44:01 |
+| ev | a lab's constructor asks again on spot news | won 17:30 | won 18:33 | lost 41:00 | lost 14:15 |
+| un | a unit made idle by its commander's own refusal is ordered again | won 17:30 | won 22:04 | lost 41:00 | lost 13:55 |
+| pr | a builder's priority raised as soon as its draw fits | won 20:51 | won 19:10 | not ended at 43:00 | lost 49:22 |
+| wh | the walk home later is not priced as if the raid gave no warning | won 20:39 | won 21:55 | lost 34:49 | lost 44:40 |
+| mt | the unseen raid met by the ground swept (`raid_met`) | won 18:34 | won 17:42 | won 21:06 | playing |
+
+- **Forecast invalidated:** `com_risk` priced every fighter that *can* be at a place as being there, at every place at once.
+  Closed by the new `tools/com_close.py`: 0.63 of the stake said, 0.05 true (6,829 trips, 20 games). In pr_3 the
+  commander left one Grunt 21 s away to kill five extractors (`worth=6201 cost=9438`, 5,838 of it the walk home).
+- **The model:** the chance a fighter is met is the ground the trip sweeps over the ground it can be on.
+  - It ranks a deadly trip above another 79% of the time (now 70%); on held-out seeds 90% against 89%, 17 deadly trips only.
+  - Its squared error, 0.050 against 0.526, proves little alone: no risk at all scores 0.045. It still errs to fear (0.13 said).
+- **Yardstick's limit:** the truth is the game as played, so units that would have turned on the commander are not in it.
+- **Test:** `chance_met_tests`; the showing case fails with the old premise, the two opposite cases hold in both.
+
+## 2026-12-21: the owner's game owner_1221 lost about 27:30 to BARb hard_aggressive; gates `against`, `undone`, `redecided`
+
+- **The loss:** v0.3.0, Armada against BARb hard_aggressive (`script\hard_aggressive\init.as`), lost at about 27:30.
+- **Orders sent against their own forecast:** 384 builds were carried out at a value under zero (Energy Converters 171,
+  Advanced Solar 109, Advanced Metal Extractors 39, Solars 26, Construction Turrets 13). From 23:16 the Advanced
+  Aircraft Plant was eaten (`h=632`) and ordered again at f=41897, inside its own horizon. Advanced Bot Labs were then
+  forced 9 times (v=-1620..-2573) and Advanced Aircraft Plants 4 times (v=-14017..-20100).
+- **One site decided many times:** 310 extra decisions over 75 sites from 13:10. The Advanced Solar at (7280,336) was
+  decided 69 times by 8 builders and ordered once.
+  - Root: each free builder runs the ladder (`decided`) for itself. The plan (`split`) refuses the offer, or the energy
+    decision holds it, so the builder stays free and the next builder decides the same site again.
+  - `churn` and `[ANV-RATE]` count only orders and cannot see this.
+- **New gates:** `against` (an order given at a forecast loss), `undone` (a decision undone within its own horizon) and
+  `redecided` (one site decided more than once). All three fail on the owner's game.
+- **In memory, 4 seeds against BARb_det hard_aggressive (memory games, not wins against BARb):**
+  - all three versions fail the gates: `against` 6-598, `redecided` 0-476 extra decisions;
+  - **the raid change (blip, uncommitted) does not meet raids.** It fails `slow` and `raided` on all 4 seeds, exactly as
+    the code before it (base) does. At 3:00, 0 of the first 2 raiders on our half were met before they harmed
+    (the same-map winners' lowest share is 9%). At 4:00-5:00, 1 of 2 harmed us and was never met (the winners' highest
+    is 0-8%). Its game-end times say nothing about raids and were reported without this check;
+  - base seeds 0 and 1 were cut short by a fault in BARb.
+- **Outvalued fix: reverted.** A losing branch pick was set against every option. Its first version picked jobs the
+  side's energy could not pay: the Radar Tower at (3840,3200) was decided 160 times in ov_1. With the energy test
+  (ov2) it lost seed 0 at 34:30 and seed 3 at 28:31, was behind at 36:00 on seed 1, and `against` and `redecided`
+  stayed high (seed 3: 74 Advanced Bot Labs ordered at a loss).
+- **Finding kept, not fixed:** in blip_3 the Advanced Bot Lab given to #2029 at f=23014 was decided 46 more times by 11
+  builders while #2029 walked to it under fire. The tier branch counts only lab units (`ours`), not a lab given to a
+  builder that has not yet put up its frame.
+- **BARb fault in memory:** it is deterministic, at the same minute again when replayed.
+  - `CThreatMap::GetThreatAt` from `CScoutTask::FallbackScout` (+0x1b770) in ov_0 22:00, ov_3 26:00 and base_0 27:00.
+  - The pathfinder's threat function (+0x125b04) in base_1 28:00.
+  - BARb indexes its threat map by a unit's place unchecked, and the world model did answer a place that is none:
+    Thunder #5291 (sim off_3) read NaN from f=30900 for the rest of its life. Cause: the uncommitted steering at a
+    walk's end (`walk`, `fin`) ran for aircraft too, whose turn rate is 0 (`set_off` divides by it). Fixed: ground units
+    only. **blip_0, blip_1 and blip_2 had such aircraft** (283-1,097 truth lines), so their results are not a baseline;
+    it is replayed on the fixed world (n0). Whether every BARb fault above came from it is not shown.
+
+### Why a fight deals half its forecast (blip_0-3, unit by unit)
+
+- 566 fights: the units sent dealt 0.52x their forecast; 72 of 349 joins (21%) landed within half to twice. Those that
+  fire deal 0.84x. The gap is the units that never hit: 1,931 of the 4,937 forecast to fire (25% of the damage).
+- Largest cause (9.3% of the forecast damage): **the unit goes idle and stands.** The engine drops an attack four slow
+  updates after its foe leaves the radar; the fight's hold (`joins`) kept the unit under micro to the priced end.
+  Platypus #5389 stood from f=37699 to 39366 (blip_1).
+- Then: the foe's clump dead before its shot 4.8% (no fault), died unfired 5.2%, in reach without a hit 2.4%, still out
+  of reach at the end 2.1%.
+- 188 of 275 "cannot aim" verdicts (`[ANV-NOREACH]`, never cleared) were given with the foe out of reach, so the kind
+  was never sent at that foe again.
+- Under test, on 4 seeds: A, the hold ends with the order; B, no verdict from out of reach.
+
 ## 2026-12-21: correction - every real win so far was against BARb hard, never hard_aggressive
 
 - **BARb's load lines:** v1a74-v1a78 ran `script\hard\init.as` (plain hard): `batch.py`, `swing.py`, `run_match.py` and

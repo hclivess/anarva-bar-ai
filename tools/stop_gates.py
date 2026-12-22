@@ -109,7 +109,7 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              yes/no gate: the model said nothing could kill it there
     lean     the leanness limits (CLAUDE.md, *Lean and event-based*), read from the game's own `[ANV-TIME] jobs` lines, a
              real game as a memory one: any game minute whose calls of all parts exceed `perf_check.ALL_MAX`, or one part's
-             exceed `perf_check.PART_MAX`. perf_check judged the two gate tapes only, and the rule's "read every real
+             reach `perf_check.PART_MAX`. perf_check judged the two gate tapes only, and the rule's "read every real
              game's jobs against the same rates" stood ungated: v1a63 ran 71,028 calls a minute against 35,000 and was
              installed and played on
     trade    metal of theirs killed for each of ours lost (finished units), to a minute's end, under every same-map
@@ -138,6 +138,14 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
     rebought a lab of ours eaten and its kind built again, more of them by a minute than any same-map winner lasting as
              long, by more than 20% (owner, 2026-12-19: "stop eating labs you're gonna use!!!"). v1a71-v1a76 rebought
              4-13, 2-5 within two minutes; the 3 Comet Catcher winners none
+    exposed  buildings that can stand anywhere (energy, converters, storages) shot down by theirs: the share of those
+             finished by a minute, over every same-map winner's lasting as long, by more than 20%. Added 2026-12-22 with
+             its fix (`Brain::goes_back`): 7 of 8 memory games without it (nR_0-7) fail at 4:00, 1-4 of 5-8 lost, Solars
+             put up beside the forward extractor the builder stood at; the 3 Comet Catcher winners none before 14:00
+    unsent   an order command refused because the branch that made it gave the unit back in the same round (`[ANV-COMMAND]
+             not sent ... told by safe, now under job`): the unit decided on is left without the decision. Added
+             2026-12-22 with its fix (`Game::no_order`): 5 of 12 memory games without it fail (ev_1, ev_3, st_3, sr_0,
+             sr_3), the commander's walk out of fire among them 37 of 51 times
     recurring  a fault of the decision gate (not a stop gate itself) found in this game and in at least half of its peers
              (a memory game's the other seeds of its batch, a real game's the 10 real games before it; 4 peers at
              least): a fault that comes back is one never fixed (the owner, 2026-12-18: "especially add gates on
@@ -189,10 +197,11 @@ T3_AT = 54 * 60  # the owner's clock for tier 3 (45:00, +20%)
 # first` and `build armmex at (1008,2432)` counted as two, and two extractors by 0:45 read as a fourth)
 ORDER = re.compile(r"\[ANV-ORDER\] f=(\d+) u=\d+ (?:build (\w+) at \((-?\d+),(-?\d+)\)|(\w+)@(-?\d+),(-?\d+) first)")
 INIT = re.compile(r"\[ANV-INIT\] core-rs .*?ourCom=(\S+) theirCom=(\S+)")
+UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, now under \w+)")
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "alone", "stuck", "marched", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -497,6 +506,10 @@ class Watch:
             m = INSUB.search(line)
             if m:
                 self.fail("insub", int(m.group(1)) // 30, "insubordination: an order from outside the chain of command",
+                          m.group(2)[:200])
+            m = UNSENT.search(line)
+            if m:
+                self.fail("unsent", int(m.group(1)) // 30, "an order made and never sent: its unit was given back in the same round",
                           m.group(2)[:200])
             m = APART.search(line)
             if m:
@@ -818,6 +831,7 @@ def check(path, mapname=MAP, back=False):
     undone_gate(w, text)
     redecided_gate(w, text)
     alone(w, os.path.dirname(path), mapname)
+    exposed(w, os.path.dirname(path), mapname)
     recurring(w, path)
     return sorted(w.fails.values(), key=lambda x: x["secs"])
 
@@ -956,7 +970,7 @@ def forecast(w, text):
 
 def lean(w, text):
     """`lean`: the leanness limits on the game's own `[ANV-TIME] jobs` lines (calls a game minute, by part): all parts
-    over `perf_check.ALL_MAX`, or one part over `perf_check.PART_MAX`, the same counts perf_check makes of a tape"""
+    over `perf_check.ALL_MAX`, or one part at `perf_check.PART_MAX` or more, the same counts perf_check makes of a tape"""
     import perf_check
     for m in re.finditer(r"\[ANV-TIME\] f=(\d+) jobs ms/calls: ([^\n]*)", text):
         ps = [(int(n), k) for k, _, n in re.findall(r"(\S+?)=(\d+)/(\d+)", m.group(2))]
@@ -964,7 +978,7 @@ def lean(w, text):
             continue
         f, total = int(m.group(1)), sum(n for n, _ in ps)
         top = max(ps)
-        if total > perf_check.ALL_MAX or top[0] > perf_check.PART_MAX:
+        if total > perf_check.ALL_MAX or top[0] >= perf_check.PART_MAX:
             w.fail("lean", f // 30, "a game minute over the leanness limits",
                    f"f={f} all parts {total} calls (limit {perf_check.ALL_MAX}), the most {top[1]}={top[0]} (limit "
                    f"{perf_check.PART_MAX})")
@@ -1464,6 +1478,50 @@ def rebuy(w, g00, mapname):
             w.fail("rebought", again // 30, "a lab of ours eaten and its kind built again, more than any same-map winner's",
                    f"{clock(again // 30)} {kind} done again {(again - b) / 30:.0f} s after one was eaten; {n} so by then, "
                    f"the winners' most {max(peers)} of {len(peers)} lasting as long, more {room:.0%}")
+            return
+
+
+# the kinds whose site is a free choice: nothing on the map says where they go (an extractor's spot, a geothermal's vent, a
+# radar's and a tower's reach do), so where they die is where we chose to put them
+ANYWHERE = re.compile(r"^(?:arm|cor|leg)(?:solar|advsol|win|tide|fus|afus|ckfus|makr|mmkr|estor|mstor|uwadves|uwadvms)$")
+_EXPOSED = {}
+
+
+def free_sited(units, dead, ours):
+    """Our buildings of `ANYWHERE`: ([frame finished], [(frame shot down by theirs, kind)]), finished ones only"""
+    done = [df for t, d, df in units.values() if t in ours and df > 0 and ANYWHERE.match(d)]
+    lost = [(f, d) for f, t, u, d, kt, _ in dead
+            if t in ours and kt >= 0 and kt not in ours and u in units and units[u][2] > 0 and ANYWHERE.match(d)]
+    return sorted(done), sorted(lost)
+
+
+def exposed(w, g00, mapname):
+    """`exposed`: the share of our free-sited buildings finished by a minute that theirs shot down by then, over every
+    same-map winner's lasting as long, by more than 20%: a builder put them where it stood, not where they stand"""
+    if not os.path.isfile(DEEP):
+        return
+    got = unit_rows(g00=g00)
+    if not got:
+        return
+    done, lost = free_sited(*got, set(our_teams(g00) or [0]))
+    if not lost:
+        return
+    if mapname not in _EXPOSED:
+        _EXPOSED[mapname] = [(mins, free_sited(*rows, {t})) for rid, t, mins in winner_games(mapname)
+                             for rows in [unit_rows(rid=rid)] if rows]
+
+    def share(x, f):
+        n = sum(1 for d in x[0] if d <= f)
+        return sum(1 for d, _ in x[1] if d <= f) / n if n else 0.0
+    for m in range(1, lost[-1][0] // 1800 + 2):
+        f = m * 1800
+        peers = [share(x, f) for mins, x in _EXPOSED[mapname] if (mins or 0) >= m]
+        mine = share((done, lost), f)
+        if peers and mine > max(peers) * (1 + COMP_ROOM):
+            w.fail("exposed", m * 60, "buildings that can stand anywhere shot down, over every same-map winner's share",
+                   f"{m}:00 {sum(1 for d, _ in lost if d <= f)} of {sum(1 for d in done if d <= f)} ({mine:.0%}; the last a "
+                   f"{[k for d, k in lost if d <= f][-1]}); the winners' highest {max(peers):.0%} of {len(peers)} lasting as "
+                   f"long, more {COMP_ROOM:.0%}")
             return
 
 

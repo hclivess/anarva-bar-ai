@@ -108,6 +108,9 @@ pub struct Def {
     pub zsize: i32,
     pub category: i32,
     pub armor: usize,
+    /// the kind the game shows this one as to its foes (a Dragon's Maw as Dragon's Teeth), 0 for none: BAR's `decoyfor`,
+    /// which every player knows (`Defs::unmasked`)
+    pub decoy: i32,
     pub mobile: bool,
     /// the metal its wreck holds (`UnitDef_getWreckName` -> the feature def of that name ->
     /// `FeatureDef_getContainedResource`), 0 when it leaves none: a def fact, read once at load. Watched for at each death
@@ -588,6 +591,7 @@ impl Defs {
                 idle_time: cb!(g, UnitDef_getIdleTime, id),
                 category: cat_of[&id].0,
                 armor: cb!(g, UnitDef_getArmorType, id).max(0) as usize,
+                decoy: cb!(g, UnitDef_getDecoyDef, id).max(0),
                 mobile: g.def_can_move(id),
                 flies: cat_of[&id].1,
                 builder,
@@ -863,6 +867,19 @@ impl Defs {
         self.all
             .get(id.max(0) as usize)
             .filter(|d| !d.name.is_empty())
+    }
+    /// What one of theirs shown as `seen` really is, told by the shot of `weapon` it hit us with: the kind that carries that
+    /// weapon and is shown as `seen`. None when `seen` carries it itself, or nothing that does hides as it: a wall never
+    /// fires, so it stays a wall. A player knows a Dragon's Maw by its flame; read on as Dragon's Teeth, #9322 stood at
+    /// threat 0 and range 0 while it killed four Blitzes in 3 s (v1a79 f=28873-28957), 1,844 metal to such towers that game
+    pub fn unmasked(&self, seen: i32, weapon: i32) -> Option<i32> {
+        unmasked(&self.all, seen, weapon)
+    }
+    /// The kind of one of theirs coming into sight shown as `shown`, that we knew as `was`: still `was` when that kind hides
+    /// as what is shown. Read afresh, Dragon's Maw #9765 was a wall again 13 s after its flame named it (v1a79 replayed,
+    /// unmasked at f=34158 and again at f=34548)
+    pub fn behind(&self, was: i32, shown: i32) -> i32 {
+        behind(&self.all, was, shown)
     }
     pub fn by_name(&self, n: &str) -> Option<&Def> {
         self.by_name.get(n).map(|&i| &self.all[i])
@@ -1160,9 +1177,60 @@ pub fn splash(w: &Weapon, t: &Def, n: f32, spacing: f32) -> f32 {
     1.0 + (inside - 1.0) * mean
 }
 
+/// `Defs::behind` over the kinds `all`.
+fn behind(all: &[Def], was: i32, shown: i32) -> i32 {
+    if shown > 0 && all.iter().any(|d| d.id == was && d.decoy == shown) { was } else { shown }
+}
+
+/// `Defs::unmasked` over the kinds `all`.
+fn unmasked(all: &[Def], seen: i32, weapon: i32) -> Option<i32> {
+    let fires = |d: &Def| d.weapons.iter().any(|w| w.id == weapon);
+    if seen <= 0 || all.iter().any(|d| d.id == seen && fires(d)) {
+        return None;
+    }
+    all.iter().find(|d| d.decoy == seen && fires(d)).map(|d| d.id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 1 a wall, 2 a flame tower shown as it, 3 a plain gun; weapons 7 (the flame) and 8 (the gun's)
+    fn masked() -> Vec<Def> {
+        let d = |id: i32, name: &str, decoy: i32, w: Option<i32>| Def {
+            id,
+            name: name.into(),
+            decoy,
+            weapons: w.map(|id| Weapon { id, ..Default::default() }).into_iter().collect(),
+            ..Default::default()
+        };
+        vec![Def::default(), d(1, "wall", 0, None), d(2, "maw", 1, Some(7)), d(3, "gun", 0, Some(8))]
+    }
+    /// A wall whose flame hit us is the tower that hides as one (v1a79 #9322, read at threat 0 while it killed Blitzes).
+    #[test]
+    fn a_wall_that_fires_is_the_tower_behind_it() {
+        assert_eq!(unmasked(&masked(), 1, 7), Some(2));
+    }
+    /// Known by its flame, it stays the tower when it comes back into sight shown as a wall (v1a79 #9765); anything else is
+    /// what it is shown as, and one never known is the wall it looks like.
+    #[test]
+    fn a_wall_known_for_a_tower_stays_one() {
+        let defs = masked();
+        assert_eq!(behind(&defs, 2, 1), 2);
+        assert_eq!(behind(&defs, 2, 3), 3);
+        assert_eq!(behind(&defs, -1, 1), 1);
+        assert_eq!(behind(&defs, 3, 1), 1);
+        assert_eq!(behind(&defs, 2, -1), -1);
+    }
+    /// The opposite: a weapon nothing hidden as a wall carries leaves the wall one, and a gun known for its own is kept.
+    #[test]
+    fn a_wall_is_no_tower_without_its_shot() {
+        let defs = masked();
+        assert_eq!(unmasked(&defs, 1, 8), None);
+        assert_eq!(unmasked(&defs, 1, -1), None);
+        assert_eq!(unmasked(&defs, 3, 8), None);
+        assert_eq!(unmasked(&defs, 3, 7), None);
+        assert_eq!(unmasked(&defs, -1, 7), None);
+    }
     #[test]
     fn splash_falloff_means() {
         let t = Def {

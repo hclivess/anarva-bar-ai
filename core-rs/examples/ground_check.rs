@@ -21,7 +21,7 @@ fn main() {
     }
     let mut movers = SkirmishAI::det::HashMap::default();
     for d in b.defs.all.iter().filter(|d| d.path_type >= 0) {
-        movers.entry(d.path_type).or_insert(Mover { slope_mod: 0.0, class: -1, depth_mod: Vec::new(), max_slope: d.max_slope, max_depth: f32::INFINITY, min_water: d.min_water });
+        movers.entry(d.path_type).or_insert(Mover { slope_mod: 0.0, class: -1, depth_mod: Vec::new(), max_slope: d.max_slope, max_depth: f32::INFINITY, min_water: d.min_water, reach: Mover::reach_of(d.move_xsize) });
     }
     let t = std::time::Instant::now();
     let ground = Ground::new(b.slope.clone(), b.slope_w, &[], movers);
@@ -228,6 +228,67 @@ fn main() {
         if dests.contains(&k) { return true; }
         if dests.len() < n_to { dests.push(k); true } else { false }
     });
+    // `--walks FILE`: walks really made (kind, from x z, to x z, hull heading at the start), each with its length over the
+    // pieces the Brain uses and over the fine field, printed for the tool that closes them (`tools/walk_close.py`)
+    if let Some(file) = args.iter().position(|a| a == "--walks").and_then(|i| args.get(i + 1)) {
+        let (w, h) = (ground.w, ground.h);
+        let mut co: std::collections::BTreeMap<i32, Option<Coarse>> = Default::default();
+        for (n, l) in std::fs::read_to_string(file).unwrap().lines().enumerate() {
+            let p: Vec<&str> = l.split_whitespace().collect();
+            let Some(d) = b.defs.all.iter().find(|d| d.name == p[0]) else { continue };
+            let v = |i: usize| p[i].parse::<f32>().unwrap();
+            let (from, to) = (Vec3::new(v(1), 0.0, v(2)), Vec3::new(v(3), 0.0, v(4)));
+            let c = co.entry(d.path_type).or_insert_with(|| ground.coarse(d.path_type, 2 * SkirmishAI::brain::ground::BLOCK));
+            let pieces = c.as_ref().and_then(|c| c.field(w, h, to).and_then(|f| c.length(w, h, &f, from, to)));
+            let fine = ground.length(d.path_type, from, to, 0.0, n as i32);
+            println!("{} {:.1} {:.1} {:.0} {:.1} {:.1}", n, pieces.unwrap_or(-1.0), fine.unwrap_or(-1.0), d.build_distance, d.speed, d.turn_rate);
+        }
+        return;
+    }
+    // `--near`: the walks a builder makes (up to 1500 elmos), over the pieces the Brain uses against the fine field on the
+    // same ground, its reach of 145 taken off as `walk_secs` does. The engine's walks above are nearly all long ones, and
+    // on the short ones its own answer is rough (181 for two points 11 apart, vfy279). The ends are a fixed lattice, each
+    // to the same offsets
+    if args.iter().any(|a| a == "--near") {
+        let (w, h) = (ground.w, ground.h);
+        let reach = 145.0f32;
+        for d in b.defs.all.iter().filter(|d| ["armcom", "armck", "armcv"].contains(&d.name.as_str())) {
+            let Some(c) = ground.coarse(d.path_type, 2 * SkirmishAI::brain::ground::BLOCK) else { continue };
+            let len = |f: &(Vec<u32>, Vec<f32>), a: Vec3, b: Vec3| c.length(w, h, f, a, b);
+            let (mut asked, mut spent) = (0u32, std::time::Duration::ZERO);
+            let mut rows: Vec<(f32, f32, f32)> = vec![];
+            let mut n = 0;
+            for tz in (200..h * 16).step_by(610) {
+                for tx in (200..w * 16).step_by(610) {
+                    let to = Vec3::new(tx as f32, 0.0, tz as f32);
+                    let Some(f) = c.field(w, h, to) else { continue };
+                    n += 1;
+                    for r in [160.0f32, 200.0, 260.0, 340.0, 440.0, 600.0, 800.0, 1100.0, 1500.0] {
+                        for k in 0..8 {
+                            let t = (k as f32 + 0.5) * std::f32::consts::FRAC_PI_4;
+                            let from = Vec3::new(to.x + r * t.cos(), 0.0, to.z + r * t.sin());
+                            if from.x < 0.0 || from.z < 0.0 || from.x >= (w * 16) as f32 || from.z >= (h * 16) as f32 { continue }
+                            let t0 = std::time::Instant::now();
+                            let o = len(&f, from, to);
+                            spent += t0.elapsed();
+                            asked += 1;
+                            let (Some(o), Some(t)) = (o, ground.length(d.path_type, from, to, 0.0, n)) else { continue };
+                            rows.push((r, o.max(r), t.max(r)));
+                        }
+                    }
+                }
+            }
+            println!("{} move type {} speed {}: {} walks, {:.2} us a read", d.name, d.path_type, d.speed, rows.len(), spent.as_secs_f64() * 1e6 / asked.max(1) as f64);
+            for r in [160.0f32, 200.0, 260.0, 340.0, 440.0, 600.0, 800.0, 1100.0, 1500.0] {
+                let mut e: Vec<f32> = rows.iter().filter(|x| x.0 == r).map(|x| (x.1 - x.2) / d.speed).collect();
+                let (so, st) = rows.iter().filter(|x| x.0 == r).fold((0.0, 0.0), |a, x| (a.0 + (x.1 - reach).max(0.0), a.1 + (x.2 - reach).max(0.0)));
+                e.sort_by(|a, b| a.total_cmp(b));
+                let q = |p: f64| e.get(((e.len().max(1) - 1) as f64 * p) as usize).copied().unwrap_or(0.0);
+                println!("  {r:.0} apart: {} walks, pieces - fine in seconds p10 {:+.1} p50 {:+.1} p90 {:+.1}; walked after reach, pieces/fine {:.2}", e.len(), q(0.1), q(0.5), q(0.9), so / f32::max(st, 1.0));
+            }
+        }
+        return;
+    }
     // `--coarse`: the walks over the pieces (`Coarse`), a field per (move type, target piece), all kept for the check
     if args.iter().any(|a| a == "--coarse") {
         let t = std::time::Instant::now();

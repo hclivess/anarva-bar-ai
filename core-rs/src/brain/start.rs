@@ -900,15 +900,10 @@ fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h
                     t[i] = ti;
                 }
             }
-            // their first fighter at each place: out of the lab at its build time, at its speed in a straight line (no
-            // walk is shorter, so no fighter is there sooner)
-            for l in their.options.iter().filter_map(|&o| b.def(o)).filter(|l| l.factory && l.build_speed > 0.0) {
-                for d in l.options.iter().filter_map(|&o| b.def(o)).filter(|d| b.is_fighter(d) && d.speed > 0.0) {
-                    let out = lab + d.build_time / l.build_speed;
-                    for (k, it) in items.iter().enumerate() {
-                        fight[k] = fight[k].min(out + b.walk_own(d, q, it.0, 0.0));
-                    }
-                }
+            // their first fighter at each place: out of the lab at its build time, then its walk over the ground
+            let ways = fighter_ways(b, their, |_| lab);
+            for (k, it) in items.iter().enumerate() {
+                fight[k] = first_fighter(&ways, |d| b.walk_len(d, q, it.0));
             }
             // their constructors stand from when their commander has built the lab after its first places; their lab
             // keeps making them (BARb's and the winners' labs make 2-3 before the army), so a place is theirs by the
@@ -940,14 +935,9 @@ fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h
         (None, Some(r)) => {
             let nearest = |p: &Vec3| Vec3::new(p.x.clamp(r.x0, r.x1), 0.0, p.z.clamp(r.z0, r.z1));
             if let Some((lab, every, u)) = first_con_of(b, their) {
-                for l in their.options.iter().filter_map(|&o| b.def(o)).filter(|l| l.factory && l.build_speed > 0.0) {
-                    let lab = l.build_time / their.build_speed.max(f32::EPSILON);
-                    for d in l.options.iter().filter_map(|&o| b.def(o)).filter(|d| b.is_fighter(d) && d.speed > 0.0) {
-                        let out = lab + d.build_time / l.build_speed;
-                        for (k, it) in items.iter().enumerate() {
-                            fight[k] = fight[k].min(out + b.walk_own(d, nearest(&it.0), it.0, 0.0));
-                        }
-                    }
+                let ways = fighter_ways(b, their, |l| l.build_time / their.build_speed.max(f32::EPSILON));
+                for (k, it) in items.iter().enumerate() {
+                    fight[k] = first_fighter(&ways, |d| b.walk_len(d, nearest(&it.0), it.0));
                 }
                 let w0: Vec<f32> = items.iter().map(|it| place_walk(b, u, &nearest(&it.0), &it.0)).collect();
                 let cons = fleet_times(b, u, items, &w0, lab + every, every, &vec![false; items.len()], h);
@@ -971,15 +961,13 @@ fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h
     (t, fight)
 }
 
-/// Each place's soonest by their commander from the box points `pts`: the fastest box point for each place
-/// Exact, by bounds: no walk is shorter than its least (`least_s`), so the box points are walked nearest first and
-/// stop once the next one's least can't beat the best walk found; a place their side can't build before the horizon
-/// even at its least counts as never (as `lim` and `left_to` read it: past `h` is the same as never). Every box point
-/// to every place was 1,296 path questions a place on Supreme Isthmus (rs276)
-/// And no box point's walk is shorter than the least of them all, read off one search outward from the whole box
-/// (`flood_from`): the point that walks it is read first, and the look ends at a walk that meets that least. By the
-/// straight line alone a place behind a slope had every box point nearer than its detour read: 9,259 walks for 437
-/// places, 21 a place (g8v8b t0 replayed, 1:00)
+/// Each place's soonest by their commander from the box points `pts`: the fastest box point for each place. A place
+/// their side can't build before the horizon even at its least walk (`least_s`) counts as never (as `lim` and `left_to`
+/// read it: past `h` is the same as never)
+/// One search outward from the whole box (`flood_from`) says which box point walks to each place soonest, and only that
+/// point and the nearest along the straight line are walked (`soonest_of`). Every other point was still read, by its
+/// line over the ground, to prove none a little nearer: without those reads the start's guess on Mariposa Island went
+/// from 47.6 s to 37.1 s (597 candidates, runs/attacks/tacnuke_b replayed), so they were not most of it
 fn box_walks(b: &Brain, g: &Game, their: &Def, pts: &[Vec3], items: &[Item], h: f32, walk: &dyn Fn(&Def, &Vec3, &Vec3) -> f32) -> Vec<f32> {
     {
         {
@@ -1009,24 +997,127 @@ fn box_walks(b: &Brain, g: &Game, their: &Def, pts: &[Vec3], items: &[Item], h: 
                     if near.first().is_none_or(|n| n.0 + build_s(it) >= h) {
                         return f32::INFINITY;
                     }
-                    // the least any box point walks there, in `walk_s_read`'s terms, and the point that does
-                    let least = flood.as_ref().zip(f.as_ref()).and_then(|((co, fl), (_, f))| co.least_to(fl, f, it.0)).map(|(l, k)| {
-                        // along: `l` is the box point's walk over the ground's field (`least_to`)
-                        ((l - 2.0 * their.build_distance).max(0.0) / their.speed.max(f32::EPSILON), k as usize)
-                    });
-                    let floor = least.map_or(near[0].0, |l| l.0.max(near[0].0));
-                    let first = least.map(|l| (near[0].0, l.1));
-                    let mut best = f32::INFINITY;
-                    for (lb, k) in first.into_iter().chain(near.iter().copied().filter(|x| first.is_none_or(|f| f.1 != x.1))) {
-                        if lb >= best || best <= floor {
-                            break;
-                        }
-                        best = best.min({ let _t = super::econ::TimeOnDrop::new(b, "start.box"); walk(their, &pts[k], &it.0) });
-                    }
+                    // the box point the search outward walks there from
+                    let least = flood.as_ref().zip(f.as_ref()).and_then(|((co, fl), (_, f))| co.least_to(fl, f, it.0)).map(|(_, k)| k as usize);
+                    let read = |k: usize| {
+                        let _t = super::econ::TimeOnDrop::new(b, "start.box");
+                        walk(their, &pts[k], &it.0)
+                    };
+                    let best = soonest_of(&near, least, read);
                     best + build_s(it)
                 })
                 .collect()
         }
+    }
+}
+
+/// The soonest walk to a place from the box points: `near` is each point's least possible walk and its number, nearest
+/// first; `least` the point the search outward from the box says walks there soonest; `walk` one point's walk. With the
+/// search's word, its point and the nearest along the straight line are walked, no other. With no search (a commander
+/// whose ground isn't known), the points are walked nearest first till the next one's least can't beat the best found
+fn soonest_of(near: &[(f32, usize)], least: Option<usize>, walk: impl Fn(usize) -> f32) -> f32 {
+    if let Some(k) = least {
+        let by_line = near.first().filter(|n| n.1 != k).map_or(f32::INFINITY, |n| walk(n.1));
+        return walk(k).min(by_line);
+    }
+    let mut best = f32::INFINITY;
+    for &(lb, k) in near {
+        if lb >= best {
+            break;
+        }
+        best = best.min(walk(k));
+    }
+    best
+}
+
+/// Their fighters gathered by how they move: one kind to measure the way with, and when each kind is out of its lab
+/// (`up`: when that lab stands) and how fast it goes
+type Ways<'a> = Vec<(&'a Def, Vec<(f32, f32)>)>;
+
+/// Every fighter their labs can build, gathered into `Ways`, so that the start's guess walks a way of moving once and not
+/// once for each kind that shares it
+fn fighter_ways<'a>(b: &'a Brain, their: &Def, up: impl Fn(&Def) -> f32) -> Ways<'a> {
+    let mut kinds = Vec::new();
+    for l in their.options.iter().filter_map(|&o| b.def(o)).filter(|l| l.factory && l.build_speed > 0.0) {
+        for d in l.options.iter().filter_map(|&o| b.def(o)).filter(|d| b.is_fighter(d) && d.speed > 0.0) {
+            // a flyer and a kind with no move type both go straight (`walk_len`)
+            let way = if d.flies { -1 } else { d.path_type.max(-1) };
+            kinds.push((way, d, up(l) + d.build_time / l.build_speed, d.speed));
+        }
+    }
+    by_way(kinds)
+}
+
+/// Kinds of one way of moving put together, the first of each standing for the way
+fn by_way<D>(kinds: Vec<(i32, D, f32, f32)>) -> Vec<(D, Vec<(f32, f32)>)> {
+    let mut ways: std::collections::BTreeMap<i32, (D, Vec<(f32, f32)>)> = Default::default();
+    for (way, d, out, speed) in kinds {
+        ways.entry(way).or_insert_with(|| (d, Vec::new())).1.push((out, speed));
+    }
+    ways.into_values().collect()
+}
+
+/// When a fighter of theirs could first stand at a place: how far it is, is the way of moving's and not the kind's, so
+/// each way is walked once and each kind's time read off it. Walked for every kind of every lab, a start on Mariposa
+/// Island asked 296,757 walks, 15 of the 34 s the guess took (runs/attacks/tacnuke_b replayed, 597 candidate starts)
+fn first_fighter<D: Copy>(ways: &[(D, Vec<(f32, f32)>)], len: impl Fn(D) -> f32) -> f32 {
+    ways.iter().fold(f32::INFINITY, |best, (d, kinds)| {
+        let l = len(*d);
+        // along: `len`, the walk over the ground its callers pass (`Brain::walk_len`)
+        kinds.iter().fold(best, |t, &(out, speed)| t.min(out + l / speed))
+    })
+}
+
+#[cfg(test)]
+mod first_fighter_tests {
+    use super::*;
+
+    // forty kinds that move alike are one walk to a place
+    #[test]
+    fn kinds_that_move_alike_are_walked_once() {
+        let walked = std::cell::Cell::new(0);
+        let ways = by_way((0..40).map(|k| (3, k, k as f32, 50.0)).collect());
+        let t = first_fighter(&ways, |_| {
+            walked.set(walked.get() + 1);
+            1000.0
+        });
+        assert_eq!((t, walked.get()), (20.0, 1));
+    }
+
+    // the opposite case: each way of moving has its own walk, and a fast kind out later is still first where it is far
+    #[test]
+    fn each_way_and_each_kind_still_counts() {
+        let ways = by_way(vec![(1, 'a', 10.0, 50.0), (1, 'b', 15.0, 100.0), (2, 'c', 0.0, 50.0)]);
+        assert_eq!(first_fighter(&ways, |d| if d == 'c' { f32::INFINITY } else { 1000.0 }), 25.0);
+        assert_eq!(first_fighter(&ways, |d| if d == 'c' { 100.0 } else { 1000.0 }), 2.0);
+    }
+}
+
+#[cfg(test)]
+mod soonest_tests {
+    use super::*;
+
+    // A start box of `n` points, each with a lower bound on its walk, nearest first
+    fn box_of(n: usize) -> Vec<(f32, usize)> {
+        (0..n).map(|k| (k as f32 * 0.01, k)).collect()
+    }
+
+    // The soonest walk out of a box of 597 points is found without walking from every one of them
+    #[test]
+    fn a_large_box_is_walked_from_two_points() {
+        let walked = std::cell::Cell::new(0);
+        let t = soonest_of(&box_of(597), Some(300), |k| {
+            walked.set(walked.get() + 1);
+            if k == 300 { 40.0 } else { 90.0 }
+        });
+        assert_eq!(t, 40.0);
+        assert!(walked.get() <= 2, "{} walks for one place", walked.get());
+    }
+
+    // the opposite case: nothing said which point is soonest, so the one behind the nearest is still found
+    #[test]
+    fn with_no_search_the_soonest_is_still_found() {
+        assert_eq!(soonest_of(&box_of(20), None, |k| if k == 13 { 5.0 } else { 90.0 }), 5.0);
     }
 }
 
@@ -1131,6 +1222,7 @@ pub(super) fn ground_of<'a>(b: &'a Brain, g: &Game) -> &'a super::ground::Ground
                 } else {
                     Vec::new()
                 },
+                reach: Mover::reach_of(d.move_xsize),
             });
         }
         // the terrain types' speed for each move class in use, and the water's damage: read once, with the ground
@@ -1474,21 +1566,7 @@ fn walk_field_on(
     to: Vec3,
 ) -> Option<(std::rc::Rc<super::ground::Coarse>, std::rc::Rc<(Vec<u32>, Vec<f32>)>)> {
     let pt = ground.canon(pt);
-    let co = {
-        let kept = b.coarse.peek(&pt);
-        match kept {
-            Some(c) => c,
-            None => {
-                // blocks of 32 heightmap squares, 16 of the slope map's: measured against the engine's answers no finer block came closer (8: 78% within 10% in 13.5 s, 4: 75%).
-                // A move type with no pieces is kept as none too: a fact of the ground, read once
-                let t_co = std::time::Instant::now();
-                let c = ground.coarse(pt, 2 * super::ground::BLOCK).map(std::rc::Rc::new);
-                spent(b, "walk_pieces", t_co);
-                b.coarse.put(pt, c.clone());
-                c
-            }
-        }
-    }?;
+    let co = pieces_of(b, ground, pt)?;
     let (w, h) = (ground.w, ground.h);
     // the field to the walk's end (the pieces' steps go both ways: the walk to `to` is the walk from it), kept for the
     // update. The start's walks end at its places (the map's spots and Tidal stands, 171 on Supreme Isthmus) from every
@@ -1504,7 +1582,7 @@ fn walk_field_on(
     b.coarse_fields
         .turn_keeping(b.stamp_of(b.coarse_fields.forget), || {
             let spot_sq: crate::det::HashSet<u32> = b.spots.iter().map(|s| field_key(&co, w, h, s.pos)).collect();
-            move |k: &(i32, u32)| spot_sq.contains(&k.1)
+            move |k: &(i32, u32)| for_good(k.1) || spot_sq.contains(&k.1)
         });
     let f = match b.coarse_fields.peek(&key) {
             Some(f) => f,
@@ -1523,6 +1601,32 @@ fn walk_field_on(
     Some((co, f))
 }
 
+/// The pieces of the ground for move type `pt` (its canonical type): made once and kept
+fn pieces_of(b: &Brain, ground: &super::ground::Ground, pt: i32) -> Option<std::rc::Rc<super::ground::Coarse>> {
+    {
+        let kept = b.coarse.peek(&pt);
+        match kept {
+            Some(c) => c,
+            None => {
+                // blocks of 32 heightmap squares, 16 of the slope map's: measured against the engine's answers no finer block came closer (8: 78% within 10% in 13.5 s, 4: 75%).
+                // A move type with no pieces is kept as none too: a fact of the ground, read once
+                let t_co = std::time::Instant::now();
+                let c = ground.coarse(pt, 2 * super::ground::BLOCK).map(std::rc::Rc::new);
+                spent(b, "walk_pieces", t_co);
+                b.coarse.put(pt, c.clone());
+                c
+            }
+        }
+    }
+}
+
+/// Whether a unit of move type `pt` working from `reach` away has a way from `from` to work at `to`
+/// (`Coarse::works_at`). A move type the ground doesn't know is left to the walk's own answer
+pub(super) fn works_at(b: &Brain, pt: i32, from: Vec3, to: Vec3, reach: f32) -> bool {
+    let Some(ground) = b.ground.get().filter(|g| g.knows(pt)) else { return true };
+    pieces_of(b, ground, ground.canon(pt)).is_some_and(|c| c.works_at(ground.w, ground.h, from, to, reach))
+}
+
 /// The walk's length for move type `pt` between `from` and `to` along the ground read once (no game at hand, no engine
 /// question), never shorter than the straight line: `None` where the ground is not read yet or doesn't know the move
 /// type, `Some(None)` where it has no way. The field is rooted at whichever end's is kept (the pieces' steps go both
@@ -1533,8 +1637,38 @@ pub(super) fn walk_len_now(b: &Brain, pt: i32, from: Vec3, to: Vec3) -> Option<O
         return None;
     }
     let (root, other) = if !walk_kept(b, pt, to) && walk_kept(b, pt, from) { (from, to) } else { (to, from) };
-    let Some((co, f)) = walk_field_on(b, ground, pt, root) else { return Some(None) };
-    Some(co.length(ground.w, ground.h, &f, other, root).map(|l| l.max(other.d2(&root))))
+    walk_len_to(b, pt, other, root)
+}
+
+/// `walk_len_now` with the field always made at `to`: the two ends' fields don't measure a walk quite alike
+/// (`Coarse::length` enters at the nearest piece at one end and ends in a piece at the other), so an answer that is kept
+/// (`HomeWalks`) must not depend on which end's field happened to be kept when it was asked
+pub(super) fn walk_len_to(b: &Brain, pt: i32, from: Vec3, to: Vec3) -> Option<Option<f32>> {
+    let ground = b.ground.get()?;
+    if !ground.knows(pt) {
+        return None;
+    }
+    let Some((co, f)) = walk_field_on(b, ground, pt, to) else { return Some(None) };
+    Some(co.length(ground.w, ground.h, &f, from, to).map(|l| l.max(from.d2(&to))))
+}
+
+/// The ground in pieces for move type `pt`; `None` where the ground is not read yet or doesn't know the move type
+pub(super) fn pieces_now(b: &Brain, pt: i32) -> Option<std::rc::Rc<super::ground::Coarse>> {
+    let gr = b.ground.get().filter(|g| g.knows(pt))?;
+    pieces_of(b, gr, gr.canon(pt))
+}
+
+/// The search from many places at once for move type `pt` (`Coarse::nearest_field`); `None` where the ground is not read
+/// yet or doesn't know the move type
+pub(super) fn nearest_now(b: &Brain, pt: i32, ends: &[Vec3]) -> Option<super::ground::Nearest> {
+    let gr = b.ground.get().filter(|g| g.knows(pt))?;
+    Some(pieces_of(b, gr, gr.canon(pt))?.nearest_field(gr.w, gr.h, ends.to_vec()))
+}
+
+/// The walk from `from` to the nearest place of `n`, a search `nearest_now` made for the same move type
+pub(super) fn to_nearest(b: &Brain, pt: i32, n: &super::ground::Nearest, from: Vec3) -> Option<f32> {
+    let gr = b.ground.get()?;
+    pieces_of(b, gr, gr.canon(pt))?.to_nearest(gr.w, gr.h, n, from)
 }
 
 /// Is the walk to `to` for move type `pt` a lookup (its pieces and its field kept), no work?
@@ -1545,12 +1679,86 @@ pub(super) fn walk_kept(b: &Brain, pt: i32, to: Vec3) -> bool {
     b.coarse_fields.has(&(pt, field_key(&co, gr.w, gr.h, to)))
 }
 
+/// Whether a field's key (`field_key`) is a piece's: the ground under a piece doesn't change, so its field is known for the
+/// rest of the game, as a player knows the map, and there are no more of them than pieces. Trimmed with the rest, the same
+/// ground was searched 18,258 times in v1a80 replayed to 31:11 (owner, 2026-12-22: "you know what the map is"). A key by
+/// the square, for an end between pieces, is one of far more and still goes when unused
+fn for_good(key: u32) -> bool {
+    key & 1 << 31 != 0
+}
+
+#[cfg(test)]
+mod for_good_tests {
+    use super::for_good;
+    use crate::brain::memo::{Forget, Memo};
+
+    /// 40 pieces' fields asked once and then left for many passes are all still known; as many squares' fields are not
+    #[test]
+    fn a_piece_is_learned_once_and_a_square_is_let_go() {
+        let m: Memo<(i32, u32), u32> = Memo::new("fields", Forget::Unused);
+        for pass in 0..60i64 {
+            m.turn_keeping(pass, || |k: &(i32, u32)| for_good(k.1));
+            for i in 0..40u32 {
+                if pass == 0 {
+                    m.put((1, i | 1 << 31), i);
+                }
+                m.put((1, pass as u32 * 40 + i), i);
+            }
+        }
+        assert!((0..40u32).all(|i| m.has(&(1, i | 1 << 31))), "a piece's field was forgotten");
+        assert!(!m.has(&(1, 0)), "a square's field is kept for good");
+    }
+}
+
 /// What a walk end's field is kept by: the one piece it ends in, where it ends in one (`Coarse::field_piece`: the same
 /// field for every end in the piece, the high bit apart from a square), else the end's own square (a ledge or a
 /// footprint, ended in the pieces round it each at its own distance)
 fn field_key(co: &super::ground::Coarse, w: usize, h: usize, to: Vec3) -> u32 {
     co.field_piece(w, h, to)
         .map_or(((to.z / super::ground::SQ) as u32) << 16 | (to.x / super::ground::SQ) as u32, |q| q | 1 << 31)
+}
+
+/// Which of `n` constructors is at a place first, and when: walked in the order they could be there at best, until none
+/// left could still be first. With the fighters walked by their way of moving (`first_fighter`), it took the start's
+/// guess on Mariposa Island from 37.1 s to 10.8 s; the share of each of the two was not measured
+fn first_free(n: usize, least: impl Fn(usize) -> f32, at: impl Fn(usize) -> f32) -> Option<(f32, usize)> {
+    let mut near: Vec<(f32, usize)> = (0..n).map(|k| (least(k), k)).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    let mut best: Option<(f32, usize)> = None;
+    for (lb, k) in near {
+        if best.is_some_and(|b| lb > b.0) {
+            break;
+        }
+        let t = at(k);
+        if best.is_none_or(|b| t < b.0 || (t == b.0 && k < b.1)) {
+            best = Some((t, k));
+        }
+    }
+    best
+}
+
+#[cfg(test)]
+mod first_free_tests {
+    use super::*;
+
+    // a hundred constructors about, one beside the place: the far ones are not walked
+    #[test]
+    fn those_too_far_to_be_first_are_not_walked() {
+        let walked = std::cell::Cell::new(0);
+        let b = first_free(100, |k| k as f32 * 10.0, |k| {
+            walked.set(walked.get() + 1);
+            k as f32 * 10.0 + 15.0
+        });
+        assert_eq!(b, Some((15.0, 0)));
+        assert!(walked.get() <= 2, "{} walked", walked.get());
+    }
+
+    // the opposite case: the nearest by the line has the long way round, and the next is there first
+    #[test]
+    fn the_nearest_by_the_line_need_not_be_first() {
+        assert_eq!(first_free(3, |k| [1.0, 2.0, 50.0][k], |k| [90.0, 5.0, 50.0][k]), Some((5.0, 1)));
+        assert_eq!(first_free(0, |_| 0.0, |_| 0.0), None);
+    }
 }
 
 /// When a side's constructors stand on each place: the lab turns them out one after another (the first at `first`, then
@@ -1573,7 +1781,9 @@ fn fleet_times(b: &Brain, u: &Def, items: &[Item], w0: &[f32], first: f32, every
     let mut t = vec![f32::INFINITY; n];
     for i in order {
         let at = |c: &(f32, Option<usize>)| c.0 + c.1.map_or(w0[i], |j| place_walk(b, u, &items[j].0, &items[i].0)) + build(i);
-        let mut best = cons.iter().enumerate().map(|(k, c)| (at(c), k)).min_by(|a, b| a.0.total_cmp(&b.0));
+        // no walk is shorter than the line (`least_s`)
+        let least = |c: &(f32, Option<usize>)| c.0 + c.1.map_or(w0[i], |j| least_s(u, &items[j].0, &items[i].0)) + build(i);
+        let mut best = first_free(cons.len(), |k| least(&cons[k]), |k| at(&cons[k]));
         let next = first + cons.len() as f32 * every.max(1.0 / super::FPS);
         if next < h && best.is_none_or(|b| at(&(next, None)) < b.0) {
             cons.push((next, None));
@@ -1886,6 +2096,32 @@ fn first_con_of<'a>(b: &'a Brain, com: &Def) -> Option<(f32, f32, &'a Def)> {
         .min_by(|x, y| (x.0 + x.1).total_cmp(&(y.0 + y.1)))
 }
 
+/// The place of `left` (indices, rising) with the least step, its walk and its build, among those `takes(i, walk)` lets in,
+/// the first of equals: (which, its walk). The same one as walking to all of them: `line(i)` is never over `walk(i)`, and
+/// what `takes` refuses at the line it refuses at any longer walk (a place reached later is later than its limit and earns
+/// less), so a place refused at the line is never walked to, and the rest are walked to from the least step up until none
+/// can be nearer. Walked to all, the opening asked 146,975 of the first minute's distance questions, every spot of the map
+/// at every step of every start weighed (runs/v1a80 replayed, 2026-12-22)
+fn next_place(
+    left: &[usize],
+    line: impl Fn(usize) -> f32,
+    walk: impl Fn(usize) -> f32,
+    build: impl Fn(usize) -> f32,
+    takes: impl Fn(usize, f32) -> bool,
+) -> Option<(usize, f32)> {
+    let may: Vec<(usize, f32)> = left.iter().map(|&i| (i, line(i))).filter(|&(i, l)| takes(i, l)).collect();
+    let walked = std::cell::RefCell::new(vec![f32::INFINITY; may.len()]);
+    let step = |k: usize| {
+        let i = may[k].0;
+        let w = walk(i);
+        walked.borrow_mut()[k] = w;
+        if takes(i, w) { w + build(i) } else { f32::INFINITY }
+    };
+    let (s, k) = super::est::walk::nearest_of(may.len(), |k| may[k].1 + build(may[k].0), step)?;
+    let w = walked.borrow()[k];
+    s.is_finite().then_some((may[k].0, w))
+}
+
 /// A commander's first seconds from `q`: the places in its build reach (no walk), each while it is done before `lim`
 /// and earns, the quickest built first, then the lab. One commander can't build the lab at the start and walk to the
 /// middle at once: weighed so, every start read its first constructor at 0:40 whatever its route, and the start with a
@@ -1926,13 +2162,17 @@ fn opening(
         let walk = |at: &Vec3, i: usize| b.walk_secs(u, *at, items[i].0, reach, u.speed);
         // the next place: the least step from where it stands, among those it reaches without a walk and the spots the
         // store still pays for, each done before `lim` and earning
-        let next = left
-            .iter()
-            .copied()
-            .map(|i| (i, walk(&at, i)))
-            .filter(|&(i, w)| w <= 0.0 || (i < n_spots && e_mex <= e_left))
-            .filter(|&(i, w)| clock + w + build(i) < lim(i) && net(i, clock + w + build(i)) > 0.0)
-            .min_by(|a, c| (a.1 + build(a.0)).total_cmp(&(c.1 + build(c.0))).then(a.0.cmp(&c.0)));
+        let next = next_place(
+            &left,
+            |i| b.line_own(u, at, items[i].0, reach),
+            |i| walk(&at, i),
+            build,
+            |i, w| {
+                (w <= 0.0 || (i < n_spots && e_mex <= e_left))
+                    && clock + w + build(i) < lim(i)
+                    && net(i, clock + w + build(i)) > 0.0
+            },
+        );
         let Some((i, w)) = next else { break };
         left.retain(|&j| j != i);
         if i < n_spots {
@@ -1948,4 +2188,52 @@ fn opening(
         out.push((i, clock));
     }
     (out, clock + first_con_of(b, u).map_or(0.0, |x| x.0))
+}
+
+#[cfg(test)]
+mod next_place_tests {
+    use super::next_place;
+    use std::cell::Cell;
+
+    /// `next_place` against walking to every place, and how many it walked to
+    fn both(line: &[f32], walk: &[f32], build: &[f32], lim: f32) -> (Option<(usize, f32)>, usize) {
+        let left: Vec<usize> = (0..line.len()).collect();
+        let asked = Cell::new(0);
+        let takes = |i: usize, w: f32| w + build[i] < lim;
+        let got = next_place(
+            &left,
+            |i| line[i],
+            |i| {
+                asked.set(asked.get() + 1);
+                walk[i]
+            },
+            |i| build[i],
+            takes,
+        );
+        let all = left
+            .iter()
+            .map(|&i| (i, walk[i]))
+            .filter(|&(i, w)| takes(i, w))
+            .min_by(|a, c| (a.1 + build[a.0]).total_cmp(&(c.1 + build[c.0])).then(a.0.cmp(&c.0)));
+        assert_eq!(got, all);
+        (got, asked.get())
+    }
+
+    /// A map of 200 spots in the open: the nearest is found by walking to it, not to all 200
+    #[test]
+    fn far_places_are_not_walked_to() {
+        let line: Vec<f32> = (0..200).map(|i| 5.0 + i as f32).collect();
+        let (got, asked) = both(&line, &line, &[10.0; 200], 150.0);
+        assert_eq!(got, Some((0, 5.0)));
+        assert!(asked <= 2, "{asked} walks asked");
+    }
+
+    /// The opposite: a place near by the line and far round a cliff loses to one farther off in the open, and a place
+    /// whose walk is over the limit is not taken though its line is under it
+    #[test]
+    fn a_place_behind_a_cliff_is_still_walked_round() {
+        assert_eq!(both(&[2.0, 6.0], &[40.0, 6.0], &[10.0, 10.0], 100.0).0, Some((1, 6.0)));
+        assert_eq!(both(&[2.0], &[200.0], &[10.0], 100.0).0, None);
+        assert_eq!(both(&[2.0], &[f32::INFINITY], &[10.0], f32::INFINITY).0, None);
+    }
 }

@@ -1776,6 +1776,7 @@ impl Play {
                 slope_mod: df.slope_mod,
                 class: df.speed_class,
                 depth_mod: if wet { Vec::new() } else { df.depth_mod },
+                reach: Mover::reach_of(g("MoveData_getXSize") as i32),
             });
         }
         let mut gr = Ground::new(slope, w, &heights, movers);
@@ -1783,13 +1784,18 @@ impl Play {
         Some(gr)
     }
 
-    /// The ground squares (16 elmos) under occupied squares `sq` (8 elmos): covered while any of the four is
+    /// The ground squares (16 elmos) under occupied squares `sq` (8 elmos): covered while any of the four is (what
+    /// `Ground::built` reads); and each heightmap square told as it is (`cover8`: where each move type can stand)
     fn cover(&self, sq: impl Iterator<Item = (i32, i32)>) {
         let Some(g) = &self.ground else { return };
         for (x, z) in sq {
             let (x, z) = (x.div_euclid(2), z.div_euclid(2));
             let up = (0..4).any(|k| self.occ.contains_key(&(2 * x + k % 2, 2 * z + k / 2)));
             g.cover(x, z, up);
+            for k in 0..4 {
+                let (fx, fz) = (2 * x + k % 2, 2 * z + k / 2);
+                g.cover8(fx, fz, self.occ.contains_key(&(fx, fz)));
+            }
         }
     }
 
@@ -2006,7 +2012,10 @@ impl Play {
         s
     }
 
-    fn new_unit(&mut self, team: i32, def: i32, pos: [f32; 3], facing: i32, built: bool) -> i32 {
+    /// a unit put into the world; `by` is the unit that began it (its builder, lab or raiser; -1 for none: a commander at the
+    /// start), told last on the truth's `born` line so a tool can say what each builder's time went to, as the replays'
+    /// deep capture does (`builder_u`). Without it our constructors could not be set beside a winner's
+    fn new_unit(&mut self, team: i32, def: i32, pos: [f32; 3], facing: i32, built: bool, by: i32) -> i32 {
         // one id for one unit: each new unit's id is the counter plus its team, the counter stepping by at least the number
         // of teams (7 kept for up to 7 teams, so every smaller game's ids stay as they were). Stepped by 7 in a 16-team
         // game, team 8's Instigator and team 1's Solar both got #15358 one frame apart (sim t16_nostuck_0 f=20547-20548):
@@ -2016,7 +2025,7 @@ impl Play {
         let id = self.next_id + team;
         self.next_id += (self.teams.len() as i32).max(7);
         let df = self.rdef(def);
-        self.truth.push(format!("born {} {team} {id} {} {:.0} {:.0}", self.frame, df.name, pos[0], pos[2]));
+        self.truth.push(format!("born {} {team} {id} {} {:.0} {:.0} {by}", self.frame, df.name, pos[0], pos[2]));
         let spot = if df.extracts > 0.0 && self.patches.iter().any(|p| p.is_some()) {
             self.spots
                 .iter()
@@ -2198,7 +2207,7 @@ impl Play {
             if t == 0 {
                 self.learn_mids(d, p);
             }
-            let c = self.new_unit(t, d, p, 0, true);
+            let c = self.new_unit(t, d, p, 0, true, -1);
             // team 0's commander is the last in the engine's list (every real game captured: unit 0 is team 1's, ours the
             // next), so its slow update comes after the others'
             self.first.insert(if t == 0 { 0 } else { self.first.len() - 1 }, c);
@@ -2989,7 +2998,7 @@ impl Play {
                     let dec = self.defs.get(&x.def).filter(|d| d.mobile && !d.flies && d.dec > 0.0).map(|d| d.dec);
                     let go = dec.map_or(0.0, |dec| rolled(x.rolls.0, dec, f0 + dt - x.rolls.1) - rolled(x.rolls.0, dec, f0 - x.rolls.1));
                     if go > 0.0 {
-                        let to = self.slide(x.def, x.pos, [x.pos[0] + x.hull.sin() * go, x.pos[1], x.pos[2] + x.hull.cos() * go]);
+                        let to = self.slide(x.def, x.pos, [x.pos[0] + x.hull.sin() * go, x.pos[1], x.pos[2] + x.hull.cos() * go], x.hull);
                         blocked = to == x.pos;
                         moved = Some((to, x.vel));
                     }
@@ -3081,6 +3090,16 @@ impl Play {
                 .map(|u| format!("pos {} {} {} {} {:.0} {:.0} {:.2}", f, u.team, u.id, self.defs[&u.def].name, u.pos[0], u.pos[2], u.hull))
                 .collect();
             self.truth.extend(at);
+            // and the builders that walk, in rows of their own (`bpos`): what closes the walk forecast every job is weighed
+            // by (`walk_secs`) against the walk made. Without them it could only be closed on the building's first frame,
+            // which holds the build's wait too
+            let at: Vec<String> = self
+                .units
+                .values()
+                .filter(|u| u.built && self.defs.get(&u.def).is_some_and(|d| d.speed > 0.0 && d.build_speed > 0.0))
+                .map(|u| format!("bpos {} {} {} {} {:.0} {:.0} {:.2}", f, u.team, u.id, self.defs[&u.def].name, u.pos[0], u.pos[2], u.hull))
+                .collect();
+            self.truth.extend(at);
             // the engine's figures are written by its team update (`CTeam::ResetResourceState`), none of which has run at
             // the start: its income at f=1 is 0 (chk208: `eFree=0.6`, the store's 1000 over the 1641 s horizon and no
             // income), so the first second's frames go into the next one's figures
@@ -3101,6 +3120,17 @@ impl Play {
                 t.acc = [[0.0; 2]; 3];
                 t.acc_s = 0.0;
             }
+            // what each team made, was asked for and paid that second, so a store forecast that missed can be split into
+            // income read wrong, draws that never came and draws not foreseen (sim mt_3 f=17550: 553 energy forecast 10 s
+            // on, 1,671 in the game, and only the draws asked for in the log): `rate f team m_inc m_pull m_paid e_inc
+            // e_pull e_paid`
+            let rates: Vec<String> = self
+                .teams
+                .iter()
+                .enumerate()
+                .map(|(i, t)| format!("rate {f} {i} {:.1} {:.1} {:.1} {:.1} {:.1} {:.1}", t.income[0], t.pull[0], t.usage[0], t.income[1], t.pull[1], t.usage[1]))
+                .collect();
+            self.truth.extend(rates);
         }
     }
 
@@ -3244,7 +3274,7 @@ impl Play {
         if raised {
             if let Some(&b) = on.iter().find(|b| self.units.get(b).is_some_and(|y| y.wreck_on == Some((w, true)))) {
                 let t = self.units[&b].team;
-                let nu = self.new_unit(t, x.udef, x.pos, 0, false);
+                let nu = self.new_unit(t, x.udef, x.pos, 0, false, b);
                 self.ev(t, vec![5.0, nu as f64, b as f64]);
                 self.finish(nu);
                 let name = self.def(x.udef).name.clone();
@@ -3632,35 +3662,64 @@ impl Play {
         }
     }
 
-    /// Where a ground unit of `d` stepping from `cur` toward `nxt` ends: no step carries it onto ground it can't stand on or
-    /// into a building. The engine pushes it back out along the blocked square's side (`CGroundMoveType::HandleStaticObjectCollision`,
-    /// which tests each square it moves over, buildings and impassable ground alike), so of its step it keeps what runs
-    /// along that side, or none.
-    /// From ground it stands on, a step off it slides; from ground too near a building for it to stand on (the search's
-    /// start, `way`), a step into the building's own footprint does (rq2 u=1427 f=15055: out of (1169,2760) to the
-    /// Vehicle Plant it turned into the Solar at (1256,2728) and stood there for good). Every move of a unit goes through
-    /// here: its turning arc (`set_off`), the straight run from the arc's end (`walk`) and its roll while braking
-    /// (`integrate`). Unchecked in the last two, a Janus attacking from (2637,1631) ran 53 elmos off its way into a hollow of
-    /// steep ground at (2680,1688) and stood there with every walk `there=false` for 6.5 minutes (sim sb2 u=1819
-    /// f=13635-29220)
-    fn slide(&self, d: i32, cur: [f32; 3], nxt: [f32; 3]) -> [f32; 3] {
+    /// Where a ground unit of `d` with its hull at `head` stepping from `cur` toward `nxt` ends, as the engine moves it
+    /// (Recoil `CGroundMoveType::UpdatePos`), in heightmap squares of 8 elmos (`Ground::open8`):
+    /// - a step within its square, or onto an open one, is taken whole; corner to corner only when one of the two squares
+    ///   beside it is open;
+    /// - onto a closed square, the step is shifted sideways along its hull's right, 1 to 8 elmos each way in turn, to the
+    ///   first open square. Corner to corner, it slides along one axis instead (its facing's, `GetFacingFromHeading`), no
+    ///   further than its speed. Straight on, it is cut to its speed;
+    /// - none open: it stands, unless it stands closed in already (`positionStuck`), when it moves anyway.
+    /// The step is the speed it asked for. Its speed is not cut to what it moved (`UpdateOwnerPos` sets it first). Our own
+    /// split into the two axes had the v1a58 commander standing at x 848.8 beside its first extractor at f=373 and braking to
+    /// 0. The real one was shifted 2.1 elmos south and ran on at 1.25 (`trace_replay` v1a58 f=361-380). Every move of a
+    /// unit goes through here: its turning arc (`set_off`) and its roll while braking (`integrate`). Unchecked in the roll,
+    /// a Janus attacking from (2637,1631) ran 53 elmos off its way into a hollow of steep ground at (2680,1688) and stood
+    /// there with every walk `there=false` for 6.5 minutes (sim sb2 u=1819 f=13635-29220)
+    fn slide(&self, d: i32, cur: [f32; 3], nxt: [f32; 3], head: f32) -> [f32; 3] {
         let Some(df) = self.defs.get(&d) else { return nxt };
         let Some(g) = self.ground.as_ref().filter(|g| !df.flies && g.knows(df.path_type)) else { return nxt };
-        let v = |a: [f32; 3]| crate::game::Vec3::new(a[0], 0.0, a[2]);
         let pt = df.path_type;
-        let stands = g.line_open(pt, v(cur), v(cur));
-        let into = |b: [f32; 3]| if stands { !g.line_open(pt, v(cur), v(b)) } else { g.built(v(b)) && !g.built(v(cur)) };
-        if !into(nxt) {
+        let open = |a: [f32; 3]| g.open8(pt, crate::game::Vec3::new(a[0], 0.0, a[2]));
+        let sq = |a: [f32; 3]| ((a[0] / 8.0).floor() as i32, (a[2] / 8.0).floor() as i32);
+        let (ps, ns) = (sq(cur), sq(nxt));
+        let stuck = !open(cur);
+        if !stuck && ps == ns {
             return nxt;
         }
-        let (sx, sz) = ([nxt[0], nxt[1], cur[2]], [cur[0], nxt[1], nxt[2]]);
-        if !into(sx) {
-            sx
-        } else if !into(sz) {
-            sz
-        } else {
-            cur
+        if open(nxt) {
+            let (dx, dz) = (ns.0 - ps.0, ns.1 - ps.1);
+            if dx != 0 && dz != 0 {
+                let at = |x: i32, z: i32| [x as f32 * 8.0 + 1.0, 0.0, z as f32 * 8.0 + 1.0];
+                if !open(at(ns.0 - dx.signum(), ns.1)) && !open(at(ns.0, ns.1 - dz.signum())) {
+                    return cur;
+                }
+            }
+            return nxt;
         }
+        let speed = d2(&cur, &nxt);
+        let (rx, rz) = (-head.cos(), head.sin());
+        // the shifted step, from `cur`, when the square it lands on is open and not the closed one
+        let shift = |t: [f32; 3]| (sq(t) != ns && open(t)).then(|| [t[0] - cur[0], 0.0, t[2] - cur[2]]);
+        let found = (1..=8).flat_map(|n| [n as f32, -(n as f32)]).find_map(|n| shift([nxt[0] + rx * n, 0.0, nxt[2] + rz * n]));
+        let Some(mv) = found else { return if stuck { nxt } else { cur } };
+        let to = sq([cur[0] + mv[0], 0.0, cur[2] + mv[2]]);
+        if to.0 != ps.0 && to.1 != ps.1 {
+            // its facing by the hull: south within 45 degrees of +z, east, north, west (`GetFacingFromHeading`); north and
+            // south slide along x, east and west along z
+            let h = head.to_degrees();
+            let along_x = h.abs() < 45.0 || h.abs() >= 135.0;
+            let disp = if along_x { mv[0] } else { mv[2] };
+            let off = disp.signum() * disp.abs().min(speed);
+            let t = if along_x { [cur[0] + off, 0.0, cur[2]] } else { [cur[0], 0.0, cur[2] + off] };
+            return if open(t) { t } else { cur };
+        }
+        let l = (mv[0] * mv[0] + mv[2] * mv[2]).sqrt();
+        if l > speed {
+            let t = [cur[0] + mv[0] * speed / l, 0.0, cur[2] + mv[2] * speed / l];
+            return if sq(t) != ns && open(t) { t } else { cur };
+        }
+        [cur[0] + mv[0], 0.0, cur[2] + mv[2]]
     }
 
     /// The start of a walk, frame by frame as the engine steps it (Recoil `CGroundMoveType::ChangeHeading`, `ChangeSpeed`):
@@ -3747,19 +3806,20 @@ impl Play {
             let aim = aim * m;
             sp = if aim > sp { (sp + acc).min(aim) } else { (sp - dec).max(aim) };
             let mut nxt = [(cur[0] + ux * sp).clamp(0.0, self.map_w), 0.0, (cur[2] + uz * sp).clamp(0.0, self.map_h)];
-            // its turning arc does not carry it into a building: the engine pushes it back out along the building's side
-            // (`CGroundMoveType::HandleStaticObjectCollision`), so of its step it keeps what runs along that side, or none.
-            // Turned through the corner, a Construction Vehicle setting out from (1203,2725) to the Vehicle Plant stood
-            // inside the Solar at (1256,2728), moved to the pocket at (1224,2712) between two Solars where no way out was
-            // found, and three builds were dropped in 1,724 frames: the `unfinished` stop at 5:55 (sim ro2, b8c47c8+)
-            let slid = self.slide(d, cur, nxt);
-            if slid != nxt {
-                nxt = slid;
-                sp = d2(&cur, &nxt);
-            }
-            let (ux, uz) = if sp > 0.0 { ((nxt[0] - cur[0]) / sp, (nxt[2] - cur[2]) / sp) } else { (ux, uz) };
+            // its turning arc does not carry it into a building or onto ground it can't stand on: the step is moved as the
+            // engine moves it (`slide`). Turned through the corner unchecked, a Construction Vehicle setting out from
+            // (1203,2725) to the Vehicle Plant stood inside the Solar at (1256,2728), in the pocket at (1224,2712) with no
+            // way out, and three builds were dropped in 1,724 frames (sim ro2, b8c47c8+).
+            // Its speed is kept: the engine sets the velocity it asked for and only holds the place back (`UpdateOwnerPos`:
+            // `SetVelocityAndSpeed(newSpeedVector)`, then `UpdatePos`). Cut to what it moved, the v1a46 commander pressed
+            // against the edge the Solar at (1160,2440) closes fell to 0.07 a frame and took 14 frames to regain 1.2; the
+            // real one slid along z 2496 at 1.25 (`trace_replay` v1a46 f=1058-1080)
+            let slid = self.slide(d, cur, nxt, head);
+            nxt = slid;
+            let moved = d2(&cur, &nxt);
+            let (ux, uz) = if moved > 0.0 { ((nxt[0] - cur[0]) / moved, (nxt[2] - cur[2]) / moved) } else { (ux, uz) };
             cur = nxt;
-            legs.push((s as f32, cur, [ux * sp, 0.0, uz * sp]));
+            legs.push((s as f32, cur, [ux * moved, 0.0, uz * moved]));
             // there at the first frame that starts inside the goal's radius (`atGoal`, `SqDistance2D < Square(goalRadius)`)
             if (end || k + 1 == pts.len()) && d2(&cur, &to) < reach {
                 return (cur, k, true);
@@ -3906,7 +3966,10 @@ impl Play {
             // the waypoint after this one (itself, for the last) inside the goal's radius: within a square of this one the
             // engine steers at the goal instead (`CanSetNextWayPoint`, `atEndOfPath`), slowed and turning; `set_off` walks
             // that part frame by frame. How far along this line that is
-            let fin = there && !ends && d2(&pts.get(k + 1).map_or(q, |v| [v.x, 0.0, v.z]), &p) <= reach;
+            // - a ground unit alone, as at its setting off: an aircraft has no such steering, and turned by a turn rate of 0 its
+            //   place read NaN for the rest of its life (Thunder #5291 at f=30900, sim off_3; three of the four games blip_0-3).
+            //   BARb's threat map was then indexed by it and faulted (`CThreatMap::GetThreatAt`)
+            let fin = !df.flies && df.turn > 0.0 && there && !ends && d2(&pts.get(k + 1).map_or(q, |v| [v.x, 0.0, v.z]), &p) <= reach;
             let mut swing = if fin { dist - SQ } else { f32::INFINITY };
             if there && k + 1 == pts.len() {
                 // how far along this line it comes within `reach` of the goal, which may lie off the line; a line that
@@ -4272,7 +4335,7 @@ impl Play {
                                 self.wake_by(u, f + left.max(1));
                                 return;
                             }
-                            let x = self.new_unit(t, def, spot, face, false);
+                            let x = self.new_unit(t, def, spot, face, false, u);
                             self.units.get_mut(&u).expect("lab").making = Some(x);
                             self.ev(t, vec![5.0, x as f64, u as f64]);
                             x
@@ -4359,7 +4422,7 @@ impl Play {
                         if self.clear_site(u, def, site, facing) {
                             return;
                         }
-                        let x = self.new_unit(t, def, site, facing, false);
+                        let x = self.new_unit(t, def, site, facing, false, u);
                         self.ev(t, vec![5.0, x as f64, u as f64]);
                         (x, true)
                     }
@@ -5795,7 +5858,18 @@ impl Play {
                 let m = self.mid_of(x.def, &df.name);
                 // a mover's middle turns with it (`learn_mids`); a building's was read as it stands
                 let m = if df.mobile { turned(m, x.hull) } else { m };
-                a(&[(x.pos[0] + m[0]) as f64, (x.pos[1] + m[1]) as f64, (x.pos[2] + m[2]) as f64])
+                let at = [x.pos[0] + m[0], x.pos[1] + m[1], x.pos[2] + m[2]];
+                // a place off the map is one the engine never answers (Recoil keeps every unit in bounds), and BARb indexes
+                // its threat map by it unchecked: `CThreatMap::GetThreatAt` from `CScoutTask::FallbackScout` faulted at
+                // +0x1b770 (memory ov_0 22:00, ov_3 26:00, base_0 27:00, the same minute again when replayed). Each such
+                // unit is named once, so the move that put it there can be found
+                if !(at[0].is_finite() && at[2].is_finite() && (0.0..=self.map_w).contains(&at[0]) && (0.0..=self.map_h).contains(&at[2])) {
+                    thread_local!(static OFF: std::cell::RefCell<std::collections::HashSet<i32>> = Default::default());
+                    if OFF.with(|o| o.borrow_mut().insert(u)) {
+                        eprintln!("OFFMAP f={} #{u} {} team {} at ({:.1},{:.1},{:.1}) pos ({:.1},{:.1}) vel {:?} built {}", self.frame, df.name, x.team, at[0], at[1], at[2], x.pos[0], x.pos[2], x.vel, x.built);
+                    }
+                }
+                a(&[at[0] as f64, at[1] as f64, at[2] as f64])
             }
             "Unit_getVel" => a(&x.vel.map(|v| v as f64)),
             "Unit_getDef" => n(if los { x.def as f64 } else { -1.0 }),
@@ -5895,12 +5969,13 @@ impl Play {
 
     pub fn answer_for(&mut self, team: i32, key: &str, name: &str) -> Option<String> {
         let args: Vec<f64> = key.split(' ').skip(1).filter_map(|s| s.trim_end_matches('d').parse().ok()).collect();
-        if name.starts_with("Unit_") && !name.starts_with("UnitDef_") {
+        if name.starts_with("Unit_") && !name.starts_with("UnitDef_") && name != "Unit_getMax" {
             return self.unit_answer(team, name, &args);
         }
         let t = team as usize;
         let res = || args.first().copied().unwrap_or(0.0) as usize;
         let r = match name {
+            "Unit_getMax" => n(MAX_UNITS),
             "Game_getMyTeam" => n(team as f64),
             "Game_getMyAllyTeam" => n(self.ally.get(t).copied().unwrap_or(team) as f64),
             "Game_getCurrentFrame" => n(self.frame as f64),
@@ -6413,7 +6488,7 @@ impl Play {
             COMMAND_UNIT_RESURRECT => {
                 let c = &*(data as *const SResurrectUnitCommand);
                 if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
-                    let o = if self.wrecks.contains_key(&c.toResurrectFeatureId) { Order::Wreck(c.toResurrectFeatureId, true) } else { Order::Done(CMD_RESURRECT) };
+                    let o = raise_order(c.toResurrectFeatureId, |f| self.wrecks.contains_key(&f));
                     self.give(c.unitId, o, c.options);
                 }
             }
@@ -6429,6 +6504,18 @@ impl Play {
             _ => {}
         }
         0
+    }
+}
+
+/// A raise as the engine reads its target (Recoil 2026.09.03 `CBuilderCAI::ExecuteResurrect`): from the unit limit up a
+/// wreck, below it a unit, whose raise is over at once. Taken bare before, the wreck was raised here and never in a
+/// real game, and the memory games paid Lazaruses for work the engine refused (v1a80: 110 raises ordered, none made)
+fn raise_order(target: i32, lies: impl Fn(i32) -> bool) -> Order {
+    let f = target - MAX_UNITS as i32;
+    if f >= 0 && lies(f) {
+        Order::Wreck(f, true)
+    } else {
+        Order::Done(CMD_RESURRECT)
     }
 }
 
@@ -6504,6 +6591,15 @@ mod tests {
         let down = (23.0f32).atan2(120.0);
         assert_eq!(p.ready(97, (0.0, i32::MIN / 2), (-20.0f32).to_radians() + down, false), 104);
         assert_eq!(p.ready(97, (0.0, i32::MIN / 2), (-20.0f32).to_radians(), false), 107);
+    }
+
+    /// the engine raises a wreck named past the unit limit, and ends a raise that names it bare, or one that is gone
+    #[test]
+    fn a_raise_that_names_a_unit_is_over_at_once() {
+        let lies = |f: i32| f == 17427;
+        assert!(matches!(raise_order(MAX_UNITS as i32 + 17427, lies), Order::Wreck(17427, true)));
+        assert!(matches!(raise_order(17427, lies), Order::Done(CMD_RESURRECT)));
+        assert!(matches!(raise_order(MAX_UNITS as i32 + 5, lies), Order::Done(CMD_RESURRECT)));
     }
 
     #[test]

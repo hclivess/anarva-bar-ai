@@ -38,10 +38,13 @@ from a table. Anarvā removes them. Every choice is argued from the situation in
 *1v1 winners from top-player replays (blue: median, band: middle half) against one Anarvā game versus BARb hard
 (orange). Regenerate with `python tools/viz_replays.py --game runs/<batch>/gNN`.*
 
-**Anarvā does not beat BARb** (2026-12-21). No real game has been won against BARb hard_aggressive, the opponent the
-memory games and the release gate play. The three real wins (v1a74-v1a76, tags `win-v1a74`..`win-v1a76`) were against
-plain BARb hard, by BARb's own load line (`script\hard\init.as`), and v1a78 against it was lost. The owner's game
-against hard_aggressive on v0.3.0 (runs/owner_1221) was lost at about 27:30. Wins in memory games are not wins against
+**Anarvā does not reliably beat BARb** (2026-12-22). Against BARb hard_aggressive, the opponent the memory games and the
+release gate play, v0.3.0 has one real win (v1a79, at 23:55, tag `win-v1a79`) and one real loss: one win proves no
+habit. The three earlier real wins (v1a74-v1a76, tags `win-v1a74`..`win-v1a76`) were against
+plain BARb hard, by BARb's own load line (`script\hard\init.as`), and v1a78 against it was lost. The loss is
+the owner's game (runs/owner_1221), at about 27:30. v0.4.0 played five short real games against hard_aggressive on
+Avalanche 3.4 (runs/check_040, runs/cmp040_new_1..4): one win (6:17), one loss (10:47), three stopped unfinished at 12:00
+or 15:00, one of those far behind. Wins in memory games are not wins against
 BARb: the memory games do not yet match the real ones (§ Simulate in memory). Each game is in [PROGRESS.md](PROGRESS.md),
 each spectator's note in `docs/spectator/`.
 
@@ -202,8 +205,10 @@ In short:
 - Who builds first when we are short is one side-wide decision at each round's end (`Brain::priorities`,
   `[ANV-PRIO]`): BAR's high/low build switch (`unit_builder_priority.lua`). The jobs are ranked by value per metal
   over the share still to put in, and the best are kept high while the income and the store over the horizon pay
-  their full draw. The rest go low and build from what the high ones leave. Only a changed switch is sent, by the
-  unit's own commander. Memory plays the gadget (`play.rs` `priority_update`). Owner, 2026-12-20: "unfinished at once
+  their full draw. The rest go low and build from what the high ones leave. It is decided again when any unit's work
+  changes: a unit high on the work it had stays high to its end, and one left low is raised once its draw fits
+  (`high_low`; until 2026-12-22 low lasted to the work's end, and 11 of 17 extractors in sim ev_2 took a median of 74 s
+  against 20 s). Only a changed switch is sent, by the unit's own commander. Memory plays the gadget (`play.rs` `priority_update`). Owner, 2026-12-20: "unfinished at once
   and stalling is a death sentence ... this plus ignoring priorities".
 - No frame cap (removed 2026-12-04): a long pick is not spread over frames; it shows in `perf_check` and
   `[ANV-TIME]` and is fixed by bounding it by what changed. `[ANV-SEARCH]` counts each builder's job searches a minute
@@ -684,6 +689,7 @@ Every gate the code must pass, in one place. **Refuses** stops the install (`too
 
 | Gate | Tool | Fails on | Kind |
 |---|---|---|---|
+| `tests` | `gate.py` (`cargo test --release --lib` in `core-rs`, and `tools/tool_tests.py` for the tools) | any test failing: each fixed failure has one that fails when it comes back, with its opposite case (owner, 2026-12-22: "can you add a test so this failure doesnt creep back in? you should add a rule to alway sdo that"). First under the rule: `walk_tests` in `ground.rs`, a walk over open ground is the line between its ends (274 elmos read as 527 without the fix) and a cliff is still walked round | refuses |
 | build | `gate.py` | the library or the in-memory game does not build | refuses |
 | in-memory game | `gate.py` | the 30-minute in-memory game (ours against BARb hosted from the engine's own library on its tape side, `runs/sim/gate`) does not finish | refuses |
 | won in memory | `gate.py` | the 30-minute in-memory game against hosted BARb does not end in our win (since 2026-12-11; before, the gate's game was against our own Brain, and the hosted BARb's lab was held by a footprint-wide yard test the engine does not make) | refuses |
@@ -717,7 +723,7 @@ Every gate the code must pass, in one place. **Refuses** stops the install (`too
 | `overrated` | `stop_gates.py`, as `misjudged` | the game's fights together, forecast as a gain, lost more metal than they killed. Added with `misjudged` | refuses |
 | `unclosed` | `stop_gates.py`, as `misjudged` | a fight sent whose forecast can't be closed: the stance said its forecast but not who went (no `[ANV-SENT]` line). Added with `misjudged` | refuses |
 | `priced` | `stop_gates.py` (after the game: the deaths come from the in-memory truth or the real game's decision tape) | a forecast closed with what happened: a builder of ours killed within its job's own seconds after an `[ANV-RECLAIM]` or `[ANV-PICK]` that priced its death there at none (every `*risk=` of the chosen job at 0, or none carried). Added on the owner's word of 2026-12-18 ("add any new gates you think might be worth it"): over 8 memory games on v1a64's tape 71 of 419 reclaims priced at no risk died inside the job, 106 of 690 priced under a tenth; v1a63 lost 42 builders within a second of being kept at work | refuses |
-| `lean` | `stop_gates.py`, a real game as a memory one | the leanness limits read from the game's own `[ANV-TIME] jobs` lines: any game minute whose calls of all parts exceed `perf_check.ALL_MAX` (35,000) or one part's exceed `PART_MAX` (2,160). perf_check judged only the two gate tapes, so v1a63 played on at 71,028 calls a minute; added on the owner's word of 2026-12-18 | refuses |
+| `lean` | `stop_gates.py`, a real game as a memory one | the leanness limits read from the game's own `[ANV-TIME] jobs` lines: any game minute whose calls of all parts exceed `perf_check.ALL_MAX` (35,000) or one part's reach `PART_MAX` (390). perf_check judged only the two gate tapes, so v1a63 played on at 71,028 calls a minute; added on the owner's word of 2026-12-18 | refuses |
 | `trade` | `stop_gates.py` (after the game: the in-memory truth, or the real game's deep capture `ours-<run>`) | metal of theirs killed for each of ours lost, finished units, to a minute's end, under every same-map winner's at that minute who had lost as much by then, by more than 20%. Added on the owner's word of 2026-12-18 ("add as many new gates as needed"): od89, 20 memory games, ran 0.52-0.60 at 8:00-9:00 against the winners' 0.84-0.86 | refuses |
 | `kind` | `stop_gates.py` (as `trade`) | a fighting kind of ours (armed, mobile, builds nothing) that killed less metal for its own lost than every winner's fighting kind that had lost as much by the same minute, by more than 20% (none had: no evidence, no fault). The owner: "your unit composition and micro are fucking garbage" | refuses |
 | `paid` | `stop_gates.py` (as `trade`) | a kind of theirs that killed more of ours, for the metal of it they fielded, than any kind of theirs earned against a same-map winner while none of it had died (0.7x on Comet Catcher), by more than 20%: what beats us answered with nothing (od89: Levelers, Reapers, Brutes and Cortex light laser towers at 1.0-1.2x) | refuses |
@@ -730,6 +736,8 @@ Every gate the code must pass, in one place. **Refuses** stops the install (`too
 | `undone` | `stop_gates.py`, from the infolog (`[ANV-EAT] ... h=`, `[ANV-GO]`, `[ANV-PICK] ... H=`) | a decision undone by another within its own forecast's horizon: a kind eaten and ordered again within the eat's horizon, or ordered and eaten within the order's (owner, 2026-12-21: "you ate t2 air lab then you built it instantly again"; runs/owner_1221 f=39333 -> f=41897) | refuses |
 | `redecided` | `stop_gates.py`, from the infolog (`[ANV-DECIDE] ... carried out:` / `outvalued:` kind@x,z) | one building at one place decided more than once, by any unit: a building is one decision of the side's one plan, builders are given to it (owner, 2026-12-21: "you are not allowed to make 50 decisions about a fucking lab"; runs/owner_1221 one Advanced Solar Collector decided 69 times, 310 extra decisions; memory blip_3 one Advanced Bot Lab 46 times by 11 builders in 61 s) | refuses |
 | `alone` | `stop_gates.py`, from the deep capture (`d_pos`, `d_unit`; a memory truth's `pos` and `dead` lines) | our army units dying outmatched in metal within their own reach at their last second seen while our whole army outweighed theirs, more of them by a minute than any same-map winner lasting as long, by more than 20% (owner, 2026-12-19: "in the engagements, every unit of yours walks on its own, no coherence - resulting in losses"; the 3 Comet Catcher winners 2 of 42, 0 of 114, 20 of 163 army deaths; memory 4a6fdcd with the scatter model 32-53 of 154-188 on seeds 1-4) | refuses |
+| `exposed` | `stop_gates.py`, from the memory truth's `done` and `dead` lines or the deep capture | buildings that can stand anywhere (energy, converters, storages) shot down by theirs: the share of those finished by a minute, over every same-map winner's lasting as long, by more than 20% (2026-12-22: without `Brain::goes_back` 7 of 8 memory games fail at 4:00, 1-4 of 5-8 lost, Solars put up beside a forward extractor; the 3 Comet Catcher winners lost none before 14:00) | refuses |
+| `unsent` | `stop_gates.py`, from the `[ANV-COMMAND] ... not sent` lines | an order made and never sent, because the branch that made it gave the unit back in the same round (2026-12-22, fixed by `Game::no_order`: without it 5 of 12 memory games fail; the commander's walk out of fire at 14:03 of sim ev_3 was refused and it died 12 s later, the game lost). Test `order_made_tests` in `game.rs` |
 | `stuck` | `stop_gates.py`, from the infolog (`[ANV-NOWORK]` in the frame of its builder's `[ANV-DECIDE]` reading metal or energy thrown away) | a builder left with no work while metal or energy is thrown away: a player has a plan and adapts it, never nothing to do while anything goes to waste (owner, 2026-12-20: "getting stuck should not even be an available state"; the 5v5 on All That Glitters, 4,881 idle picks with every metal store full from 14:00; memory ef_0 the commander idle at 3:52 with 727 energy thrown) | refuses |
 | `marched` | `stop_gates.py`, from the infolog (`[ANV-ATTB]`, the army body's attack book) | an attack of the army's body weighed a gain (destroyed over loss) that lost more than it destroyed and more than its weighed loss: the body's fights closed as the squads' are (`misjudged`), which never read the body (sim ns_3 f=33367-36967: weighed 492 for 194, turned through 9 targets along their tower line in 120 s, lost 5,060 for 2,202) | refuses |
 | `recurring` | `stop_gates.py` (the decision gate's faults of each game kept in `runs/fault_parts.json`) | a fault of the decision gate, not a stop gate itself, found in the game and in at least half of its peers: a memory game's the other seeds of its batch, a real game's the 10 real games before it (4 peers at least). The owner, 2026-12-18: "especially add gates on recurring issues". v1a68: 31 such (a killer of theirs left alive, extractors lost with the army at home, attacks begun on a forecast of losing: 9 of 10); od89 seed 0: 21 (our own lab reclaimed: 19 of 19) | refuses |
@@ -764,8 +772,8 @@ Every gate the code must pass, in one place. **Refuses** stops the install (`too
 | picks | `perf_check.py` | a minute picked live and not in the replay (the replay left the game) | refuses |
 | fixed facts | `perf_check.py` | a fixed fact (a def, the ground, the map) asked twice | refuses |
 | growth | `perf_check.py` | questions, or questions asked again, a unit in use above the first half's busiest minutes | refuses |
-| `CALLS_MAX` | `perf_check.py` | any part at 15,600 calls a game minute | refuses |
-| once a frame | `perf_check.py` | any part over 2,160 calls a game minute (`PART_MAX`) | refuses |
+| 390 a minute | `perf_check.py` | any part at 390 calls a game minute or more (`PART_MAX`; owner, 2026-12-22: "you are not allowed to call anything 390 times a minute, your gates should tell you that"; 2,160 before) | refuses |
+| 390 a minute, late game | `calls_gate.py` | the same limit on a late 1v1 replayed (`runs/v1a80/g00:0 --to 31:11`), before the memory game is played, the walk questions counted at their doors (`ask.walk`, `ask.home`, `ask.reach`, `ask.near`, `ask.flood`) in all and by the part that asked (owner, 2026-12-22, of 48.6 million walk questions in 31 minutes: "a gate should catch this") | refuses |
 | 35,000 a minute | `perf_check.py` | all parts together over 35,000 calls a game minute (`ALL_MAX`; owner, 2026-12-15) | refuses |
 | engine time | `perf_check.py` | a tape without the engine's time (`UNMEASURED`) | refuses |
 | walk rate | the Brain (`engine_walk`) | more than one engine walk per 10 frames, all askers together (`WALK_FRAMES`): refused in the code, the walk waits for the next slot | built in |
@@ -1203,6 +1211,28 @@ What it logs:
   for a team that isn't a recorded one);
 - `[PUPPET-MADE]`: each recorded team's births by kind.
 
+#### `attack.py`: an attack that decided a top player's game, fought by Anarvā
+`python -I tools/attack.py <out> <replay id> --defend <team> --at 5:00 --to 8:00 [--lead 60] [--ai Anarva:stable]
+[--demo <.sdfz>]`, and `<out> --report` to read a played one again. The replay needs its deep capture first
+(`python -I tools/replay_db.py deep --ids <id,id>`).
+
+The recorded game is set up in the real engine `--lead` seconds before `--at`: every unit, wreck, store and standing order
+as the record has them. Both players' recorded orders run to `--at`; then our installed AI takes the defender's team and
+the attacker's recorded orders go on to `--to`. The attacker does not answer what we do, so only the attack is judged:
+it is never a win against that player.
+
+What it prints:
+- first the position at the handover against the record (units, extractors, stores). A position that drifted proves
+  nothing about the attack;
+- metal lost and killed, our extractors and Commander, beside the recorded player's in the same seconds;
+- `FROZEN at m:ss`: the engine's 30-second hang alarm went off there, how often. The game stood still in our code.
+
+It records our side's decision tape for the whole fight (`tape_<team>.txt`), so another version can be replayed on it.
+
+What it can't carry over: units half built start from nothing, a wreck partly reclaimed comes back whole, and the stores
+can stand above the record's. The widget's `[PUPPET-SET]`, `[PUPPET-STORES]`, `[PUPPET-SEATED]`, `[PUPPET-HIT]` and
+`[PUPPET-DIED]` (with the unit's id, `u=`) lines carry what the report reads.
+
 #### `night_suite.py`: a night's custom games, every human's orders against our AI
 `python -I tools/night_suite.py build` deep-captures each demo of the set once (`n1219_g<N>`, or the capture made
 before: vritra1, yomi1, liduric1, justdvl1), writes every opponent team's orders (`recorded_foe.py` without `--tape`)
@@ -1265,17 +1295,24 @@ Replays a recorded game through the current code (`decide`) and fails on any fra
 owner, 2026-12-14: "you are allowed to losen all gates by 20%", which every limit here has had), any
 fixed fact asked twice, questions (and questions asked again) a unit in use more than 20% above the first half's busiest minutes
 (see
-[engine-questions.md](docs/wiki/engine-questions.md)), or any part of the AI (`[ANV-TIME] jobs`, by name) called 15,600
-times or more in a game minute (`CALLS_MAX`; owner, 2026-12-08: "nothing is allowed to run 13k a minute"): a count
-that high is work done again for what nothing changed, or done per item where one decision covers them, and it prints
-every part over it with its minute (v1a02's fight at our base, 18:00-19:00, had `walk_len` 37,317, `cv.line` and
-`cv.hold` 20,868, `cv.full` 15,041 before the spot loop was made one job per spot and the ground walks were kept). It also fails on any part called more than once a frame on the minute (`PART_MAX`, 2,160 a game minute, 1.2 a frame; owner, 2026-12-10: "NOTHING EVER UNDER 1 PER FRAME") and on all parts together over 35,000 calls a game minute (`ALL_MAX`, a nested part counted under each name it carries; owner, 2026-12-10 at 15,000, 2026-12-14 +20%, 2026-12-15 to 35,000). Engine walks are one per 10 frames at most, all askers together (`engine_walk`, `WALK_FRAMES`; owner, 2026-12-10: "1 walk per 10 frames max"). `--cost` measures what one look of each kind costs
+[engine-questions.md](docs/wiki/engine-questions.md)), or any part of the AI (`[ANV-TIME] jobs`, by name) called 390
+times or more in a game minute (`PART_MAX`; owner, 2026-12-22: "you are not allowed to call anything 390 times a minute,
+your gates should tell you that"; before it 2,160, and a second limit at 15,600, `CALLS_MAX`, that 390 left with nothing
+to catch): a count that high is work done again for what nothing changed, or done per item where one decision covers
+them, and it prints every part over it with its minute. It also fails on all parts together over 35,000 calls a game minute (`ALL_MAX`, a nested part counted under each name it carries; owner, 2026-12-10 at 15,000, 2026-12-14 +20%, 2026-12-15 to 35,000). Engine walks are one per 10 frames at most, all askers together (`engine_walk`, `WALK_FRAMES`; owner, 2026-12-10: "1 walk per 10 frames max"). `--cost` measures what one look of each kind costs
 (its 99th percentile) and fails when it is above `LOOK_MS`. Must pass before every install.
 Each frame is timed by the replaying thread's own CPU cycles (`core-rs/src/clock.rs`, `decide --wall` for the wall
 clock), so it can run while BAR is open: on the wall clock the owner's game made the same frames up to 7x slower (rs275
 to 25:00, 41 frames over at 16:00 in one run, none in the next). Only the frame is timed so; the parts (`[ANV-TIME]
 jobs`) stay on the wall clock, since a cycle read at every part's entry and exit doubled the time it measured.
 `python -I tools/perf_check.py runs/rs275/g00:0 [--to 40:00] [--cost]`
+
+#### `calls_gate.py`: nothing 390 times a game minute, on a late game
+Replays v1a80's tape to 31:11 through the current code and fails on every part or inner question at `perf_check.PART_MAX`
+in any minute, worst first, with its peak minute, how many minutes were at the limit and the total. `--log <file>` reads
+a log already replayed. `gate.py` runs it before the memory game: the older checks came after a won game, and were
+never reached by a version that lost it.
+`python -I tools/calls_gate.py [--log runs/sim/late_x.txt]`
 
 #### `same.py`: a change of structure decides as before
 Replays the gate tapes (rs275 team 0, the 1v1; rs278 team 8, an 8v8 of Anarvas) through the current code and keeps what
@@ -1361,6 +1398,15 @@ It prints each game's totals and the fights whose losses ran farthest over their
 `overrated` and `unclosed` gates and the overview. `python -I tools/fight_close.py runs/sim/fc_od104_0 [more runs]
 [--worst N]`
 
+#### `join_close.py`: micro's fights, forecast against what happened, unit by unit
+Micro prices a fight before it sends free units to it (`[ANV-JOIN]`: the clump, every unit of ours in it, its damage, its
+first shot and its death as forecast; `[ANV-STEP] ... joins`). From a memory game's `truth.txt` this closes each one over
+its own forecast seconds: the clump's health against the damage dealt, the loss against the forecast loss, the share of
+joins within half to twice. Then every unit forecast to fire that hit nothing, once, under the first cause that holds
+(died, its order ended, sent elsewhere, out of reach, in reach without a hit, or the clump already dead), weighed by its
+forecast damage: which assumption broke. Part of the overview; a real game has no `truth.txt` and is skipped.
+`python -I tools/join_close.py runs/sim/blip_1 [more runs] [--worst N]`
+
 #### `cob_check` (core-rs example): BAR's unit scripts against memory's poses
 
 `cargo run --release --example cob_check -- [scripts dir]` runs every builder's and plant's compiled script
@@ -1389,6 +1435,26 @@ and next waypoint, wanted and current speed, progress). What the deep capture (o
 steps a walk frame by frame. v1a78's Cortex commander showed it: within a step of its last waypoint the engine steers at
 the goal itself, cut to 0.41 elmos a frame (`ChangeSpeed` at `atEndOfPath`), which memory did not model.
 
+#### `walk_close.py`: each builder's walk forecast against the walk it made
+
+Pairs every build order of a memory game with the builder's own places (`bpos` rows of `truth.txt`) and sets the real
+seconds against the walk over the pieces the Brain uses and over the fine field, by length of walk and by how far the
+hull stood off the way. `python -I tools/walk_close.py runs/sim/nBp_0 [more runs]`; in the overview.
+
+#### `com_close.py`: the commander's priced risk against what stood on the trip
+
+Walks every trip the commander weighed (`com_risk` over `stake` in `[ANV-BELOW]` and `[ANV-PICK]`) again in the game's truth:
+to the site, the job, and home. Who of theirs came within its sight is who it would have met, and the square law says what
+share of its life they cost. Prints priced against true by band; `--to 10:00`, `--list`. Units that would have turned to a
+commander that never came are not in it. `python -I tools/com_close.py runs/sim/mt_0 [more runs]`; in the overview.
+
+#### `finish_close.py`, `claim_close.py`, `bomb_close.py`: three more forecasts closed
+
+Run by nothing until 2026-12-22 (owner: "optimize and use all tests"); in the overview since. `finish_close.py`: a job's
+forecast seconds against when its building was done, by how many frames stood open beside it. `claim_close.py`: the
+extractors we forecast the other side to have (`[ANV-CLAIM]`) against those that stood, as precision and recall.
+`bomb_close.py`: each bomber run's kill and loss forecast (`[ANV-BOMB]`) against what it did. All need `truth.txt`.
+
 #### `pick_close.py`: each job's finish forecast against what happened
 Every builder's pick says when its job will be done (`[ANV-PICK] ... kind:def@x,z v= t=`, walk and build). The round's lead
 for that builder (`[ANV-COMMAND] ... split ... #u=n/m:def@x,z`) is paired, once per job, with the frame of that kind
@@ -1402,8 +1468,8 @@ runs/sim/ko_0/g00 [--team 0] [-v]`
 Every pick prices a site with the share of a raid on it we win (`held=`, `won=`). This sets each price against the
 building put there and whether the enemy killed it within the pick's horizon. `python -I tools/hold_check.py rs263`
 reads a real game's deep capture. `python -I tools/hold_check.py runs/sim/self72 [--team 1]` judges an in-memory game
-against the world model's own truth (`g00/truth.txt`: every unit born, finished and killed - a `dead` line ends with the
-killer's team, id and kind, `-` for none - and the armed units' places each second, written by `play`). A building no raid came near within its horizon counts as kept: it stood, so a
+against the world model's own truth (`g00/truth.txt`: every unit born, finished and killed - a `born` line ends with the
+id of its builder, a `dead` line with the killer's team, id and kind, `-` for none - and the armed units' places each second, written by `play`). A building no raid came near within its horizon counts as kept: it stood, so a
 low price on it was wrong (`(no raid came)` in `--list`, counted on the summary line).
 
 #### `shots.py`: how weapons really land

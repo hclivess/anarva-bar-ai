@@ -137,8 +137,8 @@ pub struct MexFacts {
 }
 /// a raid against our mix, with the prices its dps reads (`Defs::dps_n`: their energy income and store, the spacing)
 pub type EnKey = (Vec<(i32, u32)>, Vec<(i32, u32)>, u32, u32, u32);
-/// a spot's hold this frame: held, towered, back (if not towered), won, its life
-pub type SpotHold = (f32, bool, f32, f32, Option<f32>);
+/// the hold of a piece of the map (`ground::area_of`) against their raid: held, back, won
+pub type SpotHold = (f32, f32, f32);
 
 use crate::det::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
@@ -234,10 +234,58 @@ pub struct Counters {
 #[derive(Default)]
 pub struct OwnLists {
     pub fighters: Vec<(Vec3, i32)>,
+    /// `fighters` as the clumps they stand in: (where one of them stands, its kind, how many of the kind stand on that
+    /// piece of ground, `clump`). What asks how long each fighter walks asks it once a clump
+    pub clumps: Vec<(Vec3, i32, u32)>,
     pub towers: Vec<(Vec3, i32)>,
     /// what of ours sees or hears: (where, its sight or radar radius, the larger), for the warning a raid gives as it comes
     /// into view (`Brain::warning`)
     pub eyes: Vec<(Vec3, f32)>,
+}
+
+/// The piece of ground a unit of a kind stands on, the pieces the walks are read over (`ground::BLOCK`): units of one kind
+/// on one piece walk alike to anywhere, to within the piece's width
+pub(crate) fn clump(def: i32, p: Vec3) -> (i32, i32, i32) {
+    let w = 2.0 * ground::SQ * ground::BLOCK as f32;
+    (def, (p.x / w).floor() as i32, (p.z / w).floor() as i32)
+}
+
+/// Units as the clumps they stand in, in the order met (`OwnLists::clumps`)
+pub(crate) fn clumps(units: &[(Vec3, i32)]) -> Vec<(Vec3, i32, u32)> {
+    let mut at: crate::det::HashMap<(i32, i32, i32), usize> = Default::default();
+    let mut out: Vec<(Vec3, i32, u32)> = Vec::new();
+    for &(p, d) in units {
+        let i = *at.entry(clump(d, p)).or_insert(out.len());
+        match out.get_mut(i) {
+            Some(c) => c.2 += 1,
+            None => out.push((p, d, 1)),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod clump_tests {
+    use super::*;
+
+    /// 90 fighters of three kinds in two places are six walks, and every fighter is still counted
+    #[test]
+    fn an_army_in_two_places_is_a_few_walks() {
+        let units: Vec<(Vec3, i32)> = (0..90)
+            .map(|i| (Vec3::new(if i % 2 == 0 { 1100.0 } else { 5000.0 } + (i % 7) as f32 * 8.0, 0.0, 1100.0), i % 3))
+            .collect();
+        let c = clumps(&units);
+        assert_eq!(c.len(), 6);
+        assert_eq!(c.iter().map(|x| x.2).sum::<u32>(), 90);
+    }
+
+    /// The opposite: fighters spread over the map stay apart, and two kinds on one piece do too
+    #[test]
+    fn fighters_apart_are_not_one() {
+        let units: Vec<(Vec3, i32)> = (0..10).map(|i| (Vec3::new(i as f32 * 600.0, 0.0, 0.0), 1)).collect();
+        assert_eq!(clumps(&units).len(), 10);
+        assert_eq!(clumps(&[(Vec3::default(), 1), (Vec3::default(), 2)]).len(), 2);
+    }
 }
 
 /// The army's wake by engine event topic (`crate::ffi::events`), the part named in `[ANV-TIME] jobs`
@@ -434,7 +482,7 @@ pub struct Brain {
     /// `raid_first` at a tower site for this frame, by site, `ready` and `raider` (their bits): every builder's tower job
     /// asked it for the same sites (rs265 decide 20:00: `tower.raid=4617/585933`)
     pub raid_first_cache: memo::Memo<(u32, u32, u32, u32), (Vec<(i32, f32)>, f32, f32)>,
-    /// `Brain::front_lead`: the frame it was worked out on and their largest lead over our fighters at any building of ours
+    /// `Brain::front_lead`: the slow pass (`memo_period`) it was worked out in and their largest lead over our fighters at any building of ours
     pub front_cache: std::cell::Cell<(i32, f32)>,
     /// `spot_held` by its inputs (`spot_held_memo`): the same spot, raid and extractor for every builder, until a hold news
     pub held_cache: memo::Memo<HeldKey, Option<std::rc::Rc<HeldParts>>>,
@@ -453,12 +501,40 @@ pub struct Brain {
     pub pick_period: std::cell::Cell<i32>,
     /// the pick's news (`memo::Forget::News`): its count and the key it was last read at
     pub news: std::cell::Cell<(i64, Option<u64>)>,
+    /// the frame that news last moved on, and who there was to work then (`econ::news_due`)
+    pub news_at: std::cell::Cell<Option<(i32, u64)>>,
+    /// the builder in the pick queue the wrecks were read for (`read_wrecks`)
+    pub wrecks_for: std::cell::Cell<Option<(i32, i32)>>,
+    /// the round the plants' worth to a builder is worked out in, the frame it began and the news then (econ.rs
+    /// `lab_output_value`)
+    pub plant_round: std::cell::Cell<(i64, Option<(i32, i64)>)>,
+    /// the builders the prices since then read as free for want of a plan (econ.rs `constructor_value_now`, `read_news`)
+    pub read_free: std::cell::RefCell<std::collections::BTreeSet<i32>>,
     /// the same without the claims (`memo::Forget::SpotNews`): what one spot is worth to a new constructor
     pub spot_news: std::cell::Cell<(i64, Option<u64>)>,
     /// a spot's hold's news (`memo::Forget::HoldNews`): its count and the key it was last read at
     pub hold_news: std::cell::Cell<(i64, Option<u64>)>,
     /// the frame each of those two last moved on, the spots' then the hold's: neither does again for 10 s (`read_news`)
     pub spot_news_at: std::cell::Cell<(Option<i32>, Option<i32>)>,
+    /// the spots worked out for a new constructor (`econ::spot_weighed`): this frame's (frame, count), and the minute's
+    /// (frame of the most, the most, all)
+    pub spots_frame: std::cell::Cell<(i32, i64)>,
+    pub spots_most: std::cell::Cell<(i32, i64, i64)>,
+    /// the constructors' news (`memo::Forget::ConNews`): its count, and the spots' news it was last worked out for
+    pub con_news: std::cell::Cell<i64>,
+    pub con_for: std::cell::Cell<i64>,
+    /// the walks over the spots the picks asked for under the last news any asked under: the lab's place, the extractors
+    /// weighed with whether our builders share them, and that news (`econ::spot_asked`, `econ::last_asked`)
+    pub cv_asked: std::cell::RefCell<BTreeMap<econ::AskKey, econ::Asked>>,
+    /// the set of spot values being worked out, and what it has kept so far (`econ::spot_refresh`)
+    pub cv_next: std::cell::RefCell<Option<econ::SpotRefresh>>,
+    pub hold_next: memo::Memo<(i32, i32), SpotHold>,
+    pub cv_spot_next: memo::Memo<(i32, i32, i32, i32, u64, i32, usize), Option<(f32, f32, f32)>>,
+    /// the walks the set in use has whole: the lab's place, and the best spot and best one passed over for the note
+    /// (`cv_note`)
+    pub cv_seen: std::cell::RefCell<BTreeMap<econ::AskKey, (Vec3, econ::SpotWalk)>>,
+    /// the walks asked that the set in use lacks, each with the event it was asked for (`econ::spot_asked`)
+    pub cv_late: std::cell::RefCell<Vec<((econ::SpotAsk, econ::SpotWalk, Vec<usize>), Option<crate::cause::Cause>)>>,
     pub pick_frame: std::cell::Cell<i32>,
     /// the attempts the pick under way has taken (`[ANV-CUTS]` when it ends or is dropped)
     pub pick_tries: std::cell::Cell<u32>,
@@ -506,9 +582,15 @@ pub struct Brain {
     /// game"; `[ANV-LINE]`, the sim's loop reads it), and the first one's words, said at the next update
     pub line: std::cell::Cell<u32>,
     pub line_why: std::cell::RefCell<Option<String>>,
-    /// the kinds a raid from their base can be (`raid_kinds`' ids), read once an update for `raid_home`: keyed by the
-    /// update's second, as `tour_cache` forgets on each update
-    pub raid_ids: std::cell::RefCell<Option<(u32, Vec<i32>)>>,
+    /// how far a raid from their base walks to each place asked (`raid_home`), kept until their home or their raid's move
+    /// types change
+    pub home_walks: std::cell::RefCell<est::walk::HomeWalks>,
+    /// what the commander runs to (`com_cover`), by the clock it was read at, the army's share and the commander's kind:
+    /// one answer for every job and every step weighed until the world is read again
+    pub com_covers: std::cell::RefCell<Option<((u32, u32, i32), std::rc::Rc<Vec<(f32, est::walk::Places)>>)>>,
+    /// when the first can be at a place, kept over one slow pass (`est::arrive`): their armed units, our guards, their
+    /// builders
+    pub arrivals: std::cell::RefCell<[Option<(i32, std::rc::Rc<est::arrive::Arrivals>)>; 3]>,
     /// the owner's hard rules broken (`cause`; 2026-12-12), the game ends on any: work done for no engine event
     /// (`[ANV-UNBOUND]`), an engine question outside the one world read (`[ANV-READER]`), an order outside the one
     /// decision round (`[ANV-DECIDER]`)
@@ -556,12 +638,12 @@ pub struct Brain {
     /// and the share held, the raider's speed and when it can come (their bits), kept until a spot news (as the
     /// constructor's spot holds are, `spot_hold_cache`)
     pub mex_facts: memo::Memo<(usize, i32, i32, u32, u32), std::rc::Rc<MexFacts>>,
-    /// `raid_by`'s part that doesn't read the time asked, by place for the frame: each known armed enemy's walk there (in
-    /// the world's order), the fighter metal known, the kinds seen, whether their commander is known. Walked over every
+    /// `raid_by`'s part that doesn't read the time asked, by place for the frame: each known armed enemy's walk there and
+    /// how far it may have gone since it was seen (in the world's order), the fighter metal known, the kinds seen, whether their commander is known. Walked over every
     /// enemy at each call, the commander's round trip at every spot alone was `mex.r.com=421/123239` ms a game minute
     /// (rs275 replayed, 12:00). Bounded by the places asked in one frame
     pub raid_by_base:
-        memo::Memo<(u32, u32), std::rc::Rc<(Vec<(i32, f32)>, f32, Vec<(i32, f32)>, bool)>>,
+        memo::Memo<(u32, u32), std::rc::Rc<(Vec<(i32, f32, f32)>, f32, Vec<(i32, f32)>, bool)>>,
     /// a raid's strength against our mix (`raid_strength`), by everything it reads; emptied every frame. Every spot's
     /// hold asked it again for the same raid (rs266 31:00 replayed: `held.en=1739/89374` ms)
     pub en_cache: memo::Memo<EnKey, f32>,
@@ -688,8 +770,9 @@ pub struct Brain {
     /// The hunts' fights: each side's strength on the other (`force_of`) by `dps_vs`'s stamp and the two lists of kinds
     /// and numbers, kept while in use (`hunt`)
     pub hunt_fights: memo::Memo<((u32, u32, u32, u64), Vec<(i32, u32)>, Vec<(i32, u32)>), (f32, f32)>,
-    /// `lab_output_value` per (lab, site, metal, energy, span, metal price, store room), for the update
-    pub lab_out_cache: memo::Memo<(i32, u32, u32, u32, u32, u32, u32, u32), f32>,
+    /// `lab_output_value`'s curve: (lab, site, seconds as a power of two, share of its full draw, metal priced below 1) ->
+    /// worth, for the 10 s round (`plant_round`)
+    pub lab_out_cache: memo::Memo<(i32, u32, u32, i32, usize, bool), f32>,
     /// `did_parts` by kind, for the frame
     pub did_cache: memo::Memo<i32, (f32, Vec<(i32, f32, f32, f32, f32, f32)>)>,
     /// Each lab's fighter beside each constructor kind, by the split's own measure (`split_value`), until the news
@@ -704,10 +787,13 @@ pub struct Brain {
     pub lab_reach: std::cell::RefCell<BTreeMap<i32, f32>>,
     /// the last lab split weighed (`lab_output_value`), for the lab's note
     pub split_note: std::cell::RefCell<String>,
-    /// an extractor spot's hold this frame, the same from every lab site and lab: (spot x, z, extractor def) -> (held,
-    /// towered, back, won, its life). Worked out again for every site, the lab pick took 40 ms a call on Comet Catcher
+    /// the hold of each piece of the map with an open spot, the same from every lab site and lab and for every spot and
+    /// extractor in it: `ground::area_of` -> (held, back, won). Worked out again for every site, the lab pick took 40 ms a call on Comet Catcher
     /// Remake (rs264 4:24 `lab=32349/750`), the game at a third of real time
-    pub spot_hold_cache: memo::Memo<(i32, i32, i32), SpotHold>,
+    pub spot_hold_cache: memo::Memo<(i32, i32), SpotHold>,
+    /// when their raid can be at a spot (`raid_home`), by the spot, their raid's start and pace: one walk a spot and frame
+    /// for every lab and constructor that weighs it (`constructor_value_now`)
+    pub spot_raid_cache: memo::Memo<(i32, i32, u32, u32), f32>,
     /// each spot's outcome in a constructor's value (`constructor_value_now`), kept for the pick's update so a cut walk
     /// goes on where it stopped: (lab def, lab x, z, constructor, at face, extractor, spot) -> value, None if passed over
     pub cv_spot_cache: memo::Memo<(i32, i32, i32, i32, u64, i32, usize), Option<(f32, f32, f32)>>,
@@ -755,7 +841,7 @@ pub struct Brain {
     /// when anything out of their advanced lab (or the lab) was first seen or heard (seconds; infinite until then): from
     /// it their income counts their extractors upgraded
     pub their_t2_at: std::cell::Cell<f32>,
-    pub force_cache: std::cell::RefCell<Option<(f32, std::rc::Rc<army::ForceCtx>)>>,
+    pub force_cache: std::cell::RefCell<Option<(i32, std::rc::Rc<army::ForceCtx>)>>,
     /// their metal income as read from their extractors seen (at least ours), and its sum over the game
     pub their_m_inc: f32,
     /// what `their_m_inc` was the most of: their extractors seen, their commander's chain of extractors, our own peak
@@ -764,6 +850,12 @@ pub struct Brain {
     pub their_inc_parts: [f32; 5],
     /// the walker seconds their known buildings took off the commander's chain (`spent=` in the income bracket)
     pub their_spent_s: std::cell::Cell<f32>,
+    /// our metal in extractors over the game, what their claims are paced by (`est::claims::Pace`)
+    pub mex_pace: std::cell::RefCell<est::claims::Pace>,
+    /// how eagerly they take spots next to us, fitted to our looks (`est::claims::eager`), and what it was fitted to: the
+    /// spots looked at, those seen taken, our pace's steps, their builders known, the spots free to them. Fitted again
+    /// when one of these changed
+    pub their_eager: std::cell::Cell<(f32, [usize; 5])>,
     /// the spots their chain has claimed by now (`com_chain`): place, the second its extractor is forecast to stand, its
     /// rate. What a player knows of the other side's extractors before seeing them: the ones nearest their start, taken
     /// in the order a builder reaches them. Read by the raid (`raid_party`) as extractors not yet seen, and closed
@@ -961,8 +1053,8 @@ pub struct Brain {
     /// what a helper's (or a builder that found nothing's) last weighing read (`pick_key`): it is weighed again when that
     /// changed, not at every slow update (gate14 replayed, minute 22: the commander assisting, weighed every 15 frames,
     /// each weighing every wreck again: `Feature_getReclaimLeft@reclaim.weigh` 10,231 of 10,231 asked again)
-    /// the key each waiting builder was weighed on, and the claims it saw then (`follow_plan`'s caller)
-    pub weighed_on: BTreeMap<i32, (PickKey, Vec<(i32, Vec3, i32)>)>,
+    /// the key each builder was weighed on, the claims it saw then and the frame (`follow_plan`'s caller; `help_stands`)
+    pub weighed_on: BTreeMap<i32, (PickKey, Vec<(i32, Vec3, i32)>, i32)>,
     /// the frame the world was last read (`world.refresh`): the memos of a pass (`memo::Forget::Frame`) hold while the world they
     /// read stands, so the builders weighed one a frame after a slow update share them as they did weighed together
     pub epoch: i32,
@@ -1612,9 +1704,23 @@ impl Brain {
             hold_seen: Default::default(),
             pick_period: std::cell::Cell::new(0),
             news: std::cell::Cell::new((0, None)),
+            news_at: std::cell::Cell::new(None),
+            plant_round: std::cell::Cell::new((0, None)),
+            wrecks_for: std::cell::Cell::new(None),
+            read_free: Default::default(),
             spot_news: std::cell::Cell::new((0, None)),
             hold_news: std::cell::Cell::new((0, None)),
             spot_news_at: std::cell::Cell::new((None, None)),
+            spots_frame: std::cell::Cell::new((-1, 0)),
+            spots_most: std::cell::Cell::new((0, 0, 0)),
+            con_news: std::cell::Cell::new(0),
+            con_for: std::cell::Cell::new(0),
+            cv_asked: Default::default(),
+            cv_next: Default::default(),
+            hold_next: memo::Memo::new("hold_next", memo::Forget::ConNews),
+            cv_spot_next: memo::Memo::new("cv_spot_next", memo::Forget::ConNews),
+            cv_seen: Default::default(),
+            cv_late: Default::default(),
             pick_frame: std::cell::Cell::new(0),
             pick_tries: std::cell::Cell::new(0),
             pick_at: (Vec3::default(), 0.0),
@@ -1641,7 +1747,9 @@ impl Brain {
             apart: Default::default(),
             line: Default::default(),
             line_why: Default::default(),
-            raid_ids: Default::default(),
+            home_walks: Default::default(),
+            arrivals: Default::default(),
+            com_covers: Default::default(),
             breaches: Default::default(),
             // the first pass answers the engine's init, under which the brain is made (`engine::start`)
             event_news: [crate::cause::now(); 4],
@@ -1721,7 +1829,7 @@ impl Brain {
             lab_when: Default::default(),
             whole_force_cache: memo::Memo::new("whole_force_cache", memo::Forget::Update),
             split_cache: memo::Memo::new("split_cache", memo::Forget::Update),
-            lab_out_cache: memo::Memo::new("lab_out_cache", memo::Forget::Update),
+            lab_out_cache: memo::Memo::new("lab_out_cache", memo::Forget::Round),
             hunt_fights: memo::Memo::new("hunt_fights", memo::Forget::Unused),
             did_cache: memo::Memo::new("did_cache", memo::Forget::Frame),
             // not at a claim: a claim takes one spot from the constructors' stream and changes no fighter's trade against
@@ -1731,8 +1839,9 @@ impl Brain {
             reclaim_reach: memo::Memo::new("reclaim_reach", memo::Forget::Update),
             lab_reach: Default::default(),
             split_note: Default::default(),
-            spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::SpotNews),
-            cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::SpotNews),
+            spot_hold_cache: memo::Memo::new("spot_hold_cache", memo::Forget::ConNews),
+            spot_raid_cache: memo::Memo::new("spot_raid_cache", memo::Forget::Frame),
+            cv_spot_cache: memo::Memo::new("cv_spot_cache", memo::Forget::ConNews),
             enemy_cache: Default::default(),
             first_lab: None,
             their_t2_at: std::cell::Cell::new(f32::INFINITY),
@@ -1754,6 +1863,8 @@ impl Brain {
             their_m_inc: 0.0,
             their_inc_parts: [0.0; 5],
             their_spent_s: std::cell::Cell::new(0.0),
+            mex_pace: Default::default(),
+            their_eager: std::cell::Cell::new((1.0, [usize::MAX; 5])),
             their_claims: std::cell::RefCell::new(Vec::new()),
             claims_told: 0,
             their_income_total: 0.0,
@@ -1949,7 +2060,7 @@ impl Brain {
             g.log(&format!(
                 "[ANV-THEIRSTART] ms: theirs={t_first:.0} ours={t_mine:.0} values={t_values:.0} players={:.0} n_their={n_their} parts {}",
                 t0.elapsed().as_secs_f64() * 1e3 - t_first - t_mine - t_values,
-                b.job_ms.borrow().iter().filter(|(k, _)| k.starts_with("start_") || k.starts_with("walk") || **k == "path").map(|(k, (t, c))| format!("{k}={t:.0}/{c}")).collect::<Vec<_>>().join(" ")
+                b.job_ms.borrow().iter().filter(|(k, _)| k.starts_with("start") || k.starts_with("walk") || **k == "path").map(|(k, (t, c))| format!("{k}={t:.0}/{c}")).collect::<Vec<_>>().join(" ")
             ));
             // a value below zero is a start too: what the other side holds counts against it (start.rs), so any weighed
             // candidate stands (rs128: v=-182 left the assumed start at the box centre)
@@ -2018,6 +2129,7 @@ impl Brain {
                 l.eyes.push((o.pos, d.los.max(d.radar)));
             }
         }
+        l.clumps = clumps(&l.fighters);
         let l = std::rc::Rc::new(l);
         *self.own_lists_cache.borrow_mut() = (gen, l.clone());
         l
@@ -2301,7 +2413,9 @@ impl Brain {
             memo::Forget::Never | memo::Forget::Stamp => 0,
             memo::Forget::Update => self.memo_period() as i64,
             memo::Forget::News => self.news.get().0,
+            memo::Forget::Round => self.plant_round.get().0,
             memo::Forget::SpotNews => self.spot_news.get().0,
+            memo::Forget::ConNews => self.con_news.get(),
             memo::Forget::HoldNews => self.hold_news.get().0,
             memo::Forget::Frame => self.epoch as i64,
             memo::Forget::Unused => self.period() as i64
@@ -2504,6 +2618,18 @@ impl Brain {
                 self.event_news[NEWS_WORLD].get_or_insert(c);
             }
         }
+        // what a new constructor is worth at the spots, worked out one spot further for the news that changed it. On every
+        // frame, not in the pass below: that one runs on every fifteenth, and the set took 434-989 frames to be whole
+        // where it has some 120 spots (v1a42 and g8v8b replayed)
+        let refreshing = self.cv_next.borrow().is_some() || !self.cv_late.borrow().is_empty();
+        if refreshing {
+            self.now = f as f32 / FPS;
+            let t = std::time::Instant::now();
+            let prev = crate::tape::scope_enter("spots");
+            self.spot_refresh(g);
+            crate::tape::scope_leave(prev);
+            self.time_ms[2] += t.elapsed().as_secs_f64() * 1000.0;
+        }
         // a pass runs on an engine event only, never on the clock (owner, 2026-12-12: "implement the work done only on events")
         if f % SLOW != 0 || !self.dirty {
             // the army decides on its own frame, the one farthest from the slow passes on either side (7 and 8 frames
@@ -2622,6 +2748,7 @@ impl Brain {
                         let prev = crate::tape::scope_enter("w.ground");
                         g.ask_for(Some((self.budget.miss_over.clone(), self.pick_frame.get())));
                         g.answer_wants();
+                        self.read_wrecks(g);
                         g.ask_for(None);
                         self.read_walk(g);
                         crate::tape::scope_leave(prev);
@@ -2637,6 +2764,9 @@ impl Brain {
                     self.time_ms[2] += t.elapsed().as_secs_f64() * 1000.0;
                 }
                 self.frame_cost(c0, f, before);
+            } else if refreshing {
+                self.frame_jobs_start = self.job_ms.borrow().clone();
+                self.frame_cost(c0, f, self.time_ms);
             }
             return;
         }
@@ -3032,31 +3162,31 @@ impl Brain {
             }
             // what one claim spends on the energy for its extractor's upkeep (in `build`)
             let upkeep_s = upkeep * if e_s.is_finite() { e_s / c.build_speed.max(f32::EPSILON) } else { 0.0 };
-            let (mut next_spent, mut upkeep_paid, mut spent_s) = (0usize, 0.0f32, 0.0f32);
-            let (mut at, mut clock, mut sum) = (self.enemy_home, 0.0f32, 0.0f32);
-            let mut claimed: Vec<&Spot> = Vec::new();
-            // when each claim was paid, in the chain's clock: the upgrades below are paid out of the same share after them
-            let mut paid_at: Vec<f32> = Vec::new();
             // ...and it pays for each extractor (with the energy its upkeep takes) out of the share of its metal that we
             // put into ours, both facing the same choices (as the army's `mirror` reads their pace off ours): the rest
             // goes to labs, fighters and towers we have not seen. Claims free of charge, their income read 121.3 at 7:00
-            // against 25.0 true (sim idle52, team 1); paid out of all they earned, 82.3 at 7:00 against 31.8 (sim idle53)
+            // against 25.0 true (sim idle52, team 1); paid out of all they earned, 82.3 at 7:00 against 31.8 (sim idle53).
+            // The share is the one we had put in at that same second, times how eagerly they expand next to us, which our
+            // looks tell (`est::claims`). Two players' shares differ 1.4-1.7x in the median 1v1 (368 of them in
+            // runs/replays_deep.db, at 4:00-10:00), so ours alone says little: with ours at .27 against .15 theirs, their income
+            // read 66 at 6:00 against 24 true, and the army we feared with it (sims sh_0-6)
             let e_m = t1().filter(|d| !d.mobile && !d.factory && d.make_e - d.upkeep_e > 0.0)
                 .map(|d| d.cost_m / (d.make_e - d.upkeep_e)).fold(f32::INFINITY, f32::min);
             let paid_m = |d: &Def| d.cost_m + if e_m.is_finite() { d.upkeep_e.max(0.0) * e_m } else { 0.0 };
             let claim_m = t1().filter(|d| d.is_mex()).map(paid_m).fold(f32::INFINITY, f32::min);
             let claim_m = if claim_m.is_finite() { claim_m } else { 0.0 };
-            let (mut on_mex, mut on_all) = (0.0f32, 0.0f32);
+            let mut on_mex = 0.0f32;
             for d in self.world.own.values().filter(|o| o.done).map(|o| o.def).chain(self.world.deaths.iter().map(|d| d.0))
                 .filter_map(|d| self.defs.get(d)).filter(|d| !d.commander)
             {
-                on_all += d.cost_m;
                 if d.is_mex() {
                     on_mex += paid_m(d);
                 }
             }
-            let share = if on_mex > 0.0 { (on_mex / on_all.max(f32::EPSILON)).min(1.0) } else { 1.0 };
-            let mut bank = (self.start_m.max(0.0) + c.make_m * lab_s) * share;
+            let our_earned = self.start_m.max(0.0) + self.our_income_total;
+            let now_s = f as f32 / FPS;
+            self.mex_pace.borrow_mut().told(now_s, on_mex, our_earned, self.spots.len());
+            let pace_m = self.mex_pace.borrow();
             // a spot we saw empty is theirs again from that look on, once a builder of theirs has been back to it: dropped
             // for good at the first look, their income fell the more we looked, from 121.3 at 7:00 to 4.3 at 17:00 against
             // 89.2 true with 33 extractors (sim idle52). In the chain's clock; none for one not looked at or seen taken
@@ -3064,10 +3194,24 @@ impl Brain {
                 .filter_map(|e| self.defs.get(e.def).filter(|d| d.is_mex())
                     .map(|d| (e.pos, (d.xsize.max(d.zsize) * 8) as f32)))
                 .collect();
-            let mut left: Vec<(&Spot, f32)> = left.drain(..).map(|s| {
+            let left: Vec<(&Spot, f32)> = left.drain(..).map(|s| {
                 let taken = seen_mex.iter().any(|(p, r)| p.d2(&s.pos) <= *r);
                 (s, if s.looked > 0 && !taken { s.looked as f32 / FPS - lab_s } else { f32::NEG_INFINITY })
             }).collect();
+            // the walk, at how eagerly they expand: the spots claimed, when each was paid (in the chain's clock: the upgrades
+            // below are paid after them), what they yield and the seconds their known buildings took. `line`: the spots
+            // are walked in the order given, each with its walk's seconds beside it, and no look moves a claim (what the
+            // looks are then held against)
+            let chain = |eager: f32, mut left: Vec<(&Spot, f32)>, line: bool| {
+            let (mut next_spent, mut upkeep_paid, mut spent_s) = (0usize, 0.0f32, 0.0f32);
+            let (mut at, mut clock, mut sum) = (self.enemy_home, 0.0f32, 0.0f32);
+            let mut claimed: Vec<Spot> = Vec::new();
+            let mut paid_at: Vec<f32> = Vec::new();
+            // what they have earned by `clock`
+            let mut earned = self.start_m.max(0.0) + c.make_m * lab_s;
+            if line {
+                left.reverse();
+            }
             while !left.is_empty() {
                 // the buildings known by now took their time first (energy past what the claims' upkeep paid)
                 while next_spent < spent.len() && spent[next_spent].0 <= clock {
@@ -3081,45 +3225,87 @@ impl Brain {
                     };
                     spent_s += t;
                     let to = clock + t / walkers(clock);
-                    bank += (c.make_m + sum) * share * (to - clock);
+                    earned += (c.make_m + sum) * (to - clock);
                     clock = to;
                     next_spent += 1;
                 }
                 if clock > now {
                     break;
                 }
-                let step = |s: &Spot| self.walk_own(c, at, s.pos, 0.0) + build;
                 // when each would stand: the walk and the build at the walkers' pace, and no sooner than its build after we
                 // looked at that spot and saw none (v1a12: the chain read 43.3 at 8:00 against 22.7 true, every spot
                 // within its walk counted though our eyes had seen them empty)
                 let pace = walkers(clock);
-                let up = |&(s, empty): &(&Spot, f32)| {
-                    // along: the walk is the door's (`step`); `pace` is how many walk at once
-                    let t = clock + step(s) / pace;
-                    if empty >= t { empty + build } else { t }
+                // along: `walk` is the door's, or its bound (`line_own`); `pace` is how many walk at once
+                let ends = |walk: f32| clock + (walk + build) / pace;
+                let (s, to) = if line {
+                    let Some((s, walk)) = left.pop() else { break };
+                    // along: `walk` is the door's (`walk_own`, read once per spot below); `pace` is how many walk at once
+                    (s, clock + (walk + build) / pace)
+                } else {
+                    // the spot whose claim stands first: walked to only while it can still be the one. Every spot left
+                    // walked to at every claim was 8.5 million walks of a 31-minute game (v1a80 replayed)
+                    let Some((to, k)) = est::walk::nearest_of(
+                        left.len(),
+                        |i| est::walk::claim_least(left[i].1, ends(self.line_own(c, at, left[i].0.pos, 0.0))),
+                        |i| est::walk::claim_up(left[i].1, ends(self.walk_own(c, at, left[i].0.pos, 0.0)), build),
+                    ) else {
+                        break;
+                    };
+                    (left.swap_remove(k).0, to)
                 };
-                let k = (0..left.len())
-                    .min_by(|&x, &y| up(&left[x]).total_cmp(&up(&left[y])))
-                    .unwrap_or(0);
-                let to = up(&left[k]);
-                let (s, _) = left.swap_remove(k);
-                bank += (c.make_m + sum) * share * (to - clock);
+                earned += (c.make_m + sum) * (to - clock);
                 clock = to;
-                // not paid for yet: it stands once what comes in has paid the rest
-                if bank < claim_m {
-                    clock += (claim_m - bank) / ((c.make_m + sum) * share).max(f32::EPSILON);
-                    bank = claim_m;
-                }
-                if clock > now {
+                // not paid for yet: it stands once their share for extractors has paid it and those before it
+                let need = claim_m * (claimed.len() + 1) as f32;
+                let paid = pace_m.paid_when(eager, clock + lab_s, earned, c.make_m + sum, need, now_s, our_earned) - lab_s;
+                if paid > now {
                     break;
                 }
-                bank -= claim_m;
+                earned += (c.make_m + sum) * (paid - clock).max(0.0);
+                clock = clock.max(paid);
                 paid_at.push(clock);
                 sum += s.metal * ext;
                 upkeep_paid += upkeep_s;
                 at = s.pos;
-                claimed.push(s);
+                claimed.push(s.clone());
             }
+            (claimed, paid_at, sum, spent_s)
+            };
+            // how eagerly they expand next to us, by our looks: each spot looked at was taken then or it was not, and the
+            // walk says for each whether it was. An extractor of theirs known counts from when we first knew it, one we
+            // killed too: the spot is empty by our doing, not by their pace (sim lk_3: killed at 2:29 at (6800,752), looked at
+            // 2:32, and their pace read slower for it)
+            let spot_r = t1().filter(|d| d.is_mex()).map(|d| (d.xsize.max(d.zsize) * 8) as f32).fold(0.0, f32::max);
+            let looks: Vec<(Vec3, f32, bool)> = left.iter().filter_map(|&(s, _)| {
+                let since = self.world.enemies.values()
+                    .filter(|e| self.defs.get(e.def).is_some_and(|d| d.is_mex() && e.pos.d2(&s.pos) <= (d.xsize.max(d.zsize) * 8) as f32))
+                    .map(|e| e.since).min();
+                let killed = self.world.killed_mex.iter().filter(|k| k.0.d2(&s.pos) <= spot_r).map(|k| k.1).min();
+                est::claims::look(s.looked, since, killed).map(|(t, taken)| (s.pos, t as f32 / FPS - lab_s, taken))
+            }).collect();
+            let seen = looks.iter().filter(|o| o.2).count();
+            let key = [looks.len(), seen, pace_m.len(), starts.len() + ends.len(), left.len()];
+            if self.their_eager.get().1 != key {
+                // the spots in the order their walk goes, nearest next, each walk read once
+                let (mut rest, mut from, mut line) = (left.clone(), self.enemy_home, Vec::with_capacity(left.len()));
+                while !rest.is_empty() {
+                    let k = (0..rest.len()).min_by(|&x, &y| rest[x].0.pos.d2(&from).total_cmp(&rest[y].0.pos.d2(&from))).unwrap_or(0);
+                    let (s, _) = rest.swap_remove(k);
+                    line.push((s, self.walk_own(c, from, s.pos, 0.0)));
+                    from = s.pos;
+                }
+                let pred = |k: f32| {
+                    let (cl, at, _, _) = chain(k, line.clone(), true);
+                    looks.iter().filter(|o| cl.iter().zip(&at).any(|(s, &t)| s.pos.d2(&o.0) <= f32::EPSILON && t <= o.1)).count()
+                };
+                let k = est::claims::eager(pred, seen, pace_m.most_eager(our_earned));
+                self.their_eager.set((k, key));
+            }
+            let eager = self.their_eager.get().0;
+            let (mut claimed, paid_at, mut sum, spent_s) = chain(eager, left, false);
+            // the share of what they earn now that goes into extractors: the upgrades' below
+            let share = (pace_m.share(our_earned) * eager).min(1.0);
             self.their_spent_s.set(spent_s);
             // (the claims as forecast, in game seconds: the raid's extractors not yet seen)
             self.their_claims.replace(claimed.iter().zip(paid_at.iter()).map(|(s, &t)| (s.pos, t + lab_s, s.metal * ext)).collect());
@@ -3216,7 +3402,8 @@ impl Brain {
         if told != self.claims_told {
             self.claims_told = told;
             let at = self.their_claims.borrow().iter().map(|(p, t, _)| format!("{:.0},{:.0},{:.0}", p.x, p.z, t)).collect::<Vec<_>>().join(";");
-            g.log(&format!("[ANV-CLAIM] f={} n={told} at={at}", g.frame));
+            let (k, by) = self.their_eager.get();
+            g.log(&format!("[ANV-CLAIM] f={} n={told} at={at} eager={k:.2} looked={} taken={}", g.frame, by[0], by[1]));
         }
         self.their_income_total = (self.their_income_total + self.their_m_inc * dt).max(paid);
         self.m_inc = self.metal_flow(g, mi);
@@ -3368,6 +3555,9 @@ impl Brain {
             // the picks it queued are weighed on the frames after, for this event
             self.pick_cause = crate::cause::now();
         }
+        // what the pass's events changed for a new constructor's spots starts their next set now, not at the next pick
+        // (`spot_news_read`)
+        self.spot_news_read(g);
         lap(3, &mut t, &mut acc);
         lap(2, &mut t, &mut acc);
         // the economy forecast, logged at the harness's own sampling of the truth (live_series: every 5 game seconds)
@@ -3545,6 +3735,9 @@ impl Brain {
                     format!("q:{}@{w}={:.0}/{n}", k.replace(' ', "_"), *ns as f64 / 1e6)
                 }))
                 .collect();
+            // (the most spots worked out for a new constructor in one frame: `perf_check` fails on a burst)
+            let (at, most, all) = self.spots_most.replace((0, 0, 0));
+            g.log(&format!("[ANV-SPOTS] f={f} most={most} at={at} all={all}"));
             g.log(&format!(
                 "[ANV-TIME] f={f} jobs ms/calls: {}",
                 parts.join(" ")
@@ -5149,8 +5342,17 @@ impl Brain {
     /// claim kept, the turrets' assist was replaced by a newer frame's repair whatever they held. `[ANV-TAKE]` logs each
     /// taking from another part and `[ANV-KEEP]` each refused, for the gates' back-and-forth (`flip`) reading
     pub fn take(&mut self, g: &Game, u: i32, by: &'static str, v: f32) -> bool {
+        self.take_for(g, u, by, v, f32::INFINITY)
+    }
+
+    /// `take` for a task that holds the unit `secs`: an economy job it interrupts is resumed after (its plan's front), so
+    /// the task has to beat only what the wait costs (`put_off`), and holds the unit at both worths while it runs
+    fn take_for(&mut self, g: &Game, u: i32, by: &'static str, v: f32, secs: f32) -> bool {
         let Some(o) = self.world.own.get(&u) else { return true };
-        let (was, was_v) = (o.by, o.task_v);
+        let (was, was_v) = (o.by, put_off(o.by, o.task_v, secs, self.h));
+        // the job it goes back to is still its work: held at the shot's worth alone, the economy's next look would take the
+        // unit back for that same job before the shot
+        let v_held = if was_v < o.task_v { v + o.task_v } else { v };
         if was.is_empty() || was == by {
             if let Some(o) = self.world.own.get_mut(&u) {
                 o.by = by;
@@ -5184,7 +5386,7 @@ impl Brain {
             o.vpm = 1.0;
             o.job_frame = g.frame;
             o.by = by;
-            o.task_v = v;
+            o.task_v = v_held;
         }
         true
     }
@@ -5857,10 +6059,14 @@ impl Brain {
             }
         }
         if let Some((v, id, gain, ours)) = best {
-            // the shot replaces the commander's queue: taken from its task only when the shot nets more (`take`), the
-            // task's job and claim let go with it
+            // the shot replaces the commander's queue, for as long as it takes to fly and be ready again, when it is
+            // weighed anew: a job of the economy waits that long and is not lost (`put_off`). Weighed against the whole
+            // job, the commander walked past Incisor #3524 210 off, in reach of its D-gun with 1300 energy, on its way to a
+            // Bot Lab 712 off (`job v=2005 kept against dgun v=1829`, five times), while its safety held to the job for a
+            // kill in 2.5 s that counted the very shot refused; the Incisor lived (owner's game 2026-12-22, DSD, f=16095)
             let cid = com.id;
-            if !self.take(g, cid, "dgun", v) {
+            let secs = flight + w.reload;
+            if !self.take_for(g, cid, "dgun", v, secs) {
                 return;
             }
             if self.chain(g, cid, "dgun") {
@@ -6095,6 +6301,21 @@ impl Brain {
     /// side counted once (`hit_book`), the shooter's reach checked, and the damage as metal counted; the plans stand
     pub fn on_damaged(&mut self, g: &mut Game, u: i32, attacker: i32, dmg: f32, weapon: i32, dir: Option<Vec3>) {
         let vd = self.world.own.get(&u).map_or(-1, |o| o.def);
+        // first of all who fired: one shown as a wall is the tower its shot names (`Defs::unmasked`), and everything below and
+        // after reads its range and threat. In sight or not: what the game shows is the wall either way
+        let shown = self.world.enemies.get(&attacker).map_or(-1, |e| e.def);
+        if let Some(def) = self.defs.unmasked(shown, weapon) {
+            if let Some(e) = self.world.enemies.get_mut(&attacker) {
+                e.def = def;
+                e.by_speed = false;
+            }
+            self.world.known.insert(attacker, def);
+            // a wall read as a tower: armed news, and a new kind among theirs
+            self.world.armed_gen += 1;
+            self.world.enemy_gen += 1;
+            let name = |d: i32| self.def(d).map_or("-", |d| d.name.as_str());
+            g.log(&format!("[ANV-HEARD] f={} #{attacker} shown as {} is {} by its weapon", g.frame, name(shown), name(def)));
+        }
         // a hit leaves the plans standing: each planned job is weighed at its turn against the fighters that can reach its
         // site (`follow_plan`). Let go at every hit on a building, every builder's plan went at once, wherever the hit
         // (rs275 replayed to 25:00: 298 of 330 plans let go for a loss or a hit, 17 jobs followed)
@@ -6597,6 +6818,13 @@ impl Brain {
                 } else if !there && o.pos.d2(&to) <= d.speed * dt {
                     arrived.push((u, (eid, to, due.max(g.frame + reload), true)));
                     walking = Some(eid);
+                } else if g.frame >= due
+                    && !self.world.enemies.get(&eid).is_some_and(|e| self.def(e.def).is_some_and(|ed| e.pos.d2(&o.pos) <= self.defs.range_vs(d, ed)))
+                {
+                    // out of its reach when its time is over, it never got to a place to fire from: that says nothing of
+                    // its aim. Taken as the verdict all the same, the whole kind was never sent at that foe again: 188 of
+                    // 275 verdicts on four seeds were from out of reach, Hammers at Mammoths and Tzars (sims blip_0-3)
+                    ended.push(u);
                 } else if g.frame >= due {
                     learned = Some((o.def, eid));
                     ended.push(u);
@@ -8103,5 +8331,39 @@ pub fn come_as_they_walk(c: &mut [Comer], members: &[f32], given: f32) -> (f32, 
         } else {
             ne += 1;
         }
+    }
+}
+
+/// What a unit loses when its task `by`, worth `v`, is put off `secs` of the horizon `h`: a job of the economy earns its worth
+/// over the horizon and is resumed after, so it loses that share of it. Any other task is for now (a walk out of fire, a
+/// rescue before the building falls): put off, it is lost whole
+fn put_off(by: &str, v: f32, secs: f32, h: f32) -> f32 {
+    if by == "job" && v > 0.0 {
+        v * (secs / h.max(1.0 / FPS)).min(1.0)
+    } else {
+        v
+    }
+}
+
+#[cfg(test)]
+mod put_off_tests {
+    use super::put_off;
+
+    /// The owner's game of 2026-12-22 (DSD, f=16095): an Incisor in D-gun reach, the shot worth 1829, the commander walking
+    /// to a Bot Lab worth 2005 over a horizon of 599 s
+    #[test]
+    fn a_shot_puts_a_job_off_and_does_not_end_it() {
+        assert!(1829.0 > put_off("job", 2005.0, 1.5, 599.0));
+        assert!(968.0 > put_off("job", 2005.0, 1.5, 599.0));
+    }
+
+    /// The opposite: a shot worth less than the wait is not fired, a wait as long as the horizon loses the whole job, and a
+    /// walk out of fire or a rescue is never put off for a smaller worth
+    #[test]
+    fn a_wait_has_its_cost_and_a_retreat_is_not_put_off() {
+        assert!(3.0 < put_off("job", 2005.0, 1.5, 599.0));
+        assert_eq!(put_off("job", 2005.0, f32::INFINITY, 599.0), 2005.0);
+        assert_eq!(put_off("safe", 2005.0, 1.5, 599.0), 2005.0);
+        assert_eq!(put_off("rescue", 2005.0, 1.5, 599.0), 2005.0);
     }
 }

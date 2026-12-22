@@ -76,12 +76,12 @@ impl Brain {
         let left = (h - tt - tb).max(0.0);
         // what it saves is metal of ours, priced as our metal is, like its cost (as the radar's), less the energy it draws
         // as long as it stands (`Eco::upkeep`)
-        let v = lost / secs * left * eco.p_m - eco.cost(d) - eco.upkeep(d, left);
+        let (v, face) = eco.valued(|e| lost / secs * left * e.p_m - e.cost(d) - e.upkeep(d, left));
         cx.out.push(Pick {
             def: opt,
             pos,
             value: v,
-            face: v,
+            face,
             busy: tt + tb,
             what: "jammer",
             note: format!("[aimed={lost:.0} secs={secs:.0} left={left:.0} jams={}]", jams.len()),

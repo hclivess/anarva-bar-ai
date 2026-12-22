@@ -1,6 +1,10 @@
-- **Pre-alpha, for testing.** Anarvā runs on its own Rust core: no BARb/CircuitAI code, every decision computed from the live game. It still loses most of its 1v1s against BARb hard (the last batch, rs269-rs274, were losses between 10:06 and 30:46). Please report games (map, opponents, replay) as GitHub issues.
+- **Pre-alpha, for testing.** Anarvā runs on its own Rust core: no BARb/CircuitAI code, every decision computed from the live game. Released without the install gate's pass: it still asks far too many questions per game minute.
+- **Faster:** replaying the same 31-minute recorded 1v1, frames counted as slow fell from 813 to 300 and planning time from 49 s to 22 s against the previous test build. Long, large team games can still slow down badly.
+- **Fixes:** construction ships are no longer sent to work they can't reach on land, orders to revive wrecks are now given in the form the engine accepts, and the Commander can D-gun a raider it used to walk past. Not all three have been seen working in a real game yet.
+- **Strength:** it does not reliably beat BARb hard_aggressive. In five short real games on Avalanche 3.4 it won one, lost one, and three were stopped unfinished, one of them far behind.
+- **Known open:** in long games some orders land late and are given again, fights often lose more metal than they kill, and extractors come later than strong players build them.
 - **Windows:** download `anarva-<version>-windows-x64.zip`, extract it and double-click `install.cmd` (`install.cmd -Uninstall` removes it).
-- **Linux:** download `anarva-<version>-linux-x64.tar.gz`, extract it and run `./install.sh` (`./install.sh --uninstall` removes it; `--dry-run` shows what it would do).
-- Both installers find the BAR data folder (or take it as an argument). Beyond All Reason must be installed and started once. Tested on engine recoil 2026.09.03.
+- **Linux** (when a Linux archive is attached): extract it and run `./install.sh` (`./install.sh --uninstall` removes it; `--dry-run` shows what it would do). Not tested in a game.
+- The installers find the BAR data folder (or take it as an argument). Beyond All Reason must be installed and started once. Tested on engine recoil 2026.09.03.
 - To see Anarvā in the lobby: create `devmode.txt` in the BAR data folder (the installer offers to), restart the lobby, Settings > Developer > untick "simple AI list". It appears as "Anarva stable". Only the player hosting the AI slot needs it.
-- Each archive has a `.sha256` beside it.
+- Each archive has a `.sha256` beside it. Please report games (map, opponents, replay) as GitHub issues.

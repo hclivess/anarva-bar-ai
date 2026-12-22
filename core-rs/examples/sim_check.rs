@@ -11,13 +11,14 @@
 //! A change to the model is checked here on every logged game, without playing one. The forecast and the truth part
 //! because of jobs begun after the state (the AI's next choices); the error on jobs already under way is the model's.
 use std::collections::BTreeMap;
-use SkirmishAI::brain::sim::State;
+use SkirmishAI::brain::sim::{State, WHO_COM, WHO_CON, WHO_LAB, WHO_NANO};
 
 fn kv(line: &str, k: &str) -> Option<(f32, f32)> {
     let v = line.split_whitespace().find_map(|w| w.strip_prefix(k))?;
     let (a, b) = v.split_once('/')?;
     Some((a.parse().ok()?, b.parse().ok()?))
 }
+
 
 fn main() {
     let mut args: Vec<String> = std::env::args().collect();
@@ -36,6 +37,16 @@ fn main() {
     // `--blame`: for each state, every flow played without its draw and its gift in turn - the energy and metal the
     // forecast ends with more, the three largest - to name what a wrong forecast spends
     let blame = args.iter().position(|a| a == "--blame").map(|i| args.remove(i)).is_some();
+    // `--energy`: the store's error split into its two flows over the same seconds - energy made and energy used, and the
+    // metal used beside them, forecast / truth (the in-memory world's `truth.txt` rates). A producer ordered after the
+    // state raises what was made in truth; a demand overstated raises only what the forecast used
+    let flows_too = args.iter().position(|a| a == "--energy").map(|i| args.remove(i)).is_some();
+    // `--carry`: a builder whose plan ends within the forecast goes on with its plan's own jobs again, instead of standing
+    // idle to the end: how much of what the forecast's metal use misses is the jobs we have yet to give
+    let carry = args.iter().position(|a| a == "--carry").map(|i| args.remove(i)).is_some();
+    // `--span`: each state is judged over the seconds its jobs under way and each builder's next one take, as the energy
+    // price counts them (`Brain::econ`), instead of the seconds given (which stay the longest)
+    let by_span = args.iter().position(|a| a == "--span").map(|i| args.remove(i)).is_some();
     let dir = args.get(1).expect("game dir, e.g. ../runs/rs122/g00");
     let secs: f32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(30.0);
     // a converter level to try instead of the logged one (to test the model on games logged before it was read)
@@ -65,6 +76,32 @@ fn main() {
             wasted.insert(f, wm);
         }
     }
+    // second -> (energy made, energy used, metal used) of team 0
+    let mut rate: BTreeMap<i32, (f32, f32, f32)> = BTreeMap::new();
+    if flows_too {
+        let t = std::fs::read_to_string(format!("{dir}/truth.txt")).expect("truth.txt (memory games only)");
+        for l in t.lines().filter(|l| l.starts_with("rate ")) {
+            let w: Vec<f32> = l.split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
+            if w.len() == 8 && w[1] == 0.0 {
+                rate.insert(w[0] as i32 / 30, (w[5], w[7], w[4]));
+            }
+        }
+    }
+    // whose a job is, which the log doesn't say: its rank is its builder's birth frame, and the truth names who was born then
+    let mut whos: BTreeMap<i32, u8> = BTreeMap::new();
+    if let Ok(t) = std::fs::read_to_string(format!("{dir}/truth.txt")) {
+        whos.insert(0, WHO_COM);
+        for w in t.lines().filter(|l| l.starts_with("born ")).map(|l| l.split_whitespace().collect::<Vec<_>>()) {
+            if w.len() > 4 && w[2] == "0" {
+                let who = match &w[4][3..] {
+                    "nanotc" | "nanotct2" => WHO_NANO,
+                    "ck" | "cv" | "ca" | "cs" | "ack" | "acv" | "aca" | "rectr" | "fark" | "beaver" | "consul" | "decom" => WHO_CON,
+                    _ => WHO_LAB,
+                };
+                whos.entry(w[1].parse().unwrap_or(-1)).or_insert(who);
+            }
+        }
+    }
     let ahead = (secs * 30.0) as i32;
     let (mut n, mut em, mut ee, mut bm, mut be) = (0, 0.0f32, 0.0f32, 0.0f32, 0.0f32);
     // the metal thrown away over the same seconds, the forecast's against the truth's (summed over the states)
@@ -82,9 +119,16 @@ fn main() {
         };
         let Ok(f) = f.parse::<i32>() else { continue };
         let body = body.split(" | ").next().unwrap_or(body);
-        let (Some(st), Some(&(tm, te))) = (State::parse(body), truth.get(&(f + ahead))) else {
-            continue;
-        };
+        let Some(mut st) = State::parse(body) else { continue };
+        for x in &mut st.flows {
+            x.who = whos.get(&(x.rank as i32)).copied().unwrap_or(0);
+        }
+        let secs = if by_span { st.next_done(&st.run(secs), secs).unwrap_or(5.0).max(5.0) } else { secs };
+        // (the log gives the stores every five seconds)
+        let secs = if by_span { (secs / 5.0).ceil() * 5.0 } else { secs };
+        let ahead = if by_span { (secs * 30.0) as i32 } else { ahead };
+        let Some(&(tm, te)) = truth.get(&(f + ahead)) else { continue };
+        if by_span { print!("span={secs} ") }
         let mut st = State {
             conv_level: level.unwrap_or(st.conv_level),
             ..st
@@ -98,8 +142,58 @@ fn main() {
             });
             st.after.clear();
         }
+        if carry {
+            st = st.carry_on(secs);
+        }
+        st.gaps = true;
         let o = st.run(secs);
         let mut blamed = String::new();
+        if flows_too {
+            let made = st.e_make * secs
+                + st.flows.iter().zip(&o.done).map(|(x, d)| x.gives_e * (secs - d).max(0.0)).sum::<f32>();
+            let used = st.e + made - o.e_waste - o.e;
+            let (mut a, mut b, mut c) = (0.0, 0.0, 0.0);
+            for (_, r) in rate.range(f / 30 + 1..=f / 30 + secs as i32) {
+                (a, b, c) = (a + r.0, b + r.1, c + r.2);
+            }
+            blamed += &format!(" eMade={made:.0}/{a:.0} eUsed={used:.0}/{b:.0} mUsed={:.0}/{c:.0}", o.m_spent);
+            let short = |p: &[f32]| p.iter().filter(|x| **x > 0.0).count() as f32 / p.len().max(1) as f32;
+            // the store's own word for it: the share of the same seconds each store stood under a twentieth
+            let held: Vec<&(f32, f32)> = truth.range(f + 1..=f + ahead).map(|x| x.1).collect();
+            let low = |p: &dyn Fn(&(f32, f32)) -> bool| held.iter().filter(|x| p(x)).count() as f32 / held.len().max(1) as f32;
+            blamed += &format!(
+                " mShort={:.2}/{:.2} eShort={:.2}/{:.2}",
+                short(&o.m_gap),
+                low(&|x| x.0 < st.m_sto * 0.05),
+                short(&o.e_gap),
+                low(&|x| x.1 < st.e_sto * 0.05)
+            );
+            // whose metal it is, at full pace (the flows' own seconds in the run), by `Flow::who`
+            let mut by_who = [0.0f32; 6];
+            for (i, x) in st.flows.iter().enumerate() {
+                let begin = match st.after.get(i).copied().flatten() {
+                    Some((j, walk)) => o.done[j] + walk,
+                    None => x.start,
+                };
+                by_who[(x.who as usize).min(5)] += x.m * (o.done[i].min(secs) - begin).max(0.0);
+            }
+            blamed += &format!(" f={f} secs={secs} who={:.0},{:.0},{:.0},{:.0},{:.0}", by_who[0], by_who[1], by_who[2], by_who[3], by_who[4]);
+            // the same quantity on both sides: the forecast's own store under a twentieth; and metal short with energy at
+            // hand, the seconds in which metal alone held the spending back
+            let ran = |p: &dyn Fn(f32, f32) -> bool| {
+                o.m_path.iter().zip(&o.e_path).filter(|x| p(*x.0, *x.1)).count() as f32 / o.m_path.len().max(1) as f32
+            };
+            let (ms, es) = (st.m_sto * 0.05, st.e_sto * 0.05);
+            blamed += &format!(
+                " mLow={:.2}/{:.2} eLow={:.2}/{:.2} mOnly={:.2}/{:.2}",
+                ran(&|m, _| m < ms),
+                low(&|x| x.0 < ms),
+                ran(&|_, e| e < es),
+                low(&|x| x.1 < es),
+                ran(&|m, e| m < ms && e >= es),
+                low(&|x| x.0 < ms && x.1 >= es)
+            );
+        }
         if blame {
             let mut by: Vec<(f32, f32, usize)> = (0..st.flows.len())
                 .map(|i| {

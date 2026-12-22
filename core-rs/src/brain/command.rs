@@ -27,7 +27,7 @@ pub struct Offer {
 /// A job as the split counts it: its site, where the place is what it is worth; else its role, where it answers a need of
 /// the whole side that the first one answers
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Work {
+pub(crate) enum Work {
     Site(i32, i32),
     Role(&'static str),
 }
@@ -246,39 +246,27 @@ impl Brain {
             };
             work.push((o.id, def, at));
         }
-        // decided once a unit's work changes, and only for it: given other work or none, or its frame or its lab's unit
-        // finished. A unit on the work it had keeps its setting, high or low, while the store moves: decided on the store,
-        // the plant at the budget's edge was switched 13 times in 1,587 frames (the gate's game, 2026-12-20, #1105
+        // decided when a unit's work changes: given other work or none, or its frame or its lab's unit finished. A unit on
+        // the work it had keeps high to its end, and one on low is raised once what was before it has ended and its draw
+        // fits (`high_low`); it is never put low on the work it had, so the store moving switches nobody back and forth:
+        // decided on the store, the plant at the budget's edge was switched 13 times in 1,587 frames (the gate's game, 2026-12-20, #1105
         // f=8868-10455, the churn gate), and the commander, weighed afresh at every job against a moving budget, 35-52
         // times in 15 minutes (memory cc_prio3_1-4). A player sets it with the job and leaves it; owner, 2026-12-13: "we
         // need only a few actions"
         let was: BTreeSet<(i32, i32, i64)> = self.prio_key.take().map(|k| k.into_iter().collect()).unwrap_or_default();
         let kept: BTreeSet<i32> = work.iter().filter(|w| was.contains(w)).map(|w| w.0).collect();
+        // (nobody's work changed: nothing to decide)
+        let same = work.len() == was.len() && kept.len() == work.len();
         self.prio_key = Some(work);
-        on.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(&b.2)));
-        // what the units kept high draw is taken first: a new job runs high only if its full draw fits after them
-        let mut used = [0.0f32; 2];
-        let mut any_high = false;
-        for (_, d, u, _) in &on {
-            if kept.contains(u) && !self.low.contains(u) {
-                used[0] += d[0];
-                used[1] += d[1];
-                any_high = true;
-            }
+        if same {
+            return;
         }
+        on.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(&b.2)));
+        let asked: Vec<([f32; 2], bool, bool)> =
+            on.iter().map(|(_, d, u, _)| (*d, kept.contains(u), self.low.contains(u))).collect();
+        let (lows, used) = high_low(&asked, budget);
         let mut changed: Vec<String> = Vec::new();
-        for (k, d, u, cmd) in on.iter() {
-            if kept.contains(u) {
-                continue;
-            }
-            // (with none high, the best new one is: something is always built)
-            let fits = !any_high || (0..2).all(|r| used[r] + d[r] <= budget[r]);
-            if fits {
-                used[0] += d[0];
-                used[1] += d[1];
-                any_high = true;
-            }
-            let low = !fits;
+        for ((k, _, u, cmd), low) in on.iter().zip(lows) {
             if low == self.low.contains(u) {
                 continue;
             }
@@ -310,7 +298,7 @@ impl Brain {
     /// What kind of work a job is for the split. An extractor and a tower are worth their place, and two of them at two
     /// places are two jobs. Every other building answers a need of the side (energy, a lab, sight, build power): two
     /// builders were each priced as if the other built nothing, so only one of a kind is given out at a time
-    fn work(&self, j: &Pick) -> Work {
+    pub(crate) fn work(&self, j: &Pick) -> Work {
         let d = self.def(j.def);
         // an extractor's work is its metal spot, wherever on it the pick placed it: keyed by the place, two builders were
         // given one spot at two placements 32 apart in one round (sim shot1 f=15962: #1147 armamex@3952,1744 and #1861
@@ -704,5 +692,70 @@ impl Brain {
             g.frame,
             self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or("?", |d| d.name.as_str()),
         ));
+    }
+}
+
+/// Who builds on low, of the builders and labs in the order of their worth (`Brain::priorities`): (its full draw, whether
+/// it is on the work it had, whether it is on low now). Also what the high ones draw together.
+/// - One on high keeps it to the end of its work, and its draw is taken first.
+/// - Every other, new to its work or left on low, is high if its full draw fits after them, the best first. With none
+///   high the best is, so something is always built.
+///
+/// One on low was once left there to the end of its work, whatever had ended before it: two extractors ordered while the
+/// commander's Solar held the budget stayed low after it was up and took 74 and 95 s, the others 20 (sim ev_2 f=4383 and
+/// f=4957, the Solar done at f=4980; 11 of that game's 17 extractors by constructors to 10:00, median 74 s)
+fn high_low(on: &[([f32; 2], bool, bool)], budget: [f32; 2]) -> (Vec<bool>, [f32; 2]) {
+    let mut used = [0.0f32; 2];
+    let mut any_high = false;
+    for (d, kept, low) in on {
+        if *kept && !*low {
+            used[0] += d[0];
+            used[1] += d[1];
+            any_high = true;
+        }
+    }
+    let lows = on
+        .iter()
+        .map(|(d, kept, low)| {
+            if *kept && !*low {
+                return false;
+            }
+            let fits = !any_high || (0..2).all(|r| used[r] + d[r] <= budget[r]);
+            if fits {
+                used[0] += d[0];
+                used[1] += d[1];
+                any_high = true;
+            }
+            !fits
+        })
+        .collect();
+    (lows, used)
+}
+
+#[cfg(test)]
+mod high_low_tests {
+    use super::*;
+
+    const MEX: [f32; 2] = [2.5, 25.0];
+    const SOLAR: [f32; 2] = [17.9, 0.0];
+    const LAB: [f32; 2] = [10.0, 144.0];
+
+    /// sim ev_2: two extractors and a lab on low beside the commander's Solar, which is then finished. The extractors are
+    /// raised with what it drew, and the lab, worth less and too dear for the rest, waits
+    #[test]
+    fn what_waited_is_raised_when_the_one_before_it_ends() {
+        let during = [(MEX, false, false), (MEX, false, false), (LAB, true, true), (SOLAR, true, false)];
+        assert_eq!(high_low(&during, [11.3, 121.0]).0, [true, true, true, false]);
+        let after = [(MEX, true, true), (MEX, true, true), (LAB, true, true)];
+        assert_eq!(high_low(&after, [11.3, 121.0]).0, [false, false, true]);
+    }
+
+    /// the opposite: one on high is not put low on the work it had as the store runs down (the plant switched 13 times in
+    /// 1,587 frames, the gate's game of 2026-12-20, #1105), and one that doesn't fit is not raised
+    #[test]
+    fn the_store_moving_puts_nobody_low() {
+        let on = [(MEX, true, true), (LAB, true, false)];
+        assert_eq!(high_low(&on, [14.0, 200.0]).0, [false, false]);
+        assert_eq!(high_low(&on, [4.0, 60.0]).0, [true, false]);
     }
 }

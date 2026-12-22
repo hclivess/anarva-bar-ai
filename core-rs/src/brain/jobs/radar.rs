@@ -161,8 +161,8 @@ impl Brain {
             // extractor's 68885 at pM 22.7)
             // - and the warning it gives of a raid: what our fighters keep by coming sooner (`warn_gain`)
             let warns = self.warn_gain(g, pos, d.radar, tt + tb, h, (ready, raider), &radars);
-            let v = (lost / secs * left * answered + info + warns) * eco.p_m - eco.cost(d);
-            out.push(Pick { def: opt, pos, value: v, face: v, busy: tt + tb, what: "radar", note: format!("[warns={warns:.0} lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from: 0.0, pair: None, risk: 0.0 });
+            let (v, face) = eco.valued(|e| (lost / secs * left * answered + info + warns) * e.p_m - e.cost(d));
+            out.push(Pick { def: opt, pos, value: v, face, busy: tt + tb, what: "radar", note: format!("[warns={warns:.0} lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from: 0.0, pair: None, risk: 0.0 });
             return Then::NextOption;
         }
         Then::NextKind

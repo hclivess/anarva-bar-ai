@@ -78,6 +78,11 @@ risk     = stake x max(at site, on_way)
 
 `exposure` is the share of the job's time spent after the enemy can be there.
 
+That is for the raid in sight. For the raid **not** in sight, `exposure` is replaced by the chance it is met (`raid_met`,
+est/raid.rs): the ground the commander sweeps with its sight in the seconds they can be there, over the ground they can be on
+(round where one was last seen, its walk since; the whole map for one never seen). `raid_by` says who *can* be there; priced
+as all of them there, everywhere at once, it read 0.63 of the stake against 0.05 true (`com_close.py`, 20 memory games).
+
 What a job is charged is that risk less `stay`: the same risk for standing where the commander is for the same seconds
 (the walk there plus the job), since idling is a choice too (`com_risk_rel`; the picks, the reclaim walk and the
 assists all read it). A job that takes the commander home is then worth the safety it buys. Charged in full, a commander

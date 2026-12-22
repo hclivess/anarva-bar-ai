@@ -30,8 +30,10 @@ pub enum Forget {
     /// claims on them, the enemies known, the economy's class - changed since the last fresh pick): what every pick weighs alike, such
     /// as a lab's constructor over every spot, is the same answer until then. Forgotten at each update, it was worked
     /// out again for each builder's pick: 1,598 constructor values over 105,437 spot holds for 186 picks (sim d12,
-    /// vs113 tape, 12:00)
+    /// vs113 tape, 12:00). No sooner than 10 s after the last, unless our constructors changed (`econ::news_due`)
     News,
+    /// once a 10 s round (`Brain::plant_round`): what a plant is worth to a builder choosing one
+    Round,
     /// at each piece of that news but the claims (`Brain::spot_news`): what one spot is worth to a new constructor, its
     /// hold and its value at a lab's walk. A claim takes its spot out of the open spots each call reads before its cache,
     /// and changes no other spot's worth; forgotten at every claim, each builder's pick wiped every spot's value for the
@@ -44,6 +46,10 @@ pub enum Forget {
     /// hold was worked out again: 357 spot news in 21 minutes (foes 107, hit 88, extractors 58, metal class 30, our
     /// armed 30, plan's army 19, clock 11, labs 4), 100-170 holds each (v1a42 replayed to 21:00)
     HoldNews,
+    /// once the constructors' spot values are worked out again whole after a spot news (`Brain::con_news`,
+    /// `Brain::spot_refresh`): what a new constructor is worth at a spot, and the hold it reads there. Until then the last
+    /// whole set stands
+    ConNews,
     /// kept while in use, across updates (`Brain::period`): once the store holds twice what it held after its last trim,
     /// what was not asked at the update just before the new one is let go (anything that grows without limit is
     /// unacceptable: owner, 2026-12-02). `turn_keeping` says which entries stay whatever their use (a field to a spot:
@@ -87,7 +93,7 @@ impl<K: Hash + Eq, V> Memo<K, V> {
             return;
         }
         match self.forget {
-            Forget::Update | Forget::Frame | Forget::Stamp | Forget::News | Forget::SpotNews | Forget::HoldNews => i.map.clear(),
+            Forget::Update | Forget::Frame | Forget::Stamp | Forget::News | Forget::Round | Forget::SpotNews | Forget::ConNews | Forget::HoldNews => i.map.clear(),
             Forget::Unused => {
                 if i.base == 0 {
                     i.base = i.map.len();
@@ -157,6 +163,11 @@ impl<K: Hash + Eq, V> Memo<K, V> {
     /// Let go of every kept answer at once, whatever the memo's `Forget` (its stamp and trim base stay)
     pub fn clear(&self) {
         self.m.borrow_mut().map.clear();
+    }
+
+    /// Change places with `o`, stamps and all: a set worked out beside the one in use takes its place whole
+    pub fn swap(&self, o: &Self) {
+        self.m.swap(&o.m);
     }
 
     /// How many answers are kept (no stamp turned, no use marked)

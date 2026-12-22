@@ -6,6 +6,46 @@ use crate::brain::{Brain, FPS};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
+/// The chance that a fighter somewhere within `gone` of where it was last seen (or anywhere on the `map`'s ground, if that
+/// is less) is on the `swept` ground: the share of its ground swept. One whose whole ground is in `sight` is there
+pub(crate) fn chance_met(swept: f32, sight: f32, gone: f32, map: f32) -> f32 {
+    let r = (gone - sight).max(0.0);
+    let ground = (std::f32::consts::PI * r * r).min(map);
+    if ground <= swept { 1.0 } else { swept / ground }
+}
+
+#[cfg(test)]
+mod chance_met_tests {
+    use super::chance_met;
+
+    /// Comet Catcher's ground, a commander's sight, and what a walk of `secs` sweeps with a Grunt's pace across it
+    const MAP: f32 = 8192.0 * 6144.0;
+    const SIGHT: f32 = 450.0;
+    /// The ground a walk of `secs` seconds sweeps with its sight, a Grunt crossing it at its own pace
+    fn swept(secs: f32) -> f32 {
+        2.0 * SIGHT * 81.0f32.hypot(37.0) * secs
+    }
+
+    /// Sim pr_3 f=6270: the walk home of 34 s after killing one Grunt was priced as met by all five never seen, 5,838 of a
+    /// 13,975 stake, against 6,201 gained; the rest of the cost was 3,600
+    #[test]
+    fn an_unseen_raid_is_not_everywhere() {
+        assert!(5838.0 * chance_met(swept(34.0), SIGHT, f32::INFINITY, MAP) + 3600.0 < 6201.0);
+    }
+
+    /// The opposite: one that went out of sight beside it 5 s ago is there
+    #[test]
+    fn one_just_out_of_sight_is_there() {
+        assert_eq!(chance_met(swept(5.0), SIGHT, 81.0 * 5.0, MAP), 1.0);
+    }
+
+    /// The opposite: ten minutes of walking in the open are all but surely found
+    #[test]
+    fn a_long_stay_is_found() {
+        assert!(chance_met(swept(600.0), SIGHT, f32::INFINITY, MAP) > 0.9);
+    }
+}
+
 impl Brain {
     /// A spot in their start box that their commander could have reached and put an extractor on by now, and that none
     /// of ours sees free this moment: a player takes it as theirs - the opponent's start metal is the first thing it
@@ -121,7 +161,7 @@ impl Brain {
             com_known |= d.commander;
             let ours = e.pos.d2(&self.home) < e.pos.d2(&self.enemy_home);
             let reach = if d.mobile {
-                !ours && self.walk_own(d, e.pos, at, d.range_ground) <= t
+                !ours && self.walks_by(d, e.pos, at, d.range_ground, t)
             } else {
                 e.pos.d2(&at) <= d.range_ground
             };
@@ -131,9 +171,7 @@ impl Brain {
         }
         if !com_known {
             if let Some(c) = self.def(self.their_com) {
-                if self.walk_own(c, self.enemy_home, at, c.range_ground)
-                    <= t
-                {
+                if self.walks_by(c, self.enemy_home, at, c.range_ground, t) {
                     out.push((c.id, 1.0));
                 }
             }
@@ -154,9 +192,7 @@ impl Brain {
                 let Some(d) = self.def(u).filter(|d| !d.flies) else {
                     continue;
                 };
-                if self.walk_own(d, self.enemy_home, at, d.range_ground)
-                    <= t
-                {
+                if self.walks_by(d, self.enemy_home, at, d.range_ground, t) {
                     out.push((u, w * share));
                 }
             }
@@ -376,6 +412,34 @@ impl Brain {
         self.raid_by_from(g, at, 0.0, first).1
     }
 
+    /// The chance that the raid `them` (`raid_by` at `at` within `t` seconds) is met by one of ours that sweeps `swept` of
+    /// ground: `raid_by` says who can be there, this says whether they are. Each is somewhere on the ground it can have
+    /// reached by then: one known, round where it was last seen (`unsure`, and its walk since); one never seen, anywhere on
+    /// the map. Weighed by metal over the raid, which comes as one group. Priced as all of them there at every place at
+    /// once, the commander's risk read 0.63 of its stake on 6,829 trips of 20 memory games where the fighters that came
+    /// near would have cost it 0.05 (tools/com_close.py), and it left one Grunt 21 s away to kill five extractors
+    /// (`back=5838` of `stake=13975`, sim pr_3 f=6270)
+    pub(crate) fn raid_met(&self, g: &Game, at: Vec3, t: f32, them: &[(i32, f32)], swept: f32, sight: f32) -> f32 {
+        let (mw, mh) = g.map_size();
+        let map = mw * mh;
+        let metal = |i: i32, n: f32| self.def(i).map_or(0.0, |d| d.cost_m * n);
+        let all: f32 = them.iter().map(|&(i, n)| metal(i, n)).sum();
+        if all <= 0.0 {
+            return 0.0;
+        }
+        let key = (at.x.to_bits(), at.z.to_bits());
+        let (mut known, mut met) = (0.0, 0.0);
+        if let Some(b) = self.raid_by_base.get(g.frame as i64, &key) {
+            for &(i, _, unsure) in b.0.iter().filter(|x| x.1 <= t) {
+                let gone = unsure + self.def(i).map_or(0.0, |d| d.speed) * t;
+                let m = metal(i, 1.0);
+                known += m;
+                met += m * chance_met(swept, sight, gone, map);
+            }
+        }
+        (met + (all - known).max(0.0) * chance_met(swept, sight, f32::INFINITY, map)) / all
+    }
+
     /// `raid_by`, and the seconds until its unseen part holds a fighter (INFINITY: none can be made)
     fn raid_by_from(&self, g: &Game, at: Vec3, t: f32, first: f32) -> (Vec<(i32, f32)>, f32) {
         let mut from = f32::INFINITY;
@@ -392,7 +456,7 @@ impl Brain {
         // `raid=-0.0` against `arr=6` at (2272,528); a Construction Aircraft was sent there and its frame shot (sim ts_v1a35
         // f=27485-27535, the unfinished stop at 15:18)
         let walk_to = |d: &Def, from: Vec3, unsure: f32| {
-            self.walk_own(d, from, at, d.range_ground + unsure)
+            self.walk_own(d, at, from, d.range_ground + unsure)
         };
         let mut out: Vec<(i32, f32)> = Vec::new();
         // each known enemy's walk here doesn't depend on the time asked: worked out once a frame and place
@@ -401,7 +465,7 @@ impl Brain {
         let base = match self.raid_by_base.get(g.frame as i64, &key) {
             Some(b) => b,
             None => {
-                let mut walks: Vec<(i32, f32)> = Vec::new();
+                let mut walks: Vec<(i32, f32, f32)> = Vec::new();
                 let mut known_m = 0.0;
                 let mut com_known = false;
                 for e in self.world.enemies.values() {
@@ -415,14 +479,15 @@ impl Brain {
                     if !d.commander {
                         known_m += d.cost_m;
                     }
-                    walks.push((e.def, walk_to(d, e.pos, e.uncertainty(&self.defs, g.frame, fastest))));
+                    let unsure = e.uncertainty(&self.defs, g.frame, fastest);
+                    walks.push((e.def, walk_to(d, e.pos, unsure), unsure));
                 }
                 let b = std::rc::Rc::new((walks, known_m, self.raid_kinds(), com_known));
                 self.raid_by_base.put(key, b.clone());
                 b
             }
         };
-        for &(def, w) in &base.0 {
+        for &(def, w, _) in &base.0 {
             if w <= t {
                 out.push((def, 1.0));
             }
@@ -573,40 +638,29 @@ impl Brain {
         self.raid_then(g, at, arrive)
     }
 
-    /// The seconds before our first fighter can fire at `at`: an armed ground unit of ours, the commander too, from where
-    /// it stands (its walk less its reach)
-    pub(crate) fn ours_in(&self, at: Vec3) -> f32 {
-        self.world
-            .own
-            .values()
-            .filter(|o| o.done)
-            .filter_map(|o| self.def(o.def).map(|d| (o, d)))
-            .filter(|(_, d)| d.mobile && d.is_armed() && !d.flies && (!d.builder || d.commander))
-            .map(|(o, d)| self.walk_own(d, o.pos, at, d.range_ground))
-            .fold(f32::INFINITY, f32::min)
-    }
-
-    /// Their lead at `at`: the seconds their first raider has there before our first fighter can answer it
-    pub(crate) fn lead_at(&self, g: &Game, at: Vec3, ready: f32, raider: f32) -> f32 {
-        let arrive =
-            self.raid_home(at, ready, raider).min(self.foe_reach(g, at));
-        self.ours_in(at) - arrive
-    }
-
-    /// Their largest lead at any building of ours, standing or a frame: where their army goes first. Once a frame
+    /// Their largest lead at any building of ours, standing or a frame: where their army goes first. Once a slow pass
+    /// (`memo_period`). Each building reads when they and we can first be there (`foe_reach`, `ours_in`: one search a
+    /// side for all the buildings). Walked fighter by fighter and once a frame, it was 2.9 of the 13 million walks of a
+    /// 31-minute game (v1a80 replayed, 2026-12-22)
     pub(crate) fn front_lead(&self, g: &Game, ready: f32, raider: f32) -> f32 {
         let (f, v) = self.front_cache.get();
-        if f == g.frame {
+        let now = self.memo_period();
+        if f == now {
             return v;
         }
+        let _t = crate::brain::econ::TimeOnDrop::new(self, "raid.front");
         let v = self
             .world
             .own
             .values()
             .filter(|o| self.def(o.def).is_some_and(|d| !d.mobile))
-            .map(|o| self.lead_at(g, o.pos, ready, raider))
+            .filter_map(|o| {
+                let come = self.raid_home(o.pos, ready, raider).min(self.foe_reach(g, o.pos));
+                // a place they never reach leads nothing
+                come.is_finite().then(|| self.ours_in(o.pos) - come)
+            })
             .fold(f32::NEG_INFINITY, f32::max);
-        self.front_cache.set((g.frame, v));
+        self.front_cache.set((now, v));
         v
     }
 

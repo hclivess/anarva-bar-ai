@@ -9,7 +9,7 @@
         {"ask": "Don't build the whole plan around what the enemy is seen doing: it may not be fully scouted", "status": "open", "note": "the T2 lab and the army estimate both read what was seen (army.rs `enemy_ctx`)"},
         {"ask": "No hovercraft on Comet (what logic leads to it?)", "measure": "hover_dry"},
         {"ask": "No two identical labs, the second blocking the first's exit", "measure": "dup_labs"},
-        {"ask": "No lag over a 60-minute game, no endless log spam", "status": "partial", "note": "perf_check gate (no frame over 33 ms, no part at CALLS_MAX a minute); the in-memory game at 0.78 s a minute"},
+        {"ask": "No lag over a 60-minute game, no endless log spam", "status": "partial", "note": "perf_check gate (no frame over 33 ms, no part 390 times a minute); the in-memory game at 0.78 s a minute"},
         {"ask": "Read the actual replay content, not only the logs", "status": "partial", "note": "runs/replays_deep.db (every order, shot, sight bit) and tools/replay_view.py; our games by game_view.py capture"},
         {"ask": "BARb abandoned in code but its thinking kept", "status": "unverified"},
         {"ask": "A noob beats it 1v5: win", "measure": "result"}

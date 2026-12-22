@@ -109,15 +109,16 @@ def script(map_name, teams, boxes):
             short, profile = who.split(":")
             body.append(ai_section(ais, t, short, "stable", profile + (";game_config=1" if short == "BARb" else "")))
             ais += 1
-    me = next(t for t, _, _, _, who in teams if who == "player")
+    # no `player`: the one player only watches, seeing and commanding both sides through the cheats (tools/attack.py: a player
+    # on one side is never told of the other's units, and that side took no orders, runs/attacks/57d1_5)
+    me = next((t for t, _, _, _, who in teams if who == "player"), None)
     allies = "".join(f"[allyteam{a}]\n{{\nnumallies=0;\n{rect(boxes.get(a))}}}\n" for a in sorted({x[1] for x in teams}))
     return f"""[game]
 {{
 {allies}{"".join(body)}[player0]
 {{
 name=Puppet;
-spectator=0;
-team={me};
+{"spectator=1;" if me is None else f"spectator=0;{chr(10)}team={me};"}
 }}
 [modoptions]
 {{

@@ -50,7 +50,8 @@ pub struct Flow {
     /// reclaimers (~90 m/s against an income of 34) as starved of metal, so drawing a quarter of their energy, and held the
     /// energy store at 3,739 where the truth ran it to 539 in 30 s (sim shot2 18:15, the stall stop at 18:47)
     pub makes_m: f32,
-    /// whose draw it is, for the energy-by-origin log (`[ANV-EUSE]`): `WHO_*`; nothing the model reads
+    /// whose draw it is (`WHO_*`): the energy-by-origin log (`[ANV-EUSE]`), and which jobs a walking builder carries on
+    /// from in the metal-short forecast (`State::carry_on`, `next_done`). The run itself reads nothing of it
     pub who: u8,
 }
 
@@ -273,6 +274,90 @@ impl State {
     /// when each flow was done, what each lab made and what was short or thrown away (`Out`)
     pub fn run(&self, secs: f32) -> Out {
         self.go(secs, &self.after, None)
+    }
+
+    /// Whether flow i is a job a walking builder goes to and from, which it will have another of: not a turret's or a
+    /// lab's (they draw on by their own flows), nor one with no end. A state read back from the log says of no job whose
+    /// it is (`who` 0): there only the walk tells
+    fn walked(&self, i: usize) -> bool {
+        let f = &self.flows[i];
+        matches!(f.who, 0 | WHO_COM | WHO_CON) && f.left.is_finite() && f.then_m == 0.0 && f.then_e == 0.0
+    }
+
+    /// The job flow i follows (`after`)
+    fn behind(&self, i: usize) -> Option<usize> {
+        self.after.get(i).copied().flatten().map(|a| a.0)
+    }
+
+    /// This state with every walking builder carrying on once its planned jobs are done: jobs like those it has now, one
+    /// after another with its own walks between, up to `secs`. Our builders never stop, but the plan ends, and the
+    /// forecast held each one idle from there. Over the seconds of `next_done` (12 memory games: n16 seeds 0-5 and 7, n18
+    /// seeds 0-4; `sim_check --span`, whose job each is read from the truth) the share of time metal ran short came
+    /// within .25 of the truth in 45% of the states of 2:00-6:00, 38% of 6:00-12:00 and 53% of 12:00-20:00; carried on,
+    /// 50%, 48% and 53%. Still too hopeful in 46%, 50% and 38%: the plants, the commander and the constructors all spend
+    /// more than their flows say. Carrying on a builder whose last job has no plan behind it, at the others' mean walk,
+    /// was no cure: 46%, 38% and 57%
+    pub fn carry_on(&self, secs: f32) -> State {
+        let mut st = self.clone();
+        st.after.resize(st.flows.len(), None);
+        let led: std::collections::BTreeSet<usize> = (0..st.flows.len()).filter_map(|i| st.behind(i)).collect();
+        let ends: Vec<usize> = (0..st.flows.len()).filter(|&i| st.walked(i) && !led.contains(&i)).collect();
+        for end in ends {
+            let mut chain = vec![end];
+            while let Some(p) = st.behind(chain[0]) {
+                chain.insert(0, p);
+            }
+            let walks: Vec<f32> = chain.iter().filter_map(|&i| st.after[i].map(|a| a.1)).collect();
+            let walk = if walks.is_empty() {
+                st.flows[chain[0]].start
+            } else {
+                walks.iter().sum::<f32>() / walks.len() as f32
+            };
+            // (one at its last job with nothing planned: nothing says how far its next one is)
+            if walk <= 0.0 {
+                continue;
+            }
+            let (mut last, mut t) = (end, 0.0);
+            // (a job counts at least a second, so a chain of finished ones ends)
+            while t < secs {
+                for &i in &chain {
+                    let mut f = st.flows[i].clone();
+                    f.start = 0.0;
+                    t += (f.left + walk).max(1.0);
+                    st.flows.push(f);
+                    st.after.push(Some((last, walk)));
+                    last = st.flows.len() - 1;
+                }
+            }
+        }
+        st
+    }
+
+    /// The seconds until a walking builder's job under way and its next one are done, meaned over the builders, each at
+    /// most `most` (`out`: this state's run). None with no such builder. The mean, not the last to finish: the slowest
+    /// builder's jobs stretched the span to minutes the forecast can't see
+    pub fn next_done(&self, out: &Out, most: f32) -> Option<f32> {
+        let led: std::collections::BTreeSet<usize> = (0..self.flows.len()).filter_map(|i| self.behind(i)).collect();
+        let ends: Vec<f32> = (0..self.flows.len())
+            .filter(|&i| self.walked(i))
+            .filter(|&i| match self.behind(i) {
+                Some(j) => self.behind(j).is_none(),
+                None => !led.contains(&i) && self.flows[i].start > 0.0,
+            })
+            .map(|i| out.done.get(i).copied().unwrap_or(most).min(most))
+            .collect();
+        (!ends.is_empty()).then(|| ends.iter().sum::<f32>() / ends.len() as f32)
+    }
+
+    /// The share of the coming seconds in which metal is what holds our spending back, and those seconds: the average
+    /// builder's job under way and its next one (`next_done`), at least `now` where nobody walks, the builders carrying
+    /// on (`carry_on`). `out` is this state's own run
+    pub fn metal_short(&self, out: &Out, now: f32, most: f32) -> (f32, f32) {
+        let secs = self.next_done(out, most).unwrap_or(now).max(1.0).ceil();
+        let gap = self.carry_on(secs).run(secs).m_gap;
+        let last = gap.last().copied().unwrap_or(0.0);
+        let short = (0..secs as usize).filter(|&i| gap.get(i).copied().unwrap_or(last) > 0.0).count();
+        (short as f32 / secs, secs)
     }
 
     /// `run`, with jobs queued behind one another: `after[i] = Some((j, walk))` starts flow i `walk` seconds after flow j
@@ -1051,6 +1136,34 @@ mod tests {
             flows: vec![],
             after: vec![],
         }
+    }
+
+    /// Metal is short where the builders' next jobs would empty the store, though their plan ends before (sim n16_0
+    /// 3:06: 17 metal in the store, 15.8 a second made against 29 drawn, and metal priced as plentiful); not where what
+    /// is made carries them, nor for a turret's job, which nobody walks on from
+    #[test]
+    fn metal_is_short_when_the_builders_carry_on() {
+        let state = |m: f32, make: f32, who: u8| {
+            let mut st = State { m, m_make: make, e: 1000.0, e_make: 200.0, ..base() };
+            let job = |start: f32, left: f32| Flow { start, m: 10.0, e: 10.0, left, who, ..Default::default() };
+            // one builder done in 5 s with nothing behind it, and one with a longer job and the next
+            st.flows = vec![job(5.0, 5.0), job(0.0, 20.0), job(0.0, 20.0)];
+            st.after = vec![None, None, Some((1, 5.0))];
+            st
+        };
+        let short = |st: State| st.metal_short(&st.run(300.0), 10.0, 300.0).0;
+        // the plans alone leave metal unbound most of the time
+        let st = state(60.0, 10.0, WHO_CON);
+        let out = st.run(300.0);
+        let (_, secs) = st.metal_short(&out, 10.0, 300.0);
+        let planned = out.m_gap.iter().take(secs as usize).filter(|g| **g > 0.0).count() as f32 / secs;
+        assert!(planned < 0.1, "planned {planned}");
+        assert!(short(st) > planned + 0.2);
+        // what is made carries both builders; a full store does as well
+        assert_eq!(short(state(60.0, 25.0, WHO_CON)), 0.0);
+        assert_eq!(short(state(1000.0, 10.0, WHO_CON)), 0.0);
+        // a turret's jobs are not repeated
+        assert_eq!(state(60.0, 10.0, WHO_NANO).carry_on(300.0).flows.len(), 3);
     }
 
     /// `resume_crew` from a recorded run of an order sharing the first positions gives exactly the `Out` of running the

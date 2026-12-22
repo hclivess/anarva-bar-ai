@@ -162,6 +162,9 @@ pub struct Army {
     /// the units of theirs in sight on our side at the last weighing of the hunts (`hunt`): a hunt is weighed again only
     /// when this changes, a hunter dies or its raider hits ours away from the meeting
     pub hunt_seen: BTreeSet<i32>,
+    /// each hunted raider: when its hunt was last weighed, and their units in sight on our side it was weighed with
+    /// (`hunt_stands`)
+    pub hunt_saw: BTreeMap<i32, (i32, BTreeSet<i32>)>,
     /// the building of ours each hunter on a meeting guards there (unit -> building), until it is moved or the hunt ends
     pub hunt_guard: BTreeMap<i32, i32>,
     /// the raider each hunter's attack order names (`chase_unit`), until the hunter is moved or lost
@@ -375,6 +378,8 @@ pub struct ForceCtx {
     /// at the first ask of the frame, and each kind's take once per count
     prey: std::cell::RefCell<Option<std::rc::Rc<Prey>>>,
     took: std::cell::RefCell<BTreeMap<(i32, u32), f32>>,
+    /// the tours' walks by who walks and between which places: a tour of one more of a kind goes the same way
+    legs: std::cell::RefCell<crate::det::HashMap<(i32, [u32; 4]), f32>>,
 }
 
 /// Their side as our raid meets it: each building or held spot (place, kind, its cost, its worth with what it makes over
@@ -1713,15 +1718,20 @@ impl Brain {
             .collect();
         // the soonest of each kind's walk between the bases over the ground it walks (`walk_own`): the fastest by speed
         // alone was timed along the line, and a kind that climbs round a cliff read as quick as one that crosses
+        // (only the kinds that can still be the soonest are walked, and the next answer only where the one before is none)
         let soonest = |air: bool| {
-            opts.iter()
-                .filter(|d| air || !d.flies)
-                .map(|d| self.walk_own(d, self.enemy_home, self.home, 0.0))
-                .fold(f32::INFINITY, f32::min)
+            let of: Vec<&Def> = opts.iter().copied().filter(|d| air || !d.flies).collect();
+            super::est::walk::nearest_of(
+                of.len(),
+                |i| self.line_own(of[i], self.enemy_home, self.home, 0.0),
+                |i| self.walk_own(of[i], self.enemy_home, self.home, 0.0),
+            )
+            .map(|x| x.0)
+            .filter(|t| t.is_finite())
         };
-        [soonest(false), soonest(true), self.def(self.their_com).map_or(f32::INFINITY, |c| self.walk_own(c, self.enemy_home, self.home, 0.0))]
-            .into_iter()
-            .find(|t| t.is_finite())
+        soonest(false)
+            .or_else(|| soonest(true))
+            .or_else(|| self.def(self.their_com).map(|c| self.walk_own(c, self.enemy_home, self.home, 0.0)))
             .unwrap_or(f32::INFINITY)
     }
 
@@ -2436,6 +2446,12 @@ impl Brain {
             p.get_or_insert_with(|| std::rc::Rc::new(self.prey())).clone()
         };
         let whole = [(d.id, k)];
+        let leg = |who: &Def, from: Vec3, to: Vec3| {
+            *c.legs
+                .borrow_mut()
+                .entry((who.id, [from.x.to_bits(), from.z.to_bits(), to.x.to_bits(), to.z.to_bits()]))
+                .or_insert_with(|| self.walk_own(who, from, to, who.range_ground))
+        };
         // what can catch it: the kinds of theirs seen, and the first fighter we forecast them to make. Read from the mix
         // their budget could buy, a Shadow bomber they never had ended every Rover raid at 0:20 (sim pdbg)
         let chaser = c
@@ -2457,7 +2473,7 @@ impl Brain {
         let (mut at, mut t, mut taken, mut shown) = (self.home, 0.0f32, 0.0f32, None::<f32>);
         while let Some(i) = (0..left.len()).min_by(|&a, &b| at.d2(&left[a].0).total_cmp(&at.d2(&left[b].0)).then(a.cmp(&b))) {
             let (p, kill, cost, v) = left.swap_remove(i);
-            let walk = self.walk_own(d, at, p, d.range_ground);
+            let walk = leg(d, at, p);
             if !walk.is_finite() {
                 continue;
             }
@@ -2479,7 +2495,11 @@ impl Brain {
             }
             let start = *shown.get_or_insert(t + walk);
             if let Some(ch) = chaser {
-                if t + walk + kill > start + self.walk_own(ch, self.enemy_home, p, ch.range_ground) {
+                let done = t + walk + kill;
+                // (walked only where the line there would let it come in time)
+                if done > start + self.line_own(ch, self.enemy_home, p, ch.range_ground)
+                    && done > start + leg(ch, self.enemy_home, p)
+                {
                     break;
                 }
             }
@@ -2504,9 +2524,12 @@ impl Brain {
     /// once a frame, as `enemy_ctx`. Rebuilt for every unit at every metal spot of every lab the idle commander weighs,
     /// 950k calls a game minute at 12 us each froze the game (rs264 decide 12:00: `force_value=11507` ms of `lab=13086`
     /// a game minute; owner, 2026-12-02: "it was freezing down to 1 fps since the beginning")
+    /// Kept for the slow pass (`memo_period`), and dropped by the events that change either side (`force_cache` set to none
+    /// as a unit comes or goes): made anew each frame, the raid's tours in it were walked again for each kind and count,
+    /// 1.55 million walks of v1a80 replayed to 31:11
     pub fn force_ctx(&self) -> std::rc::Rc<ForceCtx> {
         if let Some((t, c)) = self.force_cache.borrow().as_ref() {
-            if *t == self.now {
+            if *t == self.memo_period() {
                 return c.clone();
             }
         }
@@ -2564,8 +2587,9 @@ impl Brain {
             towers,
             prey: Default::default(),
             took: Default::default(),
+            legs: Default::default(),
         });
-        *self.force_cache.borrow_mut() = Some((self.now, c.clone()));
+        *self.force_cache.borrow_mut() = Some((self.memo_period(), c.clone()));
         c
     }
 
@@ -2700,6 +2724,47 @@ impl Brain {
                 near(&ours) < near(&theirs)
             }
         }
+    }
+
+    /// Whether an armed unit of theirs at `p`, moving `v` a frame with reach `range`, is raiding us: on ground we hold
+    /// (`held_ground`), or walking onto it. A player answers the blip as it comes, not the extractor's damage. Walking
+    /// onto it means its line passes within its own reach of a building or a site of ours, at a point on ground we hold.
+    /// Counted only once on ground we hold, the v1a78 Grunts that crossed to our half from 6:30 were met at 7:08-7:55,
+    /// and 14 of the 22 raiders to 12:00 after their first shot (`raid_stop.py`; the same-map winners met 35-48% before
+    /// harm, we 32%; owner, 2026-12-21: "you react way too late to the starting raids... you should react once you see the
+    /// blip not once your mex is starting to die")
+    fn raid_ground(&self) -> impl Fn(Vec3, Vec3, f32) -> bool + use<> {
+        let held = self.held_ground();
+        let ours: Vec<Vec3> = self
+            .world
+            .own
+            .values()
+            .filter_map(|o| match &o.job {
+                crate::world::Job::Build { pos, .. } => Some(*pos),
+                _ => self.def(o.def).is_some_and(|d| !d.mobile).then_some(o.pos),
+            })
+            .collect();
+        move |p: Vec3, v: Vec3, range: f32| {
+            if held(p) {
+                return true;
+            }
+            let s = (v.x * v.x + v.z * v.z).sqrt();
+            if s <= 0.0 {
+                return false;
+            }
+            let (ux, uz) = (v.x / s, v.z / s);
+            ours.iter().any(|b| {
+                let (dx, dz) = (b.x - p.x, b.z - p.z);
+                let t = dx * ux + dz * uz;
+                let side = (dx * uz - dz * ux).abs();
+                t > 0.0 && side <= range && held(Vec3::new(p.x + ux * t, 0.0, p.z + uz * t))
+            })
+        }
+    }
+
+    /// The farthest any weapon of def `d` reaches (0: unarmed or unknown)
+    fn reach_of(&self, d: i32) -> f32 {
+        self.def(d).map_or(0.0, |d| d.weapons.iter().map(|w| w.range).fold(0.0, f32::max))
     }
 
     /// The raid on ground we hold (`held_ground`) and what it meets, whatever unit is added: none when no raid is seen or
@@ -2975,6 +3040,8 @@ impl Brain {
         let (home, enemy_home) = (self.home, self.enemy_home);
         let ours_side = move |p: Vec3| p.d2(&home) < p.d2(&enemy_home);
         let held = self.held_ground();
+        // a raider is one on ground we hold or walking onto it (`raid_ground`): hunted from its first blip
+        let come = self.raid_ground();
         // - and a foe firing on ours stands on ground we hold, wherever it is: the ground under our army in a fight is
         //   ours as much as a building's, and one shooting it is no raider gone home. Read by the buildings alone, the
         //   28 sent at Goliath #6818 at (4161,2829), in the middle of our attack on (3872,3552), were all called off 5 s
@@ -3014,17 +3081,45 @@ impl Brain {
             .world
             .enemies
             .iter()
-            .filter(|(id, e)| (e.los || e.radar) && (held(e.pos) || fires(id) || prey(e.def)))
+            .filter(|(id, e)| (e.los || e.radar) && (come(e.pos, e.vel, self.reach_of(e.def)) || fires(id) || prey(e.def)))
             .filter(|(_, e)| self.def(e.def).is_some_and(|d| (d.is_armed() || d.builder) && d.mobile && !d.flies))
             .map(|(&id, _)| id)
             .collect();
         let hunter_lost = self.army.hunt.keys().any(|u| !self.world.own.contains_key(u));
+        // the hunts let go for this weighing: each on what is new to it since its own weighing (`hunt_stands`), never all
+        // of them for one newcomer. Weighed again together at every newcomer or blip that blinked, a hunter stood on its
+        // raider for 3-4 s (median): 10,974 of 16,369 hunts called off so in 16 games, 5,347 for nothing else to do, 1,084
+        // sent back within 10 s to the raider they had been taken off, and 23% of the raiders chased died (sims n14_0-15)
+        let let_go: BTreeSet<i32> = {
+            let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
+            let lost: BTreeSet<i32> =
+                self.army.hunt.iter().filter(|(u, _)| !self.world.own.contains_key(u)).map(|(_, &e)| e).collect();
+            on.into_iter()
+                .filter(|e| {
+                    let (Some((at, saw)), Some(x)) = (self.army.hunt_saw.get(e), self.world.enemies.get(e)) else { return true };
+                    // where its fight is: at the meeting, or where the raider is now
+                    let fight = self.army.hunt_meet.get(e).map_or(x.pos, |m| m.0);
+                    let left = (REDECIDE_FRAMES - (f - at)).max(0) as f32 / FPS;
+                    let news: Vec<(f32, f32)> = seen_now
+                        .difference(saw)
+                        .filter_map(|n| self.world.enemies.get(n))
+                        .filter_map(|n| {
+                            self.def(n.def).map(|d| {
+                                let run = if d.is_armed() { self.world.reach(n.id, d) + d.speed * left } else { 0.0 };
+                                (n.pos.d2(&fight).min(n.pos.d2(&x.pos)), run)
+                            })
+                        })
+                        .collect();
+                    !hunt_stands(f - at, &news, lost.contains(e))
+                })
+                .collect()
+        };
         // a raider gone (home, dead or out of sight) ends only its own hunt (`kept`, below) and frees its hunters for the
         // rest: it is no news to the hunts on the others. Read as news, every hunt was weighed again each second of a fight
         // on our side as one or another left sight: 47 rounds in a minute, 673 hunters taken off a hunt under way and
         // `hunt.force` at 2,862 (sim gr_2 f=27000-28800)
-        let same = seen_now.is_subset(&self.army.hunt_seen) && !hunter_lost;
-        self.army.hunt_seen = seen_now;
+        let same = seen_now.is_subset(&self.army.hunt_seen) && !hunter_lost && let_go.is_empty();
+        self.army.hunt_seen = seen_now.clone();
         let kept: BTreeMap<i32, i32> = self
             .army
             .hunt
@@ -3039,7 +3134,7 @@ impl Brain {
                 !self.army.rehunt.contains(e) && self.world
                     .enemies
                     .get(e)
-                    .is_some_and(|x| ((x.los || x.radar) && (held(x.pos) || fires(e) || prey(x.def))) || (due && !(x.los || x.radar)))
+                    .is_some_and(|x| ((x.los || x.radar) && (come(x.pos, x.vel, self.reach_of(x.def)) || fires(e) || prey(x.def))) || (due && !(x.los || x.radar)))
             })
             .map(|(&u, &e)| (u, e))
             .collect();
@@ -3070,10 +3165,10 @@ impl Brain {
         // and 13 in 15 rounds 27397-27847 with the meeting flipping between (1856,1888), (2528,2176) and (1568,2576):
         // 1,086 hunters taken off a hunt under way against 44 raiders dead, the hunts caught 309 of 2,487 hunted, and
         // Instigators killed 26 extractors by 20:00 (sim seed_od27_4). A player sends a group after a raider and lets
-        // it finish unless something new comes
+        // it finish unless something new comes. New to that hunt (`let_go`): the others stand, their hunters with them
         let was: BTreeMap<i32, i32> =
-            if same { BTreeMap::new() } else { kept.iter().filter(|(_, e)| seen_e(e)).map(|(&u, &e)| (u, e)).collect() };
-        self.army.hunt = if same { kept } else { kept.into_iter().filter(|(_, e)| !seen_e(e)).collect() };
+            if same { BTreeMap::new() } else { kept.iter().filter(|(_, e)| seen_e(e) && let_go.contains(e)).map(|(&u, &e)| (u, e)).collect() };
+        self.army.hunt = if same { kept } else { kept.into_iter().filter(|(_, e)| !seen_e(e) || !let_go.contains(e)).collect() };
         self.army.rehunt.clear();
         // when each one in sight on our side came: kept while it stays, dropped when it goes home or out of sight
         {
@@ -3081,7 +3176,7 @@ impl Brain {
                 .world
                 .enemies
                 .iter()
-                .filter(|(id, e)| (e.los || e.radar) && (held(e.pos) || fires(id)))
+                .filter(|(id, e)| (e.los || e.radar) && (come(e.pos, e.vel, self.reach_of(e.def)) || fires(id)))
                 .map(|(&id, _)| id)
                 .collect();
             self.army.came.retain(|id, _| here.contains(id));
@@ -3106,6 +3201,8 @@ impl Brain {
             .members
             .iter()
             .filter(|u| !self.army.away(u))
+            // (one on a hunt that stands is not free for another)
+            .filter(|u| !self.army.hunt.contains_key(u))
             .filter_map(|u| self.world.own.get(u))
             .filter_map(|o| self.def(o.def).map(|d| (o.id, o.pos, d)))
             .collect();
@@ -3113,7 +3210,7 @@ impl Brain {
             .world
             .enemies
             .iter()
-            .filter(|(id, e)| (e.los || e.radar) && (held(e.pos) || fires(id) || prey(e.def)))
+            .filter(|(id, e)| (e.los || e.radar) && (come(e.pos, e.vel, self.reach_of(e.def)) || fires(id) || prey(e.def)))
             // a builder of theirs on our side is hunted too: it is worth its metal dead, and one that raises our dead or
             // builds there takes more (rs090: BARb's 9 Rezzers raised our dead and our log has no line on a Rezzer)
             .filter_map(|(&id, e)| {
@@ -3407,12 +3504,18 @@ impl Brain {
                 None
             };
             // the seconds until all `k` are there, where, and the seconds until the raider leaves there
+            // (each hunter's walk to each stop is asked once a raider: the counts tried by halving are the same hunters again,
+            // 4.5 million walks of a 31-minute game, v1a80 replayed)
+            let to_stop: std::cell::RefCell<crate::det::HashMap<(usize, (i32, i32, i32)), f32>> = Default::default();
+            let walk_to_stop = |i: usize, p: &(i32, Vec3, &Def), at: Vec3| -> f32 {
+                *to_stop.borrow_mut().entry((i, crate::brain::clump(p.2.id, p.1))).or_insert_with(|| self.walk_own(p.2, p.1, at, p.2.range_ground))
+            };
             let meet = |cands: &Hunters, k: usize| -> Option<(f32, Vec3, f32)> {
                 let legs = &tour.as_ref()?.2;
                 legs.iter().enumerate().find_map(|(i, &(at, leaves, _, next))| {
                     let come = cands[..k]
                         .iter()
-                        .map(|p| self.walk_own(p.2, p.1, at, p.2.range_ground))
+                        .map(|p| walk_to_stop(i, p, at))
                         .fold(0.0, f32::max);
                     // when it gets there: from the stop before, its walk into reach of this one
                     let there = match i {
@@ -3805,7 +3908,14 @@ impl Brain {
         if new.iter().any(|(h, _)| self.army.jam_to.values().any(|t| t.0 == *h)) {
             self.due.push(super::Due::Jams);
         }
+        for (_, e) in &new {
+            self.army.hunt_saw.insert(*e, (f, seen_now.clone()));
+        }
         self.army.hunt.extend(new);
+        {
+            let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
+            self.army.hunt_saw.retain(|e, _| on.contains(e));
+        }
         // a raider no hunter is on any more goes into the book by its fate: caught if it died, escaped if it went home or
         // out of sight; one newly hunted is entered at its worth now. One still in sight on our ground has no fate yet:
         // its hunt was dropped by this round's weighing (`not worth it`, its hunters given elsewhere), not outrun, and it
@@ -5618,6 +5728,20 @@ impl Brain {
             if self.commander(u) == "bomb" {
                 continue;
             }
+            // one a fight holds (`joins`) whose attack order is over: the hold ends with the order. The engine drops an attack
+            // on a foe four slow updates off our radar, and the fight was priced with this unit walking in. Held to the
+            // priced end all the same, it stood with no order under micro: Platypus #5389, sent at a Tzar 4,400 off at
+            // f=37425, idle from f=37699 to 39366 (sim blip_1); 34-346 such stands of 3 s or more a game in memory, 78 in the
+            // real loss v1a78, 920 of their 1,183 unit-seconds with the foe out of sight. The army's again, and free for
+            // the next join: its slot went with the chase, so the round places it anew. Not sent on from here: its last
+            // place is where the lost foe stood, and it would walk there alone. One still carrying its attack never gets
+            // here (Pawn #2309, marched off at its first shot, sim jx_1)
+            if !self.close.contains(&u) && self.joins.remove(&u).is_some() {
+                self.step_at.remove(&u);
+                self.army.slot.remove(&u);
+                g.log(&format!("[ANV-REST] f={} #{u} its fight's order is over, back to {}", g.frame, self.commander(u)));
+                continue;
+            }
             // under another part this round (in contact, on a hunt): looked at again once it is back, if still with no order
             if self.commander(u) != "army" {
                 if self.army.members.contains(&u) {
@@ -6479,8 +6603,8 @@ impl Brain {
             .collect()
     }
 
-    /// Whether an enemy come into sight or radar since the hunt last ran (`Army::sighted`) is a raider on ground we hold,
-    /// a building or a site our builder takes (`held_ground`), that no hunt is on: the hunt is then run between two
+    /// Whether an enemy come into sight or radar since the hunt last ran (`Army::sighted`) is a raider on ground we hold
+    /// or walking onto it (`raid_ground`), that no hunt is on: the hunt is then run between two
     /// rounds (`army_parts`), as a player answers the raider when it shows up. Left to the round, which stands 10 s, four
     /// Incisors seen at our Construction Vehicle #2155's extractor site at f=17625 were hunted at f=17797, after the
     /// builder had left the site, and two more extractors and the builder died by f=18082 (sim gt2, the `unfinished`
@@ -6490,11 +6614,11 @@ impl Brain {
         if self.army.sighted.is_empty() {
             return self.army.raid_new;
         }
-        let held = self.held_ground();
+        let come = self.raid_ground();
         let new = std::mem::take(&mut self.army.sighted).into_iter().any(|id| {
             self.world.enemies.get(&id).is_some_and(|e| {
                 (e.los || e.radar)
-                    && held(e.pos)
+                    && come(e.pos, e.vel, self.reach_of(e.def))
                     && !self.army.hunt.values().any(|h| *h == id)
                     && self.def(e.def).is_some_and(|d| d.is_armed() && d.mobile && !d.flies)
             })
@@ -10718,5 +10842,43 @@ mod tests {
         assert_eq!(share(1.0, 1.0), 0.5);
         assert!((share(2.0, 1.0) - 0.8).abs() < 1e-6);
         assert_eq!(share(0.0, 0.0), 0.5);
+    }
+}
+
+/// Whether a hunt under way stands as it was weighed. With nothing new to it, it does. News waits until the hunt is
+/// `REDECIDE_FRAMES` old (owner, 2026-12-11: "you are allowed to redecide every 10 seconds max"), unless it changes the
+/// hunt's own fight: one of its hunters died (`lost`), or a foe it was not weighed with can be in the fight before then.
+/// `news`: each such foe's distance to the fight, and how far it reaches and runs in the time left
+fn hunt_stands(age: i32, news: &[(f32, f32)], lost: bool) -> bool {
+    !lost && (news.is_empty() || age < REDECIDE_FRAMES && news.iter().all(|&(d, run)| d > run))
+}
+
+#[cfg(test)]
+mod hunt_tests {
+    use super::*;
+
+    // A raider seen far from the hunt is no reason to weigh it again before the ten seconds are over
+    #[test]
+    fn a_far_newcomer_waits_for_the_ten_seconds() {
+        assert!(hunt_stands(90, &[(4000.0, 900.0)], false));
+    }
+
+    // Time alone is no news: nothing changed, so nothing is decided again, however old the hunt is
+    #[test]
+    fn a_hunt_with_no_news_stands() {
+        assert!(hunt_stands(5 * REDECIDE_FRAMES, &[], false));
+    }
+
+    // the opposite case (sim jh3: 30 raiders in our base unmet, 48 of our 56 fighters held on hunts)
+    #[test]
+    fn a_larger_raid_is_weighed_at_once_near_and_in_ten_seconds_far() {
+        assert!(!hunt_stands(90, &[(700.0, 900.0)], false));
+        assert!(!hunt_stands(REDECIDE_FRAMES, &[(4000.0, 900.0)], false));
+    }
+
+    // The opposite case: a hunter lost changes what the hunt can win, so it is weighed at once
+    #[test]
+    fn a_dead_hunter_is_news() {
+        assert!(!hunt_stands(90, &[], true));
     }
 }

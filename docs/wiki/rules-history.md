@@ -95,8 +95,10 @@ requirement" / "event-based wherever possible".
   MORE THAN 250 WHATEVER PER SECOND"; a second is 30 frames):
   - one engine walk per 10 frames at most, all askers together (`engine_walk`, `WALK_FRAMES`): a walk refused waits
     for the next slot, and the work it was for resumes there;
-  - no part runs more than once a frame (`PART_MAX`, 1,800 calls a game minute; the older ceiling `CALLS_MAX`, 13,000,
-    is still printed);
+  - no part runs 390 times a game minute (`PART_MAX`; owner, 2026-12-22: "you are not allowed to call anything 390
+    times a minute, your gates should tell you that"; before it once a frame, 1,800, then 2,160). The older ceiling
+    `CALLS_MAX` (13,000, then 15,600) is gone: whatever reached it fails at 390 (owner, 2026-12-22: "idk about the 15k
+    limit use your best judgement");
   - all parts together at most 250 calls a game second (`ALL_MAX`, 15,000 a minute); 18,000 after the 20% of
     2026-12-14; 35,000 a minute from 2026-12-15 ("move it form 18000 to 35000").
   `perf_check` fails on any of them. An event's work is spread over slots, never done all in its frame (g8v8b: 26

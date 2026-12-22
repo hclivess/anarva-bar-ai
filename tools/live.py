@@ -1811,11 +1811,12 @@ def loglines(run, tag):
         return {"lines": [ln.rstrip("\n") for ln in fh if key in ln]}
 
 
-# perf_check's limits on calls a game minute (tools/perf_check.py): any one part at most once a frame (`PART_MAX`), all
+# perf_check's limits on calls a game minute (tools/perf_check.py): any one part under 390 (`PART_MAX`; owner, 2026-12-22), all
 # parts together 35,000 a game minute (`ALL_MAX`; owner, 2026-12-10, 250 a second)
-# both +20% (the owner, 2026-12-14); `ALL_MAX` then to 35,000 (owner, 2026-12-15: "move it form 18000 to 35000")
-PART_MAX = 72 * 30
-ALL_MAX = 35000
+# +20% (the owner, 2026-12-14), then to 35,000 (owner, 2026-12-15: "move it form 18000 to 35000"). Read from there, so
+# the page and the gate can't differ
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from perf_check import ALL_MAX, PART_MAX  # noqa: E402
 
 def gate_view(run):
     """Every gate on this game and across every finished game (owner, 2026-12-11: "the gates are not represented well
@@ -2010,12 +2011,12 @@ def flags(D):
                     "evidence": "[ANV-POST] kept/at n= summed per look against [ANV-ARMY] n=; "
                                 + ", ".join(f"{mm(h[0])} {h[1]}:{h[2]}" for h in ph[:6]),
                     "when": mm(ph[0][0])})
-    # a part of our work run more than once a frame, or all parts over 250 a second (tools/perf_check.py's limits): a
+    # a part of our work run 390 times a minute or more, or all parts over 250 a second (tools/perf_check.py's limits): a
     # breach found in a game is fixed before the next game (CLAUDE.md, "Lean and event-based")
-    over = [b for b in D.get("busy") or [] if b[2] > PART_MAX]
+    over = [b for b in D.get("busy") or [] if b[2] >= PART_MAX]
     if over:
         w = max(over, key=lambda b: b[2])
-        out.append({"part": "leanness", "what": f"{w[1]} ran {w[2]:,} times a game minute (limit {PART_MAX:,}, 1.2 a frame)",
+        out.append({"part": "leanness", "what": f"{w[1]} ran {w[2]:,} times a game minute (limit: under {PART_MAX:,})",
                     "evidence": f"{len(over)} minute(s) over: "
                                 + ", ".join(f"{mm(b[0] - 60)} {b[1]} {b[2]:,}" for b in over[:6]),
                     "when": mm(w[0] - 60)})

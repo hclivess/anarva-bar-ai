@@ -217,6 +217,9 @@ def cmd_deep(a):
         maps = {r[0]: r[1] or "" for r in db.execute("SELECT id, map FROM replays")}
         todo = [m for m in todo if a.map.lower() in maps.get(m["id"], "").lower()]
     todo.sort(key=lambda m: (order.get(m.get("format"), 1), m.get("format") or "", m.get("minutes") or 0))
+    if a.ids:
+        # these replays alone, in the order given (the games of one tactic: attack.py)
+        todo = [m for p in a.ids.split(",") for m in todo if m["id"].startswith(p)]
     print(f"{len(todo)} replays without deep data", flush=True)
     for k, meta in enumerate(todo):
         wall = max(a.min_wall, (meta.get("minutes") or 20) * a.wall_per_game_minute)
@@ -258,6 +261,7 @@ def main():
     ap.add_argument("--id")
     ap.add_argument("--format")
     ap.add_argument("--map", help="deep: only replays whose map name holds this")
+    ap.add_argument("--ids", help="deep: only these replays, by the first characters of their ids, comma-separated")
     ap.add_argument("--retries", type=int, default=2, help="replays that gave no data are tried this many times")
     ap.add_argument("--min-wall", type=float, default=20.0, help="wall-clock minutes at least per replay (tool timeout)")
     ap.add_argument("--wall-per-game-minute", type=float, default=1.5, help="wall-clock minutes per game minute (tool timeout)")

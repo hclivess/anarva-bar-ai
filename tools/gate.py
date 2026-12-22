@@ -9,6 +9,9 @@ generally dont help, only retroactive gates" / "add them".
 Steps, each stopping the run on a failure:
   0. `comment_gate.py` (every part of the decision tree commented) and `line_gate.py` and `decider_gate.py` (each decision weighed in its one decider; no trip in the Brain timed along
      the straight line: the owner, 2026-12-15, "a new hard gate against walking in straight lines")
+  0b. `cargo test --release --lib` in core-rs: every failure fixed has a test that fails when it comes back (owner,
+     2026-12-22: "can you add a test so this failure doesnt creep back in? you should add a rule to alway sdo that").
+     Until then the 42 tests there were run by hand or not at all. Beside it `tools/tool_tests.py`: the same for the tools
   1. `cargo build --release` in core-rs (the library that is installed) and the in-memory game (`examples/play`)
   2. a 30-minute in-memory game on the tape of TAPE -> runs/sim/gate: we play team 0, and team 1 is BARb itself, hosted
      from the engine's own library (BARB) on the side the tape's start script gives it, as in every real game
@@ -47,7 +50,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # v1a68 since 2026-12-18: v1a35's (game test-32189) numbered the move types one lower above 18 than the real games now
 # played (test-32279); on it every memory game opened with a bot lab and Hammers, every real one with a vehicle plant and
 # Blitzes (`tape_step` refuses a tape of an older game than the newest real game's)
-TAPE = os.path.join("runs", "v1a68", "g00", "tape_0.txt")
+# v1a79 since 2026-12-22: the real games moved from test-32279 to test-32317; v1a79 is the first one finished on it
+TAPE = os.path.join("runs", "v1a79", "g00", "tape_0.txt")
 MINUTES = "36"   # the win is due by then (30, +20%: the owner, 2026-12-14, "you are allowed to losen all gates by 20%")
 # v1a42 since 2026-12-10 (the owner's choice): v1a04's tape has no answer for what the opening asks now, so its replay
 # left the recorded game in minute 2. It covers 21 minutes where v1a04 covered 41: the next longer real game replaces it.
@@ -166,6 +170,11 @@ def main():
           and step("line gate (no trip timed along the straight line)", py + ["tools/line_gate.py"], show=12)
           and step("decider gate (each decision weighed in its one decider)", py + ["tools/decider_gate.py"], show=12)
           and tape_step()
+          and step("tests (no fixed failure is back)", ["cargo", "test", "-q", "--release", "--lib"], core, env, 12)
+          and step("tests of the tools (no fixed failure is back)", py + ["tools/tool_tests.py"], show=12)
+          # no question or part 390 times a game minute, told before the game in memory is played and whatever it ends in
+          # (owner, 2026-12-22: "a gate should catch this")
+          and step("calls gate (nothing 390 times a game minute, on a late game)", py + ["tools/calls_gate.py"], show=45)
           and step("build the library", ["cargo", "build", "-q", "--release"], core, show=6)
           and step("build the in-memory game", ["cargo", "build", "-q", "--release", "--example", "play"], core, env, 6)
           and step(f"{MINUTES} minutes in memory", [os.path.join(core, "target", "tools3", "release", "examples", "play.exe"),
