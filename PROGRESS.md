@@ -7,6 +7,22 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: v0.4.1's first real game, won, and the start's forecast closed
+
+- **Installed:** v0.4.1 (n42) on the owner's word ("no you can install it np"), without the gate's pass. v1a86 was a 1v2
+  stopped by us at 0:00 and is no result.
+- **v1a87:** won at about 28:00 as Armada against BARb hard_aggressive (Cortex) on Mariposa Island, the map and sides of the
+  v1a83 loss. Killed 37,862, lost 70,629: a bad trade, carried by income (227 against 136 a second at 25:00). The load
+  freeze fell from 61.2 s to 6.0 s; the start was the same, so the start fix doesn't explain the win. One game each.
+- **Real games of n41 and v0.4.1 so far:** 5 won, 1 lost.
+- **The start's forecast is too early in every game read** (v1a81-v1a85, v1a87; `runs/sim/start_close.py`): about 2x from
+  the 8th extractor on. v1a87 promised the 8th at 215 s and the 21st at 255 s; they stood at 382 s and 595 s.
+- **Disproved:** the pace of new constructors is not why the corner wins on Mariposa. Slowed 2, 3 and 5 times for both
+  sides, the best start stays within 130 elmos of it.
+- **Largest faults of v1a87** (`docs/spectator/v1a87.md`): the army lead fed into defended ground (20,707 lost for 4,790
+  killed, 19:00-22:00), hunts of single strong units that killed nothing (6,915 in the four largest), own labs reclaimed
+  (3,250).
+
 ## 2026-12-23: units that can't get to the enemy (candidate n43, on main, not installed)
 
 - **Real game v1a85 (n41):** won 29:19 as Legion on Shore_to_Shore_V3 against Cortex. It says nothing about beating BARb:
