@@ -6239,6 +6239,9 @@ impl Play {
                     Some(a) => a,
                     // a team rule no gadget sets here (Zero-K's `OD_*`, `extra*Pull`): the AI's default, as the engine gives
                     None if name == "Team_getRulesParamFloat" => n(args.last().copied().unwrap_or(0.0)),
+                    // a tape from before the game's name file was read (2026-12-23) holds no file: not there, as the engine
+                    // says it, and the kinds go by their codes (`names::human`)
+                    None if name == "File_getSize" => n(-1.0),
                     None => {
                         *self.misses.entry(name.to_string()).or_insert(0) += 1;
                         return None;

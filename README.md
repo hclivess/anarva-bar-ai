@@ -490,6 +490,8 @@ cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-O
   "Anv_allyStarts 0=x,z,x,z"` replays a decision as if those had been there.
 - `decide <game> --sites` sets every build site we work out (`build.rs`) beside the engine's recorded answer and prints
   each that differs as `[SITES]`, with what we hold as standing there.
+- The game's names file (`language/en/units.json`, `names::read`) is on the tape since 2026-12-23. An older tape has none:
+  the replay's chat then names units by their codes (`armpw`), and `[ANV-INIT] names of kinds` says how many had a name.
 - `python tools/gen_tape.py` regenerates the callback wrappers (`src/tape_gen.rs`) after the core starts calling an
   engine function it didn't call before.
 
@@ -1617,7 +1619,9 @@ in-memory game runs current code on it.
 
 #### `gen_tape.py`: the tape's callback wrappers
 Generates `core-rs/src/tape_gen.rs`: a recording and replaying wrapper for every engine callback the core calls, read
-from the engine header's argument names. Rerun when the core starts calling a new engine function.
+from the engine header's argument names. Rerun when the core starts calling a new engine function. Three are wrapped by hand
+in `tape.rs`: `Engine_handleCommand`, `Log_log` and `File_getContent` (a file's text, which no argument name tells the
+generator is one).
 
 #### `gen_bindings.py`: the engine interface
 Generates the Rust bindings of the engine's AI interface (`core-rs/src/ffi/`) from the engine's C headers: the

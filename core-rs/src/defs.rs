@@ -566,6 +566,9 @@ impl Defs {
             }
         }
         let (rm, re) = (g.res_m, g.res_e);
+        // what the game calls each kind: its own file, asked once (the engine's name is empty in every game, `names`)
+        let names = crate::names::read(g);
+        let mut named = 0;
         let mut all = Vec::with_capacity(n);
         // a weapon def is read once: many units share one (death explosions above all), and its facts are the same
         let mut seen_w: HashMap<i32, Weapon> = HashMap::default();
@@ -578,10 +581,13 @@ impl Defs {
             // all: the engine gives 128 to every kind
             let builder = cb!(g, UnitDef_isBuilder, id);
             let can_cloak = cb!(g, UnitDef_isAbleToCloak, id);
+            let engine_name = cstr(cb!(g, UnitDef_getHumanName, id));
+            let human = crate::names::human(&names, &lt.name, lt.params.get("i18nfromunit").map(String::as_str), engine_name);
+            named += (human != lt.name) as usize;
             let mut d = Def {
                 id,
                 name: lt.name,
-                human: cstr(cb!(g, UnitDef_getHumanName, id)),
+                human,
                 cost_m: cb!(g, UnitDef_getCost, id, rm),
                 cost_e: cb!(g, UnitDef_getCost, id, re),
                 health: cb!(g, UnitDef_getHealth, id),
@@ -762,6 +768,7 @@ impl Defs {
             let i = d.id as usize;
             by_id[i] = d;
         }
+        g.log(&format!("[ANV-INIT] names of kinds: {named} of {n} known ({} in {})", names.len(), crate::names::FILE));
         // a build the game refuses is no option: BAR's Build Blocking gadget refuses every order for a def it blocks
         // (`AllowCommand` false, no word back) and publishes the block as our team's rules param `unitdef_blocked_<id>`
         // (its reasons: `terrain_wind` when the map's (windMin+windMax)/2 is under 5, `terrain_water`, modoptions).

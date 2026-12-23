@@ -8868,6 +8868,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Economy_getUsage = Some(w_Economy_getUsage);
     c.Economy_getStorage = Some(w_Economy_getStorage);
     c.Economy_getPull = Some(w_Economy_getPull);
+    c.File_getSize = Some(w_File_getSize);
     c.getUnitDefs = Some(w_getUnitDefs);
     c.UnitDef_getRadius = Some(w_UnitDef_getRadius);
     c.UnitDef_getName = Some(w_UnitDef_getName);

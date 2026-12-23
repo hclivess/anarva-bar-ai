@@ -10,6 +10,7 @@ pub mod eyes;
 pub mod ground;
 pub mod jobs;
 pub mod memo;
+pub mod remarks;
 pub mod sim;
 pub mod site;
 pub mod start;
@@ -488,6 +489,8 @@ pub struct Brain {
     /// every commander we may be given: ours alone once known (`commanders_to_weigh`), read by the ground made before frame 0
     pub our_coms: Vec<i32>,
     pub their_com: i32,
+    /// what was said in chat already, so each event is told once (`remarks`)
+    pub remarks: std::cell::RefCell<remarks::Remarks>,
     /// defs the enemy's faction can make in tier 1 (its commander's options and their labs' options)
     pub their_t1: Vec<i32>,
     /// every def the enemy's faction can make, at any tier (their commander's build tree; every starting commander's while
@@ -1528,12 +1531,13 @@ pub struct TowerSite {
 impl Brain {
     /// Says a line in the game's chat and logs it (`[ANV-CHAT]`, read by the live page). Chat says only the few decisions
     /// a watcher would follow (the greeting, an attack, a raid, a bomber run), each with what it expects, so a forecast is
-    /// seen in the game as it is made (owner, 2026-12-21: "btw please add chit chat please"). A line of words, never an
-    /// order: no unit's queue is touched and the order count (`[ANV-RATE]`) does not see it.
+    /// seen in the game as it is made (owner, 2026-12-21: "btw please add chit chat please"), a raid we can't answer, a big
+    /// kill and the end of the game. The words are in `remarks`, each event told once. A line of words, never an order: no
+    /// unit's queue is touched and the order count (`[ANV-RATE]`) does not see it.
     ///
-    /// Who hears it: what is over (an attack closed) and the greeting go to all; what is about to happen (an attack, a raid,
-    /// a bomber run) tells our plan, so only to human allies (owner, 2026-12-23: remarks in all chat, plans to allies),
-    /// and to nobody when ally chat would not reach them or would reach the enemy (`Setup::allies_hear`). The log keeps
+    /// Who hears it: what is over (an attack closed, a big kill, "gg") and the greeting go to all; what is about to happen
+    /// (an attack, a raid, a bomber run) and where we need help tell our plan, so only to human allies (owner,
+    /// 2026-12-23: remarks in all chat, plans to allies), and to nobody when ally chat would not reach them or would reach the enemy (`Setup::allies_hear`). The log keeps
     /// every line, with who heard it
     pub fn chat(&self, g: &Game, f: i32, to: Hear, msg: &str) {
         let heard = to == Hear::All || self.setup.allies_hear(g.team, g.ally);
@@ -1956,6 +1960,7 @@ impl Brain {
             apart: Default::default(),
             line: Default::default(),
             line_why: Default::default(),
+            remarks: Default::default(),
             home_walks: Default::default(),
             arrivals: Default::default(),
             com_covers: Default::default(),
@@ -2316,7 +2321,7 @@ impl Brain {
         // engine takes chat this early: its command table stands before the AIs are made (Recoil `CGame::Load`), and it
         // sends its own messages about the AI over the same connection around this event (`CreateSkirmishAI`)
         b.chat(g, -1, Hear::All, "gl hf! Anarva here.");
-        b.chat(g, -1, Hear::Allies, "I'll call my attacks, raids and bomber runs here, with what I expect each to win.");
+        b.chat(g, -1, Hear::Allies, "I'll call my attacks, raids and bomber runs here, and where I need help.");
         b
     }
 
@@ -5806,6 +5811,20 @@ impl Brain {
     /// loss), its builders' orders on a killed frame dropped, and its metal counted against the killer's kind (`did`)
     pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {
         self.turret_base.remove(&u);
+        // our commander dead where that ends the game for our side: "gg", once (`Remarks::lost`). Not while an ally of ours
+        // plays on, nor when it only turned into its next form (another commander of ours stands, or it can turn and nobody
+        // killed it)
+        let com = |id: &i32| self.world.own.get(id).and_then(|o| self.def(o.def)).filter(|d| d.commander);
+        if com(&u).is_some_and(|d| attacker >= 0 || !d.params.contains_key("evolution_target"))
+            && self.com_ends()
+            && !self.world.own.keys().any(|o| *o != u && com(o).is_some())
+            && !self.setup.team_ally.iter().any(|(&t, &a)| t != g.team && a == g.ally)
+        {
+            let line = self.remarks.borrow_mut().lost();
+            if let Some(line) = line {
+                self.chat(g, g.frame, Hear::All, &line);
+            }
+        }
         // a finished unit of ours lost, said as its `built` line is: what we still have is read from both (the stop
         // gates' `duplab`: an Aircraft Plant rebuilt after raiders killed the first read as a second one, sim gate 8:23)
         if let Some(name) = self.world.own.get(&u).filter(|o| o.done).and_then(|o| self.def(o.def)).map(|d| d.name.clone()) {
@@ -8254,6 +8273,32 @@ impl Brain {
         }
     }
 
+    /// The remark on an enemy `e` killed, if it is one worth saying (`Remarks::killed`): a big one of ours, or the commander
+    /// that ends the game. Ours when we shot off most of its health (`landed`). One that can turn into its next form and that
+    /// we did not kill has only done that. A decoy commander shows as the commander until it dies, to us as to a player, and
+    /// is told as one
+    fn kill_said(&self, g: &Game, e: i32) {
+        let Some(x) = self.world.enemies.get(&e) else { return };
+        let Some(d) = self.def(x.def) else { return };
+        let hit: f32 = self.landed.get(&e).map_or(0.0, |on| on.iter().map(|x| x.1).sum());
+        let ours = 2.0 * hit > d.health;
+        if d.commander && !ours && d.params.contains_key("evolution_target") {
+            return;
+        }
+        let theirs = self.setup.team_ally.values().filter(|&&a| a != g.ally).count().max(1);
+        let line = self.remarks.borrow_mut().killed(remarks::Kill {
+            name: &d.human,
+            value: d.value(self.defs.e_per_m),
+            ours,
+            commander: d.commander,
+            ends_at: self.com_ends().then_some(theirs),
+            com_value: self.def(self.our_com).map_or(f32::INFINITY, |c| c.value(self.defs.e_per_m)),
+        });
+        if let Some(line) = line {
+            self.chat(g, g.frame, Hear::All, &line);
+        }
+    }
+
     /// An enemy `e` killed: wrecks changed (`wreck_gen`), a raider a post was sent against or one that hit ours counted
     /// killed (`post_book`, `hit_book`), and a raid party's target extractor killed is logged with its nearest member
     pub fn on_enemy_destroyed(&mut self, g: &Game, e: i32) {
@@ -8266,6 +8311,7 @@ impl Brain {
                 g.log(&format!("[ANV] killed {} t={}s at=({:.0},{:.0}) f={}", d.name, g.frame / FPS as i32, x.pos.x, x.pos.z, g.frame));
             }
         }
+        self.kill_said(g, e);
         // its metal destroyed, shared among our kinds by the damage each landed on it (`did`)
         if let Some(on) = self.landed.remove(&e) {
             let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);

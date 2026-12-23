@@ -3338,6 +3338,9 @@ impl Brain {
         // meetings, (2056,824), (960,608) and (728,952): 105 of our 130 units on hunts at 18:00, against an army of theirs
         // worth 6,035, while ours of 21,659 traded nothing and their income went from 57 to 176 (sim jh0 f=31987-43200)
         let mut in_fight: BTreeMap<i32, i32> = BTreeMap::new();
+        // the raiders no count of ours beats, or none of ours is free for: who, its kind, and the building it gets to first
+        // with no guns of ours there that beat it (`stops`). Told to allies below, once a raid (`Remarks::raids`)
+        let mut beyond: Vec<(super::remarks::Raider, i32)> = Vec::new();
         // Each side's strength on the other, by the two lists of kinds and numbers: the halving of every raider asks it
         // of the same nearest hunters against the same pack again and again, pack-mates and the second pass the same
         // again. Asked fresh at each, one round weighed some 330 pairs, 6,577 a game minute (sim gq_2 minute 13,
@@ -3940,6 +3943,14 @@ impl Brain {
                 // none better found: the first pass's hunters keep it
                 free.retain(|x| !hs.contains(&x.0));
             } else {
+                let v = self.world.enemies.get(&rid).map_or(Vec3::default(), |e| e.vel);
+                if rd.is_armed() && (free.is_empty() || top > 0 && want == 0) && come(rpos, v, self.reach_of(rd.id)) {
+                    let open = near_all.iter().zip(&stops).find(|(_, s)| matches!(s.3, Held::Open));
+                    if let Some((to, _)) = open {
+                        let who = super::remarks::Raider { id: rid, pos: rpos, reach: self.world.reach(rid, rd) + rd.speed * (2 * super::SLOW) as f32 / FPS, to: to.3 };
+                        beyond.push((who, rd.id));
+                    }
+                }
                 said.insert(rid, format!("[ANV-HUNT] f={f} left {} #{rid} at ({:.0},{:.0}) {why}", rd.name, rpos.x, rpos.z));
                 fc_said.remove(&rid);
             }
@@ -3951,6 +3962,13 @@ impl Brain {
         for n in notes {
             g.log(&n);
         }
+        // help asked of allies for the raids left with no answer; one met in another raider's hunt has its answer
+        beyond.retain(|b| !in_fight.contains_key(&b.0.id));
+        self.ask_help(g, &beyond, |id| {
+            let (e, d) = self.world.enemies.get(&id).and_then(|e| self.def(e.def).map(|d| (e, d)))?;
+            let reach = self.world.reach(id, d);
+            (come(e.pos, e.vel, reach) || ours_side(e.pos)).then(|| (e.pos, reach + d.speed * (2 * super::SLOW) as f32 / FPS))
+        });
         // a hunter taken from the body that a jammer walked with: the jammer goes back to the body (`jams_join`)
         if new.iter().any(|(h, _)| self.army.jam_to.values().any(|t| t.0 == *h)) {
             self.due.push(super::Due::Jams);
@@ -4169,6 +4187,27 @@ impl Brain {
         }
     }
 
+    /// Asks allies for help against each raid among `beyond` not told of yet (`Remarks::raids`; `on_ours` says which of
+    /// those told of are still on our side): who comes, for what of ours, and where. The hunt weighed it and has no answer,
+    /// so an ally's units are the only ones left to give it; in a game without human allies it is in the log alone
+    fn ask_help(&self, g: &Game, beyond: &[(super::remarks::Raider, i32)], on_ours: impl Fn(i32) -> Option<(Vec3, f32)>) {
+        let left: Vec<super::remarks::Raider> = beyond.iter().map(|b| b.0).collect();
+        let raids = self.remarks.borrow_mut().raids(&left, on_ours);
+        for raid in raids {
+            let who = super::remarks::units(raid.iter().filter_map(|&i| self.def(beyond[i].1)).map(|d| d.human.as_str()));
+            let at = left[raid[0]].to;
+            let ours = self
+                .world
+                .own
+                .values()
+                .filter_map(|o| self.def(o.def).filter(|d| !d.mobile || d.commander).map(|d| (o.pos.d2(&at), o.id, d)))
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+                .map_or("base", |x| x.2.human.as_str());
+            let line = super::remarks::help(&who, ours, &super::remarks::place(at, g.map_size()));
+            self.chat(g, g.frame, crate::game::Hear::Allies, &line);
+        }
+    }
+
     /// The raid's legs on ground every member stands on: a leg its members can't stand on (a slope, water: the ground read
     /// once) is walked back toward the leg before it, a square at a time, to the first all of them stand on, and dropped
     /// when there is none; the last, the spot raided, is kept as it is (the party is there once in its reach).
@@ -4318,7 +4357,8 @@ impl Brain {
     /// at home till their tier-2 push took the commander at 22:23 (sim gate od16 f=11557-14857, `att=-2.1` at f=26257)
     fn att_close(&mut self, g: &mut Game) {
         let Some((worth, loss, sent, kinds, kd, from, t, t_fight)) = self.army.att_open.take() else { return };
-        let dead: f32 = sent.iter().filter(|m| !self.world.own.contains_key(&m.0)).map(|m| m.1).sum();
+        // (from 0.0: an empty sum of floats is -0.0, logged and said as "-0 lost", v1a87)
+        let dead: f32 = sent.iter().filter(|m| !self.world.own.contains_key(&m.0)).fold(0.0, |s, m| s + m.1);
         // the kinds as they went: those of the dead are gone from `own` by now
         let did = (self.did_of(&kinds) - kd).max(0.0);
         // an attack turned before its walk was over tested nothing, and books nothing, neither the forecast nor what it
@@ -4342,21 +4382,8 @@ impl Brain {
             "[ANV-ATTB] f={} attack of {} after {went:.0}s of walk {t:.0}s fight {t_fight:.0}s weighed destroyed={worth:.0} loss={loss:.0}: destroyed={did:.0} lost={dead:.0}; all so far destroyed={:.0}/{:.0} loss={:.0}/{:.0}",
             g.frame, sent.len(), b[1], b[0], b[3], b[2]
         ));
-        // the attack closed in chat against what it said when it went (`Brain::chat`). A dunk, more killed than forecast
-        // and than lost, gets a word of the kind 1v1 winners say mid-game (`tools/chat_study.py winners`, 110 demos:
-        // "c00ked", "worth", "gogo", "xd"; the winners' talk is short and light, "gg" at the end 62 times); a forecast that
-        // missed is said as plainly as in the log (owner, 2026-12-21: "trash talk the opponent a bit when you dunk on him,
-        // study best players chats")
-        let line = if did >= worth && did > dead {
-            if dead <= 0.0 {
-                format!("worth. {did:.0} metal of yours for none of mine xd")
-            } else {
-                format!("c00ked. {did:.0} metal of yours for {dead:.0} of mine (I expected {worth:.0} for {loss:.0}).")
-            }
-        } else {
-            format!("That attack went worse than I expected: {did:.0} killed for {dead:.0} lost, against {worth:.0} for {loss:.0}.")
-        };
-        self.chat(g, g.frame, crate::game::Hear::All, &line);
+        // the attack closed in chat against what it said when it went, judged on what it left us (`remarks::closed`)
+        self.chat(g, g.frame, crate::game::Hear::All, &super::remarks::closed(did, dead, worth, loss));
     }
 
     /// A party ended: what it was weighed at goes into the book against what it did.
@@ -5050,17 +5077,10 @@ impl Brain {
                         .join(",")
                 ));
                 {
-                    // the raid in chat, by the kind most of the party is (in-game names, `Def::human`)
-                    let mut by: Vec<(String, usize)> = Vec::new();
-                    for &(u, _) in &party {
-                        let h = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or("unit", |d| d.human.as_str()).to_string();
-                        match by.iter_mut().find(|x| x.0 == h) {
-                            Some(x) => x.1 += 1,
-                            None => by.push((h, 1)),
-                        }
-                    }
-                    let what = by.iter().map(|(h, n)| format!("{n} {h}")).collect::<Vec<_>>().join(", ");
-                    self.chat(g, f, crate::game::Hear::Allies, &format!("Raiding with {what} toward ({:.0},{:.0}).", at.x, at.z));
+                    // the raid in chat, by its kinds (in-game names, `Def::human`)
+                    let kinds = party.iter().map(|p| self.world.own.get(&p.0).and_then(|o| self.def(o.def)).map_or("unit", |d| d.human.as_str()));
+                    let line = super::remarks::raid(&super::remarks::units(kinds), &super::remarks::place(at, g.map_size()));
+                    self.chat(g, f, crate::game::Hear::Allies, &line);
                 }
                 // walked leg by leg round the towers, together: each member is given the first leg only, and the next
                 // once every member stands idle at this one (`raid_gather`, on the engine's idle event; never an
@@ -5170,11 +5190,16 @@ impl Brain {
         looked.push((at, los, f));
     }
 
+    /// A side is out when its commanders are dead (deathmode com, the game's default)
+    pub(crate) fn com_ends(&self) -> bool {
+        self.setup.modoption("deathmode").is_none_or(|m| m == "com")
+    }
+
     /// Their commander is all we have left to find: the game ends with it (deathmode com), it is not in sight or
     /// memory, and nothing of theirs that stands still is known. A player then searches the map for it (m1v1n 30:00-40:00:
     /// their last building dead, a 600-unit army stood on its spot to the end while their commander lived at (8138,5816))
     pub(crate) fn com_hunting(&self) -> bool {
-        self.setup.modoption("deathmode").is_none_or(|m| m == "com")
+        self.com_ends()
             && self.def(self.their_com).is_some()
             && !self.world.enemies.values().any(|e| {
                 e.def == self.their_com || self.def(e.def).is_some_and(|d| !d.mobile)
@@ -6031,8 +6056,9 @@ impl Brain {
         ));
         {
             // the run in chat: what it goes for and what it expects to take (`Brain::chat`)
-            let human = self.world.enemies.get(&t).and_then(|e| self.def(e.def)).map_or("a target", |d| d.human.as_str()).to_string();
-            self.chat(g, f, crate::game::Hear::Allies, &format!("Sending {} bombers at their {human}: worth {worth:.0} metal, expecting to lose {loss:.0}.", went.len()));
+            let human = self.world.enemies.get(&t).and_then(|e| self.def(e.def)).map_or("unit", |d| d.human.as_str());
+            let line = super::remarks::bombers(went.len(), human, &super::remarks::place(at, g.map_size()), worth, loss);
+            self.chat(g, f, crate::game::Hear::Allies, &line);
         }
         let n = went.len();
         for u in went {
@@ -10168,16 +10194,17 @@ impl Brain {
                             ));
                             let ids: Vec<String> = members.iter().map(|m| m.0.to_string()).collect();
                             g.log(&format!("[ANV-SENT] f={f} squad=#{key} members={}", ids.join(",")));
+                            // with what it goes for and where, so an ally can come along (`remarks::attack`)
+                            let foe = self.army.held_eid.get()[pass]
+                                .and_then(|e| self.world.enemies.get(&e))
+                                .and_then(|e| self.def(e.def))
+                                .map(|d| d.human.as_str());
+                            let at = super::remarks::place(target, g.map_size());
                             self.chat(
                                 g,
                                 f,
                                 crate::game::Hear::Allies,
-                                &format!(
-                                    "Attacking with {} units: I expect to kill about {:.0} metal and lose {:.0}.",
-                                    members.len(),
-                                    att_fc.0.max(0.0),
-                                    att_fc.1.max(0.0)
-                                ),
+                                &super::remarks::attack(members.len(), foe, &at, att_fc.0, att_fc.1),
                             );
                         }
                         self.army.att_open = Some((att_fc.0, att_fc.1, members, kinds, kd, f, att_fc.2, att_fc.3));

@@ -8,6 +8,7 @@ builder keeps its plan. The README keeps the summary ([Engine questions](../../R
 | What | Read | Asked again when | Where |
 |---|---|---|---|
 | Unit and weapon defs | once at start | never | `defs.rs` |
+| The kinds' names (`File_getSize`, `File_getContent` of `language/en/units.json`) | once at start, with the defs; on a tape from before 2026-12-23 the size reads as none and the codes stand in | never (a file of the game) | `names.rs`, `defs.rs`, `tape.rs` `w_file_content` |
 | The ground (heightmap: 985,089 vertices on All That Glitters) | once at start | never | `world.rs`, `game.rs` |
 | A wreck's def and its metal, energy, reclaim time | the first time the wreck is seen | never | `game.rs` `fdef` |
 | What one of our units is and whose (`Unit_getDef`, `Unit_getTeam`) | the first time | its death or change of hands (`forget_unit`), its creation (an id read before as no one's, -1, is ours now), or a loss no event told (`World::refresh` asks the engine itself: `unit_def_now`, `unit_team_now`). The team is kept whatever it was, -1 included: kept only when found, every gone id was asked again at each look (gate11 replayed, 23:00: `Unit_getTeam@w.refresh` 853 of 858). An enemy's def is asked when it comes into sight: one that died out of sight tells no event | `game.rs` |

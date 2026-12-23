@@ -286,6 +286,7 @@ fn table_with(engine: Option<&SSkirmishAICallback>, all: bool) -> &'static SSkir
     }
     c.Engine_handleCommand = Some(w_command);
     c.Log_log = Some(w_log);
+    c.File_getContent = Some(w_file_content);
     Box::leak(Box::new(c))
 }
 
@@ -756,8 +757,7 @@ fn world_command(id: c_int, topic: c_int, data: *mut c_void) -> Option<c_int> {
     Some(r)
 }
 
-/// Offline: the answer to a question (and the cursor to read it with); empty on a miss.
-/// offline: whether the tape holds answers to this question at all
+/// Offline: whether the tape holds answers to this question at all
 fn known(id: c_int, key: &str) -> bool {
     with(id, |t| t.keys.contains_key(key))
 }
@@ -781,6 +781,7 @@ fn def_fact(name: &str) -> bool {
     name.starts_with("UnitDef_") || name.starts_with("WeaponDef_") || name.starts_with("FeatureDef_")
 }
 
+/// Offline: the answer to a question (and the cursor to read it with); empty on a miss.
 pub fn answer(id: c_int, key: &str, name: &'static str) -> (Ans, usize) {
     // a hosted AI's own thread: no tape here, a def fact read back from what the main thread was answered
     if !TAPES.with(|t| t.borrow().contains_key(&id)) {
@@ -1315,7 +1316,35 @@ pub unsafe fn ks(k: &mut String, p: *const c_char) {
     k.push_str(&esc(&cs(p)).replace(' ', "\\s"));
 }
 
-// ---- the two callbacks wrapped by hand ---------------------------------------------------------------------------
+// ---- the three callbacks wrapped by hand -------------------------------------------------------------------------
+
+/// A file of the game read whole (`names::read`): its text is the answer kept on the tape, so a replay reads the same one.
+/// The buffer's length alone is part of the question, as it says how much was asked for
+unsafe extern "C" fn w_file_content(id: c_int, file: *const c_char, buf: *mut c_void, len: c_int) -> bool {
+    let mut k = String::from("File_getContent");
+    ks(&mut k, file);
+    kn(&mut k, len as f64);
+    let room = if buf.is_null() { 0 } else { len.max(0) as usize };
+    if recording(id) {
+        let r = timed(|| (real().File_getContent.expect("File_getContent"))(id, file, buf, len));
+        let mut a = Ans::default();
+        a.n(r as u8 as f64);
+        let text = if r && room > 0 { std::slice::from_raw_parts(buf as *const u8, room) } else { &[] };
+        a.0.push(F::S(String::from_utf8_lossy(text).into_owned()));
+        record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = answer(id, &k, "File_getContent");
+        let read = a.get_n(&mut j) != 0.0;
+        match a.0.get(j) {
+            Some(F::S(t)) if read && t.len() <= room => {
+                std::ptr::copy_nonoverlapping(t.as_ptr(), buf as *mut u8, t.len());
+                true
+            }
+            _ => false,
+        }
+    }
+}
 
 unsafe extern "C" fn w_log(id: c_int, msg: *const c_char) {
     if recording(id) {
@@ -1459,5 +1488,57 @@ unsafe extern "C" fn w_command(
                 a.get_n(&mut j) as c_int
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    const NAMES: &str = "{\n\t\"units\": {\"names\": {\"armpw\": \"Pawn 100% \\\\ \u{e9}\"}}\n}\n";
+
+    /// The engine's side: the names file and no other
+    unsafe extern "C" fn size(_: c_int, file: *const c_char) -> c_int {
+        if cs(file) == "language/en/units.json" { NAMES.len() as c_int } else { -1 }
+    }
+    unsafe extern "C" fn content(_: c_int, _: *const c_char, buf: *mut c_void, len: c_int) -> bool {
+        std::ptr::copy_nonoverlapping(NAMES.as_ptr(), buf as *mut u8, NAMES.len().min(len as usize));
+        true
+    }
+
+    /// A file asked as `names::read` asks it
+    fn read(cb: &SSkirmishAICallback, id: c_int, file: &CStr) -> Option<String> {
+        unsafe {
+            let n = cb.File_getSize.unwrap()(id, file.as_ptr());
+            let mut buf = vec![0u8; usize::try_from(n).ok().filter(|&n| n > 0)?];
+            cb.File_getContent.unwrap()(id, file.as_ptr(), buf.as_mut_ptr() as *mut c_void, n).then(|| String::from_utf8(buf).unwrap())
+        }
+    }
+
+    /// The names file as the game gave it is on the tape, tabs, line ends and all, and a replay reads the same one; a
+    /// tape from before it was asked gives no file, never a failure
+    #[test]
+    fn a_file_is_replayed_as_it_was_read() {
+        let mut e: SSkirmishAICallback = unsafe { std::mem::zeroed() };
+        e.File_getSize = Some(size);
+        e.File_getContent = Some(content);
+        let e: &'static SSkirmishAICallback = Box::leak(Box::new(e));
+        // (no other test records)
+        REAL.set(e as *const _ as usize).unwrap();
+        let path = std::env::temp_dir().join(format!("anv_file_{}.txt", std::process::id()));
+        let (live, id) = (table(Some(e)), 9001);
+        let mut t = Tape { rec: true, out: Some(std::io::BufWriter::new(std::fs::File::create(&path).unwrap())), end_frame: i32::MAX, frame: -1, ..Default::default() };
+        t.line("F -1");
+        TAPES.with(|m| m.borrow_mut().insert(id, t));
+        assert_eq!(read(live, id, c"language/en/units.json").as_deref(), Some(NAMES));
+        assert_eq!(read(live, id, c"language/en/none.json"), None);
+        finish(id);
+        let (cb, _) = open_replay(9002, path.to_str().unwrap()).unwrap();
+        assert_eq!(read(cb, 9002, c"language/en/units.json").as_deref(), Some(NAMES));
+        assert_eq!(read(cb, 9002, c"language/en/none.json"), None);
+        std::fs::write(&path, "F -1\n").unwrap();
+        let (cb, _) = open_replay(9003, path.to_str().unwrap()).unwrap();
+        assert_eq!(read(cb, 9003, c"language/en/units.json"), None);
+        std::fs::remove_file(&path).unwrap();
     }
 }

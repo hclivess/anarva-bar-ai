@@ -1258,7 +1258,7 @@ def namelist(path):
 
 def hum(code, human=""):
     """A unit's in-game name. A game played in memory writes the def's code where the harness writes the in-game name
-    (the tapes answer `UnitDef_getHumanName` empty), so its rows are named from the newest real game's live_names.txt:
+    (the tapes answer `UnitDef_getHumanName` empty, as the engine does; only tapes from 2026-12-23 on hold the names file), so its rows are named from the newest real game's live_names.txt:
     the names are the game's, the same in every run (owner, 2026-12-09: "memory run units dont have proper naming")."""
     if human and human != code:
         return human

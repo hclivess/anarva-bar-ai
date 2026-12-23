@@ -21,6 +21,18 @@ and [TACTICS.md](TACTICS.md).
 - **Open:** the line is judged where all stand at the order, not when it flies; our army's fire beside the Commander isn't
   counted in its fight.
 
+## 2026-12-23: chat names units, asks for help and says gg (not installed, no real game yet)
+
+- **Names:** every remark had a blank unit name, as the engine's name is empty for all of BAR's units. They are now read once
+  at load from the game's own `language/en/units.json`, and kept on the tape; without the file a unit goes by its code.
+- **Wording:** "-0 lost" is gone. An attack is judged on what it left us, killed less lost, against its forecast. v1a87 11:36
+  (59 killed for 26 lost, forecast 140 for 29) now reads "paid off, but less than I expected".
+- **New, to human allies:** an attack's place and target, and a call for help once for each raid the hunt has no answer to.
+- **New, to all:** a commander or anything worth our own commander killed by us, each bigger than the last, and "gg" with the
+  last commander of either side. Not covered: other end rules than `deathmode` com, and a team game lost.
+- Tests in `names.rs`, `remarks.rs`, `tape.rs`. Shown only in a real game: that the engine hands over the file, and how the
+  calls for help read.
+
 ## 2026-12-23: v0.4.1's first real game, won, and the start's forecast closed
 
 - **Installed:** v0.4.1 (n42) on the owner's word ("no you can install it np"), without the gate's pass. v1a86 was a 1v2
