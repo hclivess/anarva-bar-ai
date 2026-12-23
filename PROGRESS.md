@@ -7,6 +7,18 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: v0.4.1 (candidate n42) released on the owner's word, without the install gate's pass
+
+- **The order:** "release the current code as 0.4.1 latest because it is much better". n42 is n41 (c2166c0) and the
+  start search's ring fix (7de1543). The installed AI is still n41.
+- **Real games of n41 against BARb hard_aggressive:** v1a81 won 32:12 and v1a82 won 24:23 (Armada, Comet Catcher Remake),
+  v1a83 lost 37:03 (Armada, Mariposa Island), v1a84 won 25:32 (Cortex, AcidicQuarry; BARb idle about ten minutes and our
+  ground army shut in on the start plateau, so it proves little). n42 itself has played no real game.
+- **Gate:** the calls gate fails (n40: 128 parts at 390 calls a game minute or more); gate.py was not run on n42. Tests
+  182 of 182, comment and line gates pass. CI stops at clippy's style warnings.
+- **Old releases and tags deleted on the owner's word:** v0.1.0-v0.3.0, both streak tags, and the win tags of v1a44, v1a61,
+  v1a62, v1a74, v1a75, v1a76 and v1a79. Their commits are all on main.
+
 ## 2026-12-23: candidate n41 installed for 5 real games on the owner's word, without the install gate's pass
 
 - **Gate:** the calls gate FAILS (128 parts at 390 calls a game minute or more on v1a80's tape, 4.16M walk questions in

@@ -38,13 +38,12 @@ from a table. Anarvā removes them. Every choice is argued from the situation in
 *1v1 winners from top-player replays (blue: median, band: middle half) against one Anarvā game versus BARb hard
 (orange). Regenerate with `python tools/viz_replays.py --game runs/<batch>/gNN`.*
 
-**Anarvā does not reliably beat BARb** (2026-12-22). Against BARb hard_aggressive, the opponent the memory games and the
-release gate play, v0.3.0 has one real win (v1a79, at 23:55, tag `win-v1a79`) and one real loss: one win proves no
-habit. The three earlier real wins (v1a74-v1a76, tags `win-v1a74`..`win-v1a76`) were against
-plain BARb hard, by BARb's own load line (`script\hard\init.as`), and v1a78 against it was lost. The loss is
-the owner's game (runs/owner_1221), at about 27:30. v0.4.0 played five short real games against hard_aggressive on
-Avalanche 3.4 (runs/check_040, runs/cmp040_new_1..4): one win (6:17), one loss (10:47), three stopped unfinished at 12:00
-or 15:00, one of those far behind. Wins in memory games are not wins against
+**Anarvā does not reliably beat BARb** (2026-12-23). Real games against BARb hard_aggressive with the code of v0.4.1
+before its start-choice fix (c2166c0): won 32:12 and 24:23 as Armada on Comet Catcher Remake (v1a81, v1a82), lost 37:03
+as Armada on Mariposa Island (v1a83), won 25:32 as Cortex on AcidicQuarry (v1a84, where BARb barely developed). v0.4.0
+played five short ones on Avalanche 3.4 (runs/check_040, runs/cmp040_new_1..4): one win (6:17), one loss (10:47), three
+stopped unfinished at 12:00 or 15:00, one of those far behind. v0.3.0 won one (v1a79, 23:55) and lost one, the owner's
+game (runs/owner_1221), at about 27:30. Wins in memory games are not wins against
 BARb: the memory games do not yet match the real ones (§ Simulate in memory). Each game is in [PROGRESS.md](PROGRESS.md),
 each spectator's note in `docs/spectator/`.
 
