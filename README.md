@@ -1479,7 +1479,10 @@ hull stood off the way. `python -I tools/walk_close.py runs/sim/nBp_0 [more runs
 Walks every trip the commander weighed (`com_risk` over `stake` in `[ANV-BELOW]` and `[ANV-PICK]`) again in the game's truth:
 to the site, the job, and home. Who of theirs came within its sight is who it would have met, and the square law says what
 share of its life they cost. Prints priced against true by band; `--to 10:00`, `--list`. Units that would have turned to a
-commander that never came are not in it. `python -I tools/com_close.py runs/sim/mt_0 [more runs]`; in the overview.
+commander that never came are not in it. A real game is read from its recording (`game_view.py capture`), and there the last
+line says how we knew the foes met on the trips priced far too low: seen, on radar, unseen or not built yet. `--log <file>`
+closes another version's forecasts (a `decide` replay) against the same truth. `python -I tools/com_close.py runs/v1a89
+[more runs]`; in the overview.
 
 #### `finish_close.py`, `claim_close.py`, `bomb_close.py`: three more forecasts closed
 

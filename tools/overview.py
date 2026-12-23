@@ -116,8 +116,8 @@ def steps(run):
         ("join_close", "each fight micro joined, closed unit by unit: the damage and loss forecast against what the fight's "
          "units did, and the units that never hit, by which assumption broke (needs truth.txt: memory games)",
          PY + [t("join_close.py"), os.path.join("runs", run), "--worst", "8"], ROOT, None),
-        ("com_close", "the commander's priced risk against the fighters that stood on the trip (needs truth.txt: memory "
-         "games)", PY + [t("com_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("com_close", "the commander's priced risk against the fighters that stood on the trip (a real game "
+         "needs its capture)", PY + [t("com_close.py"), os.path.join("runs", run)], ROOT, None),
         ("walk_close", "each builder's walk forecast against the walk it made, over the Brain's pieces and the fine field "
          "(needs truth.txt with bpos rows: memory games)", PY + [t("walk_close.py"), os.path.join("runs", run)], ROOT, None),
         ("pick_close", "each job's forecast finish against when the building was done (needs truth.txt: memory games)",
@@ -155,7 +155,7 @@ def steps(run):
 
 
 # the tools that close a forecast against the in-memory world's truth.txt (a real game leaves none)
-NEEDS_TRUTH = {"com_close", "walk_close", "pick_close", "finish_close", "claim_close", "bomb_close"}
+NEEDS_TRUTH = {"walk_close", "pick_close", "finish_close", "claim_close", "bomb_close"}
 
 
 def main():

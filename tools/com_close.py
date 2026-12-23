@@ -1,16 +1,21 @@
 """The commander's risk as priced (`com_risk` over `stake`, on its picks and its rescues) against what stood on the trip.
 
-For every job the commander weighed in a memory game, the trip is walked again in the game's truth: straight from where it
+For every job the commander weighed, the trip is walked again in the game's truth (`truth.txt` of a memory game, the deep
+capture `ours-<run>` of a real one): straight from where it
 stood to the site at its speed, the job's seconds there, and back home. Every armed ground unit of theirs that came within
 NEAR of it on the way is who it would have met, all of them together, and the square law of the two (`army::share`) says what
 share of its life they cost. Units that would have turned to it but never came near are not in it: the truth is of the game as
 it was played, so a trip not made reads low by those.
 
   python -I tools/com_close.py runs/sim/pr_3 [more...] [--to 10:00] [--list]
+  --log <file>  reads the forecasts of a replay of that one game (`decide <game> --grep com_risk`) in place of the game's
+                own: another version's prices for the same trips, closed against the same truth
 """
 import collections
 import math
+import os
 import re
+import sqlite3
 import sys
 
 NEAR = 450.0  # the commander's own sight (`los` of armcom): what comes nearer is a fight, not a sighting
@@ -59,25 +64,13 @@ def forecasts(log, com, to):
                     yield int(m[1]), s[1], (float(s[2]), float(s[3])), float(t[1]) if t else 0.0, float(r[1]) / float(r[2])
 
 
-def main():
-    names, to, listed, a = [], 1 << 30, False, sys.argv[1:]
-    while a:
-        x = a.pop(0)
-        if x == "--to":
-            m, s = a.pop(0).split(":")
-            to = (int(m) * 60 + int(s)) * 30
-        elif x == "--list":
-            listed = True
-        else:
-            names.append(x)
-    bins = collections.defaultdict(lambda: [0, 0.0, 0.0, 0])
-    for name in names:
-        root = name.rstrip("/\\")
-        root = root if root.endswith("g00") else root + "/g00"
-        with open(root + "/infolog.txt", errors="replace") as h:
-            log = [x for x in h if "[ANV-" in x]
-        defs = defs_of(log)
-        at, com, home, foes = {}, None, None, collections.defaultdict(list)
+DEEP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runs", "replays_deep.db")
+
+
+def truth_of(root, to, defs, log, deep=DEEP):
+    """(our commander's id in the log and its def, its home, its place by frame, their armed units' places by frame) as the game was"""
+    at, com, home, foes = {}, None, None, collections.defaultdict(list)
+    if os.path.exists(root + "/truth.txt"):
         with open(root + "/truth.txt", errors="replace") as h:
             for ln in h:
                 p = ln.split()
@@ -86,7 +79,61 @@ def main():
                 elif com and p[0] == "bpos" and p[3] == com[0]:
                     at[int(p[1])] = (float(p[5]), float(p[6]))
                 elif p[0] == "pos" and p[2] == "1" and int(p[1]) <= to + 9000 and p[4] in defs:
-                    foes[int(p[1])].append((p[3], p[4], float(p[5]), float(p[6])))
+                    foes[int(p[1])].append((p[3], p[4], float(p[5]), float(p[6]), None))
+        return com, home, at, foes
+    # a real game: every unit's place each second, both sides, whoever saw it
+    run = os.path.basename(os.path.dirname(os.path.abspath(root)))
+    db = sqlite3.connect("file:" + deep.replace("\\", "/") + "?mode=ro", uri=True, timeout=900)
+    who = {u: (d, t) for u, d, t in db.execute("select u,def,team from d_unit where replay_id=? order by born_f desc", ("ours-" + run,))}
+    # the capture numbers units its own way; the log's number is that of the first pick, which is always the commander's
+    mine = next((u for u, (d, t) in who.items() if t == 0 and d.endswith("com")), None)
+    first = next((m[1] for m in (re.search(r"\[ANV-PICK\] f=\d+ u=(\d+)", x) for x in log) if m), None)
+    if mine is not None and first:
+        com = (first, who[mine][0])
+    for f, u, x, z, los in db.execute("select f,u,x,z,los from d_pos where replay_id=? order by f", ("ours-" + run,)):
+        d, t = who.get(u, (None, 0))
+        if u == mine:
+            at[f] = (x, z)
+            home = home or (x, z)
+        elif t != 0 and f <= to + 9000 and armed_walker(defs.get(d)):
+            foes[f].append((str(u), d, x, z, los or 0))
+    db.close()
+    return com, home, at, foes
+
+
+def armed_walker(d):
+    """Whether a unit (`defs_of`) both moves and shoots: what a trip can be met by"""
+    return bool(d) and d[1] > 0 and d[2] > 0
+
+
+def main():
+    names, to, listed, other, a = [], 1 << 30, False, None, sys.argv[1:]
+    while a:
+        x = a.pop(0)
+        if x == "--to":
+            m, s = a.pop(0).split(":")
+            to = (int(m) * 60 + int(s)) * 30
+        elif x == "--log":
+            other = a.pop(0)
+        elif x == "--list":
+            listed = True
+        else:
+            names.append(x)
+    missed = collections.Counter()
+    bins = collections.defaultdict(lambda: [0, 0.0, 0.0, 0])
+    for name in names:
+        root = name.rstrip("/\\")
+        root = root if root.endswith("g00") else root + "/g00"
+        with open(root + "/infolog.txt", errors="replace") as h:
+            log = [x for x in h if "[ANV-" in x]
+        defs = defs_of(log)
+        com, home, at, foes = truth_of(root, to, defs, log)
+        if not com or not at:
+            print(f"{name}: no record of where our commander was (a real game needs `game_view.py capture`)")
+            continue
+        if other:
+            with open(other, errors="replace") as h:
+                log = [x for x in h if "[ANV-" in x]
         speed = defs[com[1]][2]
         n = 0
         for f, what, site, busy, priced in forecasts(log, com[0], to):
@@ -99,19 +146,24 @@ def main():
                 for s in range(int(secs) + 1):
                     k = min(s / secs, 1.0) if secs > 0 else 1.0
                     x, z = a0[0] + (b0[0] - a0[0]) * k, a0[1] + (b0[1] - a0[1]) * k
-                    for u, d, ux, uz in foes.get(f0 + int(t + s) * 30, ()):
+                    for u, d, ux, uz, _ in foes.get(f0 + int(t + s) * 30, ()):
                         if math.hypot(ux - x, uz - z) <= NEAR:
                             met[u] = d
                 t += secs
+            # how we knew each of the foes met, the second the trip was weighed (a real game's recording tells it)
+            then = {u: los for u, _, _, _, los in foes.get(f0, ())}
+            knew = collections.Counter("not built" if u not in then else "?" if then[u] is None else "seen" if then[u] & 1 else "radar" if then[u] & 2 else "unseen" for u in met)
             truth = lost_share(com[1], list(met.values()), defs)
             b = bins[min(int(priced * 5), 6) if priced > 0 else -1]
             b[0] += 1
             b[1] += priced
             b[2] += truth
             b[3] += bool(met)
+            if priced < 0.2 and truth > 0.5:
+                missed.update(knew)
             n += 1
             if listed and priced > 0:
-                print(f"  {root.split('/')[-2]} f={f} {what}@{site[0]:.0f},{site[1]:.0f} trip={t:.0f}s priced={priced:.2f} true={truth:.2f} met={dict(collections.Counter(met.values()))}")
+                print(f"  {root.split('/')[-2]} f={f} {what}@{site[0]:.0f},{site[1]:.0f} trip={t:.0f}s priced={priced:.2f} true={truth:.2f} met={dict(collections.Counter(met.values()))} knew={dict(knew)}")
         print(f"{name}: {n} trips weighed")
     print("priced share of the stake   trips  mean priced  mean true  trips that met a fighter")
     for b in sorted(bins):
@@ -121,6 +173,9 @@ def main():
     n, p, t = (sum(b[i] for b in bins.values()) for i in range(3))
     if n:
         print(f"{'all':>24} {n:7d} {p/n:12.2f} {t/n:10.2f}   true over priced {t/max(p,1e-9):.2f}")
+    if missed:
+        print("foes met on trips priced under 0.2 that truly cost over 0.5, as we knew them when it was weighed: " + ", ".join(f"{k} {v}" for k, v in missed.most_common()))
 
 
-main()
+if __name__ == "__main__":
+    main()

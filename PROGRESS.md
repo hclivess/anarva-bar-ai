@@ -19,7 +19,24 @@ Commander killed by a Gunslinger. Faults: [docs/spectator/v1a89.md](docs/spectat
   10,573 metal lost; no answer to their Bulls (4,163 metal killed by them); all 25 constructors lost; our Commander sent
   1,850 through their army at 24:01 for an extractor worth 16, the way priced at no risk.
 
-## 2026-12-23: v0.4.1 lost its first 1v2, and what was fixed from it (on main, not installed)
+## 2026-12-23: v1a90, the fixes' first real game, lost at 15:05 (80401ea installed)
+
+Cortex alone against two BARb hard_aggressive (both Armada), Comet Catcher Remake 1.8, the starts of v1a88 (lost at 17:37).
+Lost sooner. Second extractor 0:41 (3:27 there), but the third only at 4:09 (winners about 1:00). At 14:00: no extractor
+against 33, army 140 against 5,117. Faults: [docs/spectator/v1a90.md](docs/spectator/v1a90.md).
+
+- Largest: all 15 extractors lost, 8 of them to single Ticks and Rovers; no tower ordered all game (Guard priced below 0).
+- D-Gun on our own units: failed. Three Construction Bots and an Energy Converter, known in the order (`ours=150`).
+- Several Solars open at once: failed (`join_first` is not on main).
+- The Commander went out for an extractor with the way priced at 0.00 and died standing (`wins=false`, `stay`).
+- First radar at 8:55, no camera in any game: the radar job leaves cameras out (`d.radar > 0`), and its warning counts only
+  fighters who could come, never a walk not made.
+- **The commander's risk closed on real games** (`com_close.py` reads the recording now). Trips priced under 0.2 that truly
+  cost over 0.5, v1a87-v1a90: of about 1,020 foes met, 48% were unseen when the trip was weighed, 37% in sight, 14% on radar.
+- A lost army kept as "could be there" (`hidden_from`, not committed) brought the price no nearer on v1a89: mean error 0.24
+  with and without, over the 83 trips both versions weighed. Sight comes before a better guess (owner, 2026-12-23).
+
+## 2026-12-23: v0.4.1 lost its first 1v2, and what was fixed from it (installed since as 80401ea)
 
 v1a88: Cortex alone against two BARb hard_aggressive (both Armada), Comet Catcher Remake 1.8. **Lost at 17:37.** At 17:00
 we had 1 extractor against 44, income 6.7 against 129, army 226 against 11,533. The second extractor came at 3:27 and none

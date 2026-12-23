@@ -4,12 +4,14 @@
 """
 import os
 import re
+import sqlite3
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import army_close  # noqa: E402
+import com_close  # noqa: E402
 import expand_close  # noqa: E402
 import attack  # noqa: E402
 import fight_close  # noqa: E402
@@ -285,6 +287,27 @@ class ExpandClose(unittest.TestCase):
     def test_one_not_due_yet_is_no_miss(self):
         said, stood = expand_close.read(self.LINES)
         self.assertEqual(expand_close.close(said, stood, 50.0), [(20.0, 1, 20.0, 40.0)])
+
+
+class ComCloseReadsRealGames(unittest.TestCase):
+    """The commander's risk is closed on real games too: they leave no truth.txt and the tool crashed on every one (v1a89)"""
+
+    def test_a_real_game_is_read_from_its_recording(self):
+        with tempfile.TemporaryDirectory() as t:
+            deep = os.path.join(t, "deep.db")
+            db = sqlite3.connect(deep)
+            db.execute("create table d_unit(replay_id,u,def,team,born_f)")
+            db.execute("create table d_pos(replay_id,f,u,x,z,los)")
+            db.executemany("insert into d_unit values('ours-r1',?,?,?,0)", [(2, "legcom", 0), (0, "armcom", 1), (5, "armpw", 1), (6, "armmex", 1), (7, "legkark", 0)])
+            db.executemany("insert into d_pos values('ours-r1',30,?,?,?,?)", [(2, 10, 20, 3), (5, 300, 400, 2), (6, 1, 1, 1), (7, 9, 9, 3)])
+            db.commit()
+            db.close()
+            defs = {"legcom": (3700, 187, 37), "armpw": (300, 50, 80), "armmex": (200, 0, 0), "legkark": (500, 60, 60)}
+            log = ["[ANV-PICK] f=2 u=7762 H=1", "[ANV-PICK] f=9 u=31 H=1"]
+            com, home, at, foes = com_close.truth_of(os.path.join(t, "r1", "g00"), 900, defs, log, deep)
+        self.assertEqual((com, home, at), (("7762", "legcom"), (10, 20), {30: (10, 20)}))
+        # their armed walker, with how we knew it; not their extractor, nor a unit of ours
+        self.assertEqual(dict(foes), {30: [("5", "armpw", 300, 400, 2)]})
 
 
 class FightCloseNames(unittest.TestCase):
