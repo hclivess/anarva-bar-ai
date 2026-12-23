@@ -430,6 +430,8 @@ stockpiles, the D-gun, idle engagement by move state (an idle unit chases a targ
   when deactivated, stunned or jammed;
 - combat: no splash, no veterancy (the flanking bonus is played: `core-rs/src/flank.rs`, below)
   (health and reload grow with experience); weapons fire at enemies in range whether seen or not;
+- a basic Solar Collector closed by a hit: modelled since 2026-12-23 (`defs::Shut`: no energy, half damage once folded, open
+  8 s and its script's turn after the last hit). The same shutdown of jammers, spies and targeting facilities is not;
 - construction decay (modrules: a frame left 9 s decays);
 - build start: modelled. A mobile builder's stance is its own compiled script (`scripts/Units/<name>.cob`, the one BAR's `unit_script.lua` gadget leaves compiled), run frame by frame by `core-rs/src/cob.rs`, a port of Recoil's COB VM, and called as the engine calls it (`StartBuilding` at each slow update until `INBUILDSTANCE`, `StopBuilding` when it lets go; 2026-12-21). The commanders keep their measured `Pose`, and a lab's yard opening its measured frames, which BAR's scripts match within a frame (`cob_check`). Not yet: a builder's own pitch on a slope, the stance for reclaim, repair and raising.
 - the opening's pace: the world built vs110's first minutes about a third sooner than the engine (sim op111 against the

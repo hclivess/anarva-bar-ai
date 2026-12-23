@@ -183,6 +183,15 @@ struct Written {
     model: Option<String>,
     /// its unit script's file, from `script` (the engine's default without one: `<name>.cob`)
     script: Option<String>,
+    /// the seconds it stays shut after a hit (`deactivate_time`) and the share of the damage it takes then (`damagemodifier`)
+    #[cfg(test)]
+    shut: Option<(f32, f32)>,
+}
+
+/// Offline only: how long it stays shut after a hit and the damage it takes then (the test of `defs::Shut::of`)
+#[cfg(test)]
+pub fn offline_shut(name: &str) -> Option<(f32, f32)> {
+    written(name).shut
 }
 
 /// where they are: beside this code's folder
@@ -214,7 +223,9 @@ fn written(name: &str) -> Written {
                         let w = Written { yard: y, angle: num("turninplaceanglelimit"), dec: num("maxdec"), spot: of("turninplace").map(|v| v != "false" && v != "0"), crawl: num("turninplacespeedlimit"),
                             slope: num("maxslope"), deep: num("maxwaterdepth"), line: num("waterline"), levels: of("levelground").map(|v| v != "false" && v != "0"),
                             model: of("objectname").map(|v| v.trim_matches('"').to_lowercase()),
-                            script: of("script").map(|v| v.trim_matches('"').to_lowercase()) };
+                            script: of("script").map(|v| v.trim_matches('"').to_lowercase()),
+                            #[cfg(test)]
+                            shut: num("deactivate_time").zip(num("damagemodifier")) };
                         m.insert(n.to_lowercase(), w);
                     }
                 }

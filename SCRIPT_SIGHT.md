@@ -235,6 +235,34 @@ file of `jobs/` to `JOB_KINDS` (`every_kind_in_the_folder_is_weighed`).
   each line now ends ` @t<team>` when the setup has an ally (`Game::log_team`), and swing.py splits the log after the
   game (`split_log`: `infolog.txt` team 0, `infolog_t<k>.txt`, `infolog_all.txt` whole).
 
+### Exposed 2026-12-23 (a basic Solar Collector closes when it is hit)
+
+armsolar, corsolar and legsolar have a script answer to a hit (`HitByWeapon`) that the engine tells an AI nothing of: the
+energy stops at once, once folded they take half the damage (`damagemodifier` 0.5), each further hit starts the wait
+again, and `customparams.deactivate_time` = 8 s after the last hit they open. `Def::shut` (`defs::Shut`) holds it: the
+wait from the unit's custom parameters, the dishes' turns from their scripts, the half from their unit files.
+
+| | armoured from, after the first hit | energy back, after the last hit | armour off, after the last hit |
+|---|---|---|---|
+| Armada | 0.75 s | 9.5 s | 9.5 s |
+| Cortex | 3 s | 11 s | 11 s |
+| Legion | 1.79 s | 8 s | 11.35 s |
+
+Players' games agree: 408 in `runs/replays_deep.db`, 414 Solars hit, 231 shutdowns, on again a median 11 s after the last
+hit (Armada, 162) and 12 s (Cortex, 69), read once a second; no Legion Solar among them, and no advanced Solar ever shut.
+
+- **Memory** (`play.rs`, `Unit::closed`): no energy, the half damage and `Unit_isActivated` 0 while closed.
+- **Raids both ways** (`est/raid.rs` `stop_takes`): a Solar fired on loses its energy from the first hit, and for the wait
+  after the last one if the raid leaves it standing. Read by `our_raid_takes`, `raid_takes` and, with its own tour, the
+  hunts (`tour_takes`).
+- **How long it stands under fire** (`Def::kill_secs`, near twice as long): the raids above, hunts, interceptions, attacks
+  on a building, the commander's rescues and turns, the raid tour on our base (which the towers read) and `est/hold.rs`.
+- **What our guns land** (`Brain::landed_hit`): a hit on a folded Solar is told halved, and is counted at its whole.
+
+Still blind: whether a Solar is closed at this moment (a raid is priced as if it found it open); the same wait on jammers,
+spies and targeting facilities, which go off without armour; a frame hit before it is finished. The tower job's own
+kill time (`jobs/tower.rs` `t_kill`, over a whole site's health) still reads a Solar as open.
+
 ### Exposed 2026-12-20 (BAR's build priority switch, Liduric #152)
 
 `CMD_PRIORITY` 34571 (`Game::build_priority`) was never sent: with every builder high, a shortage slowed every open job

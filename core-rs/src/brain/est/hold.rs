@@ -440,6 +440,8 @@ impl Brain {
         // (1696,1328) killed in 3 s, 11 of 12 lab frames and 12 of 14 Advanced Solars lost unfinished 10:00-16:00)
         let t_kill = match frame {
             Some(f) if dps > f.grow => f.h0 / (dps - f.grow),
+            // (a finished Solar closes under the fire: `Def::kill_secs`)
+            None => mex.kill_secs(mex.health, dps),
             _ => mex.health / dps,
         };
         // and from the moment the raid shows: our fighters move once it comes into our sight or radar (`warning`); a
@@ -516,7 +518,7 @@ impl Brain {
             }
             let Some(&(_, bd)) = ours.iter().find(|o| o.0.d2(&at) < f32::EPSILON) else { continue };
             let Some(fight) = self.spot_fight(at, &raid, raid_hp) else { continue };
-            let dies = bd.health / self.force_of(&fight.them, &[(bd.id, 1.0)]).dps.max(f32::EPSILON);
+            let dies = bd.kill_secs(bd.health, self.force_of(&fight.them, &[(bd.id, 1.0)]).dps.max(f32::EPSILON));
             let seen = radars.iter().map(|&(p, r)| r - p.d2(&at)).fold(fight.cover.max(bd.los), f32::max);
             let held = |cover: f32| {
                 let notice = fight.notice(cover);

@@ -1395,6 +1395,9 @@ pub struct Brain {
     /// so far). A run lasts while the gun stays on that one; it fired a salvo each reload of it, so its salvos are its
     /// length over the reload and one, measured into `Defs::landed` when it ends
     pub shots: crate::det::HashMap<(i32, i32, i32), (i32, i32, i32, f32)>,
+    /// the Solars of either side closed by the hits we were told of (`defs::Closed`), gone once open: what a hit on one
+    /// would have done to it open (`landed_hit`)
+    pub closed: crate::det::HashMap<i32, (crate::defs::Shut, crate::defs::Closed)>,
 }
 
 /// The commander a faction starts with, from the defs alone (BAR leaves human names empty and the engine does not
@@ -2174,6 +2177,7 @@ impl Brain {
             frame_looks: ([0; KINDS], 0),
             frame_tape: std::env::var_os("ANV_FRAMES").is_some(),
             shots: Default::default(),
+            closed: Default::default(),
         };
         // the ground every walk is measured over, read once as the Brain is made: the start's reasoning below walks the
         // map before the first frame, and timed with no ground those walks went along the straight line (`[ANV-LINE] f=0
@@ -6452,6 +6456,14 @@ impl Brain {
         if weapon < 0 || victim_def < 0 {
             return;
         }
+        // a hit on a folded Solar is told at the half it did: measured at what it would do to it open. The kill time halves it
+        // itself (`Def::kill_secs`); taken as told, the gun would read as missing half its shots on Solars and the half be
+        // counted twice. A frame of ours is not closed by a hit
+        let mut dmg = dmg;
+        if let Some(s) = self.def(victim_def).and_then(|d| d.shut).filter(|_| self.world.own.get(&victim).is_none_or(|o| o.done)) {
+            self.closed.retain(|_, (k, c)| f < c.bare(k));
+            dmg = open_hit(&mut self.closed, victim, &s, f, dmg);
+        }
         let run = self.shots.entry((attacker, victim, weapon)).or_insert((victim_def, f, f, 0.0));
         run.2 = f;
         run.3 += dmg;
@@ -8781,5 +8793,29 @@ mod put_off_tests {
         assert_eq!(put_off("job", 2005.0, f32::INFINITY, 599.0), 2005.0);
         assert_eq!(put_off("safe", 2005.0, 1.5, 599.0), 2005.0);
         assert_eq!(put_off("rescue", 2005.0, 1.5, 599.0), 2005.0);
+    }
+}
+
+/// What a hit of `dmg` told on the Solar `u` at frame `f` would have done to it open, the hit then closing it (`closed`): the
+/// engine tells the damage after the armour's share (Recoil `CUnit::DoDamage`), and a folded Solar takes half
+fn open_hit(closed: &mut crate::det::HashMap<i32, (crate::defs::Shut, crate::defs::Closed)>, u: i32, s: &crate::defs::Shut, f: i32, dmg: f32) -> f32 {
+    let was = closed.get(&u).map(|x| x.1);
+    closed.insert(u, (*s, crate::defs::Closed::hit(was, s, f)));
+    dmg / was.map_or(1.0, |c| c.takes(s, f))
+}
+
+#[cfg(test)]
+mod open_hit_tests {
+    use super::open_hit;
+    use crate::defs::Shut;
+
+    /// Hits of 100 on a Solar are told as 100, then as 50 each once it has folded: the gun landed 100 each time. The
+    /// opposite: after it has opened again a told 50 is a 50
+    #[test]
+    fn a_folded_solar_does_not_make_a_gun_miss() {
+        let s = Shut::of("armsolar", Some(8.0)).expect("a Solar");
+        let mut m = Default::default();
+        let got: Vec<f32> = [(0, 100.0), (30, 50.0), (60, 50.0), (60 + 30 * 10, 50.0)].iter().map(|&(f, d)| open_hit(&mut m, 7, &s, f, d)).collect();
+        assert_eq!(got, [100.0, 100.0, 100.0, 50.0]);
     }
 }

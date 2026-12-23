@@ -8,6 +8,9 @@ use std::os::raw::{c_char, c_int};
 use crate::cb;
 use crate::game::{cstr, Game};
 
+/// the engine's frames a second (engine fact, `GAME_SPEED`)
+const FPS: f32 = 30.0;
+
 #[derive(Debug, Clone, Default)]
 pub struct Weapon {
     pub id: i32,
@@ -194,9 +197,90 @@ pub struct Def {
     pub death_damage: f32,
     pub has_dgun: bool,
     pub dgun: Option<Weapon>,
+    /// how it closes when hit (a basic Solar Collector); None for whatever keeps running under fire
+    pub shut: Option<Shut>,
+}
+
+/// How a basic Solar Collector closes when it is hit: its unit script's facts (`HitByWeapon`, `Close`, `Open` in BAR's
+/// `scripts/Units/{armsolar,corsolar,legsolar}`), which the engine tells an AI nothing of. The first hit stops its energy at
+/// once; it is armoured once its dishes have folded; each further hit starts the wait again; `wait` after the last hit it
+/// opens. On 408 player games in `runs/replays_deep.db` (Solars hit: 414) 231 shutdowns: on again a median 11 s after the
+/// last hit (Armada, 162 of them) and 12 s (Cortex, 69), at one look a second, and no advanced Solar ever shut; the
+/// scripts say 9.5 and 11 s
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Shut {
+    /// seconds from the last hit until it begins to open (`customparams.deactivate_time`)
+    pub wait: f32,
+    /// seconds from the first hit until it is armoured: its dishes' turn over their speed
+    pub close: f32,
+    /// seconds from the end of the wait until it makes energy again, and until it is no longer armoured
+    pub open: f32,
+    pub bare: f32,
+    /// the share of a hit's damage it takes while armoured (`damagemodifier`)
+    pub takes: f32,
+}
+
+impl Shut {
+    /// The kind's own, by its def name: the dishes' turns (degrees over degrees a second) are in its script only, and
+    /// `wait` is its `deactivate_time`. Jammers, spies and targeting facilities carry the same wait, but make no energy
+    /// and are not armoured by it: None
+    pub fn of(name: &str, wait: Option<f32>) -> Option<Shut> {
+        let (close, open, bare) = match name {
+            "armsolar" => (90.0 / 120.0, 90.0 / 60.0, 90.0 / 60.0),
+            "corsolar" => (90.0 / 30.0, 90.0 / 30.0, 90.0 / 30.0),
+            // (its script makes energy again before it unfolds: the two folds one after the other)
+            "legsolar" => (179.0 / 100.0, 0.0, 179.0 / 80.0 + 134.0 / 120.0),
+            _ => return None,
+        };
+        Some(Shut { wait: wait?, close, open, bare, takes: 0.5 })
+    }
+
+    /// The seconds `dps` takes for `hp` of it: all of it until it is armoured, `takes` of it from then on
+    pub fn kill_secs(&self, hp: f32, dps: f32) -> f32 {
+        let whole = hp / dps;
+        if whole <= self.close { whole } else { self.close + (whole - self.close) / self.takes }
+    }
+
+    /// The seconds without energy after its last hit
+    pub fn dark(&self) -> f32 {
+        self.wait + self.open
+    }
+}
+
+/// One such building closed by a hit (`Shut`), in frames: from when it is armoured, and its last hit. The world in memory
+/// plays it by this, and the brain reads its hits' damage by it (`Brain::landed_hit`)
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Closed {
+    from: i32,
+    last: i32,
+}
+
+impl Closed {
+    /// Hit at frame `f`: closed from now, or still closed and its wait begun again
+    pub fn hit(was: Option<Closed>, s: &Shut, f: i32) -> Closed {
+        let from = was.filter(|c| f < c.bare(s)).map_or(f + (s.close * FPS).ceil() as i32, |c| c.from);
+        Closed { from, last: f }
+    }
+    /// the frame it makes energy again
+    pub fn lit(&self, s: &Shut) -> i32 {
+        self.last + (s.dark() * FPS).ceil() as i32
+    }
+    /// the frame it is no longer armoured: as before its first hit
+    pub fn bare(&self, s: &Shut) -> i32 {
+        self.last + ((s.wait + s.bare) * FPS).ceil() as i32
+    }
+    /// the share of a hit's damage it takes at frame `f`
+    pub fn takes(&self, s: &Shut, f: i32) -> f32 {
+        if f >= self.from && f < self.bare(s) { s.takes } else { 1.0 }
+    }
 }
 
 impl Def {
+    /// The seconds `dps` takes for `hp` of it standing finished: a Solar closes under the fire (`Shut`), any other takes
+    /// all of it
+    pub fn kill_secs(&self, hp: f32, dps: f32) -> f32 {
+        self.shut.map_or(hp / dps, |s| s.kill_secs(hp, dps))
+    }
     pub fn is_mex(&self) -> bool {
         self.extracts > 0.0
     }
@@ -644,6 +728,7 @@ impl Defs {
                 d.power = d.cost_m + d.cost_e / 60.0;
             }
             d.params = lt.params;
+            d.shut = Shut::of(&d.name, d.param("deactivate_time").and_then(|v| v.parse().ok()));
             d.range_grows = d.param("rangexpscale").is_some();
             let mut fdir = [0.0f32; 3];
             cb!(g, UnitDef_FlankingBonus_getDir, id, fdir.as_mut_ptr());
@@ -1454,5 +1539,52 @@ mod tests {
         assert!(defs.dps_ours(&com, &thud).abs() < 1e-6);
         thud.speed = 30.0;
         assert!((defs.dps_ours(&com, &thud) - 100.0).abs() < 1e-3);
+    }
+}
+
+#[cfg(test)]
+mod shut_tests {
+    use super::{Closed, Def, Shut};
+
+    fn solar(name: &str) -> Shut {
+        Shut::of(name, Some(8.0)).expect("a Solar")
+    }
+
+    /// The table against the game's own unit files: each basic Solar's wait and armour are theirs. The opposite: no
+    /// advanced Solar closes, whatever wait it is given
+    #[test]
+    fn the_table_is_the_games() {
+        assert!(crate::build::offline_files(), "no unit files");
+        for n in ["armsolar", "corsolar", "legsolar"] {
+            let (wait, takes) = crate::build::offline_shut(n).expect(n);
+            let s = Shut::of(n, Some(wait)).expect(n);
+            assert_eq!((s.wait, s.takes), (8.0, takes), "{n}");
+        }
+        for n in ["armadvsol", "coradvsol", "legadvsol"] {
+            assert_eq!(crate::build::offline_shut(n), None, "{n}");
+            assert_eq!(Shut::of(n, Some(8.0)), None, "{n}");
+        }
+    }
+
+    /// Fire of 34 a second on a Solar's 340 health: 0.75 s at the whole, the rest at half. The opposites: an advanced one
+    /// takes the plain 10 s, and one volley that fells it before it folds is not slowed
+    #[test]
+    fn a_solar_lasts_longer_under_fire() {
+        let b = Def { shut: Some(solar("armsolar")), ..Default::default() };
+        assert!((b.kill_secs(340.0, 34.0) - (0.75 + 9.25 * 2.0)).abs() < 1e-3);
+        assert_eq!(Def::default().kill_secs(340.0, 34.0), 10.0);
+        assert_eq!(b.kill_secs(340.0, 680.0), 0.5);
+    }
+
+    /// Dark from the first hit, armoured from its fold, each further hit starting the wait again, then as before
+    #[test]
+    fn each_hit_starts_the_wait_again() {
+        let s = solar("armsolar");
+        let c = Closed::hit(None, &s, 0);
+        assert_eq!((c.lit(&s), c.takes(&s, 22), c.takes(&s, 23), c.takes(&s, 284), c.takes(&s, 285)), (285, 1.0, 0.5, 0.5, 1.0));
+        let c = Closed::hit(Some(c), &s, 200);
+        assert_eq!((c.lit(&s), c.takes(&s, 285)), (485, 0.5));
+        let c = Closed::hit(Some(c), &s, 600);
+        assert_eq!((c.lit(&s), c.takes(&s, 610), c.takes(&s, 623)), (885, 1.0, 0.5));
     }
 }

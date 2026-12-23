@@ -14,6 +14,61 @@ pub(crate) fn chance_met(swept: f32, sight: f32, gone: f32, map: f32) -> f32 {
     if ground <= swept { 1.0 } else { swept / ground }
 }
 
+/// What a raid takes at one building `b` it fires on: worth `v` standing, `cost` of it its own, the fire on it from
+/// `start` and `kill` seconds long unless something ends it at `end`, all in seconds from now over the horizon `h`. Read
+/// by both raids forecast, ours on theirs and theirs on ours (`our_raid_takes`, `raid_takes`), only where the raid is not
+/// beaten there. Felled, it takes the cost, and what the building would make in the time left. A Solar stops at the first
+/// hit (`Def::shut`), so its energy is taken from then, not from its fall; and one left standing stays dark for its wait
+/// after the last hit, where any other building loses nothing
+pub(crate) fn stop_takes(b: &Def, (cost, v): (f32, f32), (start, kill, end): (f32, f32, f32), h: f32, ev: f32) -> f32 {
+    // metal-equivalent a second (its upkeep is negative: that is its energy)
+    let makes = (-b.upkeep_e).max(0.0) / ev.max(f32::EPSILON);
+    let fell = start + kill;
+    if fell <= end.min(h) {
+        let dark = if b.shut.is_some() { kill * makes } else { 0.0 };
+        return cost + (v - cost).max(0.0) * (1.0 - fell / h.max(f32::EPSILON)).max(0.0) + dark;
+    }
+    let fired = end.min(h) - start;
+    match b.shut {
+        Some(s) if fired > 0.0 => (fired + s.dark()).min(h - start) * makes,
+        _ => 0.0,
+    }
+}
+
+#[cfg(test)]
+mod stop_takes_tests {
+    use super::stop_takes;
+    use crate::defs::{Def, Shut};
+
+    /// a Solar (BAR: 155 metal, 20 energy a second, 340 health) and an advanced one (no `Shut`)
+    fn solar(shut: Option<Shut>) -> Def {
+        Def { health: 340.0, upkeep_e: -20.0, cost_m: 155.0, shut, ..Default::default() }
+    }
+    const EV: f32 = 60.0;
+    const H: f32 = 300.0;
+
+    /// A raid driven off after 5 s of fire has still taken 14.5 s of its energy; one that fells it takes its energy from the
+    /// first hit
+    #[test]
+    fn a_solar_hit_and_left_standing_costs_its_energy() {
+        let b = solar(Shut::of("armsolar", Some(8.0)));
+        let got = stop_takes(&b, (155.0, 255.0), (10.0, 60.0, 15.0), H, EV);
+        assert!((got - 14.5 * 20.0 / EV).abs() < 1e-3, "{got}");
+        let fell = stop_takes(&b, (155.0, 255.0), (10.0, 20.0, f32::INFINITY), H, EV);
+        assert!((fell - (155.0 + 100.0 * 0.9 + 20.0 * 20.0 / EV)).abs() < 1e-3, "{fell}");
+    }
+
+    /// The opposite: an advanced Solar loses nothing it is not killed for, a raid ended before it fires takes nothing, and
+    /// a dark Solar is far less than the Pawn (54 metal) that would die for it
+    #[test]
+    fn the_dark_alone_is_no_reason_to_die() {
+        assert_eq!(stop_takes(&solar(None), (155.0, 255.0), (10.0, 60.0, 15.0), H, EV), 0.0);
+        let b = solar(Shut::of("armsolar", Some(8.0)));
+        assert_eq!(stop_takes(&b, (155.0, 255.0), (10.0, 60.0, 9.0), H, EV), 0.0);
+        assert!(stop_takes(&b, (155.0, 255.0), (10.0, 60.0, 40.0), H, EV) < 54.0);
+    }
+}
+
 #[cfg(test)]
 mod chance_met_tests {
     use super::chance_met;

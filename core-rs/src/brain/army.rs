@@ -3,6 +3,7 @@
 //! one more unit is worth, and where the army goes.
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::est::raid::stop_takes;
 use super::{Brain, FPS, SLOW};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
@@ -2469,20 +2470,23 @@ impl Brain {
             .max_by(|a, b| a.speed.total_cmp(&b.speed).then(b.id.cmp(&a.id)));
         let beaten = self.force_of(&c.them, &whole).strength() > self.force_of(&whole, &c.them).strength();
         let chaser = chaser.filter(|_| beaten);
-        let mut left: Vec<(Vec3, f32, f32, f32)> = prey
+        let mut left: Vec<(Vec3, f32, f32, f32, &Def)> = prey
             .at
             .iter()
-            .filter_map(|&(p, b, cost, v)| self.def(b).map(|bd| (p, bd.health / (k * self.defs.dps(d, bd)), cost, v)))
+            // (a Solar closes under the fire and takes near twice as long: `Def::kill_secs`)
+            .filter_map(|&(p, b, cost, v)| self.def(b).map(|bd| (p, bd.kill_secs(bd.health, k * self.defs.dps(d, bd)), cost, v, bd)))
             .filter(|x| x.1.is_finite())
             .collect();
         let (mut at, mut t, mut taken, mut shown) = (self.home, 0.0f32, 0.0f32, None::<f32>);
         while let Some(i) = (0..left.len()).min_by(|&a, &b| at.d2(&left[a].0).total_cmp(&at.d2(&left[b].0)).then(a.cmp(&b))) {
-            let (p, kill, cost, v) = left.swap_remove(i);
+            let (p, kill, cost, v, bd) = left.swap_remove(i);
             let walk = leg(d, at, p);
             if !walk.is_finite() {
                 continue;
             }
-            if t + walk + kill > self.h {
+            // the horizon ends the raid here: a Solar it is still firing on is dark (`stop_takes`), anything else unhurt
+            let late = t + walk + kill > self.h;
+            if late && bd.shut.is_none() {
                 break;
             }
             let there: Vec<(i32, f32)> = prey
@@ -2493,23 +2497,30 @@ impl Brain {
                 .map(|(_, gd)| (gd.id, 1.0))
                 .collect();
             if !there.is_empty() && self.force_of(&there, &whole).strength() >= self.force_of(&whole, &there).strength() {
-                if there.iter().filter_map(|x| self.def(x.0)).any(|g| g.speed >= d.speed) {
+                if late || there.iter().filter_map(|x| self.def(x.0)).any(|g| g.speed >= d.speed) {
                     break;
                 }
                 continue;
             }
+            let takes = |end: f32| stop_takes(bd, (cost, v), (t + walk, kill, end), self.h, self.defs.e_per_m);
             let start = *shown.get_or_insert(t + walk);
             if let Some(ch) = chaser {
                 let done = t + walk + kill;
                 // (walked only where the line there would let it come in time)
-                if done > start + self.line_own(ch, self.enemy_home, p, ch.range_ground)
-                    && done > start + leg(ch, self.enemy_home, p)
-                {
-                    break;
+                if done > start + self.line_own(ch, self.enemy_home, p, ch.range_ground) {
+                    let caught = start + leg(ch, self.enemy_home, p);
+                    if done > caught {
+                        // it leaves or dies when they come: what it fired on till then, if a Solar, is dark
+                        taken += takes(caught);
+                        break;
+                    }
                 }
             }
+            taken += takes(f32::INFINITY);
+            if late {
+                break;
+            }
             t += walk + kill;
-            taken += cost + (v - cost).max(0.0) * (1.0 - t / self.h.max(f32::EPSILON)).max(0.0);
             at = p;
         }
         taken
@@ -2666,14 +2677,23 @@ impl Brain {
         let com = self.world.own.values().find_map(|o| self.def(o.def).filter(|d| d.commander && o.done).map(|d| (o.pos, d)));
         let mut left: Vec<(Vec3, &Def, f32, f32)> = worth
             .iter()
-            .map(|&(p, b, v)| (p, b, b.health / kinds.iter().map(|x| x.1 * self.defs.dps(x.0, b)).sum::<f32>(), v))
+            .map(|&(p, b, v)| {
+                let dps = kinds.iter().map(|x| x.1 * self.defs.dps(x.0, b)).sum::<f32>();
+                // a finished Solar closes under the fire and lasts near twice as long (`Def::kill_secs`); a frame, worth no
+                // more than its cost here, does not
+                let up = v > b.value(self.defs.e_per_m);
+                (p, b, if up { b.kill_secs(b.health, dps) } else { b.health / dps }, v)
+            })
             .filter(|x| x.2.is_finite())
             .collect();
         let (mut at, mut t, mut taken) = (from, 0.0, 0.0);
         while let Some(i) = (0..left.len()).min_by(|&a, &b| at.d2(&left[a].0).total_cmp(&at.d2(&left[b].0)).then(a.cmp(&b))) {
             let (p, b, kill, v) = left.swap_remove(i);
             let walk = self.walk_group(kinds.iter().map(|x| x.0), at, p, reach, speed);
-            if t + walk + kill > self.h {
+            let cost = b.value(self.defs.e_per_m).min(v);
+            // the horizon ends the raid here: a finished Solar of ours under its fire is dark (`stop_takes`)
+            let late = t + walk + kill > self.h;
+            if late && (b.shut.is_none() || v <= cost) {
                 break;
             }
             let mut there: Vec<(i32, f32)> =
@@ -2681,14 +2701,21 @@ impl Brain {
             there.extend(com.filter(|c| c.0.d2(&p) <= c.1.range_ground + c.1.speed * kill).map(|c| (c.1.id, 1.0)));
             if opposed && !there.is_empty() && self.force_of(&there, whole).strength() >= self.force_of(whole, &there).strength() {
                 // what meets it there is the stronger: it goes round what can't catch it, and ends at what can
-                if there.iter().filter_map(|x| self.def(x.0)).any(|d| d.speed >= speed) {
+                if late || there.iter().filter_map(|x| self.def(x.0)).any(|d| d.speed >= speed) {
                     break;
                 }
                 continue;
             }
+            // (a frame makes no energy to lose: only its own worth)
+            taken += if v > cost {
+                stop_takes(b, (cost, v), (t + walk, kill, f32::INFINITY), self.h, self.defs.e_per_m)
+            } else {
+                cost
+            };
+            if late {
+                break;
+            }
             t += walk + kill;
-            let cost = b.value(self.defs.e_per_m).min(v);
-            taken += cost + (v - cost) * (1.0 - t / self.h.max(f32::EPSILON)).max(0.0);
             at = p;
         }
         taken
@@ -3415,7 +3442,7 @@ impl Brain {
                 .filter(|x| x.1 < blast)
                 .collect();
             // the buildings it kills while we close, nearest its path first: its run there, its time to kill, the value
-            let mut near_all: Vec<(f32, f32, f32, Vec3)> = self
+            let mut near_all: Vec<(f32, f32, f32, Vec3, f32)> = self
                 .world
                 .own
                 .values()
@@ -3440,7 +3467,12 @@ impl Brain {
                     } else {
                         od.value(ev)
                     };
-                    (dps > 0.0).then(|| (self.walk_own(rd, o.pos, rpos, rd.range_ground), hp / dps, v, o.pos))
+                    // a finished Solar closes under the fire: it lasts longer (`Def::kill_secs`), and makes nothing from the
+                    // first hit (metal a second, for `tour_takes`)
+                    let shuts = o.done && od.shut.is_some();
+                    let dark = if shuts { (-od.upkeep_e).max(0.0) / ev } else { 0.0 };
+                    let kill = if o.done { od.kill_secs(hp, dps) } else { hp / dps };
+                    (dps > 0.0).then(|| (self.walk_own(rd, o.pos, rpos, rd.range_ground), kill, v, o.pos, dark))
                 })
                 .collect();
             near_all.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -3456,7 +3488,7 @@ impl Brain {
             // each two minutes before 8:00 was to take 5,336 of buildings, where all we lost to anyone was 85 in the next
             // two minutes and 926 in the next ten; 8 of ours went to lose 766 for 447 on `saved=695` (sims n27-n33; n27_0
             // f=24967)
-            let stops: Vec<(f32, f32, f32, Held)> = {
+            let stops: Vec<(f32, f32, f32, f32, Held)> = {
                 let guards: Vec<(Vec3, &Def)> = self
                     .world
                     .own
@@ -3478,7 +3510,7 @@ impl Brain {
                         when += x.0 + x.1;
                         when <= h
                     })
-                    .map(|&(run, kill, v, p)| {
+                    .map(|&(run, kill, v, p, dark)| {
                         let there: Vec<&(Vec3, &Def)> = guards.iter().filter(|g| g.0.d2(&p) <= g.1.range_ground).collect();
                         let kinds = super::econ::merge_kinds(&there.iter().map(|g| (g.1.id, 1.0)).collect::<Vec<_>>());
                         let beaten = !there.is_empty()
@@ -3488,7 +3520,7 @@ impl Brain {
                             true if there.iter().any(|g| g.1.speed >= rd.speed) => Held::Ends,
                             true => Held::Round,
                         };
-                        (run, kill, v, held)
+                        (run, kill, v, dark, held)
                     })
                     .collect()
             };
@@ -8263,7 +8295,7 @@ impl Brain {
                     // along: `walk` is the route asked of the engine, or the line where no tower stood near it
                     let seen_at = unseen_len(&walk, &sight) / speed.max(f32::EPSILON);
                     let react = seen_at.min(t);
-                    let t_fight = t + d.health / ours.dps.max(f32::EPSILON);
+                    let t_fight = t + d.kill_secs(d.health, ours.dps.max(f32::EPSILON));
                     let mut g = guard_in(at, t_fight, react, None, false, &|_| true, true, body_r);
                     // the commander we have not seen is not in the guard by itself: it stands there and fights
                     // - and where we have not looked, their base, stands what they built that we have not seen: the metal we
@@ -8784,7 +8816,9 @@ impl Brain {
                         if dps <= 0.0 {
                             continue;
                         }
-                        let t_kill = self.walk_own(d, e.pos, o.pos, d.range_ground) + hp / dps;
+                        // (a finished Solar closes under the fire: `Def::kill_secs`; met in time where it was given up before)
+                        let falls = if o.done { od.kill_secs(hp, dps) } else { hp / dps };
+                        let t_kill = self.walk_own(d, e.pos, o.pos, d.range_ground) + falls;
                         if t >= t_kill {
                             continue;
                         }
@@ -10940,10 +10974,11 @@ enum Held {
 }
 
 /// What a raider left alone takes of ours from `t` on, when a hunt would have it, until `h`: its stops in order (the run
-/// there, the seconds to kill it, its value, what holds it). What falls before `t` falls hunted or not
-fn tour_takes(stops: &[(f32, f32, f32, Held)], t: f32, h: f32) -> f32 {
+/// there, the seconds to kill it, its value, the metal a second its energy is worth if a hit shuts it (a Solar, else 0),
+/// what holds it). What falls before `t` falls hunted or not, and a Solar's dark seconds before `t` are lost either way
+fn tour_takes(stops: &[(f32, f32, f32, f32, Held)], t: f32, h: f32) -> f32 {
     let (mut when, mut taken) = (0.0, 0.0);
-    for &(run, kill, v, held) in stops {
+    for &(run, kill, v, dark, held) in stops {
         match held {
             Held::Ends => break,
             Held::Round => continue,
@@ -10954,7 +10989,7 @@ fn tour_takes(stops: &[(f32, f32, f32, Held)], t: f32, h: f32) -> f32 {
             break;
         }
         if when > t {
-            taken += v;
+            taken += v + dark * kill.min(when - t);
         }
     }
     taken
@@ -10967,7 +11002,7 @@ mod hunt_tests {
     /// A raider among our buildings with nothing of ours in reach takes them all, but what falls before we are on it
     #[test]
     fn an_unguarded_tour_is_counted_whole() {
-        let s = [(10.0, 5.0, 100.0, Held::Open), (10.0, 5.0, 200.0, Held::Open), (10.0, 5.0, 400.0, Held::Open)];
+        let s = [(10.0, 5.0, 100.0, 0.0, Held::Open), (10.0, 5.0, 200.0, 0.0, Held::Open), (10.0, 5.0, 400.0, 0.0, Held::Open)];
         assert_eq!(tour_takes(&s, 0.0, 1000.0), 700.0);
         assert_eq!(tour_takes(&s, 20.0, 1000.0), 600.0);
         assert_eq!(tour_takes(&s, 0.0, 40.0), 300.0);
@@ -10976,9 +11011,19 @@ mod hunt_tests {
     /// What our own guards beat is not saved by a hunt: the tour ends at guards that catch it, and goes round slower ones
     #[test]
     fn guards_end_a_tour() {
-        let s = |h| [(10.0, 5.0, 100.0, Held::Open), (10.0, 5.0, 200.0, h), (10.0, 5.0, 400.0, Held::Open)];
+        let s = |h| [(10.0, 5.0, 100.0, 0.0, Held::Open), (10.0, 5.0, 200.0, 0.0, h), (10.0, 5.0, 400.0, 0.0, Held::Open)];
         assert_eq!(tour_takes(&s(Held::Ends), 0.0, 1000.0), 100.0);
         assert_eq!(tour_takes(&s(Held::Round), 0.0, 1000.0), 500.0);
+    }
+
+    /// A Solar under fire is dark from the first hit: the hunt that comes 4 s before it falls saves those 4 s of energy with
+    /// it; the opposite, one our guards hold takes nothing, its energy neither
+    #[test]
+    fn a_solar_on_the_tour_loses_its_energy_too() {
+        let s = |h| [(10.0, 6.0, 100.0, 0.5, h)];
+        assert_eq!(tour_takes(&s(Held::Open), 0.0, 1000.0), 103.0);
+        assert_eq!(tour_takes(&s(Held::Open), 12.0, 1000.0), 102.0);
+        assert_eq!(tour_takes(&s(Held::Ends), 0.0, 1000.0), 0.0);
     }
 
     use super::*;

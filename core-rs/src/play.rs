@@ -343,6 +343,8 @@ const PARA_DECLINE: f32 = 40.0;
 #[derive(Clone, Default, Debug)]
 pub struct Def {
     pub name: String,
+    /// how it closes when hit (a basic Solar Collector, `crate::defs::Shut`)
+    pub shut: Option<crate::defs::Shut>,
     /// flanking (`UnitDef_FlankingBonus_*`): a tape from before 2026-12-04 has none, and a hit there is 1x
     pub flank: crate::flank::FlankDef,
     pub cost: [f32; 2],
@@ -683,6 +685,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
         weapons,
         conv: param("energyconv_capacity").zip(param("energyconv_efficiency")),
         commander: params.iter().any(|p| p.0 == "iscommander"),
+        shut: crate::defs::Shut::of(&name, param("deactivate_time")),
         options: f
             .prefixed(&format!("UnitDef_getBuildOptions {d} "))
             .filter_map(|(_, a)| fields(a).first().map(|x| arr_of(x)))
@@ -1024,6 +1027,18 @@ fn rolled(v: f32, dec: f32, n: i32) -> f32 {
 }
 
 impl Unit {
+    /// The frame a Solar closed by a hit makes energy again (`d` its def); None for one never hit and for any other unit
+    fn lit(&self, d: Option<&Def>) -> Option<i32> {
+        Some(self.closed?.lit(&d?.shut?))
+    }
+
+    /// Hit at frame `f`: the share of the damage it takes as it stands, then closed by the hit
+    fn shut_hit(&mut self, s: &crate::defs::Shut, f: i32) -> f32 {
+        let takes = self.closed.map_or(1.0, |c| c.takes(s, f));
+        self.closed = Some(crate::defs::Closed::hit(self.closed, s, f));
+        takes
+    }
+
     /// Its walk ends or is cut. The engine stops only the wanted speed (Recoil `CGroundMoveType::StopEngine`, no hard
     /// stop): a unit sent on drives on at the speed it had, less what it braked since (`walk`). Put to 0 at each order,
     /// BARb's Levelers, ordered every 2-3 s and 2.7 s from standing to full speed, drove at 19.6 elmos/s in the median
@@ -1175,6 +1190,8 @@ pub struct Unit {
     /// before `UpdateResources` while stunned): the start commander's warp-in (`spawn_commanders`) and a paralyzer's hits
     /// (`combat`)
     stun: i32,
+    /// closed by a hit (a basic Solar Collector, `Def::shut`): no energy, and armoured once folded, until it opens again
+    closed: Option<crate::defs::Closed>,
     /// its paralyze damage at the frame `para_at`, falling by health / `PARA_DECLINE` a second from then
     para: f32,
     para_at: i32,
@@ -2143,6 +2160,7 @@ impl Play {
                 repair_on: None,
                 wreck_on: None,
                 stun: i32::MIN,
+                closed: None,
                 para: 0.0,
                 para_at: 0,
                 low: false,
@@ -2701,6 +2719,10 @@ impl Play {
         let mut wrk: HashMap<(i32, bool), f32> = HashMap::default();
         for x in self.units.values() {
             d = d.min(x.due);
+            // a closed Solar makes energy again: the flows change there
+            if let Some(l) = x.lit(self.defs.get(&x.def).map(|d| &**d)).filter(|&l| l > g) {
+                d = d.min(l);
+            }
             if let Some((w, raise)) = x.wreck_on {
                 if let (Some(wr), Some(bd)) = (self.wrecks.get(&w), self.defs.get(&x.def)) {
                     let r = if raise {
@@ -2821,7 +2843,8 @@ impl Play {
             let Some(df) = self.defs.get(&x.def) else { continue };
             if x.built && self.frame >= x.stun {
                 let mut m = [df.make[0], df.make[1]];
-                if df.upkeep[1] < 0.0 {
+                // (a Solar closed by a hit makes none until it is open: its script's `ACTIVATION`)
+                if df.upkeep[1] < 0.0 && x.lit(Some(df)).is_none_or(|l| self.frame >= l) {
                     m[1] -= df.upkeep[1];
                 }
                 if df.wind > 0.0 {
@@ -5195,6 +5218,15 @@ impl Play {
         }
     }
 
+    /// The share of a hit's damage the unit `e` takes now, the hit told to it: 1 for all but a finished Solar folded shut
+    /// (`Def::shut`), which the hit closes, or keeps closed for its whole wait again
+    fn shut_hit(&mut self, e: i32) -> f32 {
+        let f = self.frame;
+        let Some(x) = self.units.get_mut(&e).filter(|x| x.built) else { return 1.0 };
+        let Some(s) = self.defs.get(&x.def).and_then(|d| d.shut) else { return 1.0 };
+        x.shut_hit(&s, f)
+    }
+
     fn combat(&mut self) {
         let f = self.frame;
         // only the units whose calm is over and a weapon is loaded look
@@ -5380,6 +5412,9 @@ impl Play {
                 // a shot outlives its shooter
                 .or_else(|| self.defs.values().flat_map(|d| &d.weapons).find(|w| w.def == wd))
                 .map_or(0.0, |w| w.para);
+            // a Solar folded shut takes its script's share of it, a paralyzer's too, and the hit closes it or starts its
+            // wait again (Recoil `CUnit::DoDamage`: `curArmorMultiple`, then `HitByWeapon`, whatever the weapon)
+            let dmg = dmg * self.shut_hit(e);
             if para > 0.0 {
                 let h = self.def(self.units[&e].def).health.max(1.0);
                 let fr = self.frame;
@@ -5954,7 +5989,7 @@ impl Play {
                 n(on.map_or(0.0, |b| b.cost[r] * df.build_speed / b.build_time.max(f32::EPSILON)) as f64)
             }
             "Unit_getBuildingFacing" => n(x.facing as f64),
-            "Unit_isActivated" => n(1.0),
+            "Unit_isActivated" => n(if x.lit(Some(&df)).is_some_and(|l| self.frame < l) { 0.0 } else { 1.0 }),
             "Unit_isCloaked" => n(if x.cloaked { 1.0 } else { 0.0 }),
             "Unit_isParalyzed" | "Unit_getStockpile" | "Unit_getStockpileQueued" => n(0.0),
             "Unit_getSpeed" => n(df.speed as f64),
@@ -6688,5 +6723,45 @@ mod tests {
             assert!((fl.make[&id][0] - ext).abs() < 1e-4, "{frames} frames: {}", fl.make[&id][0]);
             assert!((fl.paid[&id] - 1.0).abs() < 1e-4, "{frames} frames paid: {}", fl.paid[&id]);
         }
+    }
+
+    /// A basic Solar and an advanced one hit for 100 at frame 0, 60 and 120 through the world's own hits: the basic one
+    /// makes nothing from the first, takes half once folded, and makes its 20 again 9.5 s after the last hit. The opposite:
+    /// the advanced one takes every hit whole and never stops
+    #[test]
+    fn a_hit_solar_shuts_and_opens_again() {
+        let mut last: std::collections::BTreeMap<String, String> = Default::default();
+        for (d, name, wait) in [(1, "armsolar", "deactivate_time\u{1e}techlevel\ts8\u{1e}1"), (2, "armadvsol", "techlevel\ts2")] {
+            last.insert(format!("UnitDef_getName {d}"), format!("s{name}"));
+            last.insert(format!("UnitDef_getCustomParams {d} 1 "), format!("s{wait}"));
+            last.insert(format!("UnitDef_getHealth {d}"), "n340".into());
+            last.insert(format!("UnitDef_getUpkeep {d} 1"), "n-20".into());
+            last.insert(format!("UnitDef_getXSize {d}"), "n10".into());
+            last.insert(format!("UnitDef_getZSize {d}"), "n10".into());
+        }
+        last.insert("Map_getWidth".into(), "n64".into());
+        last.insert("Map_getHeight".into(), "n64".into());
+        let mut p = Play::new(Facts { last, feat_by_name: Default::default(), first_pos: Vec::new() }, 2, 1);
+        p.frame = 0;
+        let u = [p.new_unit(0, 1, [100.0, 0.0, 100.0], 0, true, -1), p.new_unit(1, 2, [400.0, 0.0, 400.0], 0, true, -1)];
+        let makes = |p: &Play| [0, 1].map(|t| p.flow(t).make[&u[t as usize]][1]);
+        assert_eq!(makes(&p), [20.0, 20.0]);
+        let mut took = Vec::new();
+        for f in [0, 60, 120] {
+            p.frame = f;
+            let was = u.map(|i| p.units[&i].hp);
+            p.pulse_hits.extend(u.map(|i| (i, -1, 100.0, -1)));
+            p.combat();
+            took.push([was[0] - p.units[&u[0]].hp, was[1] - p.units[&u[1]].hp]);
+            assert_eq!(makes(&p), [0.0, 20.0], "at {f}");
+        }
+        assert_eq!(took, [[100.0, 100.0], [50.0, 100.0], [50.0, 100.0]]);
+        // open 285 frames after the last hit, and the flows are made anew at that frame
+        let back = p.units[&u[0]].lit(p.defs.get(&1).map(|d| &**d));
+        assert_eq!(back, Some(405));
+        p.frame = 404;
+        assert_eq!(makes(&p), [0.0, 20.0]);
+        p.frame = 405;
+        assert_eq!(makes(&p), [20.0, 20.0]);
     }
 }

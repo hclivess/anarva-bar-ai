@@ -4188,9 +4188,10 @@ impl Brain {
         let (mx, mz) = g.map_size();
         let mut left: Vec<(Vec3, f32)> = ours
             .iter()
-            .map(|&(q, qd)| (q, kinds.iter().filter_map(|&(i, w)| self.def(i).map(|d| w * self.defs.dps(d, qd))).sum::<f32>(), qd.health))
+            .map(|&(q, qd)| (q, kinds.iter().filter_map(|&(i, w)| self.def(i).map(|d| w * self.defs.dps(d, qd))).sum::<f32>(), qd))
             .filter(|q| q.1 > 0.0)
-            .map(|(q, dps, hp)| (q, hp / dps))
+            // (a Solar closes under the fire: `Def::kill_secs`)
+            .map(|(q, dps, qd)| (q, qd.kill_secs(qd.health, dps)))
             .collect();
         let (mut at, mut t, mut r) = (from, out, reach);
         let mut legs = Vec::new();
@@ -6336,7 +6337,7 @@ impl Brain {
                 }
                 let Some(bd) = self.def(b.def).filter(|bd| !bd.mobile || bd.builder) else { continue };
                 let hp = if b.hp > 0.0 { b.hp } else { bd.health };
-                lives += hp / self.dps_vs(ed, &[(b.def, 1.0)]).max(f32::EPSILON);
+                lives += bd.kill_secs(hp, self.dps_vs(ed, &[(b.def, 1.0)]).max(f32::EPSILON));
             }
             close <= lives
         })
@@ -6400,7 +6401,7 @@ impl Brain {
                 let bd = self.def(b.def)?;
                 let hp = if b.hp > 0.0 { b.hp } else { bd.health };
                 let dps = self.dps_vs(ed, &[(b.def, 1.0)]);
-                (dps > 0.0 && pick(b.pos, bd, hp) < mine).then(|| hp / dps)
+                (dps > 0.0 && pick(b.pos, bd, hp) < mine).then(|| bd.kill_secs(hp, dps))
             })
             .sum()
     }
@@ -8301,7 +8302,7 @@ impl Brain {
         // is (`here`): the walk is charged at that rate, and against metal alone the commander left two Grunts for an
         // extractor, `worth=1410 cost=2697`; they razed 6 Solars and killed 5 Construction Bots at the lab's exit
         // (sim xb8 f=8460-8985)
-        let standing: Vec<(Vec3, f32, f32)> = self
+        let standing: Vec<(Vec3, f32, f32, &Def)> = self
             .world
             .own
             .values()
@@ -8309,7 +8310,7 @@ impl Brain {
             .filter_map(|b| self.def(b.def).filter(|bd| !bd.mobile).map(|bd| (b, bd)))
             .map(|(b, bd)| {
                 let again = bd.value(ev) + rate * bd.build_time / d.build_speed.max(f32::EPSILON);
-                (b.pos, again, if b.hp > 0.0 { b.hp } else { bd.health })
+                (b.pos, again, if b.hp > 0.0 { b.hp } else { bd.health }, bd)
             })
             .collect();
         // what of ours shoots, and how far: where it stands a raid may end
@@ -8404,7 +8405,9 @@ impl Brain {
             }
             let on_b: f32 = foes.iter().map(|(_, ed)| self.defs.dps(ed, bd)).sum();
             let b_hp = if b.hp > 0.0 { b.hp } else { bd.health };
-            let t_b = b_hp / on_b.max(f32::EPSILON);
+            // (a finished Solar closes under the fire and lasts longer: `Def::kill_secs`)
+            let on_b = on_b.max(f32::EPSILON);
+            let t_b = if b.done { bd.kill_secs(b_hp, on_b) } else { b_hp / on_b };
             let t_go = self.walk_own(d, o.pos, b.pos, d.range_ground);
             // the building itself is saved only if reached before it falls; the raid goes on either way
             let saved = t_go < t_b;
@@ -8604,12 +8607,12 @@ impl Brain {
             let off = foes.iter().filter(|(e, ed)| stays(e, ed)).map(|(_, ed)| ed.range_ground).fold(0.0f32, f32::max);
             let mut raid = 0.0f32;
             if on_all > 0.0 && pace > 0.0 {
-                let mut next: Vec<(f32, &(Vec3, f32, f32))> =
+                let mut next: Vec<(f32, &(Vec3, f32, f32, &Def))> =
                     standing.iter().map(|s| (s.0.d2(&b.pos), s)).filter(|s| s.0 > f32::EPSILON).collect();
                 next.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let mut razing = t_b;
-                for (far, (at, v, shp)) in next {
-                    razing += shp / on_all;
+                for (far, (at, v, shp, bd)) in next {
+                    razing += bd.kill_secs(*shp, on_all);
                     // and walked there from this building, over the ground the raiders walk
                     let _ = far;
                     let falls = razing + self.walk_kinds(&raider_ids, b.pos, *at, 0.0, pace);
@@ -10331,7 +10334,7 @@ impl Brain {
                     .map(|m| {
                         com_reach.is_some_and(|(c, r)| {
                             let j = &jobs[live[m]];
-                            let secs = self.def(j.def).map_or(0.0, |b| b.health / self.dps_vs(r, &[(b.id, 1.0)]).max(f32::EPSILON));
+                            let secs = self.def(j.def).map_or(0.0, |b| b.kill_secs(b.health, self.dps_vs(r, &[(b.id, 1.0)]).max(f32::EPSILON)));
                             j.pos.d2(&self.home) <= c.range_ground + c.speed * secs
                         })
                     })
