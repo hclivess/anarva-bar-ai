@@ -640,8 +640,10 @@ leg once its hold is over (sim idle22: a Grunt stood at its old place while the 
 (owner, 2026-12-07: "YOU STILL DONT SEEM TO AVOID SENTRIES WHEN RAIDING, THERE ARE A LOT OF OPEN SPOTS"). The party stays
 until its target is gone from what we know of theirs (`the target is gone`, `the extractor is gone` before 2026-12-08; a spot counted done once inside a
 member's sight ended parties with the extractor standing behind a rise: vs104, 48 parties, none killed), then weighs
-again from there with the same members. It comes back to the body when what reaches it beats it (`beaten where it
-stands`). A building of theirs killed while a party is out logs `[ANV-RAIDP] killed` with the nearest member's distance.
+again from there with the same members. It comes back to the body when what may reach it is likely enough to
+beat it (`beaten where it stands`): a kind expected once or more is there, less than once is a chance (`beaten_odds`). It
+turns back when that chance of what the party is worth is no less than the chance left of what its spot is worth
+(`turns_back`). Until 2026-12-23 a Commander 2% likely to be there turned a raider back for certain. A building of theirs killed while a party is out logs `[ANV-RAIDP] killed` with the nearest member's distance.
 Raiding members count as away for the body's posts (`leave`, `away`). Before (guessed spots): `present` = the share of
 their spots they hold sent 46 of 48 vs104 parties to ground with nothing on it.
 

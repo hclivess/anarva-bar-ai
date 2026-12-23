@@ -7,6 +7,16 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: a raiding party no longer turns back from what is hardly there (n66)
+
+- In 16 practice games of n57, 17 of 64 turn-backs had less than one foe expected, and a foe named was truly near in 2 of
+  them. The fire on a walk counts a share of a unit as one whole unit, so a 2% Commander beat a lone raider for certain.
+- Now the chance of being beaten is weighed: it times the party's worth, against the rest times the spot's (`beaten_odds`,
+  `turns_back`; tests `turns_back_tests`, two of three fail on the old rule, the third on a rule that never turns back).
+- Installed on the owner's word with five of eight practice games played, all five won: Cortex 36:35, 31:49, 17:26, 18:34 (n57
+  36:35, 35:05, 17:26, 18:34), Armada 15:17 (15:17). The rest, and a real game, are still to judge it.
+- Not touched: 19 of the 47 turn-backs with one foe or more expected had none near either.
+
 ## 2026-12-23: v1a91, lost at 23:00 (be33501; Legion alone v two Armada BARb hard_aggressive, Comet Catcher Remake)
 
 - Commander killed by a Bull at f=41424. 15,485 metal lost, 10,334 killed (harness). Extractors 9 at 10:00, 3 at 15:00, 2 at
