@@ -10,7 +10,7 @@ is on this page.
 
 Chosen before the game by `choose_start` ([start.md](start.md)).
 
-## The D-gun (`dgun`, mod.rs:3178)
+## The D-gun (`dgun`, `dgun_saves`, `dgun_worth` in mod.rs)
 
 **When:** every slow update, after safety and before the builders (mod.rs:1683). Only when our commander is finished,
 its D-gun has reloaded since the last shot (`dgun_at`), and the energy store holds the shot's cost.
@@ -22,19 +22,37 @@ took(unit) = min(D-gun damage on its armour / its hp, 1) x its value      (the p
 the shot runs along the line from the commander to the target, to the weapon's range, and hits everything within its
 area of that line (rs135: four Energy Converters, two Solars and a Radar Tower of ours died in the same second)
 a unit is in the area at its surface: its radius, or for a building half its footprint diagonal (rs173, rs187)
-gain = sum of took() over enemies in sight within the area of that line
-ours = sum of took() over our units within it, now or where their velocity has them when the shot passes, and any
+kills = sum of took() over enemies in sight within the area of that line, less what the commander's other weapons take
+        of the target in a reload (its underwater laser counts only under water)
+saves = what the shot saves of the commander (`dgun_saves`), below
+gain = kills + saves
+ours = sum of the share taken x (price + an extractor's metal over H) over our units within it, now or where their velocity has them when the shot passes, and any
        within the area round the commander's own body (rs140: Construction Bot #167 died to our commander 19 frames
        after the shot; rs187: the Bot Lab beside it took 4954)
 cost = energy cost / energy per metal
 v    = gain - ours - cost
 ```
 
+All of it is in bare metal. The shot is set against the commander's other task at the jobs' prices (`v x pM`), theirs.
+
+**What it saves:** the fight of every foe in reach of the commander (in sight or on radar) against its other weapons, which
+kill them one after another: the hp that costs, without the shot and with it.
+
+- The commander wins both ways: its own worth x the share of its hp the shot spares.
+- It loses without the shot and wins with it: the game (`at_stake` at bare metal), less the hp it still spends.
+- It loses both ways: the shot's share of their fire x the game, if the shots the store still pays for win the fight
+  together with it; nothing if they don't.
+
+Why (v1a88): each foe's share of the commander's hp was the same share of the whole game, and ours counted at its price. At
+f=13380 three Blitzes the laser was beating read 2,822 against 461 for our last extractor and a Solar, and both died to the
+shot. At f=31320 one Centurion read 2,307 against ten Construction Bots at 1,502, and seven died.
+
 **Tie-break:** the best `v > 0`, first strictly better in the order enemies are iterated (a deterministic map, see
 [init.md](init.md)).
 **Action:** `manual_fire` at the target; `dgun_at` = now.
-**Log:** `[ANV-DGUN] f= at <name>#id v= gain= ours= cost=` (mod.rs:3311).
-**Not seen by it:** enemies on radar only, and enemies out of sight on the line (see [open-gaps.md](open-gaps.md)).
+**Log:** `[ANV-DGUN] f= at <name>#id v= gain= ours= cost= saves=`.
+**Not seen by it:** our army's fire on the foes round the commander (a fight it would win with help reads as lost); the time
+the order takes to reach the commander (30-35 frames in v1a88: the line is judged where all stand now); enemies on radar only as targets, and enemies out of sight on the line (see [open-gaps.md](open-gaps.md)).
 
 ## What its life is worth (`at_stake`, econ.rs:1178)
 

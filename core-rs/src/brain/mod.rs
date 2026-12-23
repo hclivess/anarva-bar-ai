@@ -6110,47 +6110,24 @@ impl Brain {
         // D-gun is ready again: they fire at it meanwhile. Counted whole, a Grunt the laser was finishing was shot at
         // twice for `v=49 gain=57` (#2800 at f=26745 and f=26775), and the commander's D-Gun orders came to 13 in a minute,
         // the `churn` stop at 15:02 (sim ji3)
+        let com_def = com.def;
+        // its other weapons' damage a second on a kind. Its underwater laser fires only while it is under water
+        // (`underwater_gun`): counted on land, a Blitz read 387.5 a second and not 187.5 (v1a88 f=13380), half the time it
+        // fires on the commander
+        let laser_dps = |def: i32| -> f32 {
+            let (Some(cd), Some(d)) = (self.def(com_def), self.def(def)) else { return 0.0 };
+            cd.weapons
+                .iter()
+                .filter(|x| !x.shield && !x.manual && !crate::defs::underwater_gun(cd, x, d))
+                .map(|x| x.damages.get(d.armor).copied().unwrap_or(0.0) * x.salvo / x.reload.max(1.0 / FPS))
+                .sum()
+        };
         let laser = |def: i32, hp: f32| -> f32 {
-            let (Some(cd), Some(d)) = (self.def(com.def), self.def(def)) else { return 0.0 };
+            let Some(d) = self.def(def) else { return 0.0 };
             let hp = if hp > 0.0 { hp } else { d.health };
-            let dps: f32 = cd
-                .weapons
-                .iter()
-                .filter(|x| !x.shield && !x.manual)
-                .map(|x| x.damages.get(d.armor).copied().unwrap_or(0.0) * x.salvo / x.reload.max(1.0 / FPS))
-                .sum();
-            (dps * w.reload / hp.max(f32::EPSILON)).min(1.0) * d.value(self.defs.e_per_m)
+            (laser_dps(def) * w.reload / hp.max(f32::EPSILON)).min(1.0) * d.value(self.defs.e_per_m)
         };
-        // ...and what the shot saves of the commander: a foe in its reach of the commander fires on it until the laser
-        // alone kills it (its hp over the laser's dps on it), and the share of the commander's hp that fire takes is that
-        // share of the commander's stake, the game when its death ends it (`at_stake`), as the cover walk prices fire
-        // (`[ANV-SAFE]`). Weighed at the metal of the kill alone, the commander at hp 50 under four Thugs kept building
-        // (`[ANV-KEEP] u=1000 job v=2481 kept against dgun v=212`) and died 0.6 s later, the game lost at 10:47 (sim
-        // shot26 f=19380-19427, `t_die=0.1 wins=false`)
-        let com_d = self.def(com.def);
-        let stake = com_d.map_or(0.0, |cd| {
-            let eco = self.eco(g);
-            self.at_stake(g, &eco, cd)
-        });
-        let com_hp = com.hp.max(f32::EPSILON);
-        let saved = |q: &crate::world::Enemy| -> f32 {
-            let (Some(cd), Some(d)) = (com_d, self.def(q.def)) else { return 0.0 };
-            if q.pos.d2(&com.pos) > self.world.reach(q.id, d) + cd.radius {
-                return 0.0;
-            }
-            let hp = if q.hp > 0.0 { q.hp } else { d.health };
-            let hit = w.damages.get(d.armor).copied().unwrap_or(0.0);
-            let kills = (hit / hp.max(f32::EPSILON)).min(1.0);
-            let laser: f32 = cd
-                .weapons
-                .iter()
-                .filter(|x| !x.shield && !x.manual)
-                .map(|x| x.damages.get(d.armor).copied().unwrap_or(0.0) * x.salvo / x.reload.max(1.0 / FPS))
-                .sum();
-            let fires = hp / laser.max(f32::EPSILON);
-            kills * (self.defs.dps(d, cd) * fires / com_hp).min(1.0) * stake
-        };
-        let mut best: Option<(f32, i32, f32, f32)> = None;
+        let mut best: Option<(f32, i32, f32, f32, f32)> = None;
         // the shot does not stop at its target: it runs on along the ground to the weapon's reach and hits everything
         // within its blast of that line (rs135 7:12: `[ANV-DGUN] at corgator ... ours=-0` from (2305,1409), and four
         // Energy Converters, two Solars and a Radar Tower of ours east of it died in the same second), so what it takes
@@ -6193,8 +6170,45 @@ impl Brain {
         if !self.world.enemies.values().any(|e| e.los && e.pos.d2(&com.pos) <= w.range) {
             return;
         }
+        // ...and what the shot saves of the commander (`dgun_saves`): every foe seen now that reaches it fires on it until
+        // its other weapons have killed it. Weighed at the metal of the kill alone, the commander at hp 50 under four Thugs
+        // kept building (`[ANV-KEEP] u=1000 job v=2481 kept against dgun v=212`) and died 0.6 s later, the game lost at
+        // 10:47 (sim shot26 f=19380-19427, `t_die=0.1 wins=false`)
+        let com_d = self.def(com.def);
+        // everything in the shot's price is bare metal, the game its death ends too: at the jobs' prices, which jump, the
+        // game read 17,811 at p_m=1.00 and 474,805 a second later at 41.91 against the same extractor of ours at its bare
+        // metal (v1a88 f=13380, f=13410, `gain=40740 ours=209`)
+        let eco = self.eco(g);
+        let face = econ::Eco { p_m: 1.0, p_e: 1.0 / self.defs.e_per_m.max(f32::EPSILON), ..eco.clone() };
+        let com_v = com_d.map_or(0.0, |d| d.value(self.defs.e_per_m));
+        let game = com_d.map_or(0.0, |cd| self.at_stake(g, &face, cd));
+        let com_hp = com.hp.max(f32::EPSILON);
+        let on_com: Vec<(i32, ComFoe)> = self
+            .world
+            .enemies
+            .values()
+            .filter(|q| q.los || q.radar)
+            .filter_map(|q| {
+                let (cd, d) = (com_d?, self.def(q.def)?);
+                if q.pos.d2(&com.pos) > self.world.reach(q.id, d) + cd.radius {
+                    return None;
+                }
+                let hp = if q.hp > 0.0 { q.hp } else { d.health };
+                Some((q.id, ComFoe {
+                    secs: hp / laser_dps(q.def).max(f32::EPSILON),
+                    dps: self.defs.dps(d, cd),
+                    shot: (w.damages.get(d.armor).copied().unwrap_or(0.0) / hp.max(f32::EPSILON)).min(1.0),
+                    hit: false,
+                }))
+            })
+            .collect();
+        // the shots the store pays for after this one, with what comes in while the commander lives under their fire (v1a88
+        // f=31350: 1,466 energy held, under twelve foes)
+        let life = com_hp / on_com.iter().map(|q| q.1.dps).sum::<f32>().max(f32::EPSILON);
+        let more = ((g.current(g.res_e) + self.defs.e_ours * life.min(self.h)) / w.cost_e.max(f32::EPSILON) - 1.0).max(0.0) as usize;
         // along: a shot's flight, through the air
         let flight = w.range / w.speed.max(f32::EPSILON);
+        // each of ours the shot can catch, weighed at what it is worth standing (`dgun_worth`)
         let mine: Vec<(Vec3, Vec3, i32, f32)> = self
             .world
             .own
@@ -6222,15 +6236,24 @@ impl Brain {
             .values()
             .filter(|e| e.los && e.pos.d2(&com.pos) <= w.range)
         {
-            let gain: f32 = self
+            let kills: f32 = self
                 .world
                 .enemies
                 .values()
                 .filter(|q| q.los && path(q.pos, e.pos) <= r + body(q.def))
-                .map(|q| took(q.def, q.hp) + saved(q))
+                .map(|q| took(q.def, q.hp))
                 .sum::<f32>()
                 - laser(e.def, e.hp).min(took(e.def, e.hp));
-            let ours: f32 = mine
+            // the foes on the commander, those this line takes marked: only what is in sight is aimed at or counted as hit
+            let foes: Vec<ComFoe> = on_com
+                .iter()
+                .map(|(id, q)| ComFoe {
+                    hit: self.world.enemies.get(id).is_some_and(|x| x.los && path(x.pos, e.pos) <= r + body(x.def)),
+                    ..*q
+                })
+                .collect();
+            let saves = dgun_saves(&foes, com_hp, com_v, game, more, w.reload);
+            let caught: Vec<(f32, f32, f32)> = mine
                 .iter()
                 .filter(|(p, v, def, _)| {
                     let t = along(*p, e.pos) / w.speed.max(f32::EPSILON) * FPS; // along: a shot's flight, through the air
@@ -6239,14 +6262,19 @@ impl Brain {
                         || p.d2(&com.pos) <= r + muzzle
                         || path(Vec3::new(p.x + v.x * t, p.y, p.z + v.z * t), e.pos) <= r
                 })
-                .map(|&(_, _, def, hp)| took(def, hp))
-                .sum();
-            let v = gain - ours - cost;
+                .filter_map(|&(p, _, def, hp)| {
+                    let d = self.def(def)?;
+                    let price = d.value(self.defs.e_per_m);
+                    Some((took(def, hp) / price.max(f32::EPSILON), price, self.mex_yield(d, &p)))
+                })
+                .collect();
+            let gain = kills + saves;
+            let (v, ours) = dgun_worth(gain, &caught, self.h, cost);
             if v > 0.0 && best.is_none_or(|b| v > b.0) {
-                best = Some((v, e.id, gain, ours));
+                best = Some((v, e.id, gain, ours, saves));
             }
         }
-        if let Some((v, id, gain, ours)) = best {
+        if let Some((v, id, gain, ours, saves)) = best {
             // the shot replaces the commander's queue, for as long as it takes to fly and be ready again, when it is
             // weighed anew: a job of the economy waits that long and is not lost (`put_off`). Weighed against the whole
             // job, the commander walked past Incisor #3524 210 off, in reach of its D-gun with 1300 energy, on its way to a
@@ -6254,7 +6282,8 @@ impl Brain {
             // kill in 2.5 s that counted the very shot refused; the Incisor lived (owner's game 2026-12-22, DSD, f=16095)
             let cid = com.id;
             let secs = flight + w.reload;
-            if !self.take_for(g, cid, "dgun", v, secs) {
+            // the other tasks are worth what they are at the jobs' prices, so the shot is set against them at those
+            if !self.take_for(g, cid, "dgun", v * eco.p_m, secs) {
                 return;
             }
             if self.chain(g, cid, "dgun") {
@@ -6267,7 +6296,7 @@ impl Brain {
                 .get(&id)
                 .and_then(|e| self.def(e.def))
                 .map_or("?", |d| d.name.as_str());
-            g.log(&format!("[ANV-DGUN] f={f} at {name}#{id} v={v:.0} gain={gain:.0} ours={ours:.0} cost={cost:.0}"));
+            g.log(&format!("[ANV-DGUN] f={f} at {name}#{id} v={v:.0} gain={gain:.0} ours={ours:.0} cost={cost:.0} saves={saves:.0}"));
         }
     }
 
@@ -8552,6 +8581,124 @@ pub(crate) fn put_off(by: &str, v: f32, secs: f32, h: f32) -> f32 {
 /// shot our building (owner's game 2026-12-23, f=5010-5115)
 pub(crate) fn rescue_secs(t_go: f32, t_fight: f32) -> f32 {
     2.0 * t_go + t_fight
+}
+
+/// A foe that fires on our commander: how long the commander's other weapons need to kill it, its damage a second on the
+/// commander, the share of its health one D-gun shot takes, and whether the shot weighed takes it
+#[derive(Clone, Copy)]
+pub(crate) struct ComFoe {
+    pub secs: f32,
+    pub dps: f32,
+    pub shot: f32,
+    pub hit: bool,
+}
+
+/// What a D-gun shot saves of our commander, in metal: what the fight against all the foes on it costs without the shot,
+/// less what it costs with it. A commander that beats them loses its own worth by the share of its hp spent; one that
+/// doesn't loses the game, as the posts price a raider at it (army.rs, `lost`). Where one shot doesn't turn a lost fight it
+/// is worth its share of the fire, if the shots the store still pays for (`more`, one a `reload`) win it together, and
+/// nothing if they don't: the commander is lost with it or without.
+/// Each foe's share of the hp was that share of the whole game before, whatever the fight's end: a Centurion taking a
+/// tenth of the hp read 2,062 and paid for ten Construction Bots on the line, seven of which died to the shot (v1a88
+/// f=31320, `gain=2307 ours=1502`); three Blitzes the laser was beating read 2,504 (f=13380)
+pub(crate) fn dgun_saves(foes: &[ComFoe], hp: f32, com_v: f32, game: f32, more: usize, reload: f32) -> f32 {
+    // the hp lost till all are killed one after another from `t` on, the most fire for the time it takes first
+    let hurt = |mut left: Vec<(f32, f32)>, mut t: f32| -> f32 {
+        left.sort_by(|a, b| (b.1 * a.0).total_cmp(&(a.1 * b.0)));
+        left.iter().map(|(secs, dps)| { t += secs; dps * t }).sum()
+    };
+    let was = hurt(foes.iter().map(|q| (q.secs, q.dps)).collect(), 0.0);
+    let after: Vec<ComFoe> =
+        foes.iter().map(|q| ComFoe { secs: if q.hit { q.secs * (1.0 - q.shot) } else { q.secs }, ..*q }).filter(|q| q.secs > 0.0).collect();
+    let with = hurt(after.iter().map(|q| (q.secs, q.dps)).collect(), 0.0);
+    let loss = |x: f32| if x < hp { com_v * x / hp } else { game };
+    if with < hp {
+        return (loss(was) - loss(with)).max(0.0);
+    }
+    // the shots still paid for, at the most fire first, all that are left firing meanwhile; then the laser on the rest
+    let mut rest = after;
+    rest.sort_by(|a, b| b.dps.total_cmp(&a.dps));
+    let mut spent = 0.0;
+    let shots = more.min(rest.len());
+    for i in 0..shots {
+        spent += reload * rest[i..].iter().map(|q| q.dps).sum::<f32>();
+        rest[i].secs *= 1.0 - rest[i].shot;
+    }
+    let end = spent + hurt(rest.iter().filter(|q| q.secs > 0.0).map(|q| (q.secs, q.dps)).collect(), 0.0);
+    if end < hp { game * (1.0 - with / was.max(f32::EPSILON)).max(0.0) } else { 0.0 }
+}
+
+/// What a D-gun shot is worth in metal, and what it costs us of ours: the gain (their metal killed, the commander saved),
+/// less each of ours it catches as (share of it the shot takes, its price, the metal a second it brings), less the energy.
+/// An extractor is lost with its metal over the horizon `h`, as the raids price it (`building_worth`). At its bare price
+/// our last one read 59 of the 3,339 it was worth, and was shot with a Solar for three Blitzes the commander's laser was
+/// beating (v1a88 f=13380, `ours=461`)
+pub(crate) fn dgun_worth(gain: f32, ours: &[(f32, f32, f32)], h: f32, cost: f32) -> (f32, f32) {
+    let lost: f32 = ours.iter().map(|&(share, price, brings)| share * (price + brings * h)).sum();
+    (gain - lost - cost, lost)
+}
+
+#[cfg(test)]
+mod dgun_tests {
+    use super::{dgun_saves, dgun_worth, ComFoe};
+
+    /// A foe of `hp` under the commander's laser (187.5 a second on land), which one shot kills
+    fn foe(hp: f32, dps: f32, hit: bool) -> ComFoe {
+        ComFoe { secs: hp / 187.5, dps, shot: 1.0, hit }
+    }
+    /// The commander's own worth, and the D-gun's reload and energy cost in metal, as in v1a88
+    const COM: f32 = 3148.0;
+    const RELOAD: f32 = 0.9;
+    const COST: f32 = 9.0;
+
+    /// v1a88 f=13380: four Blitzes on the commander at 3552 hp, three on the line with our last extractor (59 metal, 2.3 a
+    /// second over 1429 s) and a Solar. It was fired and killed both of ours
+    #[test]
+    fn our_extractor_is_not_shot_for_blitzes_the_laser_beats() {
+        let foes = [foe(673.0, 90.0, true), foe(729.0, 90.0, true), foe(748.0, 90.0, true), foe(743.0, 90.0, false)];
+        let gain = 3.0 * 126.0 + dgun_saves(&foes, 3552.0, COM, 17811.0, 2, RELOAD);
+        assert!(dgun_worth(gain, &[(1.0, 59.0, 2.3), (1.0, 150.0, 0.0)], 1429.0, COST).0 < 0.0);
+    }
+
+    /// v1a88 f=31320: ten foes on the commander at 3740 hp, one Centurion of 323 metal on the line with ten Construction
+    /// Bots at 150. It was fired, and seven of the bots died to it. The energy held paid for two more shots
+    #[test]
+    fn ten_builders_are_not_shot_for_one_centurion() {
+        let mut foes = vec![foe(1432.0, 100.0, true), foe(1402.0, 300.0, false)];
+        foes.extend([(730.0, 41.0), (742.0, 41.0), (1252.0, 74.0), (1247.0, 74.0)].map(|(h, d)| foe(h, d, false)));
+        foes.extend([1009.0, 1019.0, 1029.0, 1009.0].map(|h| foe(h, 60.0, false)));
+        let gain = 323.0 + dgun_saves(&foes, 3740.0, COM, 20901.0, 2, RELOAD);
+        assert!(dgun_worth(gain, &[(1.0, 150.0, 0.0); 10], 1335.0, COST).0 < 0.0);
+        // and one that beats a lone Centurion loses only the hp it spends, never a share of the game
+        let alone = dgun_saves(&[foe(1432.0, 100.0, true)], 3740.0, COM, 20901.0, 2, RELOAD);
+        assert!(alone > 0.0 && alone < 1000.0, "{alone}");
+    }
+
+    /// The opposite: the shot that turns a lost fight is worth the game, over an extractor and builders of ours; and so is
+    /// one of the few that turn it together, by its share
+    #[test]
+    fn a_shot_that_saves_the_commander_is_fired_over_ours() {
+        let ours = [(1.0, 59.0, 2.3), (1.0, 150.0, 0.0), (1.0, 150.0, 0.0)];
+        let foes = [foe(1402.0, 300.0, true), foe(370.0, 90.0, false)];
+        let one = dgun_saves(&foes, 1500.0, COM, 17811.0, 0, RELOAD);
+        assert!(dgun_worth(one, &ours, 1429.0, COST).0 > 0.0, "{one}");
+        let foes = [foe(1402.0, 300.0, true), foe(1402.0, 300.0, false)];
+        let two = dgun_saves(&foes, 1500.0, COM, 17811.0, 1, RELOAD);
+        assert!(dgun_worth(two, &ours, 1429.0, COST).0 > 0.0, "{two}");
+        // with no energy for the second shot the first saves nothing
+        assert_eq!(dgun_saves(&foes, 1500.0, COM, 17811.0, 0, RELOAD), 0.0);
+    }
+
+    /// The opposite: a weak raider beside the commander with none of ours on the line is still shot (the owner's Incisor,
+    /// 2026-12-22, DSD, f=16095), and over the two seconds a job waits for it
+    #[test]
+    fn a_weak_raider_beside_the_commander_is_shot() {
+        let saves = dgun_saves(&[foe(748.0, 90.0, true)], 3552.0, COM, 17811.0, 2, RELOAD);
+        // its metal less what the laser takes of it in a reload
+        let gain = 126.0 * (1.0 - 187.5 * RELOAD / 748.0) + saves;
+        let v = dgun_worth(gain, &[], 1429.0, COST).0;
+        assert!(v > super::put_off("job", 2005.0, 0.9 + 262.0 / 300.0, 599.0), "{v}");
+    }
 }
 
 #[cfg(test)]

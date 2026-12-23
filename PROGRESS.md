@@ -7,6 +7,20 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: our Commander's D-gun killed our own (on a branch, not played)
+
+- **v1a88, read from the tape's damage events:** the order flies 30-35 frames after it is given. The shot that killed our
+  last extractor and a Solar was f=13380 (`gain=2822 ours=461`), not f=13410; the one that killed seven Construction Bots was
+  f=31320 at a Centurion (`gain=2307 ours=1502`). The f=31350 shot killed its Gunslinger and none of ours.
+- **Cause:** a foe's share of the Commander's hp counted as that share of the whole game, also in a fight the Commander's
+  laser was winning, or one no shot would turn; our extractor counted at its 59 metal and not the 3,339 with its income; the
+  game was priced at the jobs' prices (17,811 to 474,805 in a second) against ours in bare metal.
+- **Now** (`dgun_saves`, `dgun_worth`; [commander.md](docs/wiki/commander.md)): replayed on v1a88's tape, f=13380, 13410 and
+  31320 are refused, and the shots at the same Blitz (f=13425, `ours=-0`) and the Gunslinger (f=31365) still go. The tape is
+  fixed, so this shows the choices, not how the game would have gone. No game played, in memory or real.
+- **Open:** the line is judged where all stand at the order, not when it flies; our army's fire beside the Commander isn't
+  counted in its fight.
+
 ## 2026-12-23: v0.4.1's first real game, won, and the start's forecast closed
 
 - **Installed:** v0.4.1 (n42) on the owner's word ("no you can install it np"), without the gate's pass. v1a86 was a 1v2

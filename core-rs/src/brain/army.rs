@@ -1850,7 +1850,13 @@ impl Brain {
     /// extractor counted its cost alone while the Pawn held there was weighed over the horizon, and one Pawn skipped the
     /// Grunt on our extractor six times (vs110 f=4387-4567, `[ANV-SKIP] ... save=124 loss=0 held=283`) and went raiding
     pub fn building_worth(&self, od: &Def, at: &Vec3) -> f32 {
-        let yield_m = if od.is_mex() {
+        od.value(self.defs.e_per_m) + self.mex_yield(od, at) * self.h
+    }
+
+    /// The metal a second an extractor of ours brings on the spot nearest `at`; nothing for any other building. Apart from
+    /// `building_worth` so the D-gun's price (`dgun_worth`) takes the same income
+    pub(crate) fn mex_yield(&self, od: &Def, at: &Vec3) -> f32 {
+        if od.is_mex() {
             self.spots
                 .iter()
                 .map(|sp| (sp.pos.d2(at), sp.metal))
@@ -1859,8 +1865,7 @@ impl Brain {
                 * od.extracts
         } else {
             0.0
-        };
-        od.value(self.defs.e_per_m) + yield_m * self.h
+        }
     }
 
     /// What one member of this kind is worth in the body a second, the rate a post weighs it against: its fighter value over
