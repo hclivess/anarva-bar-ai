@@ -246,6 +246,8 @@ pub struct Army {
     pub raid_sent: i32,
     /// the party out as it was sent: the worth and the loss it was weighed at, and each member with its value
     pub raid_open: Option<(f32, f32, Vec<(i32, f32)>)>,
+    /// the highest chance of being beaten the party out has gone on against (0 when sent): each higher one is logged once
+    pub raid_dared: f32,
     /// what the parties ended so far were weighed at against what they did: worth forecast, worth taken (the target
     /// gone at the end), loss forecast, loss in truth (the members dead at the end). The next party's forecast is
     /// weighed by them (`raid_party`)
@@ -632,6 +634,70 @@ fn enters(a: Vec3, b: Vec3, c: Vec3, r: f32) -> Option<f32> {
     }
     let s = along - half2.sqrt();
     (s >= 0.0 && s <= len).then_some(s)
+}
+
+/// The chance a party is beaten where it stands. `foes`: each kind that may meet it, by how many are expected; `beats`:
+/// whether such a list beats the party. One or more expected are there. Less than one is a chance that a whole one is: it
+/// either stands there and fires as one, or is not there. The fire on a walk counts a share of a unit as one unit where it
+/// stands (`reach_parts`), so a Commander 2% likely to be there left a lone raider no shot and beat it for certain: 17 of
+/// 64 parties turned back with less than one foe expected, and a foe named was near 2 of them (sims n57, cor_n57, 8 seeds)
+fn beaten_odds(foes: &[(i32, f32)], beats: impl Fn(&[(i32, f32)]) -> bool) -> f32 {
+    let (sure, maybe): (Vec<(i32, f32)>, Vec<(i32, f32)>) = foes.iter().partition(|x| x.1 >= 1.0);
+    if !sure.is_empty() && beats(&sure) {
+        return 1.0;
+    }
+    let with = |more: &[(i32, f32)]| -> Vec<(i32, f32)> {
+        sure.iter().copied().chain(more.iter().map(|m| (m.0, 1.0))).collect()
+    };
+    // any one of these is enough: the party is safe only where none of them is there
+    let (alone, helps): (Vec<(i32, f32)>, Vec<(i32, f32)>) = maybe.iter().partition(|&&m| beats(&with(&[m])));
+    let none: f32 = alone.iter().map(|m| 1.0 - m.1).product();
+    // the rest beat it only by coming together
+    let all: f32 = if helps.len() > 1 && beats(&with(&helps)) { helps.iter().map(|m| m.1).product() } else { 0.0 };
+    1.0 - none * (1.0 - all)
+}
+
+/// Whether a party on its way turns back: what its spot is worth, for the chance it isn't beaten, is no more than what the
+/// party is worth, for the chance it is
+fn turns_back(odds: f32, worth: f32, party: f32) -> bool {
+    (1.0 - odds) * worth <= odds * party
+}
+
+#[cfg(test)]
+mod turns_back_tests {
+    use super::{beaten_odds, turns_back};
+
+    /// Kind 1 beats the party alone, kind 2 only where two or more of it stand, or one beside a kind 3
+    fn beats(l: &[(i32, f32)]) -> bool {
+        let n = |k: i32| l.iter().filter(|x| x.0 == k).map(|x| x.1).sum::<f32>();
+        n(1) > 0.0 || n(2) + n(3) >= 2.0
+    }
+
+    /// A Commander 2% likely to be there is a 2% chance of defeat, and a raider goes on past it to an extractor
+    #[test]
+    fn a_foe_hardly_there_turns_no_party_back() {
+        let odds = beaten_odds(&[(1, 0.02)], beats);
+        assert!((odds - 0.02).abs() < 1e-4);
+        assert!(!turns_back(odds, 200.0, 126.0));
+    }
+
+    /// One in sight that beats the party turns it back whatever its spot is worth (v1a11: 54 parties sent from one fight)
+    #[test]
+    fn a_foe_that_is_there_turns_the_party_back() {
+        let odds = beaten_odds(&[(1, 1.0)], beats);
+        assert_eq!(odds, 1.0);
+        assert!(turns_back(odds, 100_000.0, 126.0));
+        assert!(turns_back(beaten_odds(&[(2, 2.0), (1, 0.01)], beats), 100_000.0, 126.0));
+    }
+
+    /// One likely there turns back a party worth more than the spot, and kinds that beat it only together count together
+    #[test]
+    fn a_foe_likely_there_is_weighed_by_its_chance() {
+        assert!(turns_back(beaten_odds(&[(1, 0.7)], beats), 200.0, 126.0));
+        assert!((beaten_odds(&[(2, 0.5), (3, 0.5)], beats) - 0.25).abs() < 1e-4);
+        assert_eq!(beaten_odds(&[(2, 0.9)], beats), 0.0);
+        assert!((beaten_odds(&[(2, 1.0), (3, 0.4)], beats) - 0.4).abs() < 1e-4);
+    }
 }
 
 #[cfg(test)]
@@ -4558,8 +4624,9 @@ impl Brain {
             out
         };
         let them_at = |p: Vec3, t: f32| them_in(&[(p, t)], &[]);
-        // the party out: kept while its spot holds something of theirs or is unlooked since it was sent, and while it beats
-        // what stands there; weighed again from where it stands otherwise
+        // the party out: kept while its spot holds something of theirs or is unlooked since it was sent, and while going on
+        // is worth more than turning back from what may meet it here. Turned back, its members go home; at a spot empty or
+        // gone, they are weighed again from where they stand
         if !alive.is_empty() {
             let spot = *alive.values().next().unwrap_or(&enemy_home);
             // each member: id, place, def, reach
@@ -4572,7 +4639,19 @@ impl Brain {
             let us = super::econ::merge_kinds(&party.iter().map(|p| (p.2, 1.0)).collect::<Vec<_>>());
             // what meets it where it stands now: the enemies whose reach covers it this tick
             let here = them_at(c, tick);
-            let beaten = !here.is_empty() && self.force_of(&us, &here).strength() <= self.force_of(&here, &us).strength();
+            let beats = |foes: &[(i32, f32)]| self.force_of(&us, foes).strength() <= self.force_of(foes, &us).strength();
+            // the odds asked only where the foes as expected beat it, so a party never turns back that did not before
+            let odds = if here.is_empty() || !beats(&here) { 0.0 } else { beaten_odds(&here, beats) };
+            let stake: f32 = party.iter().filter_map(|m| self.def(m.2)).map(|d| d.value(ev)).sum();
+            let beaten = odds > 0.0 && turns_back(odds, self.army.raid_open.as_ref().map_or(0.0, |o| o.0), stake);
+            // each higher risk the party goes on against is logged once
+            if !beaten && odds > self.army.raid_dared {
+                self.army.raid_dared = odds;
+                g.log(&format!(
+                    "[ANV-RAIDP] f={f} on n={} at ({:.0},{:.0}) spot ({:.0},{:.0}): odds={odds:.3} party={stake:.0}",
+                    party.len(), c.x, c.z, spot.x, spot.z
+                ));
+            }
             let target = at_spot(spot);
             // (a spot their chain claimed, unseen: walked to until it is in sight, then fired on or found empty)
             let empty = target.is_none()
@@ -4618,7 +4697,7 @@ impl Brain {
                 }
                 Some(why) => {
                     g.log(&format!(
-                        "[ANV-RAIDP] f={f} end n={} at ({:.0},{:.0}) spot ({:.0},{:.0}): {why} here=[{}] sent={:.1}s",
+                        "[ANV-RAIDP] f={f} end n={} at ({:.0},{:.0}) spot ({:.0},{:.0}): {why} here=[{}] odds={odds:.3} party={stake:.0} sent={:.1}s",
                         party.len(),
                         c.x,
                         c.z,
@@ -5114,6 +5193,7 @@ impl Brain {
                 self.army.raid_leg = first;
                 self.army.raid_legs = legs;
                 self.army.raid_sent = f;
+                self.army.raid_dared = 0.0;
                 self.army.raid_key = None;
             }
             None => {

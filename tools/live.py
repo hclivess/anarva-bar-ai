@@ -2115,7 +2115,7 @@ def stances(run, text, unames=None):
         why = r.split(": ", 1)[1].strip() if what in ("end", "killed") and ": " in r else ""
         if what == "sent":
             why = "at " + (hn(m.group(1)) if (m := re.search(r" v=\S+ (\S+)", r)) else "?")
-        edge(f, "Raid planner", {"none": "no party", "sent": "party sent"}.get(what, "party over"),
+        edge(f, "Raid planner", {"none": "no party", "sent": "party sent", "on": "party goes on"}.get(what, "party over"),
              (why or what) if what != "none" else "nothing worth the loss")
     for f, kind in L.all(r"\[ANV-PICK\] f=(\d+)[^|\n]*\| (\w+):", "ANV-PICK"):
         edge(f, "Builders", "picked", kind)
