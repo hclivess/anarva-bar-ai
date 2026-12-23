@@ -102,9 +102,10 @@ class TapeWrappers(unittest.TestCase):
         gen = open(os.path.join(src, "tape_gen.rs"), encoding="utf-8").read()
         table = gen[gen.index("pub fn install("):]
         end = table.find("\n}", 1)
-        # the orders and the log are wrapped by hand (`tape.rs` `table_with`); `Name` is the macro's own example
-        by_hand = re.findall(r"c\.(\w+) = Some\(w_(?:command|log)\)", open(os.path.join(src, "tape.rs"), encoding="utf-8").read())
-        self.assertEqual(len(by_hand), 2)
+        # the orders, the log and a file's text are wrapped by hand (`tape.rs` `table_with`, `gen_tape.py`); `Name` is the
+        # macro's own example. The file's text came with the units' names in chat (8e3d50e) and failed here though wired
+        by_hand = re.findall(r"c\.(\w+) = Some\(w_(?:command|log|file_content)\)", open(os.path.join(src, "tape.rs"), encoding="utf-8").read())
+        self.assertEqual(sorted(by_hand), ["Engine_handleCommand", "File_getContent", "Log_log"])
         self.assertEqual([n for n in self.missing(texts, table[:end]) if n not in by_hand + ["Name"]], [])
 
     def test_a_missing_one_is_told(self):
