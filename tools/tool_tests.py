@@ -712,6 +712,19 @@ class GoneClose(unittest.TestCase):
         self.assertEqual(got, [(40, 90, 1000)])
 
 
+class OneHeadlessGame(unittest.TestCase):
+    """The short game after an install waits for a headless game of ours, never for the owner's own (2026-12-23: be33501
+    could not be checked while the owner played)."""
+
+    def test_the_owners_game_is_no_reason_to_wait(self):
+        import e2e
+        self.assertFalse(e2e.engine_of_ours("\nBeyond-All-Reason.exe  17944 Console\nspring.exe  10512 Console\n"))
+
+    def test_a_headless_game_is(self):
+        import e2e
+        self.assertTrue(e2e.engine_of_ours("\nspring.exe  10512 Console\nspring-headless.exe  4312 Console\n"))
+
+
 class RaidsAreClosed(unittest.TestCase):
     """Every raid party's forecast is closed: the ones that died to the last unit never were (cor_n59_0-7, 51 of 178)."""
 

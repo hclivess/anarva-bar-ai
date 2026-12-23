@@ -110,6 +110,12 @@ def check(g, a):
     return ok
 
 
+def engine_of_ours(tasks):
+    """Whether a headless engine is in this `tasklist`. The owner's own game (`spring.exe`) is none of ours: a headless game
+    may run beside it (owner, 2026-12-03: "you can run simultion when im playing too" / "and headless")."""
+    return re.search(r'^spring-headless', tasks, re.I | re.M) is not None
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('out')
@@ -120,8 +126,8 @@ def main():
     a = ap.parse_args()
     g = os.path.join(a.out, 'g00') if os.path.isdir(os.path.join(a.out, 'g00')) or not a.only_check else a.out
     if not a.only_check:
-        if subprocess.run('tasklist', capture_output=True, text=True).stdout.lower().count('spring') and \
-                re.search(r'^spring', subprocess.run('tasklist', capture_output=True, text=True).stdout, re.I | re.M):
+        # bytes: the number format of a Czech Windows is no UTF-8
+        if engine_of_ours(subprocess.run('tasklist', capture_output=True).stdout.decode('ascii', 'replace')):
             sys.exit('an engine is running: one game at a time')
         play(g, a)
     sys.exit(0 if check(g, a) else 1)
