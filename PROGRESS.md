@@ -7,14 +7,23 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: practice games against two BARbs
+
+- v1a88 to v1a91 were four real losses to two BARbs, and every practice game was against one (owner: "you didnt play any
+  in memory 1v2s?"). The practice game now hosts each team the start script gives to BARb (`play::barb_teams`, its test
+  fails on the last-team-only rule), each with its own seed. A 1v1 is unchanged: same record of hits and deaths.
+- The first, Legion on v1a91's setup, was won at 19:14 where the real game was lost at 23:00: the world in memory is
+  still too gentle, so a practice 1v2 says nothing yet about a real one.
+
 ## 2026-12-23: a raiding party no longer turns back from what is hardly there (n66)
 
 - In 16 practice games of n57, 17 of 64 turn-backs had less than one foe expected, and a foe named was truly near in 2 of
   them. The fire on a walk counts a share of a unit as one whole unit, so a 2% Commander beat a lone raider for certain.
 - Now the chance of being beaten is weighed: it times the party's worth, against the rest times the spot's (`beaten_odds`,
   `turns_back`; tests `turns_back_tests`, two of three fail on the old rule, the third on a rule that never turns back).
-- Installed on the owner's word with five of eight practice games played, all five won: Cortex 36:35, 31:49, 17:26, 18:34 (n57
-  36:35, 35:05, 17:26, 18:34), Armada 15:17 (15:17). The rest, and a real game, are still to judge it.
+- Installed on the owner's word with five of eight practice games played. All eight: 7 won, 1 lost. Cortex 36:35, 31:49, 17:26,
+  18:34 (n57 36:35, 35:05, 17:26, 18:34); Armada 15:17, 20:58, 23:03, lost at 28:36 (n57 15:17, 20:58, 28:11, won 30:02).
+  A real game is still to judge it.
 - Not touched: 19 of the 47 turn-backs with one foe or more expected had none near either.
 
 ## 2026-12-23: v1a91, lost at 23:00 (be33501; Legion alone v two Armada BARb hard_aggressive, Comet Catcher Remake)

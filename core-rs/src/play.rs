@@ -1537,6 +1537,48 @@ fn to_goal(pts: &[crate::game::Vec3], k: usize, to: &[f32; 3], reach: f32) -> bo
     reach > 0.0 && (off(k) <= reach || k + 2 == pts.len() && off(k + 1) <= f32::EPSILON)
 }
 
+/// Which teams BARb plays when it is hosted: the last one, and every other team but ours (0) that the tape's start script
+/// gives to it. Only the last was BARb, so no practice game was ever two against one, while v1a88 to v1a91 were four real
+/// losses to two (owner, 2026-12-23: "you didnt play any in memory 1v2s?")
+pub fn barb_teams(script: &str, teams: usize) -> Vec<usize> {
+    let low = script.to_ascii_lowercase();
+    let named = |t: usize| {
+        low.split("[ai").skip(1).filter(|b| b.starts_with(|c: char| c.is_ascii_digit())).any(|b| {
+            let has = |k: &str, v: &str| b.split([';', '\n', '{', '}']).any(|l| l.trim().split_once('=').is_some_and(|(a, x)| a == k && x == v));
+            has("team", &t.to_string()) && has("shortname", "barb")
+        })
+    };
+    (1..teams).filter(|&t| t + 1 == teams || named(t)).collect()
+}
+
+#[cfg(test)]
+mod barb_teams_tests {
+    use super::barb_teams;
+
+    /// A start script with these AIs, team by team, as `tools/run_match.py` writes it
+    fn script(ais: &[&str]) -> String {
+        let one = |(i, n): (usize, &&str)| {
+            format!("[ai{i}]\r\n{{\r\n[options]\r\n{{\r\nprofile=hard_aggressive;game_config=1;\r\n}}\r\nshortname={n};\r\nteam={i};\r\n}}\r\n[team{i}]\r\n{{\r\nallyteam=1;\r\n}}\r\n")
+        };
+        ais.iter().enumerate().map(one).collect()
+    }
+
+    /// A tape of one against two is played against both
+    #[test]
+    fn both_of_two_opponents_are_barb() {
+        assert_eq!(barb_teams(&script(&["Anarva", "BARb", "BARb"]), 3), vec![1, 2]);
+    }
+
+    /// One against one stays as it was, whoever the tape's opponent was, and an ally of ours is not made BARb
+    #[test]
+    fn a_lone_opponent_and_an_ally_stay_as_they_were() {
+        assert_eq!(barb_teams(&script(&["Anarva", "BARb"]), 2), vec![1]);
+        assert_eq!(barb_teams(&script(&["Anarva", "Anarva"]), 2), vec![1]);
+        assert_eq!(barb_teams("", 2), vec![1]);
+        assert_eq!(barb_teams(&script(&["Anarva", "Anarva", "BARb"]), 3), vec![2]);
+    }
+}
+
 #[cfg(test)]
 mod bend_tests {
     use super::*;

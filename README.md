@@ -363,7 +363,8 @@ converter level off the game, for example, cut the energy error from 901 to 249 
 
 ### The world model: games in memory
 
-**BARb in memory** (`--barb <BARb's AI dir>`, `core-rs/src/host.rs`): the opponent team is BARb's own `SkirmishAI.dll`,
+**BARb in memory** (`--barb <BARb's AI dir>`, `core-rs/src/host.rs`): the opponent team, and with `--teams 3` on the
+tape of a game against two each team its start script gives to BARb (`play::barb_teams`), is BARb's own `SkirmishAI.dll`,
 loaded and called through the same callback table the engine gives (answered from the tape and the world model), so
 the in-memory opponent is the one we play in real games, not a copy of our brain. **A game against it does not repeat**:
 BARb's worker threads hand their answers back on whichever frame they finish, so one seed played twice parts within

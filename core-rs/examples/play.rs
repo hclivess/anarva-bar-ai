@@ -37,10 +37,15 @@ fn main() {
     let minutes: f32 = opt("--minutes").and_then(|s| s.parse().ok()).unwrap_or(8.0);
     let seed: u64 = opt("--seed").and_then(|s| s.parse().ok()).unwrap_or(1);
     let trace: Option<i32> = opt("--trace").and_then(|s| s.parse().ok());
-    // `--barb <dir>`: the last team is BARb from its own library (`<dir>/SkirmishAI.dll`, e.g. BAR's
+    // `--barb <dir>`: the last team, and each other the tape's script gives to BARb, is BARb from its own library (`<dir>/SkirmishAI.dll`, e.g. BAR's
     // `data/engine/<version>/AI/Skirmish/BARb/stable`), played behind the same world (`host.rs`): the opponent the real
     // games face, in memory (owner, 2026-12-09: "why do you not play against barb too in memory?")
     let barb_dir: Option<String> = opt("--barb");
+    // the teams it plays: the tape's two in a game of one against two
+    let barb_teams = match &barb_dir {
+        Some(_) => play::barb_teams(&std::fs::read_to_string(std::path::Path::new(&tape_path).with_file_name("script.txt")).unwrap_or_default(), teams),
+        None => vec![],
+    };
     // `--recorded <orders>`: the last team is a real player's recorded game, their orders frame by frame and no AI
     // (`tools/recorded_foe.py` writes them; owner, 2026-12-20, issue #152: "replay the game against Liduric ... in your
     // memory until you defeat him"). A unit is named by team, kind and how many of that kind were begun before it, as
@@ -92,7 +97,7 @@ fn main() {
             let team = block.iter().find_map(|l| l.trim().strip_prefix("team=").and_then(|v| v.trim_end_matches(';').parse::<usize>().ok()));
             for l in block.drain(..) {
                 let k = l.trim().to_ascii_lowercase();
-                let hosted = barb_dir.is_some() && team == Some(teams - 1);
+                let hosted = team.is_some_and(|t| barb_teams.contains(&t));
                 if ai && !hosted && team.is_some_and(|t| t < teams) && (k.starts_with("shortname=") || k.starts_with("name=")) {
                     let ind = &l[..l.len() - l.trim_start().len()];
                     let key = l.trim().split('=').next().unwrap_or("shortname");
@@ -146,10 +151,10 @@ fn main() {
 
     // the start: every brain built and its start sent before frame 0, then the commanders put down
     let mut ais = Vec::new();
-    let mut barb: Option<SkirmishAI::host::Hosted> = None;
+    let mut barb: Vec<SkirmishAI::host::Hosted> = vec![];
     for t in 0..teams {
         let id = t as i32;
-        if let (Some(dir), true) = (&barb_dir, t == teams - 1) {
+        if let (Some(dir), true) = (&barb_dir, barb_teams.contains(&t)) {
             // its options as the real games' start script gives them (`tools/run_match.py`: profile=hard), from the
             // tape's script; the game's data dirs for the files it reads by the game's names
             let sc = std::fs::read_to_string(std::path::Path::new(&tape_path).with_file_name("script.txt")).unwrap_or_default();
@@ -169,6 +174,9 @@ fn main() {
             // sims begun together all met one opening, and two versions of ours never met the same one (sims by183-by999:
             // four runs a version, one BARb opening each). `--barb-seed N` gives it its own `random_seed` option
             if let Some(s) = opt("--barb-seed") {
+                // a second one its own number, or the two would open alike
+                let k = teams - 1 - t;
+                let s = if k == 0 { s } else { s.parse::<usize>().map_or(s, |n| (n + 1000 * k).to_string()) };
                 opts.push(("random_seed".to_string(), s));
             }
             // its profile in place of the tape's (`--barb-profile hard_aggressive`): the owner's game of 2026-12-21 19:11 was
@@ -188,7 +196,7 @@ fn main() {
             // BARb's worker threads read defs where no tape is open (`UnitDef_getHeight`, barb5 3:00)
             tape::share_defs(id, w.borrow().def_facts());
             tape::world_frame(id, -1);
-            let h = SkirmishAI::host::Hosted::load(id, &dir, std::path::Path::new(&format!("{g00}/barb")), data, opts.clone(), cb)
+            let h = SkirmishAI::host::Hosted::load(id, &dir, std::path::Path::new(&if t + 1 == teams { format!("{g00}/barb") } else { format!("{g00}/barb{t}") }), data, opts.clone(), cb)
                 .unwrap_or_else(|e| panic!("{e}"));
             let r = h.start();
             eprintln!("BARb hosted as team {t}: init {r}, options {opts:?}");
@@ -206,7 +214,7 @@ fn main() {
                 }
                 panic!("BARb's start failed ({r})");
             }
-            barb = Some(h);
+            barb.push(h);
             continue;
         }
         // the recorded player has no brain: their orders come from the record (below)
@@ -231,10 +239,10 @@ fn main() {
         }
     }
     let mut coms: Vec<i32> = ais.iter().map(|(_, b)| b.our_com).collect();
-    if barb.is_some() {
+    for h in &barb {
         // its side's commander, as the start script gives the team's side (`side=Cortex` in the real games)
         let sc = std::fs::read_to_string(std::path::Path::new(&tape_path).with_file_name("script.txt")).unwrap_or_default();
-        let side = sc.split(&format!("[team{}]", teams - 1)).nth(1).and_then(|b| b.split("side=").nth(1)).and_then(|v| v.split(';').next()).unwrap_or("Cortex").to_string();
+        let side = sc.split(&format!("[team{}]", h.id)).nth(1).and_then(|b| b.split("side=").nth(1)).and_then(|v| v.split(';').next()).unwrap_or("Cortex").to_string();
         let name = if side.eq_ignore_ascii_case("armada") { "armcom" } else if side.eq_ignore_ascii_case("legion") { "legcom" } else { "corcom" };
         coms.push(w.borrow_mut().def_named(name).unwrap_or(0));
     }
@@ -255,7 +263,7 @@ fn main() {
                    emit: &mut dyn FnMut(usize, Vec<String>, &mut Logs),
                    frame: Option<i32>,
                    update: bool,
-                   barb: &Option<SkirmishAI::host::Hosted>| {
+                   barb: &[SkirmishAI::host::Hosted]| {
         // the engine's order in a frame (the tape: `F f`, `E 3 f`, then the frame's events): the AI's update reads the
         // world as the last sim left it, then the sim runs and tells what happened. Run the other way round, the update
         // read the frame's sim before its events: a unit killed in it answered as gone, at (0,0) (sim cvseq20)
@@ -274,7 +282,7 @@ fn main() {
             }
             emit(t, tape::take_log(), logs);
         }
-        if let Some(h) = barb {
+        for h in barb {
             let t = h.id as usize;
             tape::world_frame(h.id, frame.unwrap_or(-1));
             if update {
@@ -344,7 +352,7 @@ fn main() {
         let f_next = ais.iter().map(|(_, b)| b.due(from)).min().unwrap_or(i32::MAX).min(wd).min(sec).min(last).max(from);
         // `ANV_EVERY`: every frame an update, for checking that the jumps skip only updates that do nothing
         // BARb runs on every frame's update, as the engine calls it
-        let f_next = if every || barb.is_some() || recorded.is_some() { from } else { f_next };
+        let f_next = if every || !barb.is_empty() || recorded.is_some() { from } else { f_next };
         f = f_next;
         stops += 1;
         {
@@ -581,7 +589,7 @@ fn main() {
             let at: Vec<String> = p
                 .units
                 .values()
-                .filter(|u| u.team == 1 && u.built)
+                .filter(|u| p.ally[u.team as usize] != p.ally[0] && u.built)
                 .filter_map(|u| p.def_loaded(u.def).filter(|d| d.mobile && !d.weapons.is_empty()).map(|d| (u, d)))
                 .map(|(u, d)| format!("{}:{}:{:.0}:{:.0}:{:.0}", u.id, d.name, u.pos[0], u.pos[2], d.weapons.iter().map(|w| w.range).fold(0.0, f32::max)))
                 .collect();
@@ -869,7 +877,7 @@ fn main() {
     let _ = writeln!(summary, "team {t} misses: {m:?} first {first:?}");
     }
     eprintln!("units at the end: {built:?}");
-    if let Some(h) = &barb {
+    for h in &barb {
         for l in h.files() {
             let _ = writeln!(summary, "BARb file: {l}");
         }
@@ -884,7 +892,7 @@ fn main() {
     // with BARb hosted, the process ends here, every record written, without unloading its library: BARb's own teardown
     // reads freed memory at times (gate run 2026-12-11: `FAULT 0xc0000005 at hosted AI +0xfb561` after the summary's last
     // line, the game won at 22:00; a rerun of the same game ended clean), and the gate read that as a failed game
-    if barb.is_some() {
+    if !barb.is_empty() {
         let _ = summary.flush();
         let _ = std::io::stdout().flush();
         let _ = std::io::stderr().flush();
