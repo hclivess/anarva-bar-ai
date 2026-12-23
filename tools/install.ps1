@@ -2,10 +2,14 @@
 #   tools/install.ps1                 builds nothing; installs core-rs/target/release/SkirmishAI.dll, and only after
 #                                     tools/gate.py stamped a pass on this code
 #   tools/install.ps1 -Dll <path>     installs another build of the library
+#   tools/install.ps1 -Latest         installs the newest code though the gate has not stamped it (owner, 2026-12-23:
+#                                     "always install the latest version"). Only the stamp is passed over: the library's
+#                                     age and the running game are checked as ever, and no stamp is written
 # One install only (owner, 2026-11-26): AI/Skirmish/Anarva/stable.
 param(
     [string]$BarData = "C:\Hry\Beyond-All-Reason\data",
-    [string]$Dll = ""
+    [string]$Dll = "",
+    [switch]$Latest
 )
 $ErrorActionPreference = "Stop"
 $root = Join-Path $PSScriptRoot ".."
@@ -21,9 +25,10 @@ if ((Get-Item $Dll).LastWriteTime -lt $newest.LastWriteTime) { throw "$Dll is ol
 # tools/gate.py plays 30 minutes in memory, runs the decision gate's ratchet and perf_check, and stamps a pass. A source
 # file changed after the stamp has not passed them. Refused, nothing changed
 $stamp = Join-Path $root "runs\gate_stamp.json"
-if (-not (Test-Path $stamp)) { throw "no gate stamp ($stamp): run python -I tools/gate.py first; nothing was changed" }
-if (-not ((Get-Content $stamp -Raw) -match '"pass":\s*true')) { throw "the gate stamp does not say pass: run python -I tools/gate.py; nothing was changed" }
-if ((Get-Item $stamp).LastWriteTime -lt $newest.LastWriteTime) { throw "$($newest.FullName) changed after the gates passed: run python -I tools/gate.py; nothing was changed" }
+if ($Latest) { Write-Host "installed on the owner's standing word, not on a gate stamp" }
+elseif (-not (Test-Path $stamp)) { throw "no gate stamp ($stamp): run python -I tools/gate.py first; nothing was changed" }
+elseif (-not ((Get-Content $stamp -Raw) -match '"pass":\s*true')) { throw "the gate stamp does not say pass: run python -I tools/gate.py; nothing was changed" }
+elseif ((Get-Item $stamp).LastWriteTime -lt $newest.LastWriteTime) { throw "$($newest.FullName) changed after the gates passed: run python -I tools/gate.py; nothing was changed" }
 
 # A running game (or the lobby) holds the installed library open: removing the folder then deletes everything except
 # the locked DLL and leaves a broken install (2026-11-25). Check the lock first and change nothing if it is held.

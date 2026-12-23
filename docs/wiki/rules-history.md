@@ -444,7 +444,9 @@ no gate names becomes a gate in the same step. Don't weaken a gate without the o
      recommendations");
   6. `perf_check` on both tapes.
 
-  On a pass it stamps. `tools/install.ps1` refuses to install without a stamp newer than the code.
+  On a pass it stamps. `tools/install.ps1` refuses to install without a stamp newer than the code, except with `-Latest`:
+  owner, 2026-12-23, asked whether main (87d3b94, 8 gate steps failing) may be installed: "always install the latest
+  version for fucks sake".
 - **The decision gate**: `python -I tools/decision_gate.py runs/sim/<name>` on the in-memory game before every install,
   and on every real game. A decision made is carried out: the job's value says where, never whether. A fault it prints
   is fixed before a detail is.

@@ -693,8 +693,8 @@ repo root (`python -I tools/<tool>.py ...`), the Rust examples from `core-rs/`.
 
 ### Every gate
 
-Every gate the code must pass, in one place. **Refuses** stops the install (`tools/install.ps1` needs a passing
-`tools/gate.py` stamp newer than every source file of `core-rs`); **work** is printed above its bar
+Every gate the code must pass, in one place. **Refuses** withholds the stamp (`tools/install.ps1` needs a passing
+`tools/gate.py` stamp newer than every source file of `core-rs`, or `-Latest`, the owner's standing word); **work** is printed above its bar
 (`tools/gate_baseline.json`), largest first, and worked before any detail; **real** runs on every real game too.
 
 | Gate | Tool | Fails on | Kind |
@@ -1021,7 +1021,8 @@ in memory needs them on disk. `python -I tools/game_files.py "<game version>" <p
 
 #### `install.ps1`: install the AI into BAR
 Copies the built library and the AI's info into the one install, `AI/Skirmish/Anarva/stable`. Only while BAR is closed:
-the engine holds the DLL. `powershell -File tools/install.ps1`
+the engine holds the DLL. `powershell -File tools/install.ps1`; `-Latest` installs the newest code though the gate has not
+stamped it (owner, 2026-12-23: "always install the latest version"), the DLL's age and the running game still checked
 
 #### `e2e.py`: end to end on the headless engine
 After an install: the installed AI plays a short game (Armada against Cortex, start chosen in game, 6 game minutes)

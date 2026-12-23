@@ -325,7 +325,7 @@ WHY".
 - **Gates and tools are reworked whenever needed** (owner, 2026-12-23: "optimize gates and rework tools and gates whenever
   needed"): one that wastes time, hides a failure or measures the wrong thing. Each rework is told plainly, with its test;
   a limit is not loosened because the code fails it.
-- **No install without `python -I tools/gate.py`**. It runs all of these and tells every failure in one run (a step is
+- **`python -I tools/gate.py` runs on every version** (an install no longer waits for its pass: *Real games*). It runs all of these and tells every failure in one run (a step is
   skipped only when the build or game it reads failed; any failure means no stamp):
   1. the comment gate;
   2. the tests (`cargo test` and `tools/tool_tests.py`: no fixed failure is back);
@@ -336,7 +336,7 @@ WHY".
   7. the decision gate's ratchet (`tools/gate_baseline.json`; work printed largest first);
   8. `perf_check` on both tapes.
 
-  It stamps on a pass; `install.ps1` refuses without the stamp.
+  It stamps on a pass; `install.ps1` refuses without the stamp, except with `-Latest` (*Real games*).
 - **The decision gate** (`tools/decision_gate.py`) runs on every sim before install and on every real game. A decision
   made is carried out: value says where, never whether.
 - **The decision rate**: orders against engine events, per minute (`[ANV-RATE]`). Over 1 per event refuses; over 1 per
@@ -418,7 +418,10 @@ WHY".
 - **All three factions are played** (owner, 2026-12-23: "you should start playing cortex and legion too"): the batch's
   games take turns as Armada, Cortex and Legion. The sides are always named (`--side0`, `--side1`), never Random, and a
   result is told with its map and faction. Versions are compared on the same map and sides.
-- **One install only, `Anarva`**: after the stamp, never while BAR holds the DLL, verified with a short headless game.
+- **The latest version is always installed** (owner, 2026-12-23, asked whether main may go in though it failed 8 steps of
+  the gate: "always install the latest version for fucks sake"): each finished step on main goes in without asking,
+  `tools/install.ps1 -Latest` where the gate has not stamped it. The gate still runs, its failures are told and fixed.
+- **One install only, `Anarva`**: from committed code, never while BAR holds the DLL, verified with a short headless game.
 - **Every game keeps its commit.** swing.py refuses uncommitted `core-rs`, writes `runs/<run>/code.json`, and tags and
   pushes `win-<run>` for a win. A change that loses where a tag won is set against the tag's code first.
 - **Every game leaves its full record** (demo, infolog, deep capture).
