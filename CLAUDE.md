@@ -265,6 +265,22 @@ CAN TEST".
   [SCRIPT_SIGHT.md](SCRIPT_SIGHT.md), and log every decision's inputs.
 - **Don't ask the owner** what the issues, remarks and replays already say.
 
+## Tests, gates, the goal and the loop follow the results
+
+Owner, 2026-12-23: "add to claude.md to add tests and gates and edit the existing ones and the goal and the loop based on
+results and your needs".
+
+- After every result (a real game, a batch, a gate run, a measurement), ask what would have caught its largest fault
+  sooner. Then, in the same step and unasked:
+  - **add** the test or gate that was missing;
+  - **edit** an existing one that missed the fault, fired on something else, or wastes time;
+  - **rewrite the goal** when the results show it aims at the wrong thing or is reached: what is worked on now, and the
+    check that says it is done;
+  - **rewrite the loop**: what each round checks, what it waits for and how long, to fit the work in progress.
+- Each edit is told in chat: what it was, what it is now, and the result behind it.
+- An edit makes the check truer, never easier: a limit is not loosened and a goal is not lowered because we fail it. The
+  owner's own requests stay in the goal until they are done or the owner drops them.
+
 ## 1. Every strategic claim is verified against replays
 
 - **Replay view first** (owner: "mark in md that you always need to do a replay view").
