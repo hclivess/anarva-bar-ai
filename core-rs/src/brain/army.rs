@@ -3977,7 +3977,7 @@ impl Brain {
             } else {
                 let v = self.world.enemies.get(&rid).map_or(Vec3::default(), |e| e.vel);
                 if rd.is_armed() && (free.is_empty() || top > 0 && want == 0) && come(rpos, v, self.reach_of(rd.id)) {
-                    let open = near_all.iter().zip(&stops).find(|(_, s)| matches!(s.3, Held::Open));
+                    let open = near_all.iter().zip(&stops).find(|(_, s)| matches!(s.4, Held::Open));
                     if let Some((to, _)) = open {
                         let who = super::remarks::Raider { id: rid, pos: rpos, reach: self.world.reach(rid, rd) + rd.speed * (2 * super::SLOW) as f32 / FPS, to: to.3 };
                         beyond.push((who, rd.id));
