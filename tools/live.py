@@ -948,6 +948,28 @@ def same_map_text(mapn):
         f"no 1v1 on {mapn or 'this map'} in our replay library: nothing to compare with"
 
 
+_CAPTURED = Kept(64)   # run -> (the deep recordings' mark, whether the run is in them)
+
+
+def captured(run):
+    """Whether a real game's orders are in the deep recordings (`game_view.py capture`, made after the game): the view kept
+    before that has no orders in it (`churn`: `one`), so it is worked out again. Asked again only when the file changed."""
+    deep = os.path.join(ROOT, "runs", "replays_deep.db")
+    now, was = _mark(deep), _CAPTURED.get(run)
+    if was and (was[0] == now or was[1]):
+        return was[1]
+    try:
+        c = sqlite3.connect(f"file:{deep}?mode=ro", uri=True)
+        try:
+            got = c.execute("select 1 from d_cmd where replay_id=? limit 1", (f"ours-{run}",)).fetchone() is not None
+        finally:
+            c.close()
+    except sqlite3.Error:
+        got = False
+    _CAPTURED[run] = (now, got)
+    return got
+
+
 def stamp(run):
     """What a run's views are worked out from, as (path, mtime, size): the run's own files, this file, the asks of the
     issues and the same-map winners. A view is worked out again only when one of these changed: a live game's as its log
@@ -955,7 +977,7 @@ def stamp(run):
     before 2026-12-23 they were in here, and one new run folder worked every finished game out again, its gates too."""
     base = os.path.join(RUNS, *(run or "-").split("/"))
     out = [_mark(os.path.join(ROOT, "tools", "live.py")), _mark(os.path.join(ROOT, "docs", "issues_manual.json")),
-           _mark(base + ".swing.txt"), same_map(mapname(run))]
+           _mark(base + ".swing.txt"), same_map(mapname(run)), captured(run)]
     for d, names in ((base, None), (os.path.join(base, "g00"), None), (os.path.join(base, "g00", "LuaUI", "Config"), "live_")):
         try:
             files = sorted(e.name for e in os.scandir(d) if e.is_file())
@@ -2233,6 +2255,95 @@ def kv(s):
 EUSE = ("use", "com", "con", "nano", "lab", "raise", "upkeep", "conv", "rest")
 
 
+# why a builder's plan was thrown away (`[ANV-PLAN] ... stale: <reason>`), in the page's words: what the reason starts with
+STALE = (("a lab done", "a lab finished"), ("its next job would run", "energy would run short"), ("energy binds", "energy became short"),
+         ("metal binds", "metal became short"), ("a building lost", "a building lost near it"),
+         ("a foe made", "an enemy made it a loss"), ("a fighter of theirs", "an enemy fighter on its way"),
+         ("their clock", "their lab seen"), ("its next site", "the place can't be built on"), ("economy", "income changed"))
+# what a builder's decision came to (`[ANV-DECIDE]`), in the page's words
+DECIDED = (("carried out", "a job given"), ("outvalued", "another job worth more"), ("nothing short", "no job worth its cost"),
+           ("energy and metal short", "energy and metal short"), ("energy short", "energy short"), ("metal short", "metal short"),
+           ("more thrown", "more thrown away than short"), ("no job for it", "no job for it"), ("no decision left", "nothing left to decide"))
+
+
+def churn(L, g00):
+    """The work done over again, by game minute, for the page's charts (owner, 2026-12-23: "Just like questions per
+    minute, make sure that every other possible part of the churn is well charted on that site"). Every list is
+    [minute, {what: count}] but `slow` ([minute, slowest update in ms, updates over the frame limit]). `one` needs the
+    game's orders (a memory game's tape, a real game's deep capture) and is empty without them."""
+    out = {}
+
+    def add(key, frame, what, n=1):
+        row = out.setdefault(key, {}).setdefault(int(frame) // 1800, {})
+        row[what] = row.get(what, 0) + n
+
+    def word(table, said):
+        return next((w for p, w in table if said.startswith(p)), "other")
+
+    for f, who in L.all(r"\[ANV-DITHER\] f=(\d+) u=\d+ from=(\w+)", "ANV-DITHER"):
+        add("back", f, who)
+    for f, what, why in L.all(r"\[ANV-PLAN\] f=(\d+) u=\d+ (stale|weighed again): ([^\n]*)", "ANV-PLAN"):
+        add("plans", f, word(STALE, why) if what == "stale" else "what it was weighed on changed")
+    seen = set()
+    for f, said in L.all(r"\[ANV-DECIDE\] f=(\d+) u=\d+ ([^\n]*)", "ANV-DECIDE"):
+        add("decided", f, word(DECIDED, said))
+        # the stop gate `redecided`: one building at one place decided again, by any builder
+        m = re.match(r"(?:carried out|outvalued): ([a-z0-9_]+@-?\d+,-?\d+)", said)
+        if m:
+            if m[1] in seen:
+                add("wasted", f, "same building decided again")
+            seen.add(m[1])
+    for f, end in L.all(r"\[ANV-ORDER\] f=(\d+) u=\d+ build \S+ at \(-?\d+,-?\d+\) (idle after|refused|frame killed)", "ANV-ORDER"):
+        add("wasted", f, {"idle after": "never begun", "refused": "refused by the game"}.get(end, "shot down unfinished"))
+    # a round is written as several lines: each number is counted once
+    rounds = set()
+    for f, n in L.all(r"\[ANV-COMMAND\] f=(\d+) round=(\d+) ", "ANV-COMMAND"):
+        if n not in rounds:
+            rounds.add(n)
+            add("rounds", f, "rounds")
+    for f, mode in L.all(r"\[ANV-STANCE\] f=(\d+) squad=\S+ n=\d+ at=\S+ (\w+)", "ANV-STANCE"):
+        add("squads", f, mode)
+    for f, jobs in L.all(r"\[ANV-TIME\] f=(\d+) jobs ms/calls: ([^\n]*)", "ANV-TIME"):
+        # the line is written at the minute's end. `ask.<kind>@<who>` splits `ask.<kind>`, so each chart reads one of the two
+        ps = [(k, int(c)) for k, c in re.findall(r"(\S+?)=\d+/(\d+)", jobs)]
+        for k, c in ps:
+            if c and k.startswith("ask.walk@"):
+                add("walkers", int(f) - 1, k[9:], c)
+            elif c and k.startswith("ask.") and "@" not in k:
+                add("kinds", int(f) - 1, k[4:], c)
+            elif c and not k.startswith("ask."):
+                add("parts", int(f) - 1, k, c)
+        add("over", int(f) - 1, "questions", sum(c >= 390 for k, c in ps if k.startswith("ask.")))
+        add("over", int(f) - 1, "other work", sum(c >= 390 for k, c in ps if not k.startswith("ask.")))
+    import stop_gates
+    recent, top = {}, {}
+    for f, u, what in stop_gates.orders_of(g00)[0] or ():
+        if " ^fight" not in what:  # as the churn gate counts: the fighting micro has no limit (owner, 2026-12-20)
+            q = recent.setdefault(u, [])
+            q.append(f)
+            while f - q[0] >= stop_gates.CHURN_FRAMES:
+                q.pop(0)
+            top[f // 1800] = max(top.get(f // 1800, 0), len(q))
+    rows = {k: [] for k in ("back", "plans", "decided", "wasted", "rounds", "squads", "kinds", "walkers", "parts", "over")}
+    for k, by in out.items():
+        # a chart shows a handful of names: the game's largest are kept, the rest are one
+        total = {}
+        for c in by.values():
+            for what, n in c.items():
+                total[what] = total.get(what, 0) + n
+        keep = set(sorted(total, key=lambda w: -total[w])[:7 if len(total) > 8 else 8])
+        for t in sorted(by):
+            c = {}
+            for what, n in by[t].items():
+                what = what if what in keep else "other"
+                c[what] = c.get(what, 0) + n
+            rows[k].append([t, c])
+    rows["one"] = [[t, {"orders": n}] for t, n in sorted(top.items())]
+    rows["slow"] = [[(int(f) - 1) // 1800, int(w), int(o)] for f, w, o in
+                    L.all(r"\[ANV-TIME\] f=(\d+) ms per minute: [^\n]*? worst=(\d+) over=(\d+)", "ANV-TIME")]
+    return rows
+
+
 def decisions(text, cfg):
     """Every decision Anarva logged, as series for the page: what it built, what each lab made, what the builders
     weighed and chose, what the army did and why, where scouts went, where units fled, how long each part thought,
@@ -2324,7 +2435,7 @@ def decisions(text, cfg):
         plan["ms"] = {k: int(v.split("/")[0]) for k, v in re.findall(r"(start_\w+)=(\d+/\d+)", sm[0])}
     return {"names": names, "built": built, "fac": fac, "armyd": army, "picks": picks, "scouts": scouts,
             "flee": flee, "stand": stand, "think": think, "busy": busy, "checkrows": checks, "plan": plan,
-            "rate": rate, "asks": asks, "euse": euse, "wind": wind, "turbines": tb[0] if tb else None}
+            "rate": rate, "asks": asks, "churn": churn(L, os.path.dirname(os.path.dirname(cfg))), "euse": euse, "wind": wind, "turbines": tb[0] if tb else None}
 
 
 def ground(run):

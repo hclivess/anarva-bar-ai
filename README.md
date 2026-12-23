@@ -966,7 +966,17 @@ switched off still counts. Everything else is "not recorded"
 (never 0), and a side whose teams don't all have the stat shows "–" for it. `data.json` carries `statsrc` (each stat's source)
 and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
 
-*What Anarva decided* opens with these charts (owner, 2026-12-08: "the most important chart should be queries per minute" /
+*Churn* charts all the work Anarvā does over again, by game minute (owner, 2026-12-23: "Just like questions per minute, make
+sure that every other possible part of the churn is well charted on that site"; `/api/view/churn`, all from the log, so
+every game that logged a part shows it): the questions by kind and by who asks for walks (`[ANV-TIME] jobs`), units turned back
+(`[ANV-DITHER]`), new orders to army groups (`[ANV-STANCE]`), orders that came to nothing (`[ANV-ORDER]`: never begun, refused,
+shot down unfinished; `[ANV-DECIDE]`: one building decided twice), builder plans worked out again and why (`[ANV-PLAN]`), what
+builder decisions came to, rounds of command (`[ANV-COMMAND]`), the most orders to one unit in 60 s (the churn gate's count;
+from the orders tape in memory, from the deep capture of a real game, so only once it is captured), how many parts ran 390
+times or more, our five busiest parts, and the slowest update with how many took over 33 ms. The questions, orders and
+busiest-part charts below stand there too; the events, thinking time, energy and wind are in *Work for the engine*.
+
+These charts (owner, 2026-12-08: "the most important chart should be queries per minute" /
 "another chart: events per minute" / "an energy draw chart on the web interface split by origin" / "the wind blow chart
 should probably also be there"): *Questions per minute* (owner, 2026-12-23: "so I can track it on the replays"; every `ask.*` of `[ANV-TIME] jobs`, of the
 engine or of our own code, those about walking distance beside them, each as so many a frame under the pointer; `/api/view/asks`: the minute's
@@ -996,7 +1006,7 @@ A theme button in the header switches dark and light. The choice is kept in the 
 the page follows `prefers-color-scheme` (`?theme=dark|light` wins).
 
 **What it costs.** Every route answers from one working-out of the run (`memo()`), done again only when one of the run's
-own files, `live.py`, the asks of the issues or the map's winners changed (`stamp()`). The log, the unit history and the
+own files, `live.py`, the asks of the issues, the map's winners or its deep capture changed (`stamp()`). The log, the unit history and the
 tape are read on from where the last reading stopped (`Tail`, `Log`): a line still being written waits for its end, and a
 file begun again is read from its start. The run lists, notes and gates are laid over it when it is answered (`dress()`),
 so a new run folder no longer works every finished game out again. Gates are judged in a process of their own, a live

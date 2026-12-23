@@ -473,7 +473,7 @@ class LivePage(unittest.TestCase):
 
     # what tools and agents read: these paths and fields stay
 
-    FIELDS = ("anarvas army armyd asks built busy checkrows checks dmg euse fac flags flee gates hasmap issues live map maps names notes of "
+    FIELDS = ("anarvas army armyd asks built busy checkrows checks churn dmg euse fac flags flee gates hasmap issues live map maps names notes of "
               "outcomes picks plan pts rate result run runs scouts sides stances stand starts statsrc status story swing tape think "
               "tiers topics totals turbines uframe units version wind winners wtiers deaths").split()
 
@@ -484,6 +484,34 @@ class LivePage(unittest.TestCase):
         self.put(self.path("v3", "infolog.txt"), "[ANV-TIME] f=3600 jobs ms/calls: army=9/50 ask.walk=4/300 "
                  "ask.walk@econ.rs:1=3/200 ask.walk@army.rs:2=1/100 ask.def=0/40\n", "a")
         self.assertEqual(self.seen("v3")["asks"], [[60.0, 340, 300, [["econ.rs:1", 200], ["army.rs:2", 100]]]])
+
+    def test_churn_is_charted_by_the_minute_it_happened_in(self):
+        """The owner's charts (2026-12-23). A minute's `[ANV-TIME]` line is written at its end (f=3600 is minute 1), a round
+        is written in several lines, and the opposite cases: a second place, a first decision and a part under 390 count
+        for nothing."""
+        self.play("v4")
+        self.put(self.path("v4", "infolog.txt"), "\n".join((
+            "[ANV-DITHER] f=1900 u=5 from=army back to (1,2)", "[ANV-DITHER] f=3700 u=5 from=raid back to (1,2)",
+            "[ANV-PLAN] f=1900 u=5 stale: a lab done it did not foresee (9), 2 jobs left", "[ANV-PLAN] f=1901 u=5 next as planned: mex",
+            "[ANV-DECIDE] f=1900 u=5 carried out: armmex@10,20 v=3", "[ANV-DECIDE] f=1950 u=6 carried out: armmex@10,20 v=3",
+            "[ANV-DECIDE] f=1960 u=6 carried out: armmex@30,20 v=3",
+            "[ANV-ORDER] f=1970 u=6 build armmex at (30,20) idle after 4 frames, builder at (1,1)",
+            "[ANV-COMMAND] f=2000 round=7 split jobs=1 freed=0", "[ANV-COMMAND] f=2001 round=7 units=3",
+            "[ANV-TIME] f=3600 ms per minute: world=1 total=9 worst=44 over=2 worst_at=9",
+            "[ANV-TIME] f=3600 jobs ms/calls: army=9/389 hunt=1/390 ask.walk=4/400 ask.walk@econ=3/400")) + "\n", "a")
+        self.put(self.path("v4", "orders_t0.txt"), "\n".join(
+            ["[f=%07d] 10 7 Vec3 { x: 1.0, y: 1.0, z: 1.0 }" % f for f in (1900, 2000, 2100, 3950)]
+            + ["[f=0002000] 10 8 Vec3 { x: 1.0, y: 1.0, z: 1.0 } ^fight"] * 9) + "\n", "w")
+        got = self.seen("v4")["churn"]
+        self.assertEqual(got["one"], [[1, {"orders": 3}], [2, {"orders": 1}]])
+        self.assertEqual(got["back"], [[1, {"army": 1}], [2, {"raid": 1}]])
+        self.assertEqual(got["plans"], [[1, {"a lab finished": 1}]])
+        self.assertEqual(got["decided"], [[1, {"a job given": 3}]])
+        self.assertEqual(got["wasted"], [[1, {"same building decided again": 1, "never begun": 1}]])
+        self.assertEqual(got["rounds"], [[1, {"rounds": 1}]])
+        self.assertEqual((got["kinds"], got["walkers"]), ([[1, {"walk": 400}]], [[1, {"econ": 400}]]))
+        self.assertEqual(got["over"], [[1, {"questions": 2, "other work": 1}]])
+        self.assertEqual(got["slow"], [[1, 44, 2]])
 
     def test_the_api_keeps_its_paths_and_fields(self):
         run = self.play("g1")
