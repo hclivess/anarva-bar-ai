@@ -7,6 +7,19 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: v1a91, lost at 23:00 (be33501; Legion alone v two Armada BARb hard_aggressive, Comet Catcher Remake)
+
+- Commander killed by a Bull at f=41424. 15,485 metal lost, 10,334 killed (harness). Extractors 9 at 10:00, 3 at 15:00, 2 at
+  18:00. Faults: [docs/spectator/v1a91.md](docs/spectator/v1a91.md).
+- **Unseen-extractor forecast: invalidated here.** The three guessed spots a raiding party reached were empty.
+- **Largest fault:** f=24607, 56 units hunt at home on `ours=6051 theirs=6013`, told `lost=4344 killed=1195`; the hunt was taken
+  for what it saves (`saved=9977`). 3,600 metal lost from 14:00 to 15:00, the only Advanced Bot Lab among it.
+- 37 Mosquitoes built, 37 lost. 31 constructors built, 27 lost.
+- **Opening:** third extractor 1:45 against 0:31, 0:48 and 0:52 for the three same-map 1v1 winners; the third
+  was lost to a Rover at 2:39, and the next stood at 4:16. First tower 5:39.
+- The game had 0.05 s of processor in 5 s up to f=11784: both engines pin their main thread to core 14 (fixed in a18e37f). Its
+  milliseconds before that are waiting.
+
 ## 2026-12-23: raids went to extractors that were not there
 
 - In the lost 1v2s v1a88-v1a90, 7 of the 33 raiding parties went where an extractor of theirs stood. The forecast of their
