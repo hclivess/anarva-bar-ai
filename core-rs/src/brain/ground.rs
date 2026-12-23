@@ -900,6 +900,10 @@ pub struct Clear {
 pub struct CoarseCore {
     /// the piece each square is in (`u32::MAX`: the mover can't stand on it)
     piece: Vec<u32>,
+    /// each square's ring to the nearest one the mover can stand on (0: it stands there, `u16::MAX`: nowhere on the map):
+    /// where every ring search starts (`rings`). Searched from ring 0, a metal spot far out at sea was rung outward again
+    /// at every read of a land mover's walk to it: the start search froze the game for 57 s on Mariposa Island (v1a83)
+    ring: Vec<u16>,
     /// each piece's middle: its square nearest the mean of its squares (x, z in elmos)
     mid: Vec<(f32, f32)>,
     /// each square's time to cross as elmos at full speed over the elmos crossed, the mean of the eight ways (`pace`; a
@@ -1158,7 +1162,8 @@ impl Ground {
                 at / DIRS.len() as f32
             })
             .collect();
-        let core = std::rc::Rc::new(CoarseCore { piece, mid, slow, next, part, part_sq, spot_fields: Default::default() });
+        let ring = rings(&piece, w, h);
+        let core = std::rc::Rc::new(CoarseCore { piece, ring, mid, slow, next, part, part_sq, spot_fields: Default::default() });
         SHARED.with(|s| {
             let mut s = s.borrow_mut();
             s.retain(|_, w| w.strong_count() > 0);
@@ -1168,7 +1173,44 @@ impl Ground {
     }
 }
 
+/// Each square's ring (the larger of its steps along x and z) to the nearest square with a piece, on a `w` by `h` grid:
+/// two sweeps, each square one more than its least neighbour already swept. `u16::MAX` where the grid has no piece
+fn rings(piece: &[u32], w: usize, h: usize) -> Vec<u16> {
+    let mut d: Vec<u16> = piece.iter().map(|&q| if q == u32::MAX { u16::MAX } else { 0 }).collect();
+    // the least of the square and one more than its neighbour `dx`, `dz` away, where that is on the grid
+    let least = |d: &[u16], x: usize, z: usize, dx: isize, dz: isize| -> u16 {
+        let (nx, nz) = (x as isize + dx, z as isize + dz);
+        if nx < 0 || nz < 0 || nx >= w as isize || nz >= h as isize {
+            return u16::MAX;
+        }
+        d[nz as usize * w + nx as usize].saturating_add(1)
+    };
+    for z in 0..h {
+        for x in 0..w {
+            for (dx, dz) in [(-1, 0), (-1, -1), (0, -1), (1, -1)] {
+                d[z * w + x] = d[z * w + x].min(least(&d, x, z, dx, dz));
+            }
+        }
+    }
+    for z in (0..h).rev() {
+        for x in (0..w).rev() {
+            for (dx, dz) in [(1, 0), (1, 1), (0, 1), (-1, 1)] {
+                d[z * w + x] = d[z * w + x].min(least(&d, x, z, dx, dz));
+            }
+        }
+    }
+    d
+}
+
 impl Coarse {
+    /// The rings a search outward from square (`fx`, `fz`) looks at: from the first that holds any piece (`ring`), none
+    /// where no square of the map does
+    fn rings_from(&self, w: usize, h: usize, fx: isize, fz: isize) -> std::ops::Range<isize> {
+        let first = self.ring[fz as usize * w + fx as usize];
+        let end = w.max(h) as isize;
+        (if first == u16::MAX { end } else { first as isize })..end
+    }
+
     /// How many parts the ground has for this move type: groups of pieces joined by any step (none can walk between
     /// two parts).
     pub fn parts(&self) -> usize {
@@ -1217,7 +1259,7 @@ impl Coarse {
     /// `snap` with the ring the piece was found in
     fn snap_ring(&self, w: usize, h: usize, p: Vec3, want: &dyn Fn(u32) -> bool) -> Option<(u32, f32, isize)> {
         let (fx, fz) = self.sq(w, h, p);
-        for r in 0..w.max(h) as isize {
+        for r in self.rings_from(w, h, fx, fz) {
             let mut best: Option<(f32, u32)> = None;
             for k in -r..=r {
                 let ring: [(isize, isize); 4] = [(fx + k, fz - r), (fx + k, fz + r), (fx - r, fz + k), (fx + r, fz + k)];
@@ -1249,7 +1291,7 @@ impl Coarse {
     fn field_seeds(&self, w: usize, h: usize, to: Vec3) -> Option<Vec<u32>> {
         let (fx, fz) = self.sq(w, h, to);
         let mut seeds: Vec<u32> = Vec::new();
-        for r in 0..w.max(h) as isize {
+        for r in self.rings_from(w, h, fx, fz) {
             for k in -r..=r {
                 let ring: [(isize, isize); 4] = [(fx + k, fz - r), (fx + k, fz + r), (fx - r, fz + k), (fx + r, fz + k)];
                 for (x, z) in ring {
@@ -1745,6 +1787,71 @@ impl Coarse {
             _ => self.snap(w, h, from, leads)?,
         };
         Some((p, s))
+    }
+}
+
+#[cfg(test)]
+mod ring_tests {
+    use super::*;
+
+    /// The ring of the nearest piece found by looking at every square: what `rings` must read
+    fn looked(piece: &[u32], w: usize, h: usize, x: usize, z: usize) -> u16 {
+        (0..w * h)
+            .filter(|&i| piece[i] != u32::MAX)
+            .map(|i| (i % w).abs_diff(x).max((i / w).abs_diff(z)) as u16)
+            .min()
+            .unwrap_or(u16::MAX)
+    }
+
+    /// Two islands in a sea: every square's ring is the one a look at the whole map finds, 0 on land and more at sea
+    #[test]
+    fn ring_is_the_nearest_land() {
+        let (w, h) = (40, 25);
+        let mut piece = vec![u32::MAX; w * h];
+        for i in [3 * w + 4, 3 * w + 5, 4 * w + 4, 20 * w + 33] {
+            piece[i] = 1;
+        }
+        let d = rings(&piece, w, h);
+        for z in 0..h {
+            for x in 0..w {
+                assert_eq!(d[z * w + x], looked(&piece, w, h, x, z), "({x},{z})");
+            }
+        }
+        assert_eq!((d[3 * w + 4], d[w * h - 1]), (0, 6));
+    }
+
+    /// The searches start where the land starts, not at ring 0 (v1a83's 57 s start on Mariposa Island), and still find
+    /// the nearest land; on land they start on the spot
+    #[test]
+    fn a_search_from_the_sea_starts_at_the_land() {
+        let (w, h) = (40, 25);
+        let mut piece = vec![u32::MAX; w * h];
+        piece[3 * w + 4] = 0;
+        piece[20 * w + 33] = 1;
+        let ring = rings(&piece, w, h);
+        let core = CoarseCore {
+            piece,
+            ring,
+            mid: vec![(0.0, 0.0); 2],
+            slow: Vec::new(),
+            next: vec![Vec::new(); 2],
+            part: vec![0, 1],
+            part_sq: Default::default(),
+            spot_fields: Default::default(),
+        };
+        let co = Coarse { core: std::rc::Rc::new(core), near: Default::default() };
+        let at = |x: usize, z: usize| Vec3::new((x as f32 + 0.5) * SQ, 0.0, (z as f32 + 0.5) * SQ);
+        assert_eq!(co.rings_from(w, h, 39, 0).start, 20);
+        assert_eq!(co.rings_from(w, h, 4, 3).start, 0);
+        assert_eq!(co.field_seeds(w, h, at(39, 0)), Some(vec![1]));
+        assert_eq!(co.snap(w, h, at(0, 0), &|_| true).map(|x| x.0), Some(0));
+    }
+
+    /// A mover that can stand nowhere has no ring to start at, and one that can everywhere starts on the spot
+    #[test]
+    fn no_land_and_all_land() {
+        assert!(rings(&[u32::MAX; 12], 4, 3).iter().all(|&r| r == u16::MAX));
+        assert!(rings(&[7; 12], 4, 3).iter().all(|&r| r == 0));
     }
 }
 

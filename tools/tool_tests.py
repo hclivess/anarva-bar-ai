@@ -281,5 +281,22 @@ class GateRunsAll(unittest.TestCase):
         self.assertEqual(gate.run_all([("x", (), check("x", True))]), [])
 
 
+class LegionIsPlayed(unittest.TestCase):
+    """The game loads Legion's units only with its option on: without it a game as Legion has no Legion"""
+
+    def script(self, side0, side1):
+        import inspect
+        import run_match
+        # the start script's own text, not the helper alone: the option must stand in its [modoptions]
+        src = inspect.getsource(run_match)
+        self.assertIn("{legion_option(args.side0, args.side1)}", src[src.index("[modoptions]"):src.index("ishost=1")])
+        return run_match.legion_option(side0, side1)
+
+    def test_the_option_is_set_for_legion_alone(self):
+        self.assertIn("experimentallegionfaction=1;", self.script("Legion", "Cortex"))
+        self.assertIn("experimentallegionfaction=1;", self.script("Armada", "Legion"))
+        self.assertEqual(self.script("Cortex", "Armada"), "")
+
+
 if __name__ == "__main__":
     unittest.main()

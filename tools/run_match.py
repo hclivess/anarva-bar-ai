@@ -18,6 +18,11 @@ ENGINE = os.path.join(BAR_DATA, "engine", "recoil_2026.09.03", "spring-headless.
 GAME = "byar:test"
 
 
+def legion_option(*sides):
+    """The game option Legion needs, when a side plays it: without it the game loads none of the faction's units"""
+    return "experimentallegionfaction=1;\n" if any(s.lower() == "legion" for s in sides) else ""
+
+
 def ai_block(idx, spec, ally=None, side="Random"):
     short, profile = spec.split(":")
     opts = f"profile={profile};"
@@ -122,7 +127,7 @@ team=0;
 {{
 deathmode=com;
 draft_mode=disabled;
-}}
+{legion_option(args.side0, args.side1)}}}
 ishost=1;
 hostip=127.0.0.1;
 hostport=0;
@@ -179,7 +184,7 @@ def main():
     ap.add_argument("--tape-teams", default="", help="teams that record a decision tape, e.g. 0,8 (empty: every Anarva)")
     ap.add_argument("--minutes", type=float, default=20.0, help="wall-clock limit (0: none)")
     ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap (harness widget; 0: none, the game ends when a side is dead)")
-    ap.add_argument("--side0", default="Random", help="faction of ai0: Armada, Cortex or Random (fix the matchup to compare)")
+    ap.add_argument("--side0", default="Random", help="faction of ai0: Armada, Cortex, Legion or Random (fix the matchup to compare)")
     ap.add_argument("--side1", default="Random", help="faction of ai1")
     ap.add_argument("--startpostype", type=int, default=2, help="0 fixed, 2 choose in game (every 1v1 replay)")
     args = ap.parse_args()

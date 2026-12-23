@@ -415,7 +415,9 @@ WHY".
   game plays on past it.
 - **5 games per change**, one at a time, each with its spectator. Stop the batch early if the mechanism doesn't act in
   the first. End the batch with `vs_winners.py`, and target the top gap.
-- **Fixed factions**: `--side0 Armada --side1 Cortex`.
+- **All three factions are played** (owner, 2026-12-23: "you should start playing cortex and legion too"): the batch's
+  games take turns as Armada, Cortex and Legion. The sides are always named (`--side0`, `--side1`), never Random, and a
+  result is told with its map and faction. Versions are compared on the same map and sides.
 - **One install only, `Anarva`**: after the stamp, never while BAR holds the DLL, verified with a short headless game.
 - **Every game keeps its commit.** swing.py refuses uncommitted `core-rs`, writes `runs/<run>/code.json`, and tags and
   pushes `win-<run>` for a win. A change that loses where a tag won is set against the tag's code first.
