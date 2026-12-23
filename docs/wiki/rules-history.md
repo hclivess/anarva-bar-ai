@@ -447,6 +447,13 @@ no gate names becomes a gate in the same step. Don't weaken a gate without the o
   On a pass it stamps. `tools/install.ps1` refuses to install without a stamp newer than the code, except with `-Latest`:
   owner, 2026-12-23, asked whether main (87d3b94, 8 gate steps failing) may be installed: "always install the latest
   version for fucks sake".
+- **One report of every gate** (owner, 2026-12-23: "consolidate the gates, tests and claude.md"): `tools/gates.py` tells
+  each fault once. Before, 21 games told 175-340 faults each, the stop gates' and the issues' all told twice; v1a90's
+  546 lines are 73 now, with the same gates refusing and no limit changed. The winners a game is judged by are those of
+  its own map: the decision gate had judged every game by Comet Catcher's.
+- **Churn is charted** (owner, 2026-12-23: "Please add the display of questions per minute to the live website too, so I
+  can track it on the replays" / "Just like questions per minute, make sure that every other possible part of the churn
+  is well charted on that site"): *Churn* on the live page, `/api/view/churn`.
 - **The decision gate**: `python -I tools/decision_gate.py runs/sim/<name>` on the in-memory game before every install,
   and on every real game. A decision made is carried out: the job's value says where, never whether. A fault it prints
   is fixed before a detail is.
@@ -494,6 +501,65 @@ no gate names becomes a gate in the same step. Don't weaken a gate without the o
   checklist?"): `python tools/check_game.py runs/<batch>/gNN`. Overflow, stalls, army value, and whether the army
   moves and fights come before the score. A failure there is fixed before anything else.
 
+#### The stop gates as listed until 2026-12-23
+
+CLAUDE.md held this list beside the README's (*Every gate*, the one kept up to date). Moved here word for word when the
+owner asked to "consolidate the gates, tests and claude.md"; no gate and no limit changed.
+
+- **The stop gates** (`tools/stop_gates.py`): each one alone refuses the install. None ends a game, real or in memory: each
+  failure is told once and the game plays on (owner, 2026-12-17: "make all the gates non game ending"). They fire on:
+  - more than 3 extractors before three other buildings;
+  - any energy stall;
+  - no T2 lab by 30:00 or no T3 by 54:00;
+  - an army class (tier, air) more than 20% under every same-map winner's, in share and metal (more is no fault;
+    owner, 2026-12-16: "having MORE than the winners may not be a fault, we will judge on per-game basis");
+  - our commander unrecognised or our start refused;
+  - the first constructor not boosted by the commander;
+  - a builder running from foes, except to the nearest of our fighters or towers when it gets there alive (owner,
+    2026-12-17: "the fleeing rule is FUCKED", choosing "retreat to cover");
+  - no radar by 3:36;
+  - any metal thrown away;
+  - a second lab of one kind before 32:00.
+  - any order from a part that is not the unit's commander (`insub`; the sim tells it too);
+  - any unit deciding apart from the side's one plan (`apart`; the sim tells it too).
+  - any walk timed along the straight line instead of the ground (`line`; the sim tells it too, and
+    `tools/line_gate.py` refuses it in the source).
+  - any quantity of a real game outside every one of at least 4 memory games of its own code on its map: metal,
+    energy, army, buildings, extractors, constructors, kills, losses, stalls, the army's modes, every decision's rate
+    (`diverge`; owner, 2026-12-18: "memory divergence doesnt have any gates? add gates on both metal, energy and any
+    other divergence"). `gate.py` refuses while the newest real games diverge; the answer is in the world model.
+  - any builder killed within its job's own seconds after a pick that priced its death there at none (`priced`; a
+    forecast closed with what happened; owner, 2026-12-18: "add any new gates you think might be worth it").
+  - any army fight forecast closed against what happened (owner, 2026-12-18, of closing them: "write gates around it"):
+    a fight sent as won that lost more than it killed and more than forecast (`misjudged`), the game's fights forecast
+    as a gain losing more than they killed (`overrated`), a fight sent without who went (`unclosed`).
+  - any game minute over the leanness limits in the game's own `[ANV-TIME] jobs` lines, real or memory (`lean`).
+  - the army against the same-map winners at the same minute and stake (owner, 2026-12-18: "add as many new gates as
+    needed"): metal killed for metal lost (`trade`), any fighting kind's (`kind`), a kind of theirs paid for many times
+    over with none of it killed (`paid`), an army ahead that kills nothing for two minutes (`still`).
+  - raids on our half met only after they harmed, under every same-map winner's share met first (`slow`), and raids
+    that harmed us and were never met, over every winner's (`raided`; owner, 2026-12-19: "add a gate around slow
+    reaction and lack of reaction").
+  - our own labs reclaimed by us, sooner after their finish or more of them than any same-map winner's (`eaten`;
+    v1a74 ate 13, one Aircraft Plant as soon as it was done, while builders ordered it again).
+  - a lab of ours eaten and its kind built again, more than any same-map winner's (`rebought`; owner, 2026-12-19: "stop
+    eating labs you're gonna use!!!"; v1a71-v1a76 rebought 4-13, the winners none).
+  - any order given though its own forecast said it loses (`against`; owner, 2026-12-21: "can we add a gate against
+    moronic decisions?"): answered by the option the job list lacks, never by idle builders; and any decision undone by
+    another within its own forecast's horizon (`undone`; the Advanced Aircraft Plant eaten and ordered again, runs/owner_1221).
+  - army units dying outmatched where they fought while our whole army outweighed theirs, more than any same-map
+    winner's (`alone`; owner, 2026-12-19: "in the engagements, every unit of yours walks on its own, no coherence -
+    resulting in losses"; the winners 2/42, 0/114, 20/163 army deaths, memory 32-53 of ~170).
+  - buildings that can stand anywhere (energy, converters, storages) shot down, over every same-map winner's share
+    (`exposed`; Solars put up beside a forward extractor, 7 of 8 memory games by 4:00, the winners none before 14:00).
+  - any building the game refused at a place and that we ordered there again (`refused`; as Cortex 276 of 341 refused
+    extractor upgrades were repeats at a place already refused, runs/cortape).
+  - any order made and never sent, its unit given back in the same round by the branch that made it (`unsent`; the
+    commander's walk out of fire refused at 14:03, dead 12 s later, sim ev_3).
+  - any decision-gate fault found again in at least half of the game's peers: its batch's other seeds, or the 10 real
+    games before it (`recurring`; owner, 2026-12-18: "especially add gates on recurring issues").
+
+  A failure is answered by finding why, never by forcing the answer.
 #### Real games
 
 - **Only one game at any given time** (owner, 2026-11-26: "only run 1 game at any given time"). Run `tools/batch.py ...

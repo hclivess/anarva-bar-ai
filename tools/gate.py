@@ -31,7 +31,7 @@ Steps, every failure told in one run (a step is skipped only when the build or t
   4. `perf_check.py` on the gate tape and on the 8v8 tape (CLAUDE.md: no frame over 33 ms, no part 390 times a
      minute)
 On a PASS it writes runs/gate_stamp.json. `tools/install.ps1` refuses to install unless that stamp says pass and is
-newer than every source file of core-rs: a change made after the gates ran has not passed them.
+newer than every source file of core-rs, except with `-Latest` (the owner's standing word, 2026-12-23).
 
 TAPE, MINUTES and PERF are tool settings (which recorded game the gates run on); TAPE must be of the game version the
 newest real game ran (`tape_step`).

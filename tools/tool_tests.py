@@ -5,6 +5,7 @@
 import os
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -632,6 +633,29 @@ class LivePage(unittest.TestCase):
     def test_the_page_needs_nothing_from_outside(self):
         page = self.live.PAGE() if callable(self.live.PAGE) else self.live.PAGE
         self.assertEqual(re.findall(r"""(?:src|href)=["']?(?:https?:)?//[^"' >]+|url\(["']?https?:[^)]+|@import[^;]+""", page), [])
+
+
+class OwnersWordsAreKept(unittest.TestCase):
+    """CLAUDE.md is shortened by moving, never by dropping (2026-12-23, when its gate list went to the rules history)."""
+    ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    @staticmethod
+    def lost(old, now):
+        """The quotes of `old` that `now` no longer has, whatever their line breaks and marks."""
+        flat = lambda s: re.sub(r"[\s*`]+", " ", s).lower()
+        have = flat(now)
+        return [q for q in re.findall(r'"([^"]{8,})"', old) if flat(q).strip() not in have]
+
+    def test_no_word_of_the_owner_is_lost(self):
+        """Every quote in CLAUDE.md as it was before the move (019477a) and as last committed still stands in it, in the
+        README or in the rules history."""
+        now = "".join(open(os.path.join(self.ROOT, *p.split("/")), encoding="utf-8").read()
+                      for p in ("CLAUDE.md", "README.md", "docs/wiki/rules-history.md"))
+        for rev in ("019477a", "HEAD"):
+            got = subprocess.run(["git", "show", rev + ":CLAUDE.md"], cwd=self.ROOT, capture_output=True, encoding="utf-8")
+            if got.returncode == 0:   # a shallow checkout lacks the older one
+                self.assertEqual(self.lost(got.stdout, now), [], rev)
+        self.assertEqual(self.lost('"never drop\n  this word"', "x"), ["never drop\n  this word"])
 
 
 class GatesToldOnce(unittest.TestCase):
