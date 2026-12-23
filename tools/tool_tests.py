@@ -82,6 +82,26 @@ class Truth(unittest.TestCase):
         self.assertEqual(units, [(1009, "armmex", 1976.0, 1272.0, 30, None, None, 90)])
 
 
+class WorldStandsAlone(unittest.TestCase):
+    """The world files `mem_of.py` lays over a real game's own Brain read nothing of the Brain's `crate::defs` but
+    `Def` and its table `Defs`, which every version has: v1a88's memory games did not build (`defs::Closed` not found) and the diverge gate compared nothing"""
+
+    @staticmethod
+    def leans(text):
+        return re.findall(r"^(?!\s*//).*crate::defs::(?!Defs?\b).*", text, re.M)
+
+    def test_no_world_file_reads_the_brains_defs(self):
+        import mem_of
+        for f in mem_of.WORLD:
+            with open(os.path.join(mem_of.ROOT, f), encoding="utf-8") as h:
+                self.assertEqual(self.leans(h.read()), [], f)
+
+    def test_a_reader_is_told_and_a_comment_is_not(self):
+        self.assertEqual(len(self.leans("    shut: Option<crate::defs::Shut>,\n")), 1)
+        self.assertEqual(self.leans("fn f(d: &crate::defs::Def) {}\n"), [])
+        self.assertEqual(self.leans("    /// as `crate::defs::Shut`\n    shut: Option<Shut>,\n"), [])
+
+
 class TapeWrappers(unittest.TestCase):
     """Every engine question the core asks is wired in the replay's table (`tools/gen_tape.py` run after the change).
     `WeaponDef_getHighTrajectory` was asked and not wired: every replay and all 8 memory games of a version ended at their

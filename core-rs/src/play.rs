@@ -343,8 +343,8 @@ const PARA_DECLINE: f32 = 40.0;
 #[derive(Clone, Default, Debug)]
 pub struct Def {
     pub name: String,
-    /// how it closes when hit (a basic Solar Collector, `crate::defs::Shut`)
-    pub shut: Option<crate::defs::Shut>,
+    /// how it closes when hit (a basic Solar Collector, `Shut`)
+    pub shut: Option<Shut>,
     /// flanking (`UnitDef_FlankingBonus_*`): a tape from before 2026-12-04 has none, and a hit there is 1x
     pub flank: crate::flank::FlankDef,
     pub cost: [f32; 2],
@@ -685,7 +685,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
         weapons,
         conv: param("energyconv_capacity").zip(param("energyconv_efficiency")),
         commander: params.iter().any(|p| p.0 == "iscommander"),
-        shut: crate::defs::Shut::of(&name, param("deactivate_time")),
+        shut: Shut::of(&name, param("deactivate_time")),
         options: f
             .prefixed(&format!("UnitDef_getBuildOptions {d} "))
             .filter_map(|(_, a)| fields(a).first().map(|x| arr_of(x)))
@@ -1018,6 +1018,80 @@ fn wrap(a: f32) -> f32 {
     (a + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU) - std::f32::consts::PI
 }
 
+/// How a basic Solar Collector closes when it is hit: its unit script's facts (`HitByWeapon`, `Close`, `Open` in BAR's
+/// `scripts/Units/{armsolar,corsolar,legsolar}`), which the engine tells an AI nothing of. The first hit stops its energy at
+/// once; it is armoured once its dishes have folded; each further hit starts the wait again; `wait` after the last hit it
+/// opens. On 408 player games in `runs/replays_deep.db` (Solars hit: 414) 231 shutdowns: on again a median 11 s after the
+/// last hit (Armada, 162 of them) and 12 s (Cortex, 69), at one look a second, and no advanced Solar ever shut; the
+/// scripts say 9.5 and 11 s
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Shut {
+    /// seconds from the last hit until it begins to open (`customparams.deactivate_time`)
+    pub wait: f32,
+    /// seconds from the first hit until it is armoured: its dishes' turn over their speed
+    pub close: f32,
+    /// seconds from the end of the wait until it makes energy again, and until it is no longer armoured
+    pub open: f32,
+    pub bare: f32,
+    /// the share of a hit's damage it takes while armoured (`damagemodifier`)
+    pub takes: f32,
+}
+
+impl Shut {
+    /// The kind's own, by its def name: the dishes' turns (degrees over degrees a second) are in its script only, and
+    /// `wait` is its `deactivate_time`. Jammers, spies and targeting facilities carry the same wait, but make no energy
+    /// and are not armoured by it: None
+    pub fn of(name: &str, wait: Option<f32>) -> Option<Shut> {
+        let (close, open, bare) = match name {
+            "armsolar" => (90.0 / 120.0, 90.0 / 60.0, 90.0 / 60.0),
+            "corsolar" => (90.0 / 30.0, 90.0 / 30.0, 90.0 / 30.0),
+            // (its script makes energy again before it unfolds: the two folds one after the other)
+            "legsolar" => (179.0 / 100.0, 0.0, 179.0 / 80.0 + 134.0 / 120.0),
+            _ => return None,
+        };
+        Some(Shut { wait: wait?, close, open, bare, takes: 0.5 })
+    }
+
+    /// The seconds `dps` takes for `hp` of it: all of it until it is armoured, `takes` of it from then on
+    pub fn kill_secs(&self, hp: f32, dps: f32) -> f32 {
+        let whole = hp / dps;
+        if whole <= self.close { whole } else { self.close + (whole - self.close) / self.takes }
+    }
+
+    /// The seconds without energy after its last hit
+    pub fn dark(&self) -> f32 {
+        self.wait + self.open
+    }
+}
+
+/// One such building closed by a hit (`Shut`), in frames: from when it is armoured, and its last hit. The world in memory
+/// plays it by this, and the brain reads its hits' damage by it (`Brain::landed_hit`)
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Closed {
+    from: i32,
+    last: i32,
+}
+
+impl Closed {
+    /// Hit at frame `f`: closed from now, or still closed and its wait begun again
+    pub fn hit(was: Option<Closed>, s: &Shut, f: i32) -> Closed {
+        let from = was.filter(|c| f < c.bare(s)).map_or(f + (s.close * FPS).ceil() as i32, |c| c.from);
+        Closed { from, last: f }
+    }
+    /// the frame it makes energy again
+    pub fn lit(&self, s: &Shut) -> i32 {
+        self.last + (s.dark() * FPS).ceil() as i32
+    }
+    /// the frame it is no longer armoured: as before its first hit
+    pub fn bare(&self, s: &Shut) -> i32 {
+        self.last + ((s.wait + s.bare) * FPS).ceil() as i32
+    }
+    /// the share of a hit's damage it takes at frame `f`
+    pub fn takes(&self, s: &Shut, f: i32) -> f32 {
+        if f >= self.from && f < self.bare(s) { s.takes } else { 1.0 }
+    }
+}
+
 /// How far a unit stopped at speed `v` has rolled `n` frames later, losing `dec` of its speed a frame (Recoil
 /// `CGroundMoveType::ChangeSpeed` to 0, at rest under 0.01 elmo a frame). Our commander rolls 0.125 elmo, a Leveler 8
 fn rolled(v: f32, dec: f32, n: i32) -> f32 {
@@ -1033,9 +1107,9 @@ impl Unit {
     }
 
     /// Hit at frame `f`: the share of the damage it takes as it stands, then closed by the hit
-    fn shut_hit(&mut self, s: &crate::defs::Shut, f: i32) -> f32 {
+    fn shut_hit(&mut self, s: &Shut, f: i32) -> f32 {
         let takes = self.closed.map_or(1.0, |c| c.takes(s, f));
-        self.closed = Some(crate::defs::Closed::hit(self.closed, s, f));
+        self.closed = Some(Closed::hit(self.closed, s, f));
         takes
     }
 
@@ -1191,7 +1265,7 @@ pub struct Unit {
     /// (`combat`)
     stun: i32,
     /// closed by a hit (a basic Solar Collector, `Def::shut`): no energy, and armoured once folded, until it opens again
-    closed: Option<crate::defs::Closed>,
+    closed: Option<Closed>,
     /// its paralyze damage at the frame `para_at`, falling by health / `PARA_DECLINE` a second from then
     para: f32,
     para_at: i32,
