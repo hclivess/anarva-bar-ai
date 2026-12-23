@@ -428,4 +428,6 @@ WHY".
 ## 4. Collaboration
 
 - Vritrasura108 works through GitHub issues: check them after every batch and answer there.
+- **Our own work goes on main only, committed and pushed as each step is finished** (owner, 2026-12-23: "you stopped
+  commiting to github and failed the main-only rule"). No side branch of ours.
 - Collaborators use branches and PRs; main is the measured baseline.
