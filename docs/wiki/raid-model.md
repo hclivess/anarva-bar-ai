@@ -224,6 +224,21 @@ The per-frame caches below are cleared each `period()`, and a miss is computed o
 - `spot_held_memo` (est/hold.rs:17, with no frame and no builder; rs266: `mex.held=14036/11981` ms a game minute for 65
   constructors).
 
+## When a known raider comes to a spot (`raid_turn`, econ.rs)
+
+`raid_turn` gives the seconds until one of their raiders is at a point. Every raider is followed on a tour of our
+buildings, the nearest first, each stop timed at when the building there is dead (`raid_tour`).
+
+- Raiders in sight set out now from where they stand.
+- Raiders out of sight (`foes_gone`) set out where and when they were last seen, until the tour could have crossed the
+  map.
+- **A tour is dropped once what it said is disproved** (`tour_failed`): it has a building of ours dead by now, that
+  building stood when the raider was last seen, and it still stands. Pawns and Blitzes lost from sight were reckoned six
+  to eight buildings deep in our base while nothing of ours fell for three minutes, and every free extractor spot read
+  `frame=0.00 kept=0`: no extractor from 7:27 to 12:46 (v1a88, lost at 17:37).
+- A tour whose stops are all still ahead counts, and so does one past a building put up after the raider left.
+- Tests: `tour_tests` in econ.rs.
+
 ## Other readers
 
 | Function | Line | Returns |

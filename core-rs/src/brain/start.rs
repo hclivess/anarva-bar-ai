@@ -1306,6 +1306,13 @@ pub(super) fn walk_len(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal:
     l
 }
 
+/// The walks to those of `spots` a kind gets to (`map_reach`): both whether its start is joined to the spot (`gets`) and how
+/// long the way is (`walk`) are asked, as the walk alone finds a way from the nearest ground that leads there, over the
+/// cliff or the sea between (v1a84: 24 of 24 spots read as reached from a plateau joined to 3)
+pub(super) fn reached(spots: impl Iterator<Item = Vec3>, gets: impl Fn(Vec3) -> bool, walk: impl Fn(Vec3) -> Option<f32>) -> Vec<f32> {
+    spots.filter(|&p| gets(p)).filter_map(walk).collect()
+}
+
 /// How far this map is for a unit kind of ours, or of `theirs`: the mean seconds `d` takes from its side's start to the
 /// map's metal spots over the ground read once (its climb limit and its terrain's pace, `ground::speed_mod`), and the
 /// share of the spots it gets within its weapon's range of at all (`Coarse::gets_at`: a start shut in by cliffs reaches
@@ -1328,13 +1335,11 @@ pub fn map_reach(b: &Brain, g: &Game, d: &Def, theirs: bool) -> (f32, f32) {
         let walk = |p: Vec3| -> Option<f32> {
             if d.path_type < 0 || !ground_of(b, g).knows(d.path_type) {
                 Some(p.d2(&home))
-            } else if gets_at(b, d.path_type, home, p, d.range_ground) {
-                walk_len_in(b, g, d.path_type, p, home, 0.0)
             } else {
-                None
+                walk_len_in(b, g, d.path_type, p, home, 0.0)
             }
         };
-        let lens: Vec<f32> = b.spots.iter().filter_map(|s| walk(s.pos)).collect();
+        let lens = reached(b.spots.iter().map(|s| s.pos), |p| gets_at(b, d.path_type, home, p, d.range_ground), walk);
         // along: `lens` are the ground's walks from the field
         let secs = lens.iter().sum::<f32>() / lens.len().max(1) as f32 / d.speed;
         (secs, lens.len() as f32 / n as f32)

@@ -823,6 +823,41 @@ pub struct Eco {
 /// leaves, its reach there, the line to the next)
 pub(crate) type Tour = (f32, Vec<i32>, Vec<(Vec3, f32, f32, f32)>);
 
+/// Whether what we own shows that a raider gone from sight did not go the way we reckoned (`foes_gone`): a stop of `legs`
+/// is timed at when the raider has killed what stands there, so one whose time is past while the building stands was never
+/// come to. Where it went instead is not known, and the raid from their base every spot is weighed against stays
+/// (`raid_come`). `stood`: whether the building at a stop was there already when the raider was last seen; one begun since
+/// says nothing. Left out, each raider was followed until it could have crossed the map: v1a88 (Comet Catcher, 1v2) lost no
+/// building from 7:29 to 10:37, while Pawns and Blitzes out of sight were reckoned six to eight stops into our base, every
+/// free extractor read `frame=0.00 kept=0`, and none was built from 7:27 to 12:46
+fn tour_failed(legs: &[(Vec3, f32, f32, f32)], stood: impl Fn(Vec3) -> bool) -> bool {
+    legs.iter().skip(1).any(|l| l.1 <= 0.0 && stood(l.0))
+}
+
+#[cfg(test)]
+mod tour_tests {
+    use super::tour_failed;
+    use crate::game::Vec3;
+
+    /// a stop of a tour: where, and when what stands there is dead
+    fn stop(x: f32, t: f32) -> (Vec3, f32, f32, f32) {
+        (Vec3 { x, y: 0.0, z: 0.0 }, t, 180.0, 300.0)
+    }
+
+    // seen 40 s ago, it would have shot the first building down 25 s ago: the building stands, so it went elsewhere
+    #[test]
+    fn a_building_that_stands_disproves_the_raider_said_to_have_killed_it() {
+        assert!(tour_failed(&[stop(0.0, -40.0), stop(500.0, -25.0), stop(900.0, 5.0)], |_| true));
+    }
+
+    // the opposites: one still on its way or still shooting counts, and so does one whose stop was built after it left
+    #[test]
+    fn a_raider_still_on_its_way_counts() {
+        assert!(!tour_failed(&[stop(0.0, -10.0), stop(500.0, 6.0), stop(900.0, 30.0)], |_| true));
+        assert!(!tour_failed(&[stop(0.0, -40.0), stop(500.0, -25.0), stop(900.0, 5.0)], |at| at.x != 500.0));
+    }
+}
+
 impl Eco {
     /// What a thing costs us now, in metal: its metal and its energy each at the price the forecast gives it. The engine
     /// trades neither for the other (a build step takes both or nothing, Recoil `CUnit::AddBuildPower`, Unit.cpp:2012);
@@ -3909,9 +3944,19 @@ impl Brain {
                 // f=28937), and metal short was decided and dropped 79 times by the commander alone (gate sim 12:41-23:38). The kind's
                 // ground range, not the reach the world keeps: by that the Flak and the Slasher (corsent, corah) still came first
                 // to 336 (sim shot66)
-                let mut foes: Vec<_> = self.foes_armed(g).into_iter().filter(|f| self.def(f.0).is_some_and(|d| d.range_ground > 0.0)).map(|f| (f, 0.0)).collect();
-                foes.extend(self.foes_gone(g));
-                let t = std::rc::Rc::new(self.raid_tours(g, foes));
+                let foes: Vec<_> = self.foes_armed(g).into_iter().filter(|f| self.def(f.0).is_some_and(|d| d.range_ground > 0.0)).map(|f| (f, 0.0)).collect();
+                let mut tours = self.raid_tours(g, foes);
+                // one gone from sight counts while its tour can still be true (`tour_failed`)
+                let gone = self.foes_gone(g);
+                let since: Vec<f32> = gone.iter().map(|x| x.1).collect();
+                for (tour, out) in self.raid_tours(g, gone).into_iter().zip(since) {
+                    let seen = g.frame + (out * FPS) as i32;
+                    let stood = |at: Vec3| self.world.own.values().any(|o| o.born <= seen && o.pos.x == at.x && o.pos.z == at.z);
+                    if !tour_failed(&tour.2, stood) {
+                        tours.push(tour);
+                    }
+                }
+                let t = std::rc::Rc::new(tours);
                 self.keep(&self.tour_cache, (0, 0), t.clone());
                 t
             }

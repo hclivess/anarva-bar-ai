@@ -2004,6 +2004,26 @@ mod walk_tests {
         assert!(!c.gets_at(g.w, g.h, at(98.0, 80.0), far, 600.0), "a long gun does not start from the cliff's foot");
     }
 
+    // The share of the map a kind is valued by (`start::map_reach`) counts the spots it gets to, not those a walk's length
+    // finds a way to over the cliff. The failure it holds off: v1a84's 19,488 metal of ground army that never left the
+    // start. The opposite: with no cliff every spot counts, each at its walk
+    #[test]
+    fn spots_past_a_cliff_are_not_counted_as_reached() {
+        let at = |x: f32, z: f32| Vec3::new(x * SQ, 0.0, z * SQ);
+        let (home, spots) = (at(80.0, 80.0), [at(65.0, 90.0), at(150.0, 80.0), at(20.0, 20.0)]);
+        let count = |cliff: &dyn Fn(usize, usize) -> bool| {
+            let (g, c) = land(cliff);
+            let f = c.field(g.w, g.h, home).expect("a field");
+            super::super::start::reached(spots.into_iter(), |p| c.gets_at(g.w, g.h, home, p, 100.0), |p| c.length(g.w, g.h, &f, p, home)).len()
+        };
+        let ring = |x: usize, z: usize| {
+            let out = |a: usize, b: usize| (a..b).contains(&x) && (a..b).contains(&z);
+            out(56, 104) && !out(60, 100)
+        };
+        assert_eq!(count(&ring), 1, "only the spot on the plateau");
+        assert_eq!(count(&|_, _| false), 3, "open ground shuts nothing out");
+    }
+
     // The opposite case: a start or a spot just off the ground that can be stood on is no wall. A start on a ledge goes
     // from the ground beside it, a spot on a ledge is shot at from there, and a ship's start on land is the nearest water
     #[test]
