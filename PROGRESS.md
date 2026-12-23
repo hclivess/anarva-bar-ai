@@ -7,6 +7,18 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: v0.4.1 lost its second 1v2 too (v1a89, Legion)
+
+v1a89: Legion alone against two BARb hard_aggressive (both Armada), Comet Catcher Remake 1.8. **Lost at 24:13**, our
+Commander killed by a Gunslinger. Faults: [docs/spectator/v1a89.md](docs/spectator/v1a89.md).
+
+- **The second extractor stood at 2:52** (the same-map winners' at 0:16). At f=421 the plan was made again and took a
+  Solar in the extractor's place. The game's own tape replayed: 0.4.1 orders the Solar again (v=3597), main (87d3b94)
+  orders the extractor at f=422 (v=17482). So the opening fix acts on this game's real inputs; no real game has played it.
+- Largest faults after it: 26 of 26 extractors lost (one Tick took four, 4:50-6:11); fighters sent in small parties,
+  10,573 metal lost; no answer to their Bulls (4,163 metal killed by them); all 25 constructors lost; our Commander sent
+  1,850 through their army at 24:01 for an extractor worth 16, the way priced at no risk.
+
 ## 2026-12-23: v0.4.1 lost its first 1v2, and what was fixed from it (on main, not installed)
 
 v1a88: Cortex alone against two BARb hard_aggressive (both Armada), Comet Catcher Remake 1.8. **Lost at 17:37.** At 17:00
