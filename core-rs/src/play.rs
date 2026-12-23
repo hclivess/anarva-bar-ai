@@ -1765,6 +1765,15 @@ impl Play {
         self.ally.get(a as usize).copied().unwrap_or(a) != self.ally.get(b as usize).copied().unwrap_or(b)
     }
 
+    /// The teams the engine names as a team's enemies: every one not allied with it, and Gaia, the map's own team, which
+    /// Recoil keeps last (`TeamHandler::LoadFromSetup`, `skirmishAiCallback_getEnemyTeams`). BARb takes 1 off for Gaia, so
+    /// without it here each hosted BARb counted no enemy team at all: the second of two gave all its fighters away
+    /// (`MobileSlave`; v1a92's setup in memory: 12 of 12 never left their lab, in the real v1a90 it led 42 of its own), and
+    /// each took our guns' reach at 0.4 from the first unit it saw, where the real one starts at 90 units
+    fn enemy_teams(&self, team: i32) -> Vec<i32> {
+        (0..=self.teams.len() as i32).filter(|&o| self.foe(o, team)).collect()
+    }
+
     /// the allyteams with a commander standing: the game is over when one is left
     pub fn alive_sides(&mut self) -> Vec<i32> {
         let mut v: Vec<i32> = self.alive_teams().iter().map(|&t| self.ally.get(t as usize).copied().unwrap_or(t)).collect();
@@ -6274,7 +6283,7 @@ impl Play {
                 };
                 Self::list(ids)
             }
-            "getEnemyTeams" => Self::list((0..self.teams.len() as i32).filter(|o| self.foe(*o, team)).collect()),
+            "getEnemyTeams" => Self::list(self.enemy_teams(team)),
             // no team gives another resources here
             "Economy_getReceived" => n(0.0),
             // the bits of the category words asked (Recoil `CCategoryHandler::GetCategories`), read off the tape's defs.
@@ -6839,6 +6848,26 @@ mod tests {
             assert!((fl.make[&id][0] - ext).abs() < 1e-4, "{frames} frames: {}", fl.make[&id][0]);
             assert!((fl.paid[&id] - 1.0).abs() < 1e-4, "{frames} frames paid: {}", fl.paid[&id]);
         }
+    }
+
+    /// BARb's count of its enemy teams (what the world names, less Gaia) is the engine's: one each in 1v1; in 1v2 two for
+    /// the one alone and one for each of the pair, so neither of them gives its fighters away (its rule: enemies < allies /
+    /// 2). The opposite: three against one still do, as in the engine
+    #[test]
+    fn a_hosted_barb_counts_its_enemy_teams_as_in_the_engine() {
+        let counts = |ally: &[i32]| -> Vec<usize> {
+            let mut last: std::collections::BTreeMap<String, String> = Default::default();
+            last.insert("Map_getWidth".into(), "n64".into());
+            last.insert("Map_getHeight".into(), "n64".into());
+            let mut p = Play::new(Facts { last, feat_by_name: Default::default(), first_pos: Vec::new() }, ally.len(), 1);
+            p.ally = ally.to_vec();
+            (0..ally.len() as i32).map(|t| p.enemy_teams(t).len() - 1).collect()
+        };
+        assert_eq!(counts(&[0, 1]), [1, 1]);
+        assert_eq!(counts(&[0, 1, 1]), [2, 1, 1]);
+        let gives = |enemies: usize, allies: usize| (enemies as f32) < allies as f32 / 2.0;
+        assert!(!gives(counts(&[0, 1, 1])[1], 2));
+        assert!(gives(counts(&[0, 1, 1, 1])[1], 3));
     }
 
     /// A basic Solar and an advanced one hit for 100 at frame 0, 60 and 120 through the world's own hits: the basic one

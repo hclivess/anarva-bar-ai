@@ -502,3 +502,10 @@ getter away. What the first games needed:
   `Map_getElevationAt` every map square. In rs248 the Hammers' arc ran into the slope in 640 contacts, 567 of them without a
   shot. Units now step to the nearest place they can fire from (`[ANV-STEP]`, `microShort`/`microStepped` in `[ANV-CHECK]`), and an idle unit with nothing in reach steps to its own reach of a known gun that outreaches it (sim hr1b: a Punisher on radar killed 178 units in 15 minutes, never aimed at).
 - Still blind: cylinder targeting (`cylinderTargeting`) is not in the AI interface; read from the analyzer widget only.
+
+## The practice world: teams and gifts
+
+- `getEnemyTeams` holds Gaia, as the engine's list does (`Play::enemy_teams`); BARb counts it less one. Without Gaia a
+  hosted BARb had no enemy team: our guns' reach at 0.4 for it, and the second of two gave its fighters away.
+- Still unmodelled: units and resources given from one AI to another (`COMMAND_SEND_UNITS`, `COMMAND_SEND_RESOURCES`).
+  `misses` counts only the questions left unanswered; one answered wrongly, as this was, shows nowhere.

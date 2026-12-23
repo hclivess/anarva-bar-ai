@@ -7,6 +7,22 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-24: the practice games' BARb was not the real one: it was told of no enemy team
+
+- The owner: "you win every game in memory and lose every game in real" / "find out whats wrong, focus on it". The
+  engine's list of enemy teams (`getEnemyTeams`) holds Gaia, the map's own team; BARb counts the list less one
+  (`SpringCallback.cpp`, `GetEnemyTeamSize`). Our world answered without Gaia, so every BARb it hosted counted no enemy.
+- Read in BARb's source, two things follow. In 1v1 and 1v2, `adaptive_threat_range` (90 enemies a team before it starts,
+  down to 0.4) divides by that count: our guns' reach was taken at 0.4 from the first unit seen; in the real game it is
+  whole until 90. In 1v2, a BARb with fewer enemies than half its side becomes the other's helper and gives its fighters
+  away, which our world did not carry out: they stood at their lab for ever.
+- So every practice result before this one, 1v1 too, was against another BARb than the real games'. None of them says how
+  a version does.
+- Fixed: `Play::enemy_teams` answers with Gaia. Test `a_hosted_barb_counts_its_enemy_teams_as_in_the_engine`: fails on
+  the old answer (236 pass, 1 fails), passes with it (237).
+- Still open: how much of the gap this closes (the practice games are replayed next, beside v1a92); units given from one
+  AI to another are still not carried out.
+
 ## 2026-12-23: what a raider left alone would take is wrong both ways (measured, nothing changed yet)
 
 - v1a91 f=24607: 56 of ours went at a Stout and what stood with it, near even (6,051 v 6,013), because that one Stout was
