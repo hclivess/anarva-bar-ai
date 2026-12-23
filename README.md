@@ -1395,7 +1395,9 @@ killed=`, written where the attack book opens it) and says who went (`[ANV-SENT]
 wrote these lines (`brain/stance.rs` was out of the build), so this tool and its gates read nothing. This sets the forecast against the game: the metal the members lost
 by the fight's end (walk and fight seconds, or the squad's next act; `[ANV] lost ... at= f= u=`), and the metal of theirs
 killed within the walk's length of the place (at least 500, a measuring choice of the tool; `[ANV] killed ... at= f=`).
-It prints each game's totals and the fights whose losses ran farthest over their forecast. Feeds the `misjudged`,
+It prints each game's totals and the fights whose losses ran farthest over their forecast. Losses are split three ways:
+to a killer known when the fight was sent, to one first seen after, and to one the log never named (`by=-`, about a
+third of v1a81's and v1a82's; until 2026-12-23 these counted as unknown foes). Feeds the `misjudged`,
 `overrated` and `unclosed` gates and the overview. `python -I tools/fight_close.py runs/sim/fc_od104_0 [more runs]
 [--worst N]`
 

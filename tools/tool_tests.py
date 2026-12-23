@@ -11,6 +11,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import army_close  # noqa: E402
 import attack  # noqa: E402
+import fight_close  # noqa: E402
 import hold_check  # noqa: E402
 import stop_gates  # noqa: E402
 
@@ -241,6 +242,24 @@ class ArmyClose(unittest.TestCase):
         plans, made, cons = army_close.read(lines, {"armpw": (54, "fighter")})
         self.assertEqual((plans, made), ([(100.0, (float("inf"), 0.0, 4.0, 100.0))], [(130.0, 54, "fighter")]))
         self.assertEqual(cons, [(110.0, (112.0, 20.0, 1.0))])
+
+
+class FightCloseNames(unittest.TestCase):
+    """`fight_close.py` tells a foe not known when the fight was sent apart from a killer the log couldn't name (v1a81:
+    both read as unknown, and 40k metal was blamed on scouting)"""
+
+    TEXT = """[ANV-DEF] armpw hp=1 m=50
+[ANV-STANCE] f=1000 squad=#1 n=3 at=(0,0) strike to=(100,0) #9 rate=1 gain=1 walk=10s fight=10s ours=150 theirs=10 lost=0 killed=10
+[ANV-SENT] f=1000 squad=#1 members=1,2,3
+[ANV] lost armpw t=40s by=- at=(1,1) f=1200 u=1 kid=-1 since=-1
+[ANV] lost armpw t=40s by=corllt at=(1,1) f=1210 u=2 kid=7 since=1100
+[ANV] lost armpw t=40s by=corllt at=(1,1) f=1220 u=3 kid=8 since=900
+"""
+
+    def test_each_loss_in_its_own_group(self):
+        """One loss of each sort: known, first seen after the order, and never named"""
+        x = fight_close.close_text(self.TEXT)[0]
+        self.assertEqual((x["lost_known"], x["lost_unknown"], x["lost_unnamed"], x["lost"]), (50.0, 50.0, 50.0, 150.0))
 
 
 class GateRunsAll(unittest.TestCase):

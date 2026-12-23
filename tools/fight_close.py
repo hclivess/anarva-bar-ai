@@ -71,10 +71,12 @@ def close_text(text):
             end = min(end, x["next"])
         reach = max(math.dist(x["at"], x["to"]), SPREAD)
         gone = [(k, by, since) for (f, u, k, by, since) in lost if x["f"] <= f <= end and u in members]
-        # what was lost to a killer we knew when the fight was sent (the forecast could count it), and to one we came
-        # to know only after (or never: `since=-1`)
+        # what was lost to a killer we knew when the fight was sent (the forecast could count it), to one we came to
+        # know only after, and to one the engine never named to us (`by=-`). The last says nothing of what we knew: it
+        # was counted as unknown, and v1a81's strikes read as 40k metal lost to foes never scouted (2026-12-23)
         x["lost_known"] = sum(cost.get(k, 0.0) for k, _, s in gone if s is not None and 0 <= s <= x["f"])
-        x["lost_unknown"] = sum(cost.get(k, 0.0) for k, _, s in gone if s is not None and not 0 <= s <= x["f"])
+        x["lost_unnamed"] = sum(cost.get(k, 0.0) for k, by, s in gone if s is not None and by == "-")
+        x["lost_unknown"] = sum(cost.get(k, 0.0) for k, by, s in gone if s is not None and by != "-" and not 0 <= s <= x["f"])
         took = [k for (f, p, k) in killed if x["f"] <= f <= end and math.dist(p, x["to"]) <= reach]
         x["lost"] = sum(cost.get(k, 0.0) for k, _, _ in gone)
         x["killed"] = sum(cost.get(k, 0.0) for k in took)
@@ -93,12 +95,13 @@ def show(name, xs, worst):
     ak = sum(x["killed"] for x in xs)
     print(f"{name}: {len(xs)} fights sent; forecast lost {fl:.0f} killed {fk:.0f}; happened lost {al:.0f} killed {ak:.0f}"
           f" (lost {al / max(fl, 1):.2f}x the forecast, killed {ak / max(fk, 1):.2f}x); of the lost, to foes known when"
-          f" sent {sum(x.get('lost_known', 0) for x in xs):.0f}, unknown then {sum(x.get('lost_unknown', 0) for x in xs):.0f}")
+          f" sent {sum(x.get('lost_known', 0) for x in xs):.0f}, unknown then {sum(x.get('lost_unknown', 0) for x in xs):.0f},"
+          f" killer not named {sum(x.get('lost_unnamed', 0) for x in xs):.0f}")
     for x in sorted(xs, key=lambda x: x["f_lost"] - x["lost"])[:worst]:
         print(f"   f={x['f']} {x['f'] // 1800}:{x['f'] // 30 % 60:02d} {x['act']} #{x['target']} n={x['n']}"
               f" walk={x['walk']}s ours={x['ours']} theirs={x['theirs']}: lost {x['lost']:.0f} (forecast {x['f_lost']}),"
               f" killed {x['killed']:.0f} (forecast {x['f_killed']}) by {','.join(x['by']) or '-'}"
-              f" [known {x.get('lost_known', 0):.0f} unknown {x.get('lost_unknown', 0):.0f}]")
+              f" [known {x.get('lost_known', 0):.0f} unknown {x.get('lost_unknown', 0):.0f} not named {x.get('lost_unnamed', 0):.0f}]")
 
 
 def main():
