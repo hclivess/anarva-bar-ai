@@ -1508,6 +1508,12 @@ the next 60 and 120 s, and counts the forecasts within half to twice, over and u
 showed the forecast 4 to 11 times too high in the first two minutes and, never renewed after 2:26-3:57, a quarter of what
 was made from 6:00 on.
 
+#### `expand_close.py`: when the orders said our next extractors would stand, against when they did
+A builder's order is chosen for the extractor spots its plan opens and when (`x`), the largest part of an opening's value;
+the plan logs those times (`xt=1@16/2@106`: the next one 16 s from then, the second 106 s).
+`python -I tools/expand_close.py <infolog>...` sets each chosen order's times against the extractors that stood after it, by
+how many stood and not by place, and counts those within half to twice, too soon, too late and never.
+
 #### `shots.py`: how weapons really land
 Damage landed per shot fired against the def's damage, split by the target's speed and by the distance as a share of
 range, over the deep capture: what the AI's `[ANV-LAND] share=` should read. `python tools/shots.py --weapon NAME`

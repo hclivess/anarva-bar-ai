@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import army_close  # noqa: E402
+import expand_close  # noqa: E402
 import attack  # noqa: E402
 import fight_close  # noqa: E402
 import hold_check  # noqa: E402
@@ -242,6 +243,27 @@ class ArmyClose(unittest.TestCase):
         plans, made, cons = army_close.read(lines, {"armpw": (54, "fighter")})
         self.assertEqual((plans, made), ([(100.0, (float("inf"), 0.0, 4.0, 100.0))], [(130.0, 54, "fighter")]))
         self.assertEqual(cons, [(110.0, (112.0, 20.0, 1.0))])
+
+
+class ExpandClose(unittest.TestCase):
+    """`expand_close.py`: the chosen order's extractor times are set against the extractors that stood after it, and one that
+    never stood is told, not left out"""
+    LINES = ["[t=1][f=0000300] x: [ANV] built cormex t=10s",
+             "[t=1][f=0000600] x: [ANV-BELOW] f=600 u=7 lab@1,2:got=9[lab0 to=1 xt=1@99/2@120 99,120] mex@3,4:got=8[lab1 xt=1@20/2@60 20,60]",
+             "[t=1][f=0000600] x: [ANV-ORDER] f=600 u=7 n=2 best=9 ratio_first=9 order mex@3,4(v=1 b=2 w=3) > lab@1,2(v=1 b=2 w=3)",
+             "[t=1][f=0001800] x: [ANV] built cormex t=60s"]
+
+    def test_the_first_jobs_plan_is_the_promise(self):
+        said, stood = expand_close.read(self.LINES)
+        self.assertEqual((said, stood), ([(20.0, {1: 20.0, 2: 60.0})], [10.0, 60.0]))
+
+    def test_one_that_never_stood_is_told(self):
+        said, stood = expand_close.read(self.LINES)
+        self.assertEqual(expand_close.close(said, stood, 100.0), [(20.0, 1, 20.0, 40.0), (20.0, 2, 60.0, None)])
+
+    def test_one_not_due_yet_is_no_miss(self):
+        said, stood = expand_close.read(self.LINES)
+        self.assertEqual(expand_close.close(said, stood, 50.0), [(20.0, 1, 20.0, 40.0)])
 
 
 class FightCloseNames(unittest.TestCase):

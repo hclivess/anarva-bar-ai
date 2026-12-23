@@ -1063,56 +1063,22 @@ impl Defs {
             })
             .sum()
     }
-    /// The longest reach of a's weapons that can hit t. A bomb has none: the engine releases it over the target, so the
-    /// bomber flies to what it hits whatever its weapon's range reads (rs089: a Crasher read as unable to fire on a
-    /// Thunderbird - its range is shorter than the bomb's - `f=9870 corcrash #24554 ... us=248 them=0`, and three
-    /// Crashers killed both Thunderbirds, the Banshee and the Construction Aircraft by 6:00)
-    /// The weapons of `a` that can hurt `t` where it stands (as `range_vs` counts them)
+    /// The weapons of `a` that can hurt `t` where it stands (`hurts`), bombs left out: they have no reach of their own
     pub fn can_hit<'a>(&self, a: &'a Def, t: &'a Def) -> impl Iterator<Item = &'a Weapon> + 'a {
-        a.weapons.iter().filter(move |w| {
-            !w.shield
-                && !w.manual
-                && w.kind != "AircraftBomb"
-                && (w.only_target & t.category) != 0
-                && hits_where(w, t)
-                && w.damages.get(t.armor).copied().unwrap_or(0.0) > 0.0
-        })
+        a.weapons.iter().filter(move |w| w.kind != "AircraftBomb" && hurts(w, t))
     }
 
     /// `range_vs` against a target `dy` above the shooter: each weapon's reach at that height (Weapon::reach_at)
     pub fn range_vs_at(&self, a: &Def, t: &Def, dy: f32) -> f32 {
-        a.weapons
-            .iter()
-            .filter(|w| {
-                !w.shield
-                    && !w.manual
-                    && w.kind != "AircraftBomb"
-                    && (w.only_target & t.category) != 0
-                    && hits_where(w, t)
-                    && w.damages.get(t.armor).copied().unwrap_or(0.0) > 0.0
-            })
-            .map(|w| w.reach_at(dy))
-            .fold(0.0, f32::max)
+        self.can_hit(a, t).map(|w| w.reach_at(dy)).fold(0.0, f32::max)
     }
 
+    /// The longest reach of a's weapons that can hit t. A bomb has none: the engine releases it over the target, so the
+    /// bomber flies to what it hits whatever its weapon's range reads (rs089: a Crasher read as unable to fire on a
+    /// Thunderbird - its range is shorter than the bomb's - `f=9870 corcrash #24554 ... us=248 them=0`, and three
+    /// Crashers killed both Thunderbirds, the Banshee and the Construction Aircraft by 6:00)
     pub fn range_vs(&self, a: &Def, t: &Def) -> f32 {
-        a.weapons
-            .iter()
-            .filter(|w| {
-                !w.shield
-                    && !w.manual
-                    && (w.only_target & t.category) != 0
-                    && hits_where(w, t)
-                    && w.damages.get(t.armor).copied().unwrap_or(0.0) > 0.0
-            })
-            .map(|w| {
-                if w.kind == "AircraftBomb" {
-                    0.0
-                } else {
-                    w.range
-                }
-            })
-            .fold(0.0, f32::max)
+        self.can_hit(a, t).map(|w| w.range).fold(0.0, f32::max)
     }
 }
 
@@ -1165,6 +1131,17 @@ fn dodge_run(w: &Weapon, t: &Def) -> f32 {
     ((t.radius + w.aoe) / miss.max(f32::EPSILON)).min(1.0)
 }
 
+/// Whether a shot of `w` can hurt `t` at all: no shield and nothing fired by hand, a kind of target the game lets it aim at
+/// (a submarine's torpedo takes everything but hovercraft), where that target is (`hits_where`), and damage to its armour
+pub fn hurts(w: &Weapon, t: &Def) -> bool {
+    !w.shield
+        && !w.manual
+        && (w.only_target & t.category) != 0
+        && hits_where(w, t)
+        && w.damages.get(t.armor).copied().unwrap_or(0.0) > 0.0
+}
+
+/// Whether `w` reaches the element `t` is in: a torpedo hits only what is in water
 pub fn hits_where(w: &Weapon, t: &Def) -> bool {
     w.kind != "TorpedoLauncher" || t.in_water
 }
@@ -1254,6 +1231,26 @@ mod tests {
         assert_eq!(unmasked(&defs, 3, 8), None);
         assert_eq!(unmasked(&defs, 3, 7), None);
         assert_eq!(unmasked(&defs, -1, 7), None);
+    }
+    /// A torpedo as the game defines a submarine's (`onlytargetcategory = "NOTHOVER"`, armsub.lua): bit 1 is NOTHOVER
+    fn torpedo() -> Weapon {
+        Weapon { kind: "TorpedoLauncher".into(), only_target: 1, range: 500.0, damages: vec![100.0], ..Default::default() }
+    }
+    /// A target of the category bits `category`, in water or not
+    fn target(category: i32, in_water: bool) -> Def {
+        Def { category, in_water, ..Default::default() }
+    }
+    /// The owner, 2026-12-23: "a submarine cannot attack a hovercraft". It floats over the water the torpedo runs in, so
+    /// only its category (HOVER, bit 2) keeps it safe.
+    #[test]
+    fn a_submarine_cannot_hurt_a_hovercraft() {
+        assert!(!hurts(&torpedo(), &target(2, true)));
+    }
+    /// The opposite: the same torpedo hurts a ship, and nothing that stands on land.
+    #[test]
+    fn a_submarine_hurts_a_ship_and_nothing_on_land() {
+        assert!(hurts(&torpedo(), &target(1, true)));
+        assert!(!hurts(&torpedo(), &target(1, false)));
     }
     #[test]
     fn splash_falloff_means() {

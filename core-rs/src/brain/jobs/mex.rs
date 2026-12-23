@@ -74,7 +74,14 @@ impl Brain {
             // with its walk, hold, raid and retake (v1a42 replayed, 21:00)
             let mut near: Vec<(usize, f32)> = self.spots.iter().enumerate().map(|(i, s)| (i, o.pos.d2(&s.pos))).collect();
             near.sort_by(|x, y| x.1.total_cmp(&y.1).then(x.0.cmp(&y.0)));
-            let mut worth: Vec<(Vec3, f32, f32)> = Vec::new();
+            // - but until our first lab is begun the spot next in line behind each one worth taking is weighed too (`Ahead`): the
+            // builder lays out the whole opening then, and an order can only hold two extractors before the lab when both are
+            // on its list. Left out, the 1v2 lost at 17:37 (v1a88) planned at 0:00 with the spots 27 and 22 s off and without
+            // (2192,544), 7 s from the first: lab at 0:48, that second extractor at 3:27. On the list alone it still waited for
+            // the lab (2:37, sims op_n44_0-3); with the lab's metal counted once (`moved`, lab.rs) two stood by 1:51
+            // (op_n46_0-3). The same-map winners had three by 1:00
+            let opening = framed.is_none() && walked.is_none() && self.labs_since().is_none();
+            let mut worth: Vec<Ahead> = Vec::new();
             // and one behind a spot that is a loss is a worse one, left out: the walk there is longer, it brings no more, it
             // lies nearer their base and no fighter of ours is nearer to it. What makes the near one a loss (the raid that
             // comes, the frame shot, the builder at risk) only grows on the way there, and a player who can't hold the next
@@ -92,8 +99,14 @@ impl Brain {
                 if walked.is_some_and(|p| p.d2(&s.pos) >= on_spot.max(g.extractor_radius())) {
                     continue;
                 }
-                if framed.is_none() && walked.is_none() && worth.iter().any(|w| w.1 < away && w.0.d2(&s.pos) < away && w.2 >= s.metal) {
-                    continue;
+                // whether it is the one next in line behind a spot worth taking (`opening`, above)
+                let mut next = false;
+                if framed.is_none() && walked.is_none() {
+                    match in_line(&mut worth, &s.pos, away, s.metal, opening) {
+                        Line::Behind => continue,
+                        Line::Next => next = true,
+                        Line::Free => {}
+                    }
                 }
                 // an extractor of ours that makes less than this one is a spot too: built over, it makes the difference
                 // (a player's advanced constructors go to their extractors first; rs077: BARb's advanced lab at 13:39,
@@ -373,7 +386,7 @@ impl Brain {
                 let v = gain * kept + ge - (paid + rebuild + guard_m) * eco.p_m - risk - idle;
                 // (an extractor built over ours hides no open spot: it brings only the difference)
                 if v > 0.0 && is_open {
-                    worth.push((s.pos, away, s.metal));
+                    worth.push(Ahead { pos: s.pos, away, metal: s.metal, followed: next });
                 } else if v <= 0.0 {
                     lost.push((s.pos, away, gm, foe_at, guard, is_open));
                 }
@@ -424,6 +437,82 @@ impl Brain {
             return Then::NextOption;
         }
         Then::NextKind
+    }
+}
+
+/// A spot worth taking, as the spots further out are held against it (`in_line`)
+struct Ahead {
+    /// where it lies
+    pos: Vec3,
+    /// how far it is from the builder
+    away: f32,
+    /// the metal it gives
+    metal: f32,
+    /// the spot next in line behind it is on the list already, or it is one itself: no further one is
+    followed: bool,
+}
+
+/// How a spot stands to the spots worth taking nearer to the builder
+#[derive(Debug, PartialEq)]
+enum Line {
+    /// on the way of none of them: weighed on its own
+    Free,
+    /// the first one behind them, in the opening: weighed, for the order that takes both
+    Next,
+    /// behind one of them: left for the pick made there
+    Behind,
+}
+
+/// Where a spot `away` from the builder lies among those worth taking (`worth`): behind one that is nearer to the builder,
+/// nearer to this spot than the builder is, and brings as much. In the `opening` the first one behind is told apart, one
+/// for each spot ahead and none behind that one, so the list at most doubles and never follows a line across the map
+fn in_line(worth: &mut [Ahead], pos: &Vec3, away: f32, metal: f32, opening: bool) -> Line {
+    let ahead = |w: &Ahead| w.away < away && w.pos.d2(pos) < away && w.metal >= metal;
+    if !worth.iter().any(ahead) {
+        return Line::Free;
+    }
+    if !opening || worth.iter().any(|w| ahead(w) && w.followed) {
+        return Line::Behind;
+    }
+    worth.iter_mut().filter(|w| ahead(w)).for_each(|w| w.followed = true);
+    Line::Next
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::{Ahead, Line, in_line};
+    use crate::game::Vec3;
+
+    /// A place on flat ground
+    fn at(x: f32, z: f32) -> Vec3 {
+        Vec3 { x, y: 100.0, z }
+    }
+
+    /// The first extractor of v1a88 at 0:00, beside the commander
+    fn first() -> Vec<Ahead> {
+        vec![Ahead { pos: at(1904.0, 784.0), away: 60.0, metal: 2.3, followed: false }]
+    }
+
+    // the second extractor of v1a88, 7 s past the first: left off the list, it was built at 3:27
+    #[test]
+    fn the_opening_sees_the_spot_next_to_the_first() {
+        assert_eq!(in_line(&mut first(), &at(2192.0, 544.0), 420.0, 2.3, true), Line::Next);
+    }
+
+    // the opposites: one for each spot ahead, and none once a lab is begun
+    #[test]
+    fn one_spot_behind_each_and_only_in_the_opening() {
+        let mut w = first();
+        assert_eq!(in_line(&mut w, &at(2192.0, 544.0), 420.0, 2.3, true), Line::Next);
+        assert_eq!(in_line(&mut w, &at(2500.0, 400.0), 760.0, 2.3, true), Line::Behind);
+        assert_eq!(in_line(&mut first(), &at(2192.0, 544.0), 420.0, 2.3, false), Line::Behind);
+    }
+
+    // and a richer spot, or one the other way, is weighed on its own as before
+    #[test]
+    fn a_richer_spot_or_one_the_other_way_is_free() {
+        assert_eq!(in_line(&mut first(), &at(2192.0, 544.0), 420.0, 4.6, true), Line::Free);
+        assert_eq!(in_line(&mut first(), &at(1500.0, 784.0), 380.0, 2.3, true), Line::Free);
     }
 }
 

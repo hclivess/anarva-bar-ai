@@ -906,6 +906,40 @@ pub fn mean_capped(path: &[f32], after: f32, left: f32, cap: f32) -> f32 {
     sum / n
 }
 
+/// The metal a second our jobs leave over in the forecast's first `k` seconds (whole, one at least): what the store gains
+/// from `now` and what it throws away on the way. The path holds the store at the end of each second (`sim::State::run`
+/// pushes it after the step), so the store after `k` seconds is its entry `k - 1`. Read at `k`, a forecast of one second
+/// counted our income twice: at 0:13 of v1a88's opening 8.6 a second were left of an income of 4.3, the Bot Lab read as
+/// fed in full, an extractor's metal fell from the lab's price to 1 (v 40,305 at 0:00, 2,911 at 0:13) and the second
+/// extractor went behind the lab: 2:37, the same-map winners' third by 1:00
+fn unspent(path: &[f32], spill: &[f32], now: f32, k: f32) -> f32 {
+    let end = path.get((k as usize).saturating_sub(1)).or(path.last()).copied().unwrap_or(now);
+    (end - now) / k + mean(spill, 0.0, k)
+}
+
+#[cfg(test)]
+mod unspent_tests {
+    use super::unspent;
+
+    // v1a88 at 0:13: 964 in store, 4.3 a second, no job drawing
+    #[test]
+    fn one_second_leaves_one_second_of_income() {
+        let path: Vec<f32> = (1..=20).map(|t| 964.0 + 4.3 * t as f32).collect();
+        for k in [1.0, 2.0, 10.0] {
+            let u = unspent(&path, &[0.0; 20], 964.0, k);
+            assert!((u - 4.3).abs() < 0.01, "{u} over {k} s");
+        }
+    }
+
+    // the opposites: a full store's overflow is still all of it, and jobs that draw more than we make leave less than none
+    #[test]
+    fn a_full_store_and_a_draining_one_keep_their_sense() {
+        assert!((unspent(&[1000.0; 20], &[4.3; 20], 1000.0, 1.0) - 4.3).abs() < 0.01);
+        let path: Vec<f32> = (1..=20).map(|t| 500.0 - 6.0 * t as f32).collect();
+        assert!((unspent(&path, &[0.0; 20], 500.0, 5.0) + 6.0).abs() < 0.01);
+    }
+}
+
 /// The mean of a per-second path over `left` seconds from `after`; past its end, its last second goes on
 pub fn mean(path: &[f32], after: f32, left: f32) -> f32 {
     let Some(&last) = path.last() else { return 0.0 };
@@ -1615,8 +1649,7 @@ impl Brain {
         // `assist_lab`). With no chain planned the forecast says nothing past the jobs under way
         let chained = base.after.iter().any(|a| a.is_some());
         let k = (if chained { planned } else { now }).min(self.horizon(g)).ceil().max(1.0);
-        let end = out.m_path.get(k as usize).or(out.m_path.last()).copied().unwrap_or(m_cur);
-        eco.unspent_m = (end - m_cur) / k + mean(&out.m_spill, 0.0, k);
+        eco.unspent_m = unspent(&out.m_path, &out.m_spill, m_cur, k);
         eco.spill_e = mean(&out.e_spill, 0.0, now) * now;
         eco.base = std::rc::Rc::new(base);
         eco.e_path = std::rc::Rc::new(out.e_path.clone());
@@ -10555,6 +10588,11 @@ impl Brain {
                     // (rs172: `lab@2384,1408:got=5687[lab0 b1]` against 6150, lab at 2:13, one extractor by 3:00;
                     // the winner 1415ee6a's constructor took the corner at 2:54, its lab done at 1:10)
                     let _tx = TimeOnDrop::new(self, "plans.expand");
+                    // when each open spot stands by this plan (its own jobs, the crew's, the lab's constructors'), the
+                    // promise `x` is made of: logged (`xt=`) and closed against the extractors that stood by
+                    // tools/expand_close.py. Never closed before, `x` decided the opening at ten times the plan's own
+                    // jobs (v1a87 f=2: `v=9219 x=111739`, energy first; the second extractor stood at 2:37)
+                    let mut stands: Vec<f32> = Vec::new();
                     let expand: f32 = lab
                         .zip(con)
                         .and_then(|(l, cd)| {
@@ -10730,6 +10768,7 @@ impl Brain {
                                     if net > 0.0 {
                                         *c = done;
                                         sum += net;
+                                        stands.push(done);
                                         continue;
                                     }
                                 }
@@ -10742,10 +10781,19 @@ impl Brain {
                                     free += each;
                                     sum += net;
                                 }
+                                stands.push(if net > 0.0 { done } else { by_order });
                             }
                             Some(sum)
                         })
                         .unwrap_or(0.0);
+                    // the promise in short: when the 1st, 2nd, 3rd, 5th, 8th, 13th, 21st and 34th open spot stands
+                    stands.retain(|t| *t < h);
+                    stands.sort_by(f32::total_cmp);
+                    let promised = [1, 2, 3, 5, 8, 13, 21, 34]
+                        .iter()
+                        .filter_map(|&n| stands.get(n - 1).map(|t| format!("{n}@{t:.0}")))
+                        .collect::<Vec<_>>()
+                        .join("/");
                     // what the plan makes and throws away: each job above is counted for what it makes to the horizon,
                     // its metal worth pM whether or not the store had room for it. Uncharged, an extractor 41 s out
                     // scored full while the store spilt for want of energy to spend it, and no energy job could show its
@@ -10808,7 +10856,7 @@ impl Brain {
                     Some((
                         held,
                         format!(
-                            "lab{lab_at} b{} made={made:.0} v={base:.0} x={expand:.0} spill={spill:.0} wm={lost_m:.0} ws={sunk:.0} we={lost_e:.0} to={end:.0} ",
+                            "lab{lab_at} b{} made={made:.0} v={base:.0} x={expand:.0} spill={spill:.0} wm={lost_m:.0} ws={sunk:.0} we={lost_e:.0} to={end:.0} xt={promised} ",
                             out.builders
                         ) + &out.done[k0..]
                             .iter()

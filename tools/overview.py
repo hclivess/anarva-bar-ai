@@ -108,6 +108,8 @@ def steps(run):
          PY + [t("hold_check.py"), run], ROOT, None),
         ("army_close", "the fighters our labs were forecast to make in the next 60 and 120 s, which hold each new spot, against "
          "the fighters made (CLAUDE.md: close every forecast)", PY + [t("army_close.py"), os.path.join(g, "infolog.txt")], ROOT, None),
+        ("expand_close", "when the chosen orders said our next extractors would stand, against when they stood (CLAUDE.md: close "
+         "every forecast)", PY + [t("expand_close.py"), os.path.join(g, "infolog.txt")], ROOT, None),
         ("fight_close", "each army fight's forecast closed with what happened: what the squad sent was forecast to lose and "
          "kill, against what it lost and what died at the place (CLAUDE.md: close every forecast)",
          PY + [t("fight_close.py"), g, "--worst", "8"], ROOT, None),

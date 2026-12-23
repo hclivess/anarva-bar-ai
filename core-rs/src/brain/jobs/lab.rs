@@ -296,10 +296,7 @@ impl Brain {
                 let disp = if twin {
                     0.0
                 } else {
-                    (dm - free)
-                        .max(0.0)
-                        .min(eco.spend_m)
-                        .min(eco.m_inc + eco.m_cur / left.max(f32::EPSILON))
+                    moved(dm, free, eco.spend_m, eco.m_inc + eco.m_cur / left.max(f32::EPSILON))
                 };
                 let flow = dm.min(free + disp);
                 // and the units need their energy too: what our income and store leave over after what is drawn now,
@@ -525,6 +522,35 @@ impl Brain {
         }
         (cx.planned, cx.planned_e, cx.lab_rate) = (planned, planned_e, lab_rate);
         Then::NextKind
+    }
+}
+
+/// The metal a second a lab drawing `dm` takes over from our other spending (`spend`), beyond the `free` metal it has: the
+/// two together never more than `pays`, what our income and store pay a second. The free metal is part of that income:
+/// held to `pays` alone, it was counted twice. At 0:13 of v1a88's opening 4.9 a second were all there was, all of it
+/// free, and 2.7 more were moved: the Bot Lab read as fed its whole 7.6, more metal as worth 1 to it, and the second
+/// extractor went behind the lab
+fn moved(dm: f32, free: f32, spend: f32, pays: f32) -> f32 {
+    (dm - free).max(0.0).min(spend).min((pays - free).max(0.0))
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::moved;
+
+    // v1a88 at 0:13: all of the 4.9 a second is free already, nothing is left to move
+    #[test]
+    fn free_metal_is_not_moved_a_second_time() {
+        assert_eq!(moved(7.6, 4.9, 6.1, 4.9), 0.0);
+        assert!((moved(7.6, 3.0, 6.1, 4.9) - 1.9).abs() < 0.01);
+    }
+
+    // the opposite: all income spent and none free, a lab still takes that metal over, up to its draw (rs080's advanced
+    // Bot Lab, never built while all income was spent)
+    #[test]
+    fn spent_metal_still_moves_to_the_lab() {
+        assert_eq!(moved(7.6, 0.0, 20.0, 20.0), 7.6);
+        assert_eq!(moved(30.0, 0.0, 20.0, 25.0), 20.0);
     }
 }
 
