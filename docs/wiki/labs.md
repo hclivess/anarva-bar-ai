@@ -208,6 +208,9 @@ Unarmed builder options: `constructor_value` at a metal price of 1, over its cos
 
 ### Constructor value (`constructor_value`, econ.rs:7522; `constructor_value_now`, econ.rs:7726)
 
+A spot a raider reaches before its extractor stands is worth what its frame keeps (`frame_deal`), the same reading the
+builder that would go there makes (v1a88 27814: 73 spots counted as jobs here, all refused by the builders).
+
 Cached per frame by a hash of the economy (rs108). What one more constructor adds over H:
 
 - **Metal worth** `worth(m, from, span)`: metal before the armies meet is put in the lab's best fighter (by

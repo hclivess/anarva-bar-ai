@@ -7,7 +7,24 @@ and [TACTICS.md](TACTICS.md).
 
 
 
-## 2026-12-23: our Commander's D-gun killed our own (on a branch, not played)
+## 2026-12-23: v0.4.1 lost its first 1v2, and what was fixed from it (on main, not installed)
+
+v1a88: Cortex alone against two BARb hard_aggressive (both Armada), Comet Catcher Remake 1.8. **Lost at 17:37.** At 17:00
+we had 1 extractor against 44, income 6.7 against 129, army 226 against 11,533. The second extractor came at 3:27 and none
+was built from 7:27 to 12:46. Faults: [docs/spectator/v1a88.md](docs/spectator/v1a88.md).
+
+- **Opening.** Second extractor at 98 s instead of 157 s in memory on this map (`Line`, `unspent`, `moved`). On Acidic
+  Quarry, where the new opening starts with an Aircraft Plant, 4 of 4 memory games were won (19:53, 20:29, 20:28, 30:11).
+- **Extractor spots refused for raiders who had gone elsewhere** (`tour_failed`). On the game's tape, blocked entries fell
+  from 183 of 241 to 64 of 125. Better, not solved.
+- **Constructors bought with nothing to build** (`frame_deal`). The lab counted 73 spots as jobs that every builder refused,
+  because only the builder asked whether a raider reaches the spot before the extractor stands. Both now ask the same
+  function. On the tape from 7:27, constructors fell from 4 of 12 lab picks to 1 of 22. The tape is fixed, so this shows
+  the choice changing, not a game won. `frame_tests` fails with the rule off.
+- **Solars that shut when hit**, theirs and ours, are in the world in memory and in what a raid is worth.
+- **Not checked yet:** a real game, `gate.py`, and full memory games with `frame_deal`.
+
+## 2026-12-23: our Commander's D-gun killed our own (on main, not played)
 
 - **v1a88, read from the tape's damage events:** the order flies 30-35 frames after it is given. The shot that killed our
   last extractor and a Solar was f=13380 (`gain=2822 ours=461`), not f=13410; the one that killed seven Construction Bots was

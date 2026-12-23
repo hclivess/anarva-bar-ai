@@ -1,7 +1,7 @@
 //! The builder's mex jobs: kind `mex` of `JOB_KINDS`, weighed for each option in `Brain::jobs`.
 
 use crate::brain::Brain;
-use crate::brain::econ::{Eco, Pick, TimeOnDrop, energy_rate, exposure};
+use crate::brain::econ::{Eco, Pick, TimeOnDrop, energy_rate, exposure, frame_deal};
 use crate::brain::jobs::{JobCtx, Then};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
@@ -303,7 +303,7 @@ impl Brain {
                 // the builder is at risk too (when a raider can first be there, and its own hold: `mex_facts_at`)
                 // - one we see comes when it is this spot's turn, from where it is once the builder stands here: the ground is
                 // empty until then (`raid_turn`)
-                let (reach, own) = (self.raid_come(g, s.pos, (ready, raider), tt, o.pos), or_whole(f.own));
+                let (reach, own) = (self.raid_come(g, s.pos, (ready, raider), tt, Some(o.pos)), or_whole(f.own));
                 // and the commander is the one unit their whole army comes for: where its death ends the game, a raid
                 // the spot's guard beats is not the fight it meets - the share it is held at is the whole army's
                 // (rs075: armcom at (3636,2891), 2100 out, `held=1.00 ... risk=72` against the raid mix, killed by
@@ -359,21 +359,15 @@ impl Brain {
                 // (asked only of a spot whose metal is worth its cost with the frame standing: at any price of metal the
                 // others are a loss already)
                 let pays = gm * kept > paid + rebuild + (risk + idle) / eco.p_m.max(f32::EPSILON) + guard_m;
-                let (kept, lost_f, won_f) = if !towered && reach < tt + tb && pays {
-                    let done = ((reach - tt) / tb.max(f32::EPSILON)).clamp(0.0, 1.0);
+                let (kept, paid, won_f) = frame_deal(kept, paid, d.value(ev), (reach, tt, tb), !towered && pays, || {
                     let frame = crate::brain::FrameMeet::new(d.health, tt, tb, reach);
                     // an armed builder (the commander) fights for its own frame
-                    let w = if b.is_armed() {
+                    if b.is_armed() {
                         self.spot_held(s.pos, d, &f.raid, f.raid_hp, whole, Some(frame), Some(bid), None)
                     } else {
                         self.frame_held_memo(s.pos, d, &f.raid, f.raid_hp, whole, frame)
-                    };
-                    (kept * w, d.value(ev) * done * (1.0 - w), w)
-                } else {
-                    (kept, 0.0, 1.0)
-                };
-                // the cost of one that dies is what went in by then (`lost_f`); of one that stands, the whole
-                let paid = paid * won_f + lost_f;
+                    }
+                });
                 // its energy over the time it stands: an upkeep is met by building the energy for it, which a player
                 // does rather than skip the extractor - the shortage's price holds only until that producer stands
                 // (rs179 0:36: `pE=15.078`, the first extractor `v=-5622` for its upkeep at that price over 132 s, a
@@ -410,7 +404,7 @@ impl Brain {
                     - rebuild
                     - (risk + idle) / eco.p_m.max(f32::EPSILON)
                     - guard_m;
-                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} rw={} nf={} tt={tt:.0} tb={tb:.0} other={other:.0} open_m={open_m:.1}+{left_m:.1}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, o.pos), self.turn_hit.borrow().clone(), self.raid_near_note(s.pos));
+                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} rw={} nf={} tt={tt:.0} tb={tb:.0} other={other:.0} open_m={open_m:.1}+{left_m:.1}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, Some(o.pos)), self.turn_hit.borrow().clone(), self.raid_near_note(s.pos));
                 self.mex_brings.borrow_mut().push((opt, site, gm * kept));
                 out.push(Pick {
                     def: opt,

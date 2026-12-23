@@ -138,8 +138,9 @@ pub struct MexFacts {
 }
 /// a raid against our mix, with the prices its dps reads (`Defs::dps_n`: their energy income and store, the spacing)
 pub type EnKey = (Vec<(i32, u32)>, Vec<(i32, u32)>, u32, u32, u32);
-/// the hold of a piece of the map (`ground::area_of`) against their raid: held, back, won
-pub type SpotHold = (f32, f32, f32);
+/// the hold of a piece of the map (`ground::area_of`) against their raid: held, back, won, and that raid with its hit
+/// points, for the frame it would meet (`frame_deal`)
+pub type SpotHold = (f32, f32, f32, std::rc::Rc<Vec<(i32, f32)>>, f32);
 
 use crate::det::HashMap;
 use std::collections::{BTreeMap, BTreeSet};

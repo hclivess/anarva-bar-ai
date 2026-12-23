@@ -823,6 +823,41 @@ pub struct Eco {
 /// leaves, its reach there, the line to the next)
 pub(crate) type Tour = (f32, Vec<i32>, Vec<(Vec3, f32, f32, f32)>);
 
+/// What a spot's yield `kept` and its extractor's cost `paid` come to when a raider is there `reach` seconds from now, the
+/// builder in `tt` and the build takes `tb`: a raider there before the frame is done meets the frame, and only the share
+/// `holds` of them stands, one that dies costing what went in by then. (yield, cost, share that stands.) `worth`: whether
+/// the spot pays with its frame standing; at any price of metal the others are a loss already, so nothing is asked of
+/// them. One reading for the builder that goes (`job_mex`) and the lab that would make another builder (`weigh_spot`):
+/// v1a88 (Comet Catcher, 1v2) f=27814, the lab counted 73 open spots as jobs and bought a Construction Bot with 15
+/// builders standing spare, each of which refused those spots at `frame=0.00 kept=0`
+pub(super) fn frame_deal(kept: f32, paid: f32, value: f32, (reach, tt, tb): (f32, f32, f32), worth: bool, holds: impl FnOnce() -> f32) -> (f32, f32, f32) {
+    if !worth || reach >= tt + tb {
+        return (kept, paid, 1.0);
+    }
+    let done = ((reach - tt) / tb.max(f32::EPSILON)).clamp(0.0, 1.0);
+    let w = holds();
+    (kept * w, paid * w + value * done * (1.0 - w), w)
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::frame_deal;
+
+    // the raider is there 5 s after the builder, 10 s before the extractor stands, and nothing of ours holds the frame
+    #[test]
+    fn a_spot_whose_frame_a_raider_shoots_down_yields_nothing() {
+        assert_eq!(frame_deal(400.0, 60.0, 60.0, (25.0, 20.0, 15.0), true, || 0.0), (0.0, 20.0, 0.0));
+    }
+
+    // the opposites: one that comes after the extractor stands takes nothing and asks nothing, and a frame we hold is whole
+    #[test]
+    fn a_spot_built_before_the_raider_comes_keeps_its_yield() {
+        assert_eq!(frame_deal(400.0, 60.0, 60.0, (35.0, 20.0, 15.0), true, || unreachable!()), (400.0, 60.0, 1.0));
+        assert_eq!(frame_deal(400.0, 60.0, 60.0, (f32::INFINITY, 20.0, 15.0), true, || unreachable!()), (400.0, 60.0, 1.0));
+        assert_eq!(frame_deal(400.0, 60.0, 60.0, (25.0, 20.0, 15.0), true, || 1.0), (400.0, 60.0, 1.0));
+    }
+}
+
 /// Whether what we own shows that a raider gone from sight did not go the way we reckoned (`foes_gone`): a stop of `legs`
 /// is timed at when the raider has killed what stands there, so one whose time is past while the building stands was never
 /// come to. Where it went instead is not known, and the raid from their base every spot is weighed against stays
@@ -3931,8 +3966,8 @@ impl Brain {
     /// after the builder, and is at `p` with it, or as soon as it can walk there. Sent on to our buildings alone, the Rover
     /// #1393 that followed the Construction Vehicle #1252 from (672,5312), 64-130 behind it, read as gone: `frame=1.00
     /// risk=0` on the very ground it had shot the last frame down on 11 s before (sim wm3 f=9956-10278, the unfinished
-    /// stop at 5:42)
-    pub(crate) fn raid_turn(&self, g: &Game, p: Vec3, from: f32, with: Vec3) -> f32 {
+    /// stop at 5:42). None for a builder a lab has yet to make (`weigh_spot`): there is nothing to go after
+    pub(crate) fn raid_turn(&self, g: &Game, p: Vec3, from: f32, with: Option<Vec3>) -> f32 {
         // (a raid from their base is kept under when it is ready and its speed, `raid_come`; those we see under none)
         let tours = match self.kept(&self.tour_cache, &(0, 0)) {
             Some(t) => t,
@@ -4012,7 +4047,7 @@ impl Brain {
     /// gone up in 380 of them, 9% (4% where none was awaited; sims cal2_1-8, 2026-12-14), and "metal short" was decided and
     /// dropped 91 times in the gate's game for want of a spot worth its cost. With no kind known of that speed, it is at
     /// `p` as soon as it can walk there
-    pub(crate) fn raid_come(&self, g: &Game, p: Vec3, (ready, raider): (f32, f32), from: f32, with: Vec3) -> f32 {
+    pub(crate) fn raid_come(&self, g: &Game, p: Vec3, (ready, raider): (f32, f32), from: f32, with: Option<Vec3>) -> f32 {
         let tours = self.raid_route(g, ready, raider);
         self.turn_in(g, &tours, p, from, with).min(self.raid_turn(g, p, from, with))
     }
@@ -4037,7 +4072,7 @@ impl Brain {
     /// when the first of `tours` comes to `p` (`raid_turn`): at a stop it has `p` in reach at, at the stop `p` is nearer
     /// than the next of ours from, or on its way between two stops, where its course over the ground passes within its
     /// reach of `p` while `p` is ours (`pass_in`)
-    fn turn_in(&self, g: &Game, tours: &[Tour], p: Vec3, from: f32, with: Vec3) -> f32 {
+    fn turn_in(&self, g: &Game, tours: &[Tour], p: Vec3, from: f32, with: Option<Vec3>) -> f32 {
         let mut first = f32::INFINITY;
         let mut hit = String::from("-");
         // the note of what set `first` (`rw=`): read for the pick's note only
@@ -4056,7 +4091,7 @@ impl Brain {
             // out `ago` seconds back, it was at every site the moment the builder came (the Crasher above and 208
             // Grunts, sim shot65, `rw=../chase` with its time below 0)
             if let Some(&(at, _, reach, next)) = legs.first().filter(|l| *speed > 0.0 && l.1 >= 0.0) {
-                if at.d2(&with) <= reach.max(next) {
+                if with.is_some_and(|w| at.d2(&w) <= reach.max(next)) {
                     // one that can't come before the first found is not walked
                     if !super::est::walk::may_be_first(first, legs[0].1, at.d2(&p), reach, *speed) {
                         continue;
@@ -5509,11 +5544,11 @@ impl Brain {
             let tb = self.build_secs(eco, b.build_speed, pd).max(f32::EPSILON);
             // a raider we see comes when it is this place's turn, from where it is once the builder stands here (`raid_turn`,
             // as at an extractor), and so does the one from their base we don't see (`raid_come`)
-            let turn = self.raid_turn(g, p.pos, (p.busy - tb).max(0.0), o.pos);
+            let turn = self.raid_turn(g, p.pos, (p.busy - tb).max(0.0), Some(o.pos));
             let reach = if towered {
                 0.0
             } else {
-                self.raid_come(g, p.pos, (ready, raider), (p.busy - tb).max(0.0), o.pos)
+                self.raid_come(g, p.pos, (ready, raider), (p.busy - tb).max(0.0), Some(o.pos))
             };
             // the raid standing there when it can first be there (raid_first, as every spot's risk reads it)
             let (raid, en_raid, _) =
@@ -5966,7 +6001,7 @@ impl Brain {
     pub(crate) fn stand_loss(&self, g: &Game, eco: &Eco, d: &Def, at: Vec3, worth: f32) -> (f32, f32) {
         let (whole, raider, ready) = self.spot_hold(g);
         let (raid, hp, _) = self.raid_aimed(g, at, ready, raider, || self.raid_first(g, at, ready, raider));
-        let reach = self.raid_come(g, at, (ready, raider), 0.0, at);
+        let reach = self.raid_come(g, at, (ready, raider), 0.0, Some(at));
         let up = self.lab_held(g, at, d, &raid, hp, whole, reach);
         let (back, again) = self.retake_memo(at, &raid, whole);
         let gone = (1.0 - again) + again * (back / self.horizon(g).max(f32::EPSILON)).min(1.0);
@@ -12943,7 +12978,7 @@ impl Brain {
                         };
                         let there = self.spot_held_memo(p, b, &raid, en, 1.0, None);
                         let come = self
-                            .raid_come(g, p, (ready, raider), spent + tt, at)
+                            .raid_come(g, p, (ready, raider), spent + tt, Some(at))
                             .min(if fought { foe.max(spent) } else { f32::INFINITY });
                         let site = (1.0 - there).max(0.0) * exposure(come - spent, busy);
                         // and on the way: where it passes nearest the foe that is first at its way, held as we hold
@@ -12981,7 +13016,7 @@ impl Brain {
                             }
                         }
                         let way = met.map_or(0.0, |(_, k, x)| {
-                            let turn = self.raid_turn(g, x, spent + tt * k, at);
+                            let turn = self.raid_turn(g, x, spent + tt * k, Some(at));
                             let out = exposure(turn - spent, busy);
                             if out <= 0.0 {
                                 return 0.0;
@@ -13511,7 +13546,7 @@ impl Brain {
             //   1,013 a minute), 98% of them within .10 of their piece's
             // - what differs from spot to spot inside a piece stays the spot's own: a tower of theirs that reaches it, and
             //   how long the extractors on it have lived
-            let (held, back, won) = self.memo(&self.spot_hold_cache, (super::ground::area_of(&s.pos), a.build.to_bits()), "cv.hold_miss", (0.0, 0.0, 0.0), || {
+            let (held, back, won, raid, en_raid) = self.memo(&self.spot_hold_cache, (super::ground::area_of(&s.pos), a.build.to_bits()), "cv.hold_miss", Default::default(), || {
                 let (raid, en_raid, arrive) =
                     self.raid_aimed(g, s.pos, ready, raider, || self.raid_first(g, s.pos, ready, raider));
                 // held too by the army our plan's lab makes by the time the raid comes, as the plan counts it
@@ -13523,7 +13558,7 @@ impl Brain {
                     .spot_held_memo(s.pos, d, &raid, en_raid, whole, None)
                     .max(self.plan_held(g, &raid, arrive, a.build));
                 let (back, won) = self.retake_memo(s.pos, &raid, held);
-                (held, back, won)
+                (held, back, won, std::rc::Rc::new(raid), en_raid)
             });
             let towered = self.tower_covers(s.pos, d);
             let (back_raid, won_raid) = if towered { (0.0, 0.0) } else { (back, won) };
@@ -13538,7 +13573,10 @@ impl Brain {
             // the spot's value at a travel time `tt` (seconds to the spot plus the lab's build); `bound`: without the
             // rebuild, the one term that can fall as the travel grows (a spot reached too late to be raided and built
             // again owes no rebuild) - every other term falls with the travel: less time kept, more exposed
-            let value = |tt: f32, bound: bool, p_m: f32| -> (f32, [f32; 6]) {
+            // `reach`: when a raider is at the spot, the one from their base or one we follow (`raid_come`); a bound knows
+            // none, and is no less for it
+            let value = |tt: f32, reach: Option<f32>, p_m: f32| -> (f32, [f32; 6]) {
+                let bound = reach.is_none();
                 // kept as a builder's extractor job is: safe until a raider can be there, our share after, and only the
                 // metal something spends (our spenders' draw beyond the income, a second lab like this one included)
                 let left = (a.h - tt - tb).max(0.0);
@@ -13565,17 +13603,27 @@ impl Brain {
                 } else {
                     0.0
                 };
-                let m = (s.metal * (d.extracts - ox) * kept).min(want * left + a.room);
+                // a raider there before it stands meets its frame, as the builder this constructor becomes will reckon it
+                // (`frame_deal`). A spot worth nothing even without it was passed over at its bound
+                let raw = s.metal * (d.extracts - ox);
+                let frame = reach.map(|r| (r, tt, tb)).filter(|_| !towered);
+                let (kept, paid, _) = frame.map_or((kept, d.value(ev), 1.0), |t| {
+                    frame_deal(kept, d.value(ev), d.value(ev), t, true, || {
+                        let met = crate::brain::FrameMeet::new(d.health, tt, tb, t.0);
+                        self.frame_held_memo(s.pos, d, &raid, en_raid, whole, met)
+                    })
+                });
+                let m = (raw * kept).min(want * left + a.room);
                 // the spot's record is what happened with whatever guard we had: not discounted by the hold again (rs182)
                 let risk = cv.value(ev)
                     * ((1.0 - held)
-                        * exposure(raid_at, tt + tb))
+                        * exposure(reach.map_or(raid_at, |r| r.min(raid_at)), tt + tb))
                     .max(spot_met);
                 let lost = risk.max(cv.value(ev) * (1.0 - lives(tt + tb)));
                 let got = self.ask_worth(a, m, tt + tb, left, p_m);
                 (
                     lives(tt + tb) * (got + energy_rate(d, g) * a.pe * kept)
-                        - d.value(ev)
+                        - paid
                         - if bound { 0.0 } else { rebuild }
                         - lost,
                     [tt, kept, left, m, got, lost],
@@ -13592,13 +13640,13 @@ impl Brain {
             let other_p = if a.p_m == 1.0 { a.p_plan } else { 1.0 };
             let face_too = other_p != a.p_m && !self.cv_spot_cache.has(&kept_at(opt, si, other_p == 1.0));
             let line_tt = self.travel_line_secs(cv, a.lab, s.pos) + a.build;
-            let (line_v, line_p) = value(line_tt, true, a.p_m);
+            let (line_v, line_p) = value(line_tt, None, a.p_m);
             if w.passed.as_ref().is_none_or(|b| line_v > b.0) {
                 w.passed = Some((line_v, si, line_p));
             }
             // and a kind that can't beat the spot's best kind even at the line's travel is not the spot's job
             let passed = line_v <= 0.0 || best.is_some_and(|b| !face_too && line_v <= b.0);
-            let face_passed = face_too && value(line_tt, true, other_p).0 <= 0.0;
+            let face_passed = face_too && value(line_tt, None, other_p).0 <= 0.0;
             if face_passed {
                 self.keep(&self.cv_spot_cache, kept_at(opt, si, other_p == 1.0), None);
             }
@@ -13613,8 +13661,9 @@ impl Brain {
                 continue;
             }
             let tt = self.travel_secs(g, cv, a.lab, s.pos) + a.build;
-            let (v, parts) = value(tt, false, a.p_m);
-            let face = (face_too && !face_passed).then(|| value(tt, false, other_p));
+            let reach = Some(self.raid_come(g, s.pos, (ready, raider), tt, None));
+            let (v, parts) = value(tt, reach, a.p_m);
+            let face = (face_too && !face_passed).then(|| value(tt, reach, other_p));
             if let Some((fv, fp)) = face {
                 let rate = fp[4] / fp[2].max(f32::EPSILON);
                 self.keep(&self.cv_spot_cache, kept_at(opt, si, other_p == 1.0), Some((fv, rate, fp[0] - a.build + tb)));
