@@ -239,6 +239,24 @@ buildings, the nearest first, each stop timed at when the building there is dead
 - A tour whose stops are all still ahead counts, and so does one past a building put up after the raider left.
 - Tests: `tour_tests` in econ.rs.
 
+## Our raids: what stands there
+
+- **Which spots they hold** is one forecast, `their_claims` (`est/claims.rs`): their constructors claim outwards from every
+  start and lab of theirs we know, as fast as their income pays for it. The raid's worth to a lab, the raiding party, the
+  army's raid and the scouts read the ones nobody has seen through `Brain::unseen_mexes`.
+- **Three faults known and not fixed.** Each was fixed so that its number came true, and each fix lost practice games
+  (Cortex, 8 seeds or the first 4, against 7 of 8 without them), so the code is out and the faults stay open:
+  - *A guess is taken as certain.* 1.3 to 2.8 times as many guessed extractors are counted as stand. With odds by their
+    order: 1.0x, and 6 of 8 won together with the next one.
+  - *A killed one is reckoned back in 26-39 s*, their builder's walk and build time. In truth it stays gone 140-170 s. Read
+    from the game's record: 0.92x, and 4 of 8 won.
+  - *The book of ended parties* misses the parties that died and most of the kills. Corrected: every party booked, worth
+    taken told 0.09, true 0.12 (was 0.02 against 0.19), and 2 of the first 4 won: it sent about half as many parties.
+- What they have in common: they change how much a raid is thought worth while the raids themselves take little. A party of
+  one or two is sent past foes and dies on the way, and its loss is told too low. That comes first; the three come back
+  on top of it.
+- Closed by `tools/gone_close.py` (time gone, and parties sent where one stood) and `tools/claim_close.py`.
+
 ## Other readers
 
 | Function | Line | Returns |
@@ -257,3 +275,22 @@ The midpoint between `home` and `enemy_home` is taken as the edge of our half he
 
 **Citations:** rs066, rs069, rs070, rs073, rs076, rs110, rs112, rs139, rs141, rs167-rs171, rs180, rs181, rs204, rs224,
 rs237, rs243, rs244, rs247, rs258, rs262, rs263, rs265, rs266; Hooked winner 1415ee6a; owner 2026-12-01.
+
+### How our parties end (measured 2026-12-23, not fixed)
+
+258 parties of 16 games in memory (n60 and n62, Armada and Cortex, seeds 0-3), by how they ended:
+
+| end | parties | worth weighed | worth taken | loss told | loss true |
+|---|---|---|---|---|---|
+| beaten where it stands | 96 | 144,469 | 7,839 | 9,427 | 7,295 |
+| the party is dead | 49 | 56,459 | 2,239 | 2,699 | 9,725 |
+| the spot is empty | 81 | 32,313 | 15,397 | 1,404 | 94 |
+| the target is gone | 32 | 22,881 | 20,939 | 1,131 | 626 |
+
+- **More than half of the worth is given up by parties called off**, and 65 of those 96 had lost nothing. The check that
+  ends them asks only whether they beat what reaches them this tick; the walk round it, or another extractor, is not
+  weighed, and the party goes back to the army.
+- **Some of what calls them off isn't there.** Of 59 such ends (n57 and n62), the foe that weighed most was truly more than
+  900 away in 20, and 15 of those parties were whole.
+- **A party that dies was told 0.28x of its loss**; over all parties the loss told is 0.83x of the true one. So a blanket
+  raise of the loss would be wrong: it is too low for the walks that meet someone and too high for those that don't.

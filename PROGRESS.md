@@ -7,6 +7,48 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: raids went to extractors that were not there
+
+- In the lost 1v2s v1a88-v1a90, 7 of the 33 raiding parties went where an extractor of theirs stood. The forecast of their
+  unseen extractors was read as certain: to 12:10 it held 1.38x, 1.74x and 2.83x what stood.
+- **One forecast** for the lab, the party, the army and the scouts (n55-n57, `their_claims`); two of them had guessed "as
+  many as we hold". n57: 8 of 8 practice games won.
+- **How long a killed one stays gone** (n58, `dead_for`): told 49 s, was 170 s (0.29x, n57 and three real games); with
+  the game's own record 140 s against 152 s (0.92x, the four n58 Armada games). In 412 player games: about 4 minutes
+  early, 15 later.
+- **Odds** (n59, `unseen`): told over true to 12:10, certain against odds: practice Armada 1.31x, 1.02x; Cortex 1.41x,
+  0.98x; v1a81 1.40x, 1.04x; v1a87 1.13x, 0.80x; v1a88 1.38x, 0.77x; v1a89 1.74x, 0.96x; v1a90 2.83x, 1.55x. On the
+  tapes of the three losses 6 of 10 targets stood, against 3 of 11.
+- Tests seen failing without each: `an_extractor_nobody_came_back_to_stays_gone`, `a_later_claim_is_less_likely_to_stand`,
+  `claims_known_make_the_next_likelier`. New tool `gone_close.py`.
+- **Practice results, 8 seeds a side** (not wins over the real opponent): n57 Armada 8 of 8, Cortex 7 of 8; n58 8 of 8 and
+  4 of 8 (three lost, one undecided at 58:00); n59 7 of 8 and 6 of 8. The truer forecasts have won less so far. Split in
+  two on Cortex seeds 0-3, the dead time read by the labs won 3 of 4, read by the raiding parties 1 of 4; both lost seed 0.
+- **The raid record is wrong** (corrected in n60, `RaidOut`, and out again, see n62): a party that died to the last unit never ended in it (51 of 178
+  Cortex parties of n59, 31 of 188 Armada), and 31 of 46 Cortex kills were booked as nothing taken. Worth taken over worth
+  told, Cortex n59: 0.03 in the record, 0.41 in truth. Test `an_extractor_that_fell_was_taken` fails on the old rule; the
+  `unclosed` gate now fails a party never set against what it did (fails on n59 and v1a90).
+- **The odds are too hopeful for the later guesses**: Armada n59 told 0.87 at the choice, 0.69 stood.
+- **A radar is paid for the commander's trips it shows** (`eye_trips`). Taken out for a while as changing nothing: on the
+  tapes of v1a88 and v1a90 to 10:00 no order moved, one later did (f=26432). Two tapes were too few to say so: without it
+  (n63, eight games) Cortex seed 0 was lost at 43:32, won with it at 36:35. It is back.
+- **n60 (n59 + the corrected record) is kept out**: seeds 0-3, Armada 3 of 4 (16:06, 34:26, 30:52, lost 30:27), Cortex 2
+  of 4 (lost 35:32, 26:19, 14:49, lost 45:49); n57 won all eight. Stopped there.
+- **n62 (n57 + only the corrected record) is kept out too**: Armada 4 of 4 (19:40, 13:40, 16:12, 33:28), Cortex 2 of 4
+  (lost 27:04, lost 32:26, 17:26, 21:48). Its Cortex book is near the truth (0.09 of the worth taken, true 0.12; n57 0.02
+  and 0.19), and it sent 42 parties where n57 sent 63. So all three corrections are out (saved in
+  `runs/kept/n61_raid_forecasts`) and their faults are open, listed in docs/wiki/raid-model.md: first the parties must
+  stop dying on the way.
+- **n57 is what goes in**: rebuilt from this code, its 748 orders on the tapes of v1a88 and v1a90 are n57's, every one.
+  n63 (without the trips' price) won 7 of 8: Armada 15:17, 21:58, 28:11, 15:53; Cortex lost 43:32, then 43:10, 17:26,
+  18:34. 229 tests pass; each claims test was seen failing with its old behaviour put back, and
+  `one_seen_elsewhere_is_no_faster_side` only after its walk was corrected.
+- **Where raids strike first, to 10:00** (deep recordings; first kill by a raider's kind in a minute): in 76 player cases
+  the building nearest their base .25, our extractor farthest from our start .30; in our last five real games .12 and .53
+  (17 cases). They raid us 5 times a game (median), where the warning a radar is paid for counts one raid. "What dies
+  before help comes" was tried as the reason and disproved: .20 in the player cases, worse than distance alone.
+- Still open: v1a90's forecast is too hopeful even so; parties of one or two out of 8-28 free; the first at 5:06-7:48.
+
 ## 2026-12-23: the killing shot was missing from every deep recording
 
 - The recorder writes a second's damage after the deaths in it, and `replay_deep.py` had by then forgotten the dead unit:

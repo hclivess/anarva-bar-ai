@@ -124,6 +124,8 @@ def steps(run):
          PY + [t("finish_close.py"), os.path.join("runs", run)], ROOT, None),
         ("claim_close", "the extractors we forecast them to have against those that stood (needs truth.txt: memory games)",
          PY + [t("claim_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("gone_close", "how long each extractor our raids killed was forecast to stay gone against how long it did (a real "
+         "game needs its capture)", PY + [t("gone_close.py"), os.path.join("runs", run)], ROOT, None),
         ("bomb_close", "each bomber run: what it was forecast to kill and lose against what it did (needs truth.txt: "
          "memory games)", PY + [t("bomb_close.py"), os.path.join("runs", run)], ROOT, None),
         ("trade", "the trade by metal: what each kind of ours lost and to what, what each kind of ours killed; frames lost "

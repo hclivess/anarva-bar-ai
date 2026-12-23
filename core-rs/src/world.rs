@@ -289,8 +289,8 @@ pub struct World {
     pub flank: std::collections::BTreeMap<i32, (crate::flank::Flank, i32)>,
     /// weapons of unseen shooters already logged once
     pub heard: std::collections::BTreeSet<i32>,
-    /// own deaths: (def, where, frame, killer def or -1, frame it was begun)
-    pub deaths: Vec<(i32, Vec3, i32, i32, i32)>,
+    /// own deaths: (def, where, frame, killer def or -1, frame it was begun, the part of it that was built: 1 when done)
+    pub deaths: Vec<(i32, Vec3, i32, i32, i32, f32)>,
     /// our mobile constructors (commander aside) that died: how many, and the seconds they had lived in all
     pub builder_dead: i32,
     pub builder_dead_s: f32,
@@ -1037,7 +1037,7 @@ impl World {
             if self.enemies.contains_key(&attacker) {
                 self.fired_on.insert(attacker, g.frame);
             }
-            self.deaths.push((o.def, o.pos, g.frame, kd, o.born));
+            self.deaths.push((o.def, o.pos, g.frame, kd, o.born, if o.done { 1.0 } else { o.progress.clamp(0.0, 1.0) }));
         }
         charged
     }

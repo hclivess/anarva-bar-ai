@@ -832,6 +832,7 @@ def check(path, mapname=MAP, back=False):
     diverged(w, os.path.dirname(path))
     priced(w, text, os.path.dirname(path))
     forecast(w, text)
+    raids_closed(w, text)
     lean(w, text)
     stuck(w, text)
     marched(w, text)
@@ -943,6 +944,23 @@ def priced(w, text, g00):
             w.fail("priced", dead[u] // 30, "a builder killed on a job priced at no risk",
                    f"f={f} u={u} {tag.lower()} {rest[:160]} ... dead at f={dead[u]}")
             return
+
+
+def raids_closed(w, text):
+    """`unclosed`, the raids' half: a raid party sent (`[ANV-RAIDP] sent`) while the one before it was never set against
+    what it did (`[ANV-RAIDB]`). One party is out at a time, so a second `sent` with no closing between them is a
+    forecast dropped: 51 of 178 parties, those whose members all died (sims cor_n59_0-7), and the raids' record counted
+    neither their loss nor their empty hands. The last party of a game may still be out."""
+    out = None
+    for m in re.finditer(r"\[ANV-RAID(?:P\] f=(\d+) (sent [^\n]{0,90})|B\])", text):
+        if m.group(1) is None:
+            out = None
+            continue
+        if out:
+            w.fail("unclosed", int(m.group(1)) // 30, "a raid party never set against what it did",
+                   f"f={out[0]} {out[1]}: no [ANV-RAIDB] before the next was sent at f={m.group(1)}")
+            return
+        out = m.group(1, 2)
 
 
 def forecast(w, text):

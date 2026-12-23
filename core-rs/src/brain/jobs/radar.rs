@@ -8,6 +8,39 @@ use crate::game::{Game, Vec3};
 use crate::world::Job;
 
 impl Brain {
+    /// The radars we have or are putting up, each with its reach, but for the one of kind `opt` being asked about and the
+    /// job of builder `id`
+    // the radars we have: standing, still a frame, or another builder's job. Counted only once standing, a
+    // second builder saw the way uncovered while the first one's radar went up and put another beside it
+    // (owner's game, Comet Catcher Remake, 2026-12-02: "you also built 2 radars next to one another")
+    // - but not the one being asked about (a frame weighed again under a new foe, `builds_on`, or the place
+    // walked to): its own frame read as the radar that already covers the way, and its place was sought again by
+    // the front edge of today, so 4 of 6 radar frames read `worth=-` and were left (sims wp1-wp8)
+    pub(crate) fn radars_up(&self, opt: i32, id: i32) -> Vec<(Vec3, f32)> {
+        let asked = self.frame_up.get().filter(|f| f.0 == opt).map(|f| f.1);
+        self.world
+        .own
+        .values()
+        .filter(|r| r.done || asked.is_none_or(|p| p.d2(&r.pos) >= f32::EPSILON))
+        .filter_map(|r| {
+            self.def(r.def)
+                .filter(|rd| !rd.mobile && rd.radar > 0.0)
+                .map(|rd| (r.pos, rd.radar))
+        })
+        .chain(
+            self.world.own.values().filter(|w| w.id != id).filter_map(
+                |w| match w.job {
+                    Job::Build { def, pos } => self
+                        .def(def)
+                        .filter(|rd| !rd.mobile && rd.radar > 0.0)
+                        .map(|rd| (pos, rd.radar)),
+                    _ => None,
+                },
+            ),
+        )
+        .collect()
+    }
+
     /// A radar where it shows what our sight misses
     pub(crate) fn job_radar(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
         let JobCtx { o, b, h, raider, ready, .. } = *cx;
@@ -24,35 +57,8 @@ impl Brain {
             // of that loss back. Hits already in a radar's reach are not counted again (rs055/rs056: no radar all
             // game; Wolverines and Levelers never seen killed 95 Pawns in 13:xx and the commander)
             let secs = (g.frame as f32 / FPS).max(1.0 / FPS);
-            // the radars we have: standing, still a frame, or another builder's job. Counted only once standing, a
-            // second builder saw the way uncovered while the first one's radar went up and put another beside it
-            // (owner's game, Comet Catcher Remake, 2026-12-02: "you also built 2 radars next to one another")
-            // - but not the one being asked about (a frame weighed again under a new foe, `builds_on`, or the place
-            // walked to): its own frame read as the radar that already covers the way, and its place was sought again by
-            // the front edge of today, so 4 of 6 radar frames read `worth=-` and were left (sims wp1-wp8)
             let asked = self.frame_up.get().filter(|f| f.0 == opt).map(|f| f.1);
-            let radars: Vec<(Vec3, f32)> =
-                self.world
-                    .own
-                    .values()
-                    .filter(|r| r.done || asked.is_none_or(|p| p.d2(&r.pos) >= f32::EPSILON))
-                    .filter_map(|r| {
-                        self.def(r.def)
-                            .filter(|rd| !rd.mobile && rd.radar > 0.0)
-                            .map(|rd| (r.pos, rd.radar))
-                    })
-                    .chain(
-                        self.world.own.values().filter(|w| w.id != o.id).filter_map(
-                            |w| match w.job {
-                                Job::Build { def, pos } => self
-                                    .def(def)
-                                    .filter(|rd| !rd.mobile && rd.radar > 0.0)
-                                    .map(|rd| (pos, rd.radar)),
-                                _ => None,
-                            },
-                        ),
-                    )
-                    .collect();
+            let radars = self.radars_up(opt, o.id);
             let hits: Vec<(Vec3, f32)> = self
                 .world
                 .unseen_hits
@@ -161,8 +167,11 @@ impl Brain {
             // extractor's 68885 at pM 22.7)
             // - and the warning it gives of a raid: what our fighters keep by coming sooner (`warn_gain`)
             let warns = self.warn_gain(g, pos, d.radar, tt + tb, h, (ready, raider), &radars);
+            // - and the sites of the commander's own trips it shows (`eye_trips`), in the prices the trips were weighed in
+            // (the commander's own list adds it once this round's risks are in, `Brain::jobs`)
+            let trips = if b.commander { 0.0 } else { self.eye_trips(g, eco, pos, d.radar, left, &radars) };
             let (v, face) = eco.valued(|e| (lost / secs * left * answered + info + warns) * e.p_m - e.cost(d));
-            out.push(Pick { def: opt, pos, value: v, face, busy: tt + tb, what: "radar", note: format!("[warns={warns:.0} lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from: 0.0, pair: None, risk: 0.0 });
+            out.push(Pick { def: opt, pos, value: v + trips, face: face + trips, busy: tt + tb, what: "radar", note: format!("[warns={warns:.0} trips={trips:.0} lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from: 0.0, pair: None, risk: 0.0 });
             return Then::NextOption;
         }
         Then::NextKind

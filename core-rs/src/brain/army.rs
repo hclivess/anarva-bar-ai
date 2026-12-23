@@ -2370,11 +2370,11 @@ impl Brain {
     }
 
     /// Their side as our raid finds it (`Prey`). The buildings of theirs we know at their cost and what they make over the
-    /// horizon; and the spots on their side with nothing known there: they expand as we do, as many extractors as ours,
-    /// from their base outward (the spots their constructor reaches soonest), each as likely as the time since we looked
-    /// allows their constructor to have walked there and built, at their extractor's cost and what it makes until they
-    /// build it again. Spread evenly as the share of all their spots, 40 spots read 0.05 of an extractor each at 1:00 and
-    /// the tour walked between empty ones (sim pdbg, `prey=9` for 6-10 Rovers in jp0 before 2:00)
+    /// horizon; and their extractors forecast to stand and not seen yet (`unseen_mexes`, the forecast the raiding party
+    /// walks by), at their extractor's cost and what it makes until their constructor has walked there again from the
+    /// nearest of their homes and built it. Guessed before as "as many as we hold", the raid was worth nothing the moment
+    /// they took ours: v1a88 read `prey=0` for every kind from 0:54 to 7:00 while 4 to 16 of theirs stood. The commander of
+    /// each of their players not in sight stands at that player's home
     fn prey(&self) -> Prey {
         let ev = self.defs.e_per_m;
         let spot_of = |p: Vec3| {
@@ -2396,12 +2396,16 @@ impl Brain {
             let makes = b.make_m + spot_of(e.pos) * b.extracts + ((b.make_e - b.upkeep_e) / ev.max(f32::EPSILON)).max(0.0);
             at.push((e.pos, e.def, b.value(ev), b.value(ev) + makes * self.h));
         }
-        if !guards.iter().any(|g| g.1 == self.their_com) {
-            guards.push((self.enemy_home, self.their_com));
+        let mut homes = self.their_homes();
+        // (a commander seen is its own player's: of the homes left, the one nearest it)
+        let coms: Vec<Vec3> = guards.iter().filter(|g| self.def(g.1).is_some_and(|d| d.commander)).map(|g| g.0).collect();
+        let mut unseen_at = homes.clone();
+        for p in &coms {
+            if let Some(k) = (0..unseen_at.len()).min_by(|&a, &b| unseen_at[a].d2(p).total_cmp(&unseen_at[b].d2(p))) {
+                unseen_at.remove(k);
+            }
         }
-        let theirs: Vec<&super::Spot> =
-            self.spots.iter().filter(|s| s.pos.d2(&self.enemy_home) < s.pos.d2(&self.home)).collect();
-        let mut held = self.world.own.values().filter(|o| o.done && self.def(o.def).is_some_and(|d| d.is_mex())).count() as f32;
+        guards.extend(unseen_at.into_iter().map(|h| (h, self.their_com)));
         let mex = self.def(self.their_com).and_then(|c| {
             c.options.iter().filter_map(|&o| self.def(o)).filter(|d| d.is_mex()).min_by(|a, b| a.cost_m.total_cmp(&b.cost_m))
         });
@@ -2412,30 +2416,13 @@ impl Brain {
             .filter(|d| d.mobile && d.builder && !d.flies)
             .max_by(|a, b| a.build_speed.total_cmp(&b.build_speed));
         if let (Some(mex), Some(con)) = (mex, con) {
-            let footprint = (mex.xsize.max(mex.zsize) * 8) as f32;
-            let f = self.now * FPS;
-            // their extractors seen count against the ones they hold
-            held -= self.world.enemies.values().filter(|e| self.def(e.def).is_some_and(|d| d.is_mex())).count() as f32;
-            let mut open: Vec<(f32, &super::Spot)> = theirs
-                .into_iter()
-                .filter(|sp| {
-                    !self.world.enemies.values().any(|e| e.pos.d2(&sp.pos) <= footprint && self.def(e.def).is_some_and(|d| !d.mobile))
-                })
-                .map(|sp| {
-                    (self.walk_own(con, self.enemy_home, sp.pos, con.build_distance) + mex.build_time / con.build_speed.max(f32::EPSILON), sp)
-                })
-                .filter(|x| x.0.is_finite())
-                .collect();
-            open.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.pos.x.total_cmp(&b.1.pos.x)));
-            for (t_c, sp) in open {
-                if held <= 0.0 {
-                    break;
+            let cost = mex.value(ev);
+            for (_, p, rate) in self.unseen_mexes() {
+                homes.sort_by(|a, b| a.d2(&p).total_cmp(&b.d2(&p)));
+                let t_c = self.walk_own(con, homes[0], p, con.build_distance) + mex.build_time / con.build_speed.max(f32::EPSILON);
+                if t_c.is_finite() {
+                    at.push((p, mex.id, cost, cost + rate * t_c));
                 }
-                let share = held.min(1.0);
-                held -= 1.0;
-                let p = share * ((f - sp.looked as f32) / FPS / t_c.max(1.0 / FPS)).min(1.0);
-                let cost = mex.value(ev);
-                at.push((sp.pos, mex.id, p * cost, p * (cost + sp.metal * mex.extracts * t_c)));
             }
         }
         Prey { at, guards }
@@ -4514,17 +4501,8 @@ impl Brain {
         // went untouched until the army found them: 9 of theirs stood at 7:00 and 1 was known, 14 and 1 at 9:00, and our
         // first extractor kill came at 6:52-17:06 (sim jy, 4 seeds); the same-map winners' Blitzes and Gators ran the
         // line of their spots, 11-18 extractors killed by 9:43-12:38 (replays 57d1df6a, 18a2046b, ea25036b)
-        let now_s = f as f32 / FPS;
-        let guessed: Vec<(i32, Vec3, f32)> = self
-            .their_claims
-            .borrow()
-            .iter()
-            .filter(|c| c.1 <= now_s && at_spot(c.0).is_none())
-            .filter_map(|c| {
-                let k = self.spots.iter().position(|s| s.pos.d2(&c.0) <= f32::EPSILON)?;
-                (self.spots[k].looked as f32 / FPS <= c.1).then_some((-(k as i32) - 1, c.0, c.2))
-            })
-            .collect();
+        let guessed: Vec<(i32, Vec3, f32)> =
+            self.unseen_mexes().into_iter().map(|(k, p, rate)| (-(k as i32) - 1, p, rate)).collect();
         // their armed units: def, place, reach, speed, how far an unseen one may be from its place
         let mut armed: Vec<(i32, Vec3, f32, f32, f32)> = self
             .world
@@ -5524,21 +5502,7 @@ impl Brain {
         };
         // the spots their chain claimed by now with no building or still blip of theirs known within an extractor's reach,
         // and not looked at since the claim was forecast to stand
-        let now_s = f as f32 / FPS;
-        let claimed_unseen: Vec<Vec3> = self
-            .their_claims
-            .borrow()
-            .iter()
-            .filter(|c| c.1 <= now_s)
-            .filter(|c| self.spots.iter().any(|s| s.pos.d2(&c.0) <= f32::EPSILON && s.looked as f32 / FPS <= c.1))
-            .filter(|c| {
-                !self.world.enemies.values().any(|e| {
-                    let on = e.pos.d2(&c.0) <= g.extractor_radius() + if e.los { 0.0 } else { crate::world::RADAR_ERROR };
-                    on && (self.def(e.def).is_some_and(|d| !d.mobile) || e.def < 0 && e.top <= 0.0)
-                })
-            })
-            .map(|c| c.0)
-            .collect();
+        let claimed_unseen: Vec<Vec3> = self.unseen_mexes().into_iter().map(|c| c.1).collect();
         let gains: std::cell::RefCell<crate::det::HashMap<u32, Vec<(f32, Vec3)>>> = Default::default();
         let hunt = self.com_hunting().then_some(());
         let spot = |los: f32, from: Vec3, sd: &Def| -> Option<Vec3> {
@@ -9103,25 +9067,13 @@ impl Brain {
                     let f_lost = army_m * (1.0 - keep.sqrt());
                     why = format!("[raider={}#{} seen={} v={v:.1} save={} t={t:.0} t_kill={t_kill:.0} w={w:.2} keep={keep:.2} f_killed={f_killed:.0} f_lost={f_lost:.0} kept_m={:.0}", d.name, e.id, e.los || e.radar, od.name, (left * w * keep).max(0.0));
                 }
-                // their extractors we have not seen: a player knows they expand as we do, so they hold as many of the spots on
-                // their side as we hold extractors (both earn alike, as the enemy force assumes too). A spot not seen for the time
-                // their constructor needs to walk there from their base and build one may hold one now; one just seen has
-                // nothing new. A raid there is an attack on what it holds, at the same cost as any attack (rs057: the raid was
+                // their extractors we have not seen, as their players' walks forecast them (`unseen_mexes`, the one forecast the
+                // raiding party and the lab's raid worth read too). Read before as "as many as we hold", spread evenly over
+                // every spot of their side: nothing to raid once ours were lost (v1a88 from 7:27). A raid there is an attack on what it holds, at the same cost as any attack (rs057: the raid was
                 // worth 0.0, so any intercept beat it - 204 intercepts of raiders mostly unseen, 6 raids, n_att=0 all game)
                 let mut raids: Vec<(f32, Vec3, String)> = Vec::new();
                 if !same {
-                    let theirs: Vec<&super::Spot> = self
-                        .spots
-                        .iter()
-                        .filter(|s| s.pos.d2(&self.enemy_home) < s.pos.d2(&self.home))
-                        .collect();
-                    let held = self
-                        .world
-                        .own
-                        .values()
-                        .filter(|o| o.done && self.def(o.def).is_some_and(|d| d.is_mex()))
-                        .count() as f32;
-                    let share = (held / (theirs.len() as f32).max(1.0)).min(1.0);
+                    let homes = self.their_homes();
                     let com = self.def(self.their_com);
                     let mex = com.and_then(|c| {
                         c.options
@@ -9137,25 +9089,16 @@ impl Brain {
                         .filter(|d| d.mobile && d.builder && !d.flies)
                         .max_by(|a, b| a.build_speed.total_cmp(&b.build_speed));
                     if let (Some(mex), Some(con)) = (mex, con) {
-                        let footprint = (mex.xsize.max(mex.zsize) * 8) as f32;
-                        for sp in theirs {
-                            // a building of theirs known there is an attack target already
-                            if self.world.enemies.values().any(|e| {
-                                e.pos.d2(&sp.pos) <= footprint
-                                    && self.def(e.def).is_some_and(|d| !d.mobile)
-                            }) {
-                                continue;
-                            }
-                            let t_c = self.walk_own(con, sp.pos, self.enemy_home, 0.0)
+                        // (one known there is an attack target already, and not among these)
+                        for (_, at, rate) in self.unseen_mexes() {
+                            let from = homes.iter().min_by(|a, b| a.d2(&at).total_cmp(&b.d2(&at))).copied().unwrap_or(self.enemy_home);
+                            let t_c = self.walk_own(con, at, from, 0.0)
                                 + mex.build_time / con.build_speed.max(f32::EPSILON);
-                            let since = (f - sp.looked) as f32 / FPS;
                             // the extractor and what it would have made until they build it again (`raid_party` reads it
                             // the same): its cost alone, a raid read as ~50 metal, and from 9:23 no raid paid (vs103)
-                            let worth = share
-                                * (since / t_c.max(1.0 / FPS)).min(1.0)
-                                * (mex.value(self.defs.e_per_m) + sp.metal * mex.extracts * t_c);
-                            let t = self.walk_group(body_defs.iter().copied(), sp.pos, c, 0.0, speed);
-                            let gs = guard(sp.pos, t).strength();
+                            let worth = mex.value(self.defs.e_per_m) + rate * t_c;
+                            let t = self.walk_group(body_defs.iter().copied(), at, c, 0.0, speed);
+                            let gs = guard(at, t).strength();
                             let keep = 1.0 - (gs / ours.strength().max(f32::EPSILON)).powi(2);
                             if keep <= 0.0 {
                                 continue;
@@ -9163,7 +9106,7 @@ impl Brain {
                             let loss = army_m * (1.0 - keep.sqrt()) + base_loss(t);
                             let v = (worth - loss) / t.max(1.0 / FPS);
                             if v > 0.0 {
-                                raids.push((v, sp.pos, format!("[v={v:.1} worth={worth:.0} share={share:.2} since={since:.0} t_c={t_c:.0} loss={loss:.0} t={t:.0}]")));
+                                raids.push((v, at, format!("[v={v:.1} worth={worth:.0} t_c={t_c:.0} loss={loss:.0} t={t:.0}]")));
                             }
                         }
                     }

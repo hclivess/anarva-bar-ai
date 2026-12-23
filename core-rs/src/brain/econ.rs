@@ -1094,6 +1094,72 @@ pub struct Plan {
     pub blind: bool,
 }
 
+/// A job the commander weighed that carried a risk from foes out of our sight
+#[derive(Debug, Clone, Copy)]
+pub struct Trip {
+    pub pos: Vec3,
+    /// the seconds it takes, walk and work
+    pub busy: f32,
+    /// its value before the commander's risk is taken off
+    pub worth: f32,
+    /// the commander's risk in it (`com_risk_rel`)
+    pub risk: f32,
+}
+
+/// What seeing a trip's site first is worth to the commander, whose death costs `stake`. Blind it goes and pays the risk, or
+/// stays where the risk is more than the trip is worth. Seeing, it stays only where a foe is there (the chance the risk was
+/// priced by: `risk / stake`), and goes free of it otherwise
+pub(crate) fn seen_first(worth: f32, risk: f32, stake: f32) -> f32 {
+    if worth <= 0.0 || risk <= 0.0 || stake <= 0.0 {
+        return 0.0;
+    }
+    let there = (risk / stake).min(1.0);
+    ((1.0 - there) * worth - (worth - risk).max(0.0)).max(0.0)
+}
+
+/// The trips `(gain, seconds)` one commander can make in `left` seconds, the best paid a second first: their gains together
+pub(crate) fn trips_in(mut trips: Vec<(f32, f32)>, left: f32) -> f32 {
+    let rate = |t: &(f32, f32)| t.0 / t.1.max(1.0 / FPS);
+    trips.sort_by(|a, b| rate(b).total_cmp(&rate(a)));
+    let (mut spent, mut sum) = (0.0, 0.0);
+    for (gain, secs) in trips {
+        spent += secs;
+        if spent > left {
+            break;
+        }
+        sum += gain;
+    }
+    sum
+}
+
+#[cfg(test)]
+mod seen_first_tests {
+    use super::*;
+
+    // v1a90 f=4232 (2:21): the commander's two extractors carried `com_risk` 166 and 343 of a 12,953 stake from foes lost from
+    // sight, no radar stood, and the radar was paid nothing for either
+    #[test]
+    fn a_radar_is_paid_for_the_foes_it_shows() {
+        let (a, b) = (seen_first(1665.0, 166.0, 12953.0), seen_first(1605.0, 343.0, 12953.0));
+        assert!(a > 100.0 && a < 166.0, "{a}");
+        assert!(b > 250.0 && b < 343.0, "{b}");
+        assert!((trips_in(vec![(a, 30.0), (b, 40.0)], 700.0) - a - b).abs() < 0.01);
+        // a trip given up for its risk is opened again, for the part of the time nobody is there
+        assert!((seen_first(1000.0, 3000.0, 12000.0) - 750.0).abs() < 0.01);
+    }
+
+    // The opposite cases: no risk, no worth or a foe surely there pays nothing, and one commander makes no more trips than
+    // it has time for
+    #[test]
+    fn a_radar_that_shows_nothing_is_paid_nothing() {
+        assert_eq!(seen_first(1000.0, 0.0, 12000.0), 0.0);
+        assert_eq!(seen_first(-50.0, 300.0, 12000.0), 0.0);
+        assert_eq!(seen_first(1000.0, 12000.0, 12000.0), 0.0);
+        assert_eq!(trips_in(vec![(300.0, 40.0), (300.0, 40.0)], 50.0), 300.0);
+        assert_eq!(trips_in(vec![(300.0, 40.0)], 0.0), 0.0);
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Pick {
     pub def: i32,
@@ -3064,6 +3130,32 @@ impl Brain {
             0.0
         };
         ((risk - stay).max(0.0) + back, way, pts, reach, caught, stay)
+    }
+
+    /// What a radar at `pos` reaching `r` adds by showing the commander the sites of its jobs as last weighed (`com_trips`),
+    /// in the `left` seconds it stands: those in its reach that no eye of ours and no radar under way (`radars`) covers.
+    // A radar was paid for the army it shows and for what our fighters keep, and nothing for the commander: with no army yet
+    // it came second to an extractor at every pick (v1a90 f=4232: 25,988 against 26,353), and the first stood at 8:55 against
+    // 3:20 for 99 of 107 1v1 winners (runs/replays.db). Of 425 foes met on trips priced safe that were not, and unseen as the
+    // trip was picked, 40% stood within a radar's reach of the site (v1a87-v1a90). Its longer warning alone changes nothing:
+    // a foe lost from sight can be at the site already (`reach=0`)
+    pub(crate) fn eye_trips(&self, g: &Game, eco: &Eco, pos: Vec3, r: f32, left: f32, radars: &[(Vec3, f32)]) -> f32 {
+        let trips = self.com_trips.borrow();
+        if trips.is_empty() {
+            return 0.0;
+        }
+        let Some(b) = self.world.own.values().find_map(|o| self.def(o.def).filter(|d| d.commander)) else {
+            return 0.0;
+        };
+        let stake = self.at_stake(g, eco, b);
+        let own = self.own_lists();
+        let shown = |p: &Vec3| own.eyes.iter().chain(radars).any(|e| e.0.d2(p) <= e.1);
+        let gains = trips
+            .iter()
+            .filter(|t| t.pos.d2(&pos) <= r && !shown(&t.pos))
+            .map(|t| (seen_first(t.worth, t.risk, stake), t.busy))
+            .collect();
+        trips_in(gains, left)
     }
 
     /// What sending the builder `bid` to help at `pos` for `busy` seconds risks: 0 for all but the commander, whose death
@@ -5687,10 +5779,12 @@ impl Brain {
                     .push_str(&format!("[b_risk={risk:.0} b_won={own:.2}]"));
             }
         }
+        let mut com_risks: Vec<f32> = Vec::new();
         if b.commander {
             let stake = self.at_stake(g, eco, b);
             let hold = self.com_hold();
             // every job, the extractors too (mex.rs keeps only the spot's record for the commander)
+            com_risks.reserve(out.len());
             for p in out.iter_mut() {
                 let (risk, on_way, pts, reach, caught, stay) = self.com_risk_rel(
                     g,
@@ -5703,6 +5797,7 @@ impl Brain {
                     hold,
                     (ready, raider),
                 );
+                com_risks.push(risk);
                 p.value -= risk;
                 p.risk += risk;
                 p.face -= risk;
@@ -5763,6 +5858,35 @@ impl Brain {
                 p.note.push_str(&format!(
                     "[route_fire={risk:.0} secs={secs:.1} dmg={dmg:.0} pts={n}]"
                 ));
+            }
+        }
+        // the commander's jobs that carry a risk of its own are kept for the radar's price (`eye_trips`), every risk in.
+        // Not one that a foe we see now, or a tower we know, can have in range by its end: that one needs no radar to show
+        if b.commander && only.is_none() && !self.foe_asked.get() {
+            let known: Vec<(Vec3, f32, f32)> = self
+                .world
+                .enemies
+                .values()
+                .filter_map(|e| self.def(e.def).filter(|d| d.is_armed()).map(|d| (e, d)))
+                .filter(|(e, d)| e.los || e.radar || !d.mobile)
+                .map(|(e, d)| (e.pos, self.world.reach(e.id, d), if d.mobile { d.speed } else { 0.0 }))
+                .collect();
+            *self.com_trips.borrow_mut() = out
+                .iter()
+                .zip(&com_risks)
+                .filter(|(p, r)| **r > 0.0 && p.what != "radar" && p.value.is_finite() && p.busy.is_finite())
+                .filter(|(p, _)| !known.iter().any(|k| k.0.d2(&p.pos) <= k.1 + k.2 * p.busy))
+                .map(|(p, &risk)| Trip { pos: p.pos, busy: p.busy, worth: p.value + risk, risk })
+                .collect();
+            // - and paid to the radars in this very list: read from the round before, the first trips that carried a risk
+            // (v1a90 f=4232) paid nothing to the radar weighed beside them
+            for p in out.iter_mut().filter(|p| p.what == "radar") {
+                let Some(d) = self.def(p.def) else { continue };
+                let radars = self.radars_up(p.def, o.id);
+                let trips = self.eye_trips(g, eco, p.pos, d.radar, (h - p.busy).max(0.0), &radars);
+                p.value += trips;
+                p.face += trips;
+                p.note.push_str(&format!("[trips={trips:.0} of={}]", self.com_trips.borrow().len()));
             }
         }
         // one site per lab, the better one once every risk is in: a player builds the lab once, at the better place.

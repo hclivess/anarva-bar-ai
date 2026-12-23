@@ -5,6 +5,8 @@
 //! metal over the whole walk from 0:00, their extractors read 28 at 6:00 against 9 true once ours grew faster (sims
 //! lg_0-7, 2026-12-22: their income 2.5x the truth at 6:00-9:00, `runs/sim/inc_close.py`), and the army we feared with it.
 
+use crate::game::Vec3;
+
 /// Our own metal put into extractors over the game: at each change (seconds, metal put in by then, metal earned by
 /// then, the start's store in it). A share of what was EARNED, not of what was spent: our first building done is an
 /// extractor, and a share of the spent read 1.0 for the first minute.
@@ -114,20 +116,22 @@ pub fn look(looked: i32, standing: Option<i32>, killed: Option<i32>) -> Option<(
     Some((t, known.is_some()))
 }
 
-/// How eagerly they take spots next to us: the factor nearest 1 (they do as we did) at which the walk has as many of the
-/// spots we looked at taken as we saw taken. `pred(k)` counts those, never falling as `k` grows; `most` bounds it.
+/// How eagerly they take spots next to us: the factor nearest 1 (they do as we did) that our looks allow. `pred(k)` counts
+/// the spots looked at that the walk has taken by our look, `made(k)` how many of the `seen` known extractors the walk has
+/// claims enough for (`enough`); neither falls as `k` grows, and `most` bounds it.
+///
+/// More taken in the walk than seen taken: they are slower. Faster only where they hold more by a second than the walk has
+/// claimed ANYWHERE by then: one seen where the walk had not come yet says where they went, not how fast. Raised until the
+/// walk had come to that very spot, two extractors seen by 3:00 read as 2.05 times our pace and three by 5:00 as 2.41: 54
+/// extractors at 8:00 against 19 true (v1a88), 47 against 16 (v1a90), at shares of their metal no higher than ours.
 ///
 /// A look at a spot the walk says is taken closes the forecast: at 6:00 it had 19 of 49 spots looked at taken, 4 were
 /// (sims sh_0-6), and an empty spot only moved that one claim to later. With none looked at both are 0 and it stays 1.
-pub fn eager(pred: impl Fn(f32) -> usize, seen: usize, most: f32) -> f32 {
-    let p1 = pred(1.0);
-    if p1 == seen {
-        return 1.0;
-    }
-    let more = p1 < seen;
-    // more seen than any pace could have reached by its walk: the least pace that gets as many as can be
-    let goal = if more { seen.min(pred(most.max(1.0))) } else { seen };
-    if more && goal <= p1 {
+pub fn eager(pred: impl Fn(f32) -> usize, made: impl Fn(f32) -> usize, seen: usize, most: f32) -> f32 {
+    let more = pred(1.0) <= seen;
+    // more seen than any pace could have paid for: the least pace that gets as many as can be
+    let goal = if more { seen.min(made(most.max(1.0))) } else { seen };
+    if more && goal <= made(1.0) {
         return 1.0;
     }
     let (mut lo, mut hi) = if more { (1.0, most.max(1.0)) } else { (0.0, 1.0) };
@@ -137,13 +141,96 @@ pub fn eager(pred: impl Fn(f32) -> usize, seen: usize, most: f32) -> f32 {
         if mid <= lo || mid >= hi {
             break;
         }
-        if if more { pred(mid) >= goal } else { pred(mid) > goal } {
+        if if more { made(mid) >= goal } else { pred(mid) > goal } {
             hi = mid;
         } else {
             lo = mid;
         }
     }
     if more { hi } else { lo }
+}
+
+/// The metal that claimed our spots, from every extractor we built or lost: (its place, its price, the part of it built).
+/// Each spot once (places within `r`), at the most ever built there: one built again on the same spot is the same claim, as
+/// it is for theirs (`killed_mex`). Every rebuild counted as a claim, we read them as taking new ground as fast as we
+/// lost ours: 45 extractors at 8:00 against 16 true (v1a90, where 8 of our 9 finished had been shot down).
+pub fn sunk(built: impl Iterator<Item = (Vec3, f32, f32)>, r: f32) -> f32 {
+    let mut spots: Vec<(Vec3, f32)> = Vec::new();
+    for (at, price, part) in built {
+        match spots.iter_mut().find(|s| s.0.d2(&at) <= r) {
+            Some(s) => s.1 = s.1.max(price * part),
+            None => spots.push((at, price * part)),
+        }
+    }
+    spots.iter().map(|s| s.1).sum()
+}
+
+/// How many of their extractors known by the seconds `known` a walk that claimed at `at` has claims enough for: the j-th
+/// known needs j claims by its second, wherever they were made.
+pub fn enough(at: &[f32], known: &[f32]) -> usize {
+    known.iter().filter(|&&t| at.iter().filter(|&&a| a <= t).count() >= known.iter().filter(|&&k| k <= t).count()).count()
+}
+
+/// Where each of the other side's `n` players started, as far as we know it: the starts guessed or placed for them (one
+/// a player, `their_players_starts`), each player's own labs (`labs`: one place a player, seen) in the place of the guess
+/// nearest them. Walked from one home for two players, the walk filled one base's side with the claims of both: v1a88 at
+/// 8:00 said 41 extractors, 15 of them right, of 19 standing; v1a90 at 5:00 17, 3 right, of 11.
+pub fn homes(starts: &[Vec3], labs: &[Vec3], n: usize) -> Vec<Vec3> {
+    let mut left: Vec<Vec3> = starts.iter().take(n).copied().collect();
+    let mut out = Vec::with_capacity(n);
+    for l in labs.iter().take(n) {
+        if let Some(k) = (0..left.len()).min_by(|&a, &b| left[a].d2(l).total_cmp(&left[b].d2(l))) {
+            left.remove(k);
+        }
+        out.push(*l);
+    }
+    out.extend(left);
+    out.truncate(n);
+    out
+}
+
+/// One player of theirs walking from spot to spot: where, their clock, what their extractors make, all they earned by
+/// then, how many they claimed, and what of the buildings known they have spent their time on.
+#[derive(Clone, Debug)]
+pub struct Front {
+    pub at: Vec3,
+    pub clock: f32,
+    pub sum: f32,
+    pub earned: f32,
+    pub claims: usize,
+    pub next_spent: usize,
+    pub upkeep_paid: f32,
+}
+
+/// Walk every player's front, the one whose clock is behind first, so a spot two could take goes to the one there
+/// first; `step` claims the next spot of front `k`, or says it has none left by now.
+pub fn walk_fronts(fronts: &mut [Front], mut step: impl FnMut(usize, &mut Front) -> bool) {
+    let mut going: Vec<usize> = (0..fronts.len()).collect();
+    while let Some(i) = (0..going.len()).min_by(|&a, &b| fronts[going[a]].clock.total_cmp(&fronts[going[b]].clock)) {
+        let k = going[i];
+        if !step(k, &mut fronts[k]) {
+            going.remove(i);
+        }
+    }
+}
+
+/// The claims (place, second it stands, rate) that stand by `now` and nobody has seen: not looked at since they were to
+/// stand (`looked`: the second of the last look at that spot, none for no spot of ours known there), and nothing of
+/// theirs known on it (`known`). What a player raids or scouts before seeing it. The raid's worth, the raiding party, the
+/// army's raid and the scouts all read this one; two of them had guessed "as many extractors as we hold" instead, 0 in
+/// v1a88 from 1:30 to 7:00 while 15 to 19 of theirs stood.
+pub fn unseen(
+    claims: &[(Vec3, f32, f32)],
+    now: f32,
+    looked: impl Fn(&Vec3) -> Option<(usize, f32)>,
+    known: impl Fn(&Vec3) -> bool,
+) -> Vec<(usize, Vec3, f32)> {
+    claims
+        .iter()
+        .filter(|c| c.1 <= now)
+        .filter_map(|c| looked(&c.0).filter(|l| l.1 <= c.1).map(|l| (l.0, c.0, c.2)))
+        .filter(|c| !known(&c.1))
+        .collect()
 }
 
 #[cfg(test)]
@@ -193,7 +280,7 @@ mod claims_tests {
         let pred = |k: f32| claims(&p, k, 300.0, 3000.0).len();
         let one = pred(1.0);
         assert!(one > 2);
-        let k = eager(pred, 2, p.most_eager(3000.0));
+        let k = eager(pred, |_| 2, 2, p.most_eager(3000.0));
         assert!(k < 1.0 && pred(k) <= 2, "k={k} {}", pred(k));
         // and no slower than the looks ask
         assert!(pred(k * 1.01) > 2);
@@ -205,8 +292,22 @@ mod claims_tests {
         let p = ours();
         let pred = |k: f32| claims(&p, k, 300.0, 3000.0).len();
         let want = pred(1.0) + 2;
-        let k = eager(pred, want, p.most_eager(3000.0));
+        let k = eager(pred, |k| enough(&claims(&p, k, 300.0, 3000.0), &vec![300.0; want]), want, p.most_eager(3000.0));
         assert!(k > 1.0 && pred(k) >= want, "k={k}");
+    }
+
+    /// Two extractors seen by 5:00 at spots the walk comes to late, with more than two claimed elsewhere by then: they went
+    /// another way round, at our pace (v1a88 read 2.05 times ours off two, v1a90 2.41 off three).
+    #[test]
+    fn one_seen_elsewhere_is_no_faster_side() {
+        let p = ours();
+        let at = |k: f32| claims(&p, k, 300.0, 3000.0);
+        assert!(at(1.0).len() > 2);
+        // the two spots looked at are the next ones after all it claims at our pace
+        let one = at(1.0).len();
+        let pred = |k: f32| at(k).len().saturating_sub(one).min(2);
+        assert!(pred(p.most_eager(3000.0)) > 0);
+        assert_eq!(eager(pred, |k| enough(&at(k), &[290.0, 300.0]), 2, p.most_eager(3000.0)), 1.0);
     }
 
     /// An extractor we killed was a claim of theirs, though the spot is empty at our look (sim lk_3, (6800,752)).
@@ -226,10 +327,79 @@ mod claims_tests {
         assert_eq!(look(0, None, None), None);
     }
 
+    /// A frame shot down at a tenth cost a tenth; a finished one lost was paid whole (v1a90: 12 frames beside 11 finished).
+    #[test]
+    fn a_lost_frame_cost_what_was_built_of_it() {
+        assert_eq!(sunk([(on(0.0), 50.0, 1.0), (on(500.0), 50.0, 0.1), (on(900.0), 50.0, 0.0)].into_iter(), 64.0), 55.0);
+    }
+
+    /// Three on one spot, two of them shot down, are one claim (v1a90); three spots are three, lost or not.
+    #[test]
+    fn a_rebuilt_extractor_is_no_new_claim() {
+        assert_eq!(sunk([(on(0.0), 50.0, 1.0), (on(0.0), 50.0, 1.0), (on(8.0), 50.0, 0.5)].into_iter(), 64.0), 50.0);
+        assert_eq!(sunk([(on(0.0), 50.0, 1.0), (on(500.0), 50.0, 1.0), (on(900.0), 50.0, 1.0)].into_iter(), 64.0), 150.0);
+    }
+
     /// Nothing looked at: they are read as doing what we do.
     #[test]
     fn no_look_no_change() {
-        assert_eq!(eager(|_| 0, 0, 5.0), 1.0);
+        assert_eq!(eager(|_| 0, |_| 0, 0, 5.0), 1.0);
+    }
+
+    /// A place on the line x, for the tests below.
+    fn on(x: f32) -> Vec3 {
+        Vec3::new(x, 0.0, 0.0)
+    }
+
+    /// The spots of a line of ten claimed in `now` seconds, one elmo a second and no build, from these homes.
+    fn line_claims(homes: &[Vec3], now: f32) -> Vec<f32> {
+        let mut left: Vec<f32> = (0..10).map(|i| i as f32 * 100.0).collect();
+        let mut out = Vec::new();
+        let mut fronts: Vec<Front> = homes
+            .iter()
+            .map(|&at| Front { at, clock: 0.0, sum: 0.0, earned: 0.0, claims: 0, next_spent: 0, upkeep_paid: 0.0 })
+            .collect();
+        walk_fronts(&mut fronts, |_, f| {
+            let near = (0..left.len()).min_by(|&a, &b| (left[a] - f.at.x).abs().total_cmp(&(left[b] - f.at.x).abs()));
+            let Some(k) = near.filter(|&k| f.clock + (left[k] - f.at.x).abs() <= now) else { return false };
+            let x = left.remove(k);
+            f.clock += (x - f.at.x).abs();
+            f.at = on(x);
+            out.push(x);
+            true
+        });
+        out.sort_by(|a, b| a.total_cmp(b));
+        out
+    }
+
+    /// Two players claim round both their starts (v1a88: one home stood for both).
+    #[test]
+    fn two_players_claim_round_both_starts() {
+        let homes = homes(&[on(0.0), on(900.0)], &[], 2);
+        assert_eq!(line_claims(&homes, 200.0), [0.0, 100.0, 200.0, 700.0, 800.0, 900.0]);
+    }
+
+    /// The opposite: one player claims round one start only, however many starts are still guessed for them.
+    #[test]
+    fn one_player_claims_round_one_start() {
+        let homes = homes(&[on(0.0), on(900.0)], &[], 1);
+        assert_eq!(line_claims(&homes, 200.0), [0.0, 100.0, 200.0]);
+    }
+
+    /// A lab seen stands for its own player's guess, and the other player keeps theirs.
+    #[test]
+    fn a_lab_seen_moves_its_own_players_home() {
+        assert_eq!(homes(&[on(0.0), on(900.0)], &[on(800.0)], 2).iter().map(|h| h.x).collect::<Vec<_>>(), [800.0, 0.0]);
+    }
+
+    /// An extractor forecast and never looked at is there to raid, whatever we hold ourselves (v1a88 at 8:00: we held
+    /// none, and the raid read none of theirs); one looked at since, one not up yet and one known are not unseen.
+    #[test]
+    fn a_claim_is_unseen_until_looked_at_or_known() {
+        let claims = [(on(1.0), 60.0, 2.0), (on(2.0), 60.0, 2.0), (on(3.0), 200.0, 2.0), (on(4.0), 60.0, 2.0)];
+        let looked = |p: &Vec3| Some((p.x as usize, if p.x == 2.0 { 90.0 } else { 0.0 }));
+        let got = unseen(&claims, 100.0, looked, |p| p.x == 4.0);
+        assert_eq!(got.iter().map(|c| c.0).collect::<Vec<_>>(), [1]);
     }
 
     /// The steps stay within the map's spots and keep the newest.

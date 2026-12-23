@@ -688,6 +688,50 @@ class DamageKeepsItsVictim(unittest.TestCase):
         self.assertEqual(self.rows(True), self.rows(False))
 
 
+class GoneClose(unittest.TestCase):
+    """The forecast of how long a raided extractor stays gone is closed against its own target's death."""
+
+    def test_a_party_is_paired_with_its_own_targets_death(self):
+        """One rebuilt after 200 s, one never (cut at the game's end), one party whose target lived."""
+        import gone_close
+        life = [[100, 100, 0, 60, "1"], [100, 100, 260, None, "1"], [900, 900, 0, 80, "1"], [500, 500, 0, None, "1"]]
+        sent = [(50, 110, 100, 30), (70, 900, 900, 30), (90, 500, 500, 30)]
+        self.assertEqual(gone_close.pairs(sent, life, 1080, 100), [(50, 30, 200), (70, 30, 1000)])
+
+    def test_a_party_to_empty_ground_is_counted(self):
+        """v1a90: four parties in a row at spots that never held one; a spot rebuilt later is empty too."""
+        import gone_close
+        life = [[100, 100, 0, None, "1"], [500, 500, 90, None, "1"], [900, 900, 0, 20, "1"]]
+        sent = [(50, 100, 110, 30), (50, 500, 500, 30), (50, 900, 900, 30), (50, 2000, 0, 30)]
+        self.assertEqual(gone_close.stood(sent, life, 100), 1)
+
+    def test_two_parties_share_no_death(self):
+        """The death goes to the party sent last before it, and to no second one."""
+        import gone_close
+        got = gone_close.pairs([(10, 0, 0, 30), (40, 0, 0, 90)], [[0, 0, 0, 60, "1"]], 1060, 100)
+        self.assertEqual(got, [(40, 90, 1000)])
+
+
+class RaidsAreClosed(unittest.TestCase):
+    """Every raid party's forecast is closed: the ones that died to the last unit never were (cor_n59_0-7, 51 of 178)."""
+
+    def fails(self, *lines):
+        """What `raids_closed` tells of these log lines."""
+        told = []
+        w = type("W", (), {"fail": lambda _, gate, secs, what, evidence: told.append((gate, secs))})()
+        stop_gates.raids_closed(w, "\n".join(lines))
+        return told
+
+    def test_a_party_that_died_unclosed_is_told(self):
+        self.assertEqual(self.fails("[ANV-RAIDP] f=300 sent n=2 of 9 to (1,2)", "[ANV-RAIDP] f=900 sent n=1 of 9 to (3,4)"),
+                         [("unclosed", 30)])
+
+    def test_closed_parties_and_the_last_one_out_pass(self):
+        self.assertEqual(self.fails("[ANV-RAIDP] f=300 sent n=2 of 9 to (1,2)", "[ANV-RAIDP] f=600 end: the party is dead",
+                                    "[ANV-RAIDB] f=600 party of 2 weighed", "[ANV-RAIDP] f=700 none: free=1",
+                                    "[ANV-RAIDP] f=900 sent n=1 of 9 to (3,4)"), [])
+
+
 class GatesToldOnce(unittest.TestCase):
     """One report of every gate (owner, 2026-12-23: "consolidate the gates, tests and claude.md"): two tools told every
     stop-gate fault twice, and the decision gate judged every map's games by Comet Catcher's winners."""

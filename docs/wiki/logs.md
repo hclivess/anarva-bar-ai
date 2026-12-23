@@ -144,7 +144,10 @@ flowchart LR
 | `[ANV-HUNT] end` | army.rs:2977 | `#hunter on #raider <reason>` | [army.md](army.md) |
 | `[ANV-HUNT] left` | army.rs:3684 | `<name> #raider at (x,z) <why>`; `no win with k of n: ours A against B, N of theirs M metal` gives both sides' strength at the meeting and what of theirs it met | [army.md](army.md) |
 | `[ANV-RAIDP] sent` | army.rs:2033 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at an extractor of theirs we know, its walk round their towers | [army.md](army.md) |
+| `[ANV-RAIDP] sent` note | army.rs | `t_c=` seconds the extractor is forecast to stay gone (their builder's walk and build time) | [raid-model.md](raid-model.md) |
+| `[ANV-CLAIM] f=` | mod.rs (`their_inc`) | `n= at=x,z,second;… eager= looked= taken=`: their extractors forecast, when their number changes | [raid-model.md](raid-model.md) |
 | `[ANV-RAIDP] end` | army.rs:1764, 1652 | `n= at (x,z) spot (x,z): beaten where it stands\|the target is gone`; `the party is dead` | [army.md](army.md) |
+| `[ANV-RAIDB]` | army.rs (`raid_close`) | `party of n weighed worth= loss=: took= lost=; all so far …`: a party set against what it did; every party sent should have one (`unclosed` gate), one that died to the last unit has none yet | [army.md](army.md) |
 | `[ANV-RAIDP] none` | army.rs:2057 | `free= towers= buildings= extractors= on spots= lost at= worth under loss= why: no search kept\|freed= gone= new=`: why no party went, and what changed since the last search | [army.md](army.md) |
 | `[ANV-RAIDP] killed` | mod.rs:4352 | `#id <name> at (x,z): the nearest member d off`: a building of theirs killed while a party was out | [army.md](army.md) |
 | `[ANV-WEDGED]` | army.rs:2241, 1852 | `#u <name> at (x,z) moved d of D (speed x delay) from (x,z), N short of (x,z)`; `#u free` | [army.md](army.md) |

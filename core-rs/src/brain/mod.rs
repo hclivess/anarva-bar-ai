@@ -705,6 +705,9 @@ pub struct Brain {
     pub frame_up: std::cell::Cell<Option<(i32, Vec3, bool)>>,
     /// set while a job under way is priced for a new foe: its fire on the way counts whatever the job is worth now
     pub foe_asked: std::cell::Cell<bool>,
+    /// The commander's jobs as last weighed that carried a risk from foes out of sight (`Brain::jobs`): what a new radar can make safer
+    /// (`eye_trips`)
+    pub com_trips: std::cell::RefCell<Vec<econ::Trip>>,
     /// the site a builder walked to, weighed under a new foe, is no job now (`weigh_free`): when the pick after finds
     /// nothing, the walk is stopped, not given back (`weigh_builder`)
     pub walk_off: std::cell::Cell<bool>,
@@ -1024,6 +1027,11 @@ pub struct Brain {
     /// in the order a builder reaches them. Read by the raid (`raid_party`) as extractors not yet seen, and closed
     /// against where theirs stand (`[ANV-CLAIM]`, `tools/claim_close.py`)
     pub their_claims: std::cell::RefCell<Vec<(Vec3, f32, f32)>>,
+    /// how many players the other side has (the start script), at least one: each walks from their own start
+    /// (`their_homes`)
+    pub their_n: usize,
+    /// how far from its spot an extractor still mines it (`Game::extractor_radius`, a map fact read once)
+    pub mine_r: f32,
     /// how many claims were logged last (`[ANV-CLAIM]`, told when that changes)
     pub claims_told: usize,
     pub their_income_total: f32,
@@ -1944,6 +1952,7 @@ impl Brain {
             pick_cut: None,
             frame_up: Default::default(),
             foe_asked: Default::default(),
+            com_trips: Default::default(),
             walk_off: Default::default(),
             frame_no: None,
             army_run: None,
@@ -2085,6 +2094,8 @@ impl Brain {
             mex_pace: Default::default(),
             their_eager: std::cell::Cell::new((1.0, [usize::MAX; 5])),
             their_claims: std::cell::RefCell::new(Vec::new()),
+            their_n: 1,
+            mine_r: reach_m,
             claims_told: 0,
             their_income_total: 0.0,
             our_income_total: 0.0,
@@ -2302,6 +2313,7 @@ impl Brain {
             g.log(&format!("[ANV-THEIRSTART] likeliest: {}", top.join(" ")));
             g.log(&format!("[ANV-THEIRSTART] box centre ({:.0},{:.0}) assumed start ({:.0},{:.0}) v={v:.0} cands={n}", theirs.center().x, theirs.center().z, b.enemy_home.x, b.enemy_home.z));
         }
+        b.their_n = b.setup.team_ally.values().filter(|&&a| a != g.ally).count().max(1);
         // a start the script places is no guess: every player saw their commander's marker before the game, and the first
         // scout looks there. Guessed with no box at all, their home was the map's centre: the puppet of Liduric's game
         // (runs/puppet/lid_g1, Comet Catcher, starts set before the game, no boxes) sent its first Tick to (4096,3072)
@@ -3221,7 +3233,7 @@ impl Brain {
                         .fold(0.0, f32::max)
             })
             .sum::<f32>()
-            + self.defs.get(self.their_com).map_or(0.0, |c| c.make_m);
+            + self.defs.get(self.their_com).map_or(0.0, |c| c.make_m) * self.their_n as f32;
         // the floor is what our own extractors and commander yield on the same map, not our income: that holds the metal
         // reclaimed from our dead frames too (rs082: `inc=18.9` at 4:00, 3.7x BARb's real, as our lab frames were reclaimed)
         let ours_inc: f32 = self
@@ -3306,7 +3318,7 @@ impl Brain {
             .filter(|s| !mex_r.iter().any(|(p, r)| p.d2(&s.pos) <= *r) && !empty(s))
             .map(|s| s.metal * ext)
             .sum::<f32>()
-            + self.defs.get(self.their_com).map_or(0.0, |c| c.make_m);
+            + self.defs.get(self.their_com).map_or(0.0, |c| c.make_m) * self.their_n as f32;
         // ...and at least what their commander has built by now: it walks from their start to the spot it reaches
         // soonest, builds there and walks on, as ours does - spots we hold or have watched stand empty left out. A player
         // knows the other side's commander has not stood still because ours fell behind (rs136: their income read
@@ -3381,10 +3393,16 @@ impl Brain {
                               !d.factory && d.make_e - d.upkeep_e > 0.0, d.factory)))
                 .collect();
             spent.sort_by(|a, b| a.0.total_cmp(&b.0));
-            // their first lab is in `lab_s` already (the chain's clock starts once it stands): the first lab known is off
-            if let Some(l) = spent.iter_mut().find(|x| x.3) {
+            // each player of theirs walks from their own start, with their own commander, purse and clock; the builders and
+            // buildings we know are shared out evenly between them (`est::claims::homes`)
+            let homes = self.their_homes();
+            let players = homes.len().max(1) as f32;
+            // their first lab is in `lab_s` already (the chain's clock starts once it stands): each player's first lab
+            // known is off
+            for l in spent.iter_mut().filter(|x| x.3).take(homes.len()) {
                 l.1 = 0.0;
             }
+            let com_m = c.make_m * players;
             // what one claim spends on the energy for its extractor's upkeep (in `build`)
             let upkeep_s = upkeep * if e_s.is_finite() { e_s / c.build_speed.max(f32::EPSILON) } else { 0.0 };
             // ...and it pays for each extractor (with the energy its upkeep takes) out of the share of its metal that we
@@ -3400,14 +3418,15 @@ impl Brain {
             let paid_m = |d: &Def| d.cost_m + if e_m.is_finite() { d.upkeep_e.max(0.0) * e_m } else { 0.0 };
             let claim_m = t1().filter(|d| d.is_mex()).map(paid_m).fold(f32::INFINITY, f32::min);
             let claim_m = if claim_m.is_finite() { claim_m } else { 0.0 };
-            let mut on_mex = 0.0f32;
-            for d in self.world.own.values().filter(|o| o.done).map(|o| o.def).chain(self.world.deaths.iter().map(|d| d.0))
-                .filter_map(|d| self.defs.get(d)).filter(|d| !d.commander)
-            {
-                if d.is_mex() {
-                    on_mex += paid_m(d);
-                }
-            }
+            let spot_r = t1().filter(|d| d.is_mex()).map(|d| (d.xsize.max(d.zsize) * 8) as f32).fold(0.0, f32::max);
+            // one shot down half built cost the part that was built: counted whole, v1a90's 12 lost frames by 10:00 stood
+            // beside 11 finished and doubled the share their pace is read off (64 extractors said, 18 true)
+            let on_mex = est::claims::sunk(
+                self.world.own.values().filter(|o| o.done).map(|o| (o.def, o.pos, 1.0))
+                    .chain(self.world.deaths.iter().map(|d| (d.0, d.1, d.5)))
+                    .filter_map(|(d, at, part)| self.defs.get(d).filter(|d| d.is_mex()).map(|d| (at, paid_m(d), part))),
+                spot_r,
+            );
             let our_earned = self.start_m.max(0.0) + self.our_income_total;
             let now_s = f as f32 / FPS;
             self.mex_pace.borrow_mut().told(now_s, on_mex, our_earned, self.spots.len());
@@ -3426,36 +3445,43 @@ impl Brain {
             // the walk, at how eagerly they expand: the spots claimed, when each was paid (in the chain's clock: the upgrades
             // below are paid after them), what they yield and the seconds their known buildings took. `line`: the spots
             // are walked in the order given, each with its walk's seconds beside it, and no look moves a claim (what the
-            // looks are then held against)
-            let chain = |eager: f32, mut left: Vec<(&Spot, f32)>, line: bool| {
-            let (mut next_spent, mut upkeep_paid, mut spent_s) = (0usize, 0.0f32, 0.0f32);
-            let (mut at, mut clock, mut sum) = (self.enemy_home, 0.0f32, 0.0f32);
+            // looks are then held against), each player's own
+            type Line<'a> = Vec<(&'a Spot, f32)>;
+            let chain = |eager: f32, mut left: Line, mut lines: Option<Vec<Line>>| {
+            let mut spent_s = 0.0f32;
             let mut claimed: Vec<Spot> = Vec::new();
             let mut paid_at: Vec<f32> = Vec::new();
-            // what they have earned by `clock`
-            let mut earned = self.start_m.max(0.0) + c.make_m * lab_s;
-            if line {
-                left.reverse();
+            // each starts with what they earned while their lab went up
+            let earned = self.start_m.max(0.0) + c.make_m * lab_s;
+            let mut fronts: Vec<est::claims::Front> = homes.iter().map(|&at| est::claims::Front {
+                at, clock: 0.0, sum: 0.0, earned, claims: 0, next_spent: 0, upkeep_paid: 0.0,
+            }).collect();
+            for l in lines.iter_mut().flatten() {
+                l.reverse();
             }
-            while !left.is_empty() {
+            // the walkers of one player: their commander and their share of the constructors known
+            let walkers = |clock: f32| 1.0 + (walkers(clock) - 1.0) / players;
+            est::claims::walk_fronts(&mut fronts, |who, w| {
                 // the buildings known by now took their time first (energy past what the claims' upkeep paid)
-                while next_spent < spent.len() && spent[next_spent].0 <= clock {
-                    let (_, t, energy, _) = spent[next_spent];
+                while w.next_spent < spent.len() && spent[w.next_spent].0 <= w.clock {
+                    let (_, t, energy, _) = spent[w.next_spent];
+                    let t = t / players;
                     let t = if energy {
-                        let paid = upkeep_paid.min(t);
-                        upkeep_paid -= paid;
+                        let paid = w.upkeep_paid.min(t);
+                        w.upkeep_paid -= paid;
                         t - paid
                     } else {
                         t
                     };
                     spent_s += t;
-                    let to = clock + t / walkers(clock);
-                    earned += (c.make_m + sum) * (to - clock);
-                    clock = to;
-                    next_spent += 1;
+                    let to = w.clock + t / walkers(w.clock);
+                    w.earned += (c.make_m + w.sum) * (to - w.clock);
+                    w.clock = to;
+                    w.next_spent += 1;
                 }
+                let (at, clock) = (w.at, w.clock);
                 if clock > now {
-                    break;
+                    return false;
                 }
                 // when each would stand: the walk and the build at the walkers' pace, and no sooner than its build after we
                 // looked at that spot and saw none (v1a12: the chain read 43.3 at 8:00 against 22.7 true, every spot
@@ -3463,8 +3489,8 @@ impl Brain {
                 let pace = walkers(clock);
                 // along: `walk` is the door's, or its bound (`line_own`); `pace` is how many walk at once
                 let ends = |walk: f32| clock + (walk + build) / pace;
-                let (s, to) = if line {
-                    let Some((s, walk)) = left.pop() else { break };
+                let (s, to) = if let Some(l) = lines.as_mut() {
+                    let Some((s, walk)) = l[who].pop() else { return false };
                     // along: `walk` is the door's (`walk_own`, read once per spot below); `pace` is how many walk at once
                     (s, clock + (walk + build) / pace)
                 } else {
@@ -3475,33 +3501,34 @@ impl Brain {
                         |i| est::walk::claim_least(left[i].1, ends(self.line_own(c, at, left[i].0.pos, 0.0))),
                         |i| est::walk::claim_up(left[i].1, ends(self.walk_own(c, at, left[i].0.pos, 0.0)), build),
                     ) else {
-                        break;
+                        return false;
                     };
                     (left.swap_remove(k).0, to)
                 };
-                earned += (c.make_m + sum) * (to - clock);
-                clock = to;
+                w.earned += (c.make_m + w.sum) * (to - clock);
+                w.clock = to;
                 // not paid for yet: it stands once their share for extractors has paid it and those before it
-                let need = claim_m * (claimed.len() + 1) as f32;
-                let paid = pace_m.paid_when(eager, clock + lab_s, earned, c.make_m + sum, need, now_s, our_earned) - lab_s;
+                let need = claim_m * (w.claims + 1) as f32;
+                let paid = pace_m.paid_when(eager, to + lab_s, w.earned, c.make_m + w.sum, need, now_s, our_earned) - lab_s;
                 if paid > now {
-                    break;
+                    return false;
                 }
-                earned += (c.make_m + sum) * (paid - clock).max(0.0);
-                clock = clock.max(paid);
-                paid_at.push(clock);
-                sum += s.metal * ext;
-                upkeep_paid += upkeep_s;
-                at = s.pos;
+                w.earned += (c.make_m + w.sum) * (paid - to).max(0.0);
+                w.clock = to.max(paid);
+                paid_at.push(w.clock);
+                w.sum += s.metal * ext;
+                w.upkeep_paid += upkeep_s;
+                w.at = s.pos;
+                w.claims += 1;
                 claimed.push(s.clone());
-            }
-            (claimed, paid_at, sum, spent_s)
+                true
+            });
+            (claimed, paid_at, fronts.iter().map(|w| w.sum).sum::<f32>(), spent_s)
             };
             // how eagerly they expand next to us, by our looks: each spot looked at was taken then or it was not, and the
             // walk says for each whether it was. An extractor of theirs known counts from when we first knew it, one we
             // killed too: the spot is empty by our doing, not by their pace (sim lk_3: killed at 2:29 at (6800,752), looked at
             // 2:32, and their pace read slower for it)
-            let spot_r = t1().filter(|d| d.is_mex()).map(|d| (d.xsize.max(d.zsize) * 8) as f32).fold(0.0, f32::max);
             let looks: Vec<(Vec3, f32, bool)> = left.iter().filter_map(|&(s, _)| {
                 let since = self.world.enemies.values()
                     .filter(|e| self.defs.get(e.def).is_some_and(|d| d.is_mex() && e.pos.d2(&s.pos) <= (d.xsize.max(d.zsize) * 8) as f32))
@@ -3512,23 +3539,29 @@ impl Brain {
             let seen = looks.iter().filter(|o| o.2).count();
             let key = [looks.len(), seen, pace_m.len(), starts.len() + ends.len(), left.len()];
             if self.their_eager.get().1 != key {
-                // the spots in the order their walk goes, nearest next, each walk read once
-                let (mut rest, mut from, mut line) = (left.clone(), self.enemy_home, Vec::with_capacity(left.len()));
-                while !rest.is_empty() {
-                    let k = (0..rest.len()).min_by(|&x, &y| rest[x].0.pos.d2(&from).total_cmp(&rest[y].0.pos.d2(&from))).unwrap_or(0);
+                // the spots in the order their walk goes, nearest next, each walk read once; their players take turns
+                let (mut rest, mut from) = (left.clone(), homes.clone());
+                let mut lines: Vec<Line> = vec![Vec::new(); homes.len()];
+                for who in (0..homes.len()).cycle() {
+                    let Some(k) = (0..rest.len()).min_by(|&x, &y| rest[x].0.pos.d2(&from[who]).total_cmp(&rest[y].0.pos.d2(&from[who]))) else {
+                        break;
+                    };
                     let (s, _) = rest.swap_remove(k);
-                    line.push((s, self.walk_own(c, from, s.pos, 0.0)));
-                    from = s.pos;
+                    lines[who].push((s, self.walk_own(c, from[who], s.pos, 0.0)));
+                    from[who] = s.pos;
                 }
                 let pred = |k: f32| {
-                    let (cl, at, _, _) = chain(k, line.clone(), true);
+                    let (cl, at, _, _) = chain(k, Vec::new(), Some(lines.clone()));
                     looks.iter().filter(|o| cl.iter().zip(&at).any(|(s, &t)| s.pos.d2(&o.0) <= f32::EPSILON && t <= o.1)).count()
                 };
-                let k = est::claims::eager(pred, seen, pace_m.most_eager(our_earned));
+                // ...and by each second as many claims, wherever, as extractors of theirs known by it
+                let known: Vec<f32> = looks.iter().filter(|o| o.2).map(|o| o.1).collect();
+                let made = |k: f32| est::claims::enough(&chain(k, Vec::new(), Some(lines.clone())).1, &known);
+                let k = est::claims::eager(pred, made, seen, pace_m.most_eager(our_earned));
                 self.their_eager.set((k, key));
             }
             let eager = self.their_eager.get().0;
-            let (mut claimed, paid_at, mut sum, spent_s) = chain(eager, left, false);
+            let (mut claimed, paid_at, mut sum, spent_s) = chain(eager, left, None);
             // the share of what they earn now that goes into extractors: the upgrades' below
             let share = (pace_m.share(our_earned) * eager).min(1.0);
             self.their_spent_s.set(spent_s);
@@ -3589,11 +3622,11 @@ impl Brain {
                     let k = (0..claimed.len()).min_by(|&x, &y| claimed[x].pos.d2(&at).total_cmp(&claimed[y].pos.d2(&at))).unwrap_or(0);
                     let s = claimed.swap_remove(k);
                     let to = t + (self.walk_own(c, at, s.pos, 0.0) + job) / adv;
-                    bank2 += (c.make_m + sum) * share * (to - t);
+                    bank2 += (com_m + sum) * share * (to - t);
                     t = to;
                     // not paid for yet: it stands once what comes in has paid the rest
                     if bank2 < net {
-                        t += (net - bank2) / ((c.make_m + sum) * share).max(f32::EPSILON);
+                        t += (net - bank2) / ((com_m + sum) * share).max(f32::EPSILON);
                         bank2 = net;
                     }
                     if t > now {
@@ -3604,7 +3637,7 @@ impl Brain {
                     at = s.pos;
                 }
             }
-            sum + c.make_m
+            sum + com_m
         });
         // (no extractor known for them yet: no cap to read)
         let floor = if ext > 0.0 { self.our_peak_inc.min(free) } else { self.our_peak_inc };
@@ -4462,6 +4495,41 @@ impl Brain {
         }
         self.ruled.0 = marked;
         self.ruled.1 = newest;
+    }
+
+    /// Where each of their players walks out from (`est::claims::homes`). One player: their base as we know it. More: the
+    /// start guessed for each, or the middle of that player's labs once one is seen (`Enemy::team`, its colour).
+    pub(crate) fn their_homes(&self) -> Vec<Vec3> {
+        if self.their_n <= 1 || self.their_starts.is_empty() {
+            return vec![self.enemy_home];
+        }
+        let mut labs: std::collections::BTreeMap<i32, (Vec3, f32)> = Default::default();
+        for e in self.world.enemies.values().filter(|e| e.team >= 0 && self.defs.get(e.def).is_some_and(|d| d.factory && !d.mobile)) {
+            let l = labs.entry(e.team).or_default();
+            *l = (l.0.add(&e.pos), l.1 + 1.0);
+        }
+        let labs: Vec<Vec3> = labs.values().map(|(p, n)| p.scale(1.0 / n)).collect();
+        let starts: Vec<Vec3> = self.their_starts.iter().map(|s| s.1).collect();
+        est::claims::homes(&starts, &labs, self.their_n)
+    }
+
+    /// Their extractors forecast to stand by now that we have not seen (`est::claims::unseen`): its place in `spots`,
+    /// where, and its metal a second. A building of theirs on the spot, an extractor that mines it from beside it, or a
+    /// radar blip never seen moving there is known, and no guess.
+    pub(crate) fn unseen_mexes(&self) -> Vec<(usize, Vec3, f32)> {
+        let looked = |p: &Vec3| {
+            self.spots.iter().position(|s| s.pos.d2(p) <= f32::EPSILON).map(|k| (k, self.spots[k].looked as f32 / FPS))
+        };
+        let foot = self.their_t1.iter().filter_map(|&i| self.defs.get(i)).filter(|d| d.is_mex())
+            .map(|d| (d.xsize.max(d.zsize) * 8) as f32).fold(0.0, f32::max);
+        let mines = foot.max(self.mine_r);
+        let known = |p: &Vec3| {
+            self.world.enemies.values().any(|e| match self.defs.get(e.def) {
+                Some(d) => !d.mobile && e.pos.d2(p) <= if d.is_mex() { mines } else { foot },
+                None => e.radar && !e.los && e.top <= 0.0 && e.pos.d2(p) <= mines + crate::world::RADAR_ERROR,
+            })
+        };
+        est::claims::unseen(&self.their_claims.borrow(), self.now, looked, known)
     }
 
     /// Their base is where their labs are: the centroid of the enemy labs remembered, else the start assumed for them.
