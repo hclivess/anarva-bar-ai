@@ -7,6 +7,18 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: what a raider left alone would take is wrong both ways (measured, nothing changed yet)
+
+- v1a91 f=24607: 56 of ours went at a Stout and what stood with it, near even (6,051 v 6,013), because that one Stout was
+  told to take 32,118 metal of our buildings (`tour_takes`, `parts[3]`).
+- Six real games (v1a81, 87-91), each raider once a game minute, buildings it was told to take v those it then killed:
+  - left alone, told 2,000 or more: 78 looks, told 339,899, true 5,727 (0.02x); most lived on for minutes;
+  - left alone, told nothing: 371 looks, true 21,829, and 135 of them did kill a building;
+  - told under 500: 30,096 v 13,633; told 500 to 2,000: 130,683 v 17,951.
+- The hunts sent at near even odds (up to 1.05 to 1): 13 met, 2 killed more than they lost, 14,742 lost for 6,828.
+- Not yet known: why. To trace before any change: the horizon, our army standing in the way, the towers' hold, raiders
+  read as on their own half. A raider seen in several minutes counts in each.
+
 ## 2026-12-23: practice games against two BARbs
 
 - v1a88 to v1a91 were four real losses to two BARbs, and every practice game was against one (owner: "you didnt play any
