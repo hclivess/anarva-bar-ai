@@ -17,6 +17,82 @@ pub struct Places {
     field: Option<crate::brain::ground::Nearest>,
 }
 
+/// The ground's length of one walk (one start, one end) for each move type asked, so that many kinds making it ask the
+/// ground once a move type: `defenders` asked it for each of their unseen kinds, 265,072 walks of which 53,509 differed
+/// (v1a80 replayed to 31:11)
+#[derive(Default)]
+pub(crate) struct OneWalk(Vec<(i32, f32)>);
+
+impl OneWalk {
+    /// The length for move type `path`, `walk` asked when the type is new
+    pub(crate) fn len(&mut self, path: i32, walk: impl FnOnce() -> f32) -> f32 {
+        if let Some(k) = self.0.iter().find(|k| k.0 == path) {
+            return k.1;
+        }
+        let l = walk();
+        self.0.push((path, l));
+        l
+    }
+}
+
+/// The seconds a walk of `len` over the ground takes until its end, `straight` away on the line, is within `reach`, at
+/// `speed` (`Brain::walk_secs`, for a length already read)
+pub(crate) fn secs_over(len: f32, straight: f32, reach: f32, speed: f32) -> f32 {
+    if straight <= reach {
+        0.0
+    } else if speed <= 0.0 {
+        f32::INFINITY
+    } else {
+        (len - reach).max(0.0) / speed
+    }
+}
+
+/// Whether what sets out at `t` could have a place `straight` away within `reach` before `first`, by the line it can't
+/// beat: where it can't, its walk need not be asked, as its answer would change nothing (`Brain::turn_in`)
+pub(crate) fn may_be_first(first: f32, t: f32, straight: f32, reach: f32, speed: f32) -> bool {
+    // along: a bound below every walk, never an answer
+    t + secs_over(straight, straight, reach, speed) < first
+}
+
+#[cfg(test)]
+mod one_walk_tests {
+    use super::{may_be_first, secs_over, OneWalk};
+
+    // The failure it holds off (v1a80 replayed): the same walk asked of the ground for each kind that makes it
+    #[test]
+    fn kinds_of_one_move_type_ask_once() {
+        let mut w = OneWalk::default();
+        let mut asked = 0;
+        for i in 0..12 {
+            let l = w.len(i % 2, || {
+                asked += 1;
+                1000.0 + (i % 2) as f32
+            });
+            assert_eq!(l, 1000.0 + (i % 2) as f32, "another move type has its own way");
+        }
+        assert_eq!(asked, 2);
+    }
+
+    // A foe later than one already found is not walked; one that could still come first is, as is any while none is found
+    #[test]
+    fn only_what_may_come_first_is_walked() {
+        assert!(!may_be_first(20.0, 10.0, 1000.0, 200.0, 50.0));
+        assert!(may_be_first(30.0, 10.0, 1000.0, 200.0, 50.0));
+        assert!(may_be_first(f32::INFINITY, 10.0, 9000.0, 200.0, 50.0));
+        assert!(may_be_first(20.0, 10.0, 150.0, 200.0, 50.0));
+    }
+
+    // Each kind keeps its own reach and speed over the length they share
+    #[test]
+    fn a_shared_length_is_timed_for_each_kind() {
+        assert_eq!(secs_over(1200.0, 1000.0, 200.0, 50.0), 20.0);
+        assert_eq!(secs_over(1200.0, 1000.0, 400.0, 100.0), 8.0);
+        assert_eq!(secs_over(1200.0, 1000.0, 1000.0, 50.0), 0.0);
+        assert_eq!(secs_over(f32::INFINITY, 1000.0, 200.0, 50.0), f32::INFINITY);
+        assert_eq!(secs_over(1200.0, 1000.0, 200.0, 0.0), f32::INFINITY);
+    }
+}
+
 /// How far the raid from their home walks to each place asked (`Brain::raid_home`): the longest of its move types' ways,
 /// as they come together. A fact of the ground for as long as their home is taken to stand where it does and their raid
 /// is of the same move types; either one changing starts a new generation, and no answer of the last is read again.
@@ -297,16 +373,14 @@ impl Brain {
         self.line_own(d, from, to, reach) <= t && self.walk_own(d, from, to, reach) <= t
     }
 
-    /// The seconds until the first of these units has `at` in reach, each from where it stands, INFINITY for none: only
-    /// those are walked that can still be first (`nearest_of`). Each of our fighters walked for every place asked about,
-    /// this was 4.7 million walks of a 31-minute game (v1a80 replayed; owner, 2026-12-22: "completely unacceptable")
-    pub(crate) fn first_in(&self, units: &[(Vec3, &Def)], at: Vec3) -> f32 {
-        nearest_of(
-            units.len(),
-            |i| self.line_own(units[i].1, units[i].0, at, units[i].1.range_ground),
-            |i| self.walk_own(units[i].1, units[i].0, at, units[i].1.range_ground),
-        )
-        .map_or(f32::INFINITY, |x| x.0)
+    /// `walks_by` for one of many kinds making the same walk, its length read once a move type (`OneWalk`)
+    pub(crate) fn walks_by_once(&self, one: &mut OneWalk, d: &Def, from: Vec3, to: Vec3, reach: f32, t: f32) -> bool {
+        if self.line_own(d, from, to, reach) > t {
+            return false;
+        }
+        let path = if d.flies { -1 } else { d.path_type };
+        let len = one.len(path, || self.walk_len(d, from, to));
+        secs_over(len, from.d2(&to), reach, d.speed) <= t
     }
 
     /// `walk_secs` at the unit's own speed

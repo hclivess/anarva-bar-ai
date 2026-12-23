@@ -15,6 +15,7 @@ use crate::brain::jobs::{JobCtx, Then};
 use crate::brain::Brain;
 use crate::defs::{Def, Weapon};
 use crate::game::{Game, Vec3};
+use crate::world::Job;
 
 /// The weapon a building stops their nukes with: an interceptor that guards ground. None on a tape from before the
 /// defs were read whole (both facts read 0 there, `Weapon::interceptor`): no anti-nuke is weighed there.
@@ -26,6 +27,55 @@ pub(crate) fn interceptor(d: &Def) -> Option<&Weapon> {
 /// Apocalypse's, the Leviathan's and the Desolator's; every other weapon's `targetable` is 0, the unit files)
 fn is_nuke(w: &Weapon) -> bool {
     w.targetable != 0
+}
+
+/// One of ours a nuke can hit: where, metal, hp left, health, armour
+type Ours = (Vec3, f32, f32, f32, usize);
+
+/// What of ours `blasts` (seconds from now, each with its weapon, in time order) kill, as metal: each aimed where it
+/// kills the most of ours outside every guard (where, radius, ready from second) standing by then, as a player aims
+/// it at what the anti-nuke does not cover; ours hit lose the share of their health it takes, and the next blast
+/// aims at what is left. A blast with nothing unguarded to hit is held, and kills nothing.
+fn nuke_loss(mut ours: Vec<Ours>, blasts: &[(f32, &Weapon)], guards: &[(Vec3, f32, f32)]) -> f32 {
+    // the metal a blast of `w` at `c` takes from each of ours: the engine's falloff, (aoe - d) / (aoe - d x edge)
+    // (Recoil `CGameHelper::DoExplosionDamage`), against the hp it has left
+    let hits = |ours: &[Ours], w: &Weapon, c: Vec3| -> Vec<(usize, f32)> {
+        ours.iter()
+            .enumerate()
+            .filter_map(|(i, u)| {
+                let d = u.0.d2(&c);
+                if d >= w.aoe {
+                    return None;
+                }
+                let base = w.damages.get(u.4).or(w.damages.first()).copied().unwrap_or(0.0);
+                let dmg = base * (w.aoe - d) / (w.aoe - d * w.edge).max(f32::EPSILON);
+                Some((i, dmg.min(u.2).max(0.0)))
+            })
+            .collect()
+    };
+    let mut lost = 0.0;
+    for &(t, w) in blasts {
+        let guarded = |p: &Vec3| guards.iter().any(|g| g.2 <= t && g.0.d2(p) <= g.1);
+        // aimed at the place one of ours stands, each of ours unguarded a place it can be aimed at
+        let best = ours
+            .iter()
+            .map(|u| u.0)
+            .filter(|c| !guarded(c))
+            .map(|c| {
+                let h = hits(&ours, w, c);
+                let v: f32 = h.iter().map(|&(i, dmg)| ours[i].1 * dmg / ours[i].3).sum();
+                (v, h)
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        let Some((v, h)) = best.filter(|b| b.0 > 0.0) else { continue };
+        lost += v;
+        for (i, dmg) in h {
+            ours[i].1 -= ours[i].1 * dmg / ours[i].3;
+            ours[i].2 -= dmg;
+        }
+        ours.retain(|u| u.2 > 0.0 && u.1 > 0.0);
+    }
+    lost
 }
 
 impl Brain {
@@ -46,14 +96,9 @@ impl Brain {
         n.into_iter().filter_map(|(w, k)| self.defs.weapon.get(&w).map(|w| (w, k))).collect()
     }
 
-    /// What of ours `blasts` (seconds from now, each with its weapon, in time order) kill, as metal: each aimed where it
-    /// kills the most of ours outside every guard (where, radius, ready from second) standing by then, as a player aims
-    /// it at what the anti-nuke does not cover; ours hit lose the share of their health it takes, and the next blast
-    /// aims at what is left. A blast with nothing unguarded to hit is held, and kills nothing.
-    fn nuke_loss(&self, blasts: &[(f32, &Weapon)], guards: &[(Vec3, f32, f32)]) -> f32 {
-        // ours as (where, metal, hp left, health, armour): what is built of each, its spent share for a frame
-        let mut ours: Vec<(Vec3, f32, f32, f32, usize)> = self
-            .world
+    /// What of ours their nukes can hit (`nuke_loss`): the metal built of each, its spent share for a frame
+    fn nuke_marks(&self) -> Vec<Ours> {
+        self.world
             .own
             .values()
             .filter_map(|o| {
@@ -63,51 +108,12 @@ impl Brain {
                 })
             })
             .filter(|u| u.1 > 0.0)
-            .collect();
-        // the metal a blast of `w` at `c` takes from each of ours: the engine's falloff, (aoe - d) / (aoe - d x edge)
-        // (Recoil `CGameHelper::DoExplosionDamage`), against the hp it has left
-        let hits = |ours: &[(Vec3, f32, f32, f32, usize)], w: &Weapon, c: Vec3| -> Vec<(usize, f32)> {
-            ours.iter()
-                .enumerate()
-                .filter_map(|(i, u)| {
-                    let d = u.0.d2(&c);
-                    if d >= w.aoe {
-                        return None;
-                    }
-                    let base = w.damages.get(u.4).or(w.damages.first()).copied().unwrap_or(0.0);
-                    let dmg = base * (w.aoe - d) / (w.aoe - d * w.edge).max(f32::EPSILON);
-                    Some((i, dmg.min(u.2).max(0.0)))
-                })
-                .collect()
-        };
-        let mut lost = 0.0;
-        for &(t, w) in blasts {
-            let guarded = |p: &Vec3| guards.iter().any(|g| g.2 <= t && g.0.d2(p) <= g.1);
-            // aimed at the place one of ours stands, each of ours unguarded a place it can be aimed at
-            let best = ours
-                .iter()
-                .map(|u| u.0)
-                .filter(|c| !guarded(c))
-                .map(|c| {
-                    let h = hits(&ours, w, c);
-                    let v: f32 = h.iter().map(|&(i, dmg)| ours[i].1 * dmg / ours[i].3).sum();
-                    (v, h)
-                })
-                .max_by(|a, b| a.0.total_cmp(&b.0));
-            let Some((v, h)) = best.filter(|b| b.0 > 0.0) else { continue };
-            lost += v;
-            for (i, dmg) in h {
-                ours[i].1 -= ours[i].1 * dmg / ours[i].3;
-                ours[i].2 -= dmg;
-            }
-            ours.retain(|u| u.2 > 0.0 && u.1 > 0.0);
-        }
-        lost
+            .collect()
     }
 
     /// An anti-nuke is worth what of ours it keeps from their nukes over the horizon (`nuke_loss` with the anti-nukes we
     /// have and those another builder is on its way to, less the same with this one standing where it would, from when
-    /// its first stock is ready), less its cost. Their launchers known (`nukes_known`) each fire from now, one each
+    /// its first stock is ready), less its cost and what the game stocks it with (`stock`). Their launchers known (`nukes_known`) each fire from now, one each
     /// stock time: a player who has seen a silo takes it as loaded. With none known it is weighed at its cost and no
     /// site is sought (v1a66: none was known until the first blast landed, 33:07).
     pub(crate) fn job_antinuke(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
@@ -138,6 +144,17 @@ impl Brain {
             .own
             .values()
             .filter_map(|q| self.def(q.def).and_then(|qd| interceptor(qd).map(|qw| (q, qd, qw))))
+            // a frame no builder is on guards nothing, and the one priced now to be built on (`frame_up`) is this one:
+            // counted as a guard, a frame left by its builder made every anti-nuke worth nothing, its own finish too
+            .filter(|(q, _, _)| {
+                let foot = self.def(q.def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+                let priced = self.frame_up.get().is_some_and(|f| f.0 == q.def && f.1.d2(&q.pos) <= foot);
+                q.done || !priced && self.world.own.values().any(|x| match x.job {
+                    Job::Build { def, pos } => def == q.def && pos.d2(&q.pos) <= foot,
+                    Job::Assist(t) => t == q.id,
+                    _ => false,
+                })
+            })
             .map(|(q, qd, qw)| {
                 let ready = if q.done { 0.0 } else { self.build_secs(eco, b.build_speed, qd) * (1.0 - q.progress) + qw.reload };
                 (q.pos, qw.coverage, ready)
@@ -152,19 +169,21 @@ impl Brain {
         // the most it could be worth: all that their blasts kill past the anti-nukes there are, before a site is
         // sought; at or under its cost it is weighed at that, where the builder stands (as `job_pulse`, gate perf
         // 2026-12-10: no site search for an option that cannot pay)
-        let top = self.nuke_loss(&blasts, &guards) * eco.p_m;
-        if top <= eco.cost(d) {
+        let ours = self.nuke_marks();
+        let lost = nuke_loss(ours.clone(), &blasts, &guards);
+        let (top, top_face) = eco.valued(|e| lost * e.p_m - e.cost(d));
+        if top <= 0.0 {
             let known: Vec<String> =
                 nukes.iter().map(|(nw, k)| format!("{}x{k}:aoe{:.0}:stock{:.0}", nw.name, nw.aoe, nw.reload)).collect();
             cx.out.push(Pick {
                 def: opt,
                 pos: o.pos,
-                value: top - eco.cost(d),
-                face: top - eco.cost(d),
+                value: top,
+                face: top_face,
                 busy: 0.0,
                 what: "antinuke",
                 note: format!(
-                    "[no nuke worth it: nukes=[{}] landed={} blasts={} guards={} lost={top:.0} cover={:.0}]",
+                    "[no nuke worth it: nukes=[{}] landed={} blasts={} guards={} lost={lost:.0} cover={:.0}]",
                     known.join(","),
                     self.nuked.len(),
                     blasts.len(),
@@ -197,20 +216,26 @@ impl Brain {
         let tt = self.travel_secs(g, b, o.pos, pos);
         let ready = tt + tb + w.reload;
         guards.extend(claimed.iter().map(|&(p, r)| (p, r, ready)));
-        let without = self.nuke_loss(&blasts, &guards);
+        let without = nuke_loss(ours.clone(), &blasts, &guards);
         guards.push((pos, w.coverage, ready));
-        let with = self.nuke_loss(&blasts, &guards);
-        let saved = (without - with) * eco.p_m;
-        let v = saved - eco.cost(d);
+        let with = nuke_loss(ours, &blasts, &guards);
+        let saved = without - with;
+        // the missiles the game stocks it with over what is left of the horizon, one a stock time up to its limit, metal
+        // and energy: a Citadel's 20 are 3,000 metal and 150,000 energy, twice what it costs, and no order of ours stops
+        // them (`unit_stockpile_limit.lua`)
+        let fit = ((h - tt - tb) / w.reload.max(f32::EPSILON)).max(0.0).floor();
+        let stock = if w.stock_max > 0.0 { fit.min(w.stock_max) } else { fit };
+        let shot = w.cost_m + w.cost_e / self.defs.e_per_m.max(f32::EPSILON);
+        let (v, face) = eco.valued(|e| (saved - stock * shot) * e.p_m - e.cost(d));
         cx.out.push(Pick {
             def: opt,
             pos,
             value: v,
-            face: v,
+            face,
             busy: tt + tb,
             what: "antinuke",
             note: format!(
-                "[saved={saved:.0} lost={without:.0}->{with:.0} blasts={} nukes={} landed={} guards={} ready={ready:.0} cover={:.0} mid={:.0},{:.0}]",
+                "[saved={saved:.0} lost={without:.0}->{with:.0} blasts={} nukes={} landed={} guards={} stock={stock:.0}x{shot:.0} ready={ready:.0} cover={:.0} mid={:.0},{:.0}]",
                 blasts.len(),
                 nukes.iter().map(|n| n.1).sum::<usize>(),
                 self.nuked.len(),
@@ -221,9 +246,62 @@ impl Brain {
             ),
             from: 0.0,
             pair: None,
-                // weighed at home, where no raid of theirs is seen on the way (as a radar is)
-                risk: 0.0,
+            // weighed at home, where no raid of theirs is seen on the way (as a radar is)
+            risk: 0.0,
         });
+        // no other kind weighs what guards against nukes
         Then::NextOption
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Apocalypse's missile (corsilo.lua): 12,500 damage, 640 elmos out
+    fn nuke() -> Weapon {
+        Weapon { targetable: 1, aoe: 640.0, edge: 0.45, damages: vec![12500.0], ..Default::default() }
+    }
+
+    /// A base of ten buildings of 1,000 metal about the middle and one more 5,000 off
+    fn base() -> Vec<Ours> {
+        let at = |x: f32| (Vec3::new(x, 0.0, 0.0), 1000.0, 3000.0, 3000.0, 0);
+        (0..10).map(|i| at(i as f32 * 20.0)).chain([at(5000.0)]).collect()
+    }
+
+    /// With no nuke of theirs known nothing is lost, so an anti-nuke is worth less than its cost and none is bought early
+    #[test]
+    fn no_nuke_known_loses_nothing() {
+        assert_eq!(nuke_loss(base(), &[], &[]), 0.0);
+    }
+
+    /// A blast goes where it kills the most: the whole base unguarded; what the guard leaves out once one stands
+    #[test]
+    fn a_guard_keeps_what_it_covers() {
+        let w = nuke();
+        let mid = Vec3::new(90.0, 0.0, 0.0);
+        let without = nuke_loss(base(), &[(120.0, &w)], &[]);
+        assert!(without > 9_900.0, "{without}");
+        let with = nuke_loss(base(), &[(120.0, &w)], &[(mid, 2000.0, 60.0)]);
+        assert!((with - 1000.0).abs() < 1.0, "{with}");
+    }
+
+    /// The opposite: a guard whose first missile is ready only after the blast keeps nothing from it
+    #[test]
+    fn a_guard_too_late_keeps_nothing() {
+        let w = nuke();
+        let guards = [(Vec3::new(90.0, 0.0, 0.0), 2000.0, 300.0)];
+        assert_eq!(nuke_loss(base(), &[(120.0, &w)], &guards), nuke_loss(base(), &[(120.0, &w)], &[]));
+    }
+
+    /// What tells a nuke and what stops one: no plain gun is either, and an interceptor that guards no ground is none
+    #[test]
+    fn a_plain_gun_is_neither() {
+        let gun = Weapon { damages: vec![100.0], ..Default::default() };
+        assert!(is_nuke(&nuke()) && !is_nuke(&gun));
+        let with = |w: Weapon| Def { weapons: vec![w], ..Default::default() };
+        assert!(interceptor(&with(Weapon { interceptor: 1, coverage: 2000.0, ..Default::default() })).is_some());
+        assert!(interceptor(&with(Weapon { interceptor: 1, ..Default::default() })).is_none());
+        assert!(interceptor(&with(gun)).is_none());
     }
 }

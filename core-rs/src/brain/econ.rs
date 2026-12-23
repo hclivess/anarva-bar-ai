@@ -1,7 +1,7 @@
 //! Economy: what each builder does next and what each lab makes next, by one valuation (metal equivalent over the
 //! horizon per second of the builder's or lab's time).
 use super::jobs::{JobCtx, Then, JOB_KINDS};
-use super::{Brain, FPS, KINDS, PLAN, SLOW, SPOT};
+use super::{rescue_secs, Brain, FPS, KINDS, PLAN, SLOW, SPOT};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 use crate::world::Job;
@@ -57,6 +57,39 @@ fn worst_met(mut by: Vec<(f32, i32)>, lost: impl Fn(&[(i32, f32)]) -> f32) -> f3
         }
     }
     worst
+}
+
+/// What of a decision's shortage one job closes, in metal: an energy maker the energy gap, an extractor or converter the metal
+/// gap up to what it brings in before it is lost (`brings`), and what multiplies the builders (a lab, a turret) either. A job that
+/// loses more than this is not carried out (`Brain::jobs`): staying short costs less.
+fn gap_answered(makes_energy: bool, makes_metal: bool, gap_e: f32, gap_m: f32, brings: f32) -> f32 {
+    if makes_energy {
+        gap_e
+    } else if makes_metal {
+        gap_m.min(brings)
+    } else {
+        gap_e + gap_m
+    }
+}
+
+#[cfg(test)]
+mod gap_tests {
+    use super::gap_answered;
+
+    /// The owner's game at 32:37: energy short by 31, metal by 114,577. The reactor that loses 4,298 answers 31 of it.
+    #[test]
+    fn an_energy_maker_is_not_paid_for_the_metal_short() {
+        assert!(4298.0 > gap_answered(true, false, 31.0, 114577.0, f32::INFINITY));
+        assert!(4964.0 > gap_answered(true, false, 614.0, 129896.0, f32::INFINITY));
+    }
+
+    /// The opposite: energy truly short is still answered at a small loss, and an extractor still answers the metal.
+    #[test]
+    fn a_shortage_is_still_answered_by_what_closes_it() {
+        assert!(24.0 < gap_answered(true, false, 5000.0, 0.0, f32::INFINITY));
+        assert!(300.0 < gap_answered(false, true, 31.0, 114577.0, 500.0));
+        assert!(400.0 < gap_answered(false, false, 31.0, 1000.0, f32::INFINITY));
+    }
 }
 
 #[cfg(test)]
@@ -272,6 +305,293 @@ pub(crate) fn chord_span(a: Vec3, b: Vec3, c: Vec3, r: f32) -> Option<(f32, f32)
     let half = (r * r - off2).sqrt();
     let (lo, hi) = ((along - half).max(0.0), (along + half).min(len));
     (hi > lo).then_some((lo, hi))
+}
+
+/// How far a late builder still walks by the engine's `course` until it is within `reach` of its site, when that is a walk
+/// to go on with: `None` where the course never comes within reach (a cliff: rs189's Beamer) or is no shorter than the one
+/// it was last timed by (`last`: it walked that one's time and gained nothing, so it is wedged). A walk is forecast over
+/// the ground without our own buildings; 17 of the 19 builders called stuck in sims n36_0-3 and cor_n36_0-3 were walking
+/// round them at full speed, and the good site was barred to every builder of their kind (n36_0 f=22456, #2568: 362 forecast)
+fn way_left(course: &[Vec3], site: Vec3, reach: f32, last: Option<f32>) -> Option<f32> {
+    let mut len = 0.0;
+    for (i, p) in course.iter().enumerate() {
+        if i > 0 {
+            len += p.d2(&course[i - 1]);
+        }
+        if p.d2(&site) <= reach {
+            return Some(len).filter(|l| last.is_none_or(|b| *l < b));
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod way_left_tests {
+    use super::{Vec3, way_left};
+
+    const SITE: Vec3 = Vec3 { x: 984.0, y: 0.0, z: 2248.0 };
+
+    /// #2568's walk to its Construction Turret (sim n36_0 f=22456): round our buildings, and it gets there
+    #[test]
+    fn a_way_round_our_buildings_is_walked_on() {
+        let course = [Vec3::new(890.0, 0.0, 2600.0), Vec3::new(751.0, 0.0, 2752.0), Vec3::new(640.0, 0.0, 2572.0), Vec3::new(900.0, 0.0, 2300.0)];
+        let left = way_left(&course, SITE, 160.0, None).expect("it gets there");
+        assert!(left > 362.0, "longer than the walk forecast without buildings: {left}");
+        assert!(way_left(&course, SITE, 160.0, Some(left + 100.0)).is_some());
+    }
+
+    /// The opposite: a course that ends out of reach (the commander under the cliff, rs189), none at all, and one no
+    /// shorter after its whole time was walked: stuck
+    #[test]
+    fn a_cliff_and_a_wedged_builder_are_stuck() {
+        let beamer = Vec3::new(2176.0, 0.0, 1488.0);
+        let cliff = [Vec3::new(2205.0, 0.0, 1740.0), Vec3::new(2205.0, 0.0, 1728.0)];
+        assert!(way_left(&cliff, beamer, 200.0, None).is_none());
+        assert!(way_left(&[], SITE, 160.0, None).is_none());
+        let course = [Vec3::new(890.0, 0.0, 2600.0), Vec3::new(900.0, 0.0, 2300.0)];
+        let left = way_left(&course, SITE, 160.0, None);
+        assert!(left.is_some() && way_left(&course, SITE, 160.0, left).is_none());
+    }
+}
+
+/// Whether the one job a builder was `offered` is the site it already walks to (`walk`, the same place within `foot`): the
+/// weighing chose that walk again, and it is not called off
+fn only_its_walk(offered: &[(i32, Vec3)], walk: (i32, Vec3), foot: f32) -> bool {
+    matches!(offered, [(def, pos)] if *def == walk.0 && pos.d2(&walk.1) <= foot)
+}
+
+/// What a chosen fight is worth to a builder: what it `brings` (foes killed, ours saved), and its own `stake` by the share
+/// of its health it would lose if it kept on with its task under foes it can't reach from there
+fn fight_worth(brings: f32, stake: f32, share: f32) -> f32 {
+    brings + stake * share.clamp(0.0, 1.0)
+}
+
+/// Whether any foe of a fight is still alive as far as we know: one gone from sight is, a dead one is not
+fn foes_left(foes: &[(i32, f32)], known: impl Fn(&i32) -> bool) -> bool {
+    foes.iter().any(|(f, _)| known(f))
+}
+
+/// The fire in `hits` (frame, damage, shooter) at frame `now`, as damage a second, and its shooters. A shooter fires
+/// at the damage it landed within its own reload (`gap`, in frames) over that reload, and is on us till the reload has
+/// passed: read over one second whatever the gun, a rocket bot's 251 every 3.4 s was 251 a second in the look after its
+/// shot and no fire in the looks between. The commander stood under that reading (`dps_in=276 t_die=12.7` for a cover
+/// 12.6 s off) and died there (sim cor_n39_4 f=26385-26721); over 405 looks of 90 memory games, 331 said more than twice
+/// the fire that came in the next 3 s. One we don't know has no reload to go by: its hits of the last second are its rate
+pub(crate) fn fire_rate(hits: &[(i32, f32, i32)], now: i32, gap: impl Fn(i32) -> Option<i32>) -> (f32, Vec<i32>) {
+    let mut who: Vec<i32> = Vec::new();
+    let mut dps = 0.0;
+    for &(at, dmg, by) in hits {
+        let known = gap(by);
+        let span = known.map_or(2 * SLOW, |w| w.max(2 * SLOW));
+        let on = if span > 2 * SLOW { now - at < span } else { now - at <= span };
+        if !on {
+            continue;
+        }
+        dps += dmg * FPS / span as f32;
+        who.push(by);
+    }
+    who.sort_unstable();
+    who.dedup();
+    (dps, who)
+}
+
+#[cfg(test)]
+mod fire_rate_tests {
+    use super::fire_rate;
+
+    /// a rocket bot's shot of 251 every 101 frames is 75 a second at every look between its shots, never 251 and never 0
+    #[test]
+    fn a_slow_gun_fires_at_its_own_rate() {
+        for now in [1001, 1016, 1031, 1061, 1100] {
+            let (dps, who) = fire_rate(&[(1000, 251.0, 7)], now, |_| Some(101));
+            assert!((70.0..80.0).contains(&dps), "{dps} at {now}");
+            assert_eq!(who, vec![7]);
+        }
+        assert_eq!(fire_rate(&[(1000, 251.0, 7)], 1101, |_| Some(101)), (0.0, vec![]));
+    }
+
+    /// and what is deadly still reads so: a fast gun by its hits of the last second, several shooters added up
+    #[test]
+    fn fast_guns_and_many_shooters_add_up() {
+        let fast: Vec<(i32, f32, i32)> = (0..10).map(|i| (1000 + 3 * i, 30.0, 7)).collect();
+        assert!((fire_rate(&fast, 1028, |_| Some(3)).0 - 300.0).abs() < 1.0);
+        let many: Vec<(i32, f32, i32)> = (0..10).map(|i| (1000 + i, 251.0, i)).collect();
+        let (dps, who) = fire_rate(&many, 1040, |_| Some(101));
+        assert!(dps > 700.0 && who.len() == 10, "{dps}");
+        assert_eq!(fire_rate(&[(1000, 300.0, 7)], 1010, |_| None), (300.0, vec![7]));
+    }
+}
+
+#[cfg(test)]
+mod chase_tests {
+    use super::super::{put_off, rescue_secs};
+    use super::{fight_worth, foes_left};
+
+    /// Sim pc_0 f=3450: a Solar worth 15,520 over 470 s, one Rover (26 metal) 2,816 off, about 68 s of walk, no foe that
+    /// outranges the commander
+    #[test]
+    fn a_far_raider_does_not_take_the_commander_off_its_job() {
+        let secs = rescue_secs(68.0, 0.7);
+        assert!(fight_worth(26.0, 0.0, 1.0) < put_off("job", 15520.0, secs, 470.0));
+    }
+
+    /// The opposites: a foe firing from beyond its reach is fought (sim es20: a stake of 43,516, dead within 15 s of
+    /// standing there), and so is one near on an extractor of ours (sim rs180)
+    #[test]
+    fn a_foe_that_hurts_us_is_still_fought() {
+        let secs = rescue_secs(4.0, 3.0);
+        assert!(fight_worth(273.0, 43516.0, secs / 15.0) > put_off("job", 15520.0, secs, 470.0));
+        assert!(fight_worth(600.0, 0.0, 0.0) > put_off("job", 15520.0, secs, 470.0));
+    }
+
+    /// A fight ends with its last foe; one only out of sight still holds it (sim rc4b)
+    #[test]
+    fn a_fight_ends_with_its_last_foe() {
+        assert!(!foes_left(&[(1106, 2625.0)], |_| false));
+        assert!(foes_left(&[(1106, 2625.0), (1107, 900.0)], |f| *f == 1107));
+    }
+}
+
+#[cfg(test)]
+mod only_walk_tests {
+    use super::{Vec3, only_its_walk};
+
+    // The Solar the Construction Bot #3506 walked to (sim cor_n19w_1 f=33346)
+    const SOLAR: (i32, Vec3) = (7, Vec3 { x: 648.0, y: 0.0, z: 3464.0 });
+
+    /// Weighed off under a new foe and offered nothing but that same Solar, it was stopped and sent there again 16 frames on
+    #[test]
+    fn a_walk_chosen_again_is_not_stopped() {
+        assert!(only_its_walk(&[SOLAR], SOLAR, 40.0));
+    }
+
+    /// The opposite: another place, another building, a choice of several, or nothing at all, and the walk is off
+    #[test]
+    fn a_walk_with_another_answer_is_stopped() {
+        let far = (7, Vec3::new(1128.0, 0.0, 3384.0));
+        assert!(!only_its_walk(&[far], SOLAR, 40.0));
+        assert!(!only_its_walk(&[(8, SOLAR.1)], SOLAR, 40.0));
+        assert!(!only_its_walk(&[SOLAR, far], SOLAR, 40.0));
+        assert!(!only_its_walk(&[], SOLAR, 40.0));
+    }
+}
+
+/// When a builder walking `way` at `speed`, then `stand` seconds at its end, first comes within `r` of a foe that stands at
+/// `at` and goes on by `vel` a second, and how many of those seconds it is in that reach; None: the two never meet. Each stretch of the walk is read as the
+/// foe sees it, a straight line past it (`chord_span`)
+fn met_on(way: &[Vec3], speed: f32, stand: f32, at: Vec3, vel: Vec3, r: f32) -> Option<(f32, f32)> {
+    let seen = |p: Vec3, t: f32| Vec3::new(p.x - vel.x * t, p.y, p.z - vel.z * t);
+    let (mut t, mut first, mut secs) = (0.0f32, None, 0.0f32);
+    // along: the walk's own course (`walk_route`), stretch by stretch, and the stand at its end
+    let walked = way.windows(2).map(|w| (w[0], w[1], w[0].d2(&w[1]) / speed.max(f32::EPSILON)));
+    for (from, to, dt) in walked.chain(way.last().map(|&e| (e, e, stand))) {
+        let (a, b) = (seen(from, t), seen(to, t + dt));
+        let len = a.d2(&b);
+        // (one that goes along with it at its own pace stays as far off as it is)
+        let span = if len > f32::EPSILON {
+            chord_span(a, b, at, r).map(|(lo, hi)| (lo / len * dt, hi / len * dt))
+        } else {
+            (dt > 0.0 && a.d2(&at) <= r).then_some((0.0, dt))
+        };
+        if let Some((lo, hi)) = span {
+            first = first.or(Some(t + lo));
+            secs += hi - lo;
+        }
+        t += dt;
+    }
+    first.map(|f| (f, secs))
+}
+
+/// The share of a builder of `hp` lost on a walk to the foes it meets there: `by` is each one's chance to be met and the
+/// damage it deals while the walk is in its reach. The worst of the groups, the likeliest met first, as the commander's
+/// walk is read (`worst_met`): one that only might be there is not counted as there
+fn share_met(mut by: Vec<(f32, f32)>, hp: f32) -> f32 {
+    by.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1)));
+    let (mut dmg, mut worst) = (0.0f32, 0.0f32);
+    for (c, x) in by {
+        dmg += x;
+        worst = worst.max(c * (dmg / hp.max(f32::EPSILON)).min(1.0));
+    }
+    worst
+}
+
+/// What the foes met on the way take off a job worth `value`: the builder (`stake`), and the job with it, as one that dies
+/// on its way builds nothing
+fn way_loss(met: f32, stake: f32, value: f32) -> f32 {
+    met * (stake + value.max(0.0))
+}
+
+#[cfg(test)]
+mod way_tests {
+    use super::{Vec3, met_on, share_met, way_loss};
+    use crate::brain::put_off;
+
+    // the owner's game of 2026-12-23: the Advanced Construction Vehicle #4587 (2150 hp, 46 a second) at (5248,2096) on its
+    // way to (1280,320), an extractor worth 15,293 over 453 s, the builder 701 metal at 12.33
+    const HP: f32 = 2150.0;
+    const V: f32 = 15293.0;
+    const STAKE: f32 = 701.0 * 12.33;
+
+    // A place on the ground
+    fn at(x: f32, z: f32) -> Vec3 {
+        Vec3::new(x, 0.0, z)
+    }
+
+    // The walk west, straight
+    fn way() -> [Vec3; 2] {
+        [at(5248.0, 2096.0), at(1280.0, 320.0)]
+    }
+
+    // (what walking on loses, what the walk to cover 15 s away and back puts off) against foes met as often as `came`
+    fn weighed(foes: &[(Vec3, Vec3, f32, f32)], came: f32) -> (f32, f32) {
+        let by = foes.iter().filter_map(|f| met_on(&way(), 46.0, 0.0, f.0, f.1, f.2).map(|m| (came, m.1 * f.3))).collect();
+        (way_loss(share_met(by, HP), STAKE, V), put_off("job", V, 30.0, 453.0))
+    }
+
+    /// Their army coming up the road, as logged at f=28260: walking on loses more than the walk to cover puts off, and at
+    /// f=27842 the job was worth less than the other one it had (7,671)
+    #[test]
+    fn an_army_on_the_road_is_not_walked_into() {
+        let mut foes = vec![(at(4648.0, 1827.0), at(40.0, 0.0), 350.0, 56.0), (at(4434.0, 1956.0), at(40.0, 0.0), 350.0, 56.0), (at(4326.0, 1891.0), at(40.0, 0.0), 350.0, 56.0)];
+        foes.extend([(4343.0, 2112.0), (4267.0, 2179.0), (4252.0, 2129.0), (4317.0, 2159.0)].map(|(x, z)| (at(x, z), at(40.0, 0.0), 350.0, 56.0)));
+        let (loss, off) = weighed(&foes, 0.62);
+        assert!(loss > off, "{loss} lost against {off} put off");
+        assert!(V - loss < 7671.0, "still worth {}", V - loss);
+    }
+
+    /// The opposite: foes that stand far from the road, or cross it long before the builder is there, take nothing off it
+    #[test]
+    fn a_foe_off_the_road_stops_nothing() {
+        let far = (at(3000.0, 4500.0), at(0.0, 0.0), 350.0, 56.0);
+        let passed = (at(3000.0, 1100.0), at(0.0, 60.0), 350.0, 56.0);
+        assert_eq!(weighed(&[far, passed], 1.0).0, 0.0);
+    }
+
+    /// The opposite: one light raider that passes, met as rarely as one so far ahead comes (40 of 190 that game), is walked
+    /// past
+    #[test]
+    fn a_passing_raider_does_not_turn_it() {
+        let (loss, off) = weighed(&[(at(4000.0, 1530.0), at(70.0, 31.0), 230.0, 50.0)], 41.0 / 191.0);
+        assert!(loss > 0.0 && loss < off, "{loss} lost against {off} put off");
+    }
+
+    /// One almost at its site is still there when a raider comes after its last step: the stand to build counts with the walk
+    /// (v1a80 replayed, f=21360: #2786 with three coming 23 s ahead read nothing met on the few steps left)
+    #[test]
+    fn a_raider_that_comes_after_the_walk_is_met_at_the_site() {
+        let (w, foe) = ([at(0.0, 0.0), at(100.0, 0.0)], (at(1000.0, 0.0), at(-50.0, 0.0)));
+        assert_eq!(met_on(&w, 50.0, 0.0, foe.0, foe.1, 200.0), None);
+        assert_eq!(met_on(&w, 50.0, 40.0, foe.0, foe.1, 200.0), Some((14.0, 8.0)));
+    }
+
+    /// A foe on the same course at the same pace is as far off all the way, and one that stands is met as long as the walk
+    /// is in its reach
+    #[test]
+    fn the_meeting_is_timed() {
+        let w = [at(0.0, 0.0), at(1000.0, 0.0)];
+        assert_eq!(met_on(&w, 50.0, 0.0, at(100.0, 0.0), at(50.0, 0.0), 200.0), Some((0.0, 20.0)));
+        assert_eq!(met_on(&w, 50.0, 0.0, at(500.0, 0.0), at(0.0, 0.0), 100.0), Some((8.0, 4.0)));
+    }
 }
 
 /// The length of the union of stretches on a line.
@@ -2733,6 +3053,8 @@ impl Brain {
         // their first fighter at 1:32 (sim gateN f=361, `arr=92 safe=78`)
         let clock = self.plan_lab.get().map_or(0, |t| t.to_bits() as u64);
         let army = self.plan_army.get().map_or(0, |(f, p, sp, _)| ((f.to_bits() as u64) << 32 | p.to_bits() as u64) ^ (sp.to_bits() as u64).rotate_left(17));
+        // less the constructors our labs were given since (`plan_cons`): each one given is fewer fighters at every spot
+        let army = self.plan_cons.borrow().iter().fold(army, |h, c| mix(h, (c.0.to_bits() as u64) << 32 | c.1.to_bits() as u64));
         // and, for the claims' news, each builder's kept plan (when it was made, the jobs left): a constructor's schedule
         // reads when each builder is free from its plan (`constructor_value_now`'s `frees`). Without it the plant's first
         // pick read the commander free at 0:00 from a stream valued before its 44-job plan (sim gateR f=3750, `frees=0`)
@@ -3127,7 +3449,7 @@ impl Brain {
             front = true;
             let foot = self.def(j.def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
             let foe = self.foe_reach(g, j.pos);
-            if self.refused.iter().any(|r| r.0 == bid && r.1 == j.def && r.2.d2(&j.pos) < f32::EPSILON) {
+            if super::place_refused(&self.refused.borrow(), j.def, &j.pos) {
                 Some("its next job refused".to_string())
             } else if self
                 .def(self.world.own.get(&bid).map_or(-1, |o| o.def))
@@ -3657,6 +3979,10 @@ impl Brain {
             // Grunts, sim shot65, `rw=../chase` with its time below 0)
             if let Some(&(at, _, reach, next)) = legs.first().filter(|l| *speed > 0.0 && l.1 >= 0.0) {
                 if at.d2(&with) <= reach.max(next) {
+                    // one that can't come before the first found is not walked
+                    if !super::est::walk::may_be_first(first, legs[0].1, at.d2(&p), reach, *speed) {
+                        continue;
+                    }
                     let s = from.max(legs[0].1 + walk_to(at, reach));
                     note(first, s, kinds, 0, at, legs[0].1, "chase");
                     first = first.min(s);
@@ -3682,6 +4008,11 @@ impl Brain {
                 let gap = at.d2(&p);
                 // in its reach where it stands, or nearer than what it would go to next
                 if gap <= reach || gap <= next {
+                    // one that can't come before the first found is not walked: 429,959 walks, 54,580 of them different
+                    // (v1a80 replayed to 31:11)
+                    if gap > reach && !super::est::walk::may_be_first(first, t, gap, reach, *speed) {
+                        break;
+                    }
                     let s = if gap <= reach { t } else if *speed > 0.0 { t + walk_to(at, reach) } else { f32::INFINITY };
                     note(first, s, kinds, i, at, t, if gap <= reach { "reach" } else { "next" });
                     first = first.min(s);
@@ -4019,7 +4350,7 @@ impl Brain {
     /// None: every option (nothing binds and nothing is thrown away, or no option answers)
     pub fn decided(&self, g: &Game, eco: &Eco, bid: i32, b: &Def, _h: f32, skip: &[i32]) -> Option<(String, Vec<i32>)> {
         // nothing is answered until a branch says what: the gap a shortage closes, the throw a spending stops
-        self.thrown_now.set((0.0, 0.0, 0.0));
+        self.thrown_now.set((0.0, 0.0, 0.0, 0.0));
         let opts: Vec<&Def> =
             b.options.iter().filter_map(|&o| self.def(o)).filter(|d| !d.mobile && !skip.contains(&d.id)).collect();
         let is_energy = |d: &Def| energy_rate(d, g) > 0.0 && d.weapons.is_empty() && !d.factory && !d.is_mex();
@@ -4032,7 +4363,20 @@ impl Brain {
             .enemies
             .values()
             .any(|e| (e.los || e.radar) && self.def(e.def).is_some_and(|d| d.mobile && d.is_armed() && !d.builder));
+        // a nuke of theirs known (a launcher seen, heard or landed, `nukes_known`): the anti-nuke rides in every
+        // decision, weighed on what of ours it keeps (`jobs::antinuke`). Left to the spending branch alone, the Citadel was
+        // weighed only while nothing was short: v1a66 named it in `[ANV-BELOW]` 6 times, all before 22:21, and never once
+        // the two Apocalypses stood (26:03, 29:49) and their blasts landed (33:07, 36:07, 35,605 metal, the Commander)
+        let nuke = !self.nukes_known().is_empty();
         let with_threat = |mut v: Vec<i32>| {
+            if nuke {
+                let add: Vec<i32> = opts
+                    .iter()
+                    .filter(|d| crate::brain::jobs::antinuke::interceptor(d).is_some() && !v.contains(&d.id))
+                    .map(|d| d.id)
+                    .collect();
+                v.extend(add);
+            }
             if threat {
                 let add: Vec<i32> = opts.iter().filter(|d| d.is_armed() && !v.contains(&d.id)).map(|d| d.id).collect();
                 v.extend(add);
@@ -4299,7 +4643,7 @@ impl Brain {
             // thrown before then is build power going free. Answered with Solars and extractors alone, the store sat full
             // and 1,005 metal was thrown in minute 8 at 45.6 metal a second against 21-25 drawn (sim rd12a f=14206:
             // `energy and metal short (gap 387 metal-eq and metal 0)`, the next look `metal thrown 967`; the `spill` stop)
-            self.thrown_now.set((ge + gm, thrown_m, 0.0));
+            self.thrown_now.set((ge, gm, thrown_m, 0.0));
             if thrown_m > 0.0 {
                 v.extend(pick(&|d: &Def| d.builder && !d.factory && !d.mobile));
             }
@@ -4317,7 +4661,7 @@ impl Brain {
             // metal was thrown 9:00-10:00 at 57-72 metal a second, the energy store 67-100% with the labs at full pace
             // (sim es27, the `spill` stop): the builders' pace was what bound. The turret's job weighs the power it adds
             // (jobs/nano.rs)
-            self.thrown_now.set((ge, thrown_m, 0.0));
+            self.thrown_now.set((ge, 0.0, thrown_m, 0.0));
             if thrown_m > 0.0 {
                 v.extend(pick(&|d: &Def| d.builder && !d.factory && !d.mobile));
             }
@@ -4361,12 +4705,12 @@ impl Brain {
             if spare_now > 0.0 {
                 v.extend(pick(&|d: &Def| d.builder && !d.factory && !d.mobile));
             }
-            self.thrown_now.set((gm, 0.0, thrown_e));
+            self.thrown_now.set((0.0, gm, 0.0, thrown_e));
             (format!("metal short (gap {gm:.0} from {t0:.0} s against energy {ge:.0}, energy thrown {thrown_e:.0}, spare now {spare_now:.0})"), v)
         } else if thrown_m > 0.0 || thrown_e / self.defs.e_per_m >= spend_least() {
             let draw = opts.iter().map(|d| d.cost_m * b.build_speed / d.build_time.max(f32::EPSILON)).fold(0.0, f32::max);
             let outspent = draw > eco.m_inc;
-            self.thrown_now.set((ge, thrown_m, thrown_e));
+            self.thrown_now.set((ge, 0.0, thrown_m, thrown_e));
             (
                 format!("{} (gap {ge:.0} metal-eq and metal {gm:.0}), thrown away metal {:.0} energy {thrown_e:.0}: spending", if ge > 0.0 { "more thrown than short" } else { "nothing short" }, thrown_m),
                 // and what pays the spending: the throw is forecast with nothing planned, so a spend makes the other
@@ -4426,11 +4770,11 @@ impl Brain {
             let names: Vec<&str> = only.iter().filter_map(|&o| self.def(o)).map(|d| d.name.as_str()).collect();
             g.log(&format!("[ANV-DECIDE] f={} u={bid} {why}: {}", g.frame, names.join(",")));
             let mut out = self.jobs_of(g, eco, bid, Some(&only));
-            // a site the engine refused this builder is no job of the decision: kept here and dropped only by the pick,
+            // a site the game refused is no job of the decision: kept here and dropped only by the pick,
             // the opening's one site refused left every pick empty and the decision never passed to the next (v2a01, the
             // 2v1: u=19733's Solar at 1368,1256 dropped at f=1156 `can_build=true`, then 0 jobs at every pick for the
             // rest of the game, 1 extractor and 4.3 metal at 16:00)
-            out.retain(|j| !self.refused.iter().any(|r| r.0 == bid && r.1 == j.def && r.2.d2(&j.pos) < f32::EPSILON));
+            out.retain(|j| !super::place_refused(&self.refused.borrow(), j.def, &j.pos));
             // and a site that doesn't pay for itself even at face, the builder's risk counted (`face`), is no job of it:
             // the shortage's price is what the decision answered, the risk is not. With every near spot taken, the
             // nearest left stood in their half, and the decided extractor sent a Construction Vehicle there over and
@@ -4471,16 +4815,20 @@ impl Brain {
             // [frame_risk=456][up_risk=885 up=0.00]`), 12,020 metal thrown away. The extractor sent into their half
             // (v2a04 above) is not the best site of a decision that also holds a converter or one at home.
             // `tools/decision_gate.py` fails a game where a decision is dropped again
-            // and it is carried out as what answers it. The towers and the radar ride along in every decision
-            // (`with_threat`) to be weighed on their own value: they are not the answer to energy short or to their
-            // tier, and below nothing they are not built in its place. Taken as the least bad of all, the cheapest
+            // and it is carried out as what answers it. The towers and the radar (and the anti-nuke, a nuke of theirs
+            // known) ride along in every decision (`with_threat`) to be weighed on their own value: they are not the
+            // answer to energy short or to their tier, and below nothing they are not built in its place. Taken as the least bad of all, the cheapest
             // rider won every time: v1a37, of 281 carried out, Radar Tower 100, Sentry 51, Advanced Radar Tower 28,
             // Beamer 13, Pit Bull 8 against the second lab 11, the Vehicle Plant 2 and no Gantry (`f=14461 energy
             // short ... below nothing: armsolar@1288,2824 v=-6595`, `carried out: armrad@1856,2432 v=-708`); 106
             // such sites begun, 6,532 metal, all dead by the end
             let rider = |j: &Pick| {
                 self.def(j.def).is_some_and(|d| {
-                    !d.factory && !d.builder && !d.is_mex() && energy_rate(d, g) <= 0.0 && (d.is_armed() || d.radar > 0.0)
+                    !d.factory
+                        && !d.builder
+                        && !d.is_mex()
+                        && energy_rate(d, g) <= 0.0
+                        && (d.is_armed() || d.radar > 0.0 || crate::brain::jobs::antinuke::interceptor(d).is_some())
                 })
             };
             // (a decision whose answer has no site left carries out no rider in its place either: with every spot near
@@ -4518,21 +4866,25 @@ impl Brain {
             // `armap@1736,2160 v=-595 ... made=0` against 3,401 energy thrown (its 1,400 energy was all it took of
             // it), and so did 46 more labs, 40 of them in 20:00-30:00, none lost (sim rd14b f=35566; the `duplab` stop
             // at 19:51)
-            let (gap, m_thrown, e_thrown) = self.thrown_now.get();
+            let (gap_e, gap_m, m_thrown, e_thrown) = self.thrown_now.get();
             // - and a gap by an extractor only as far as the metal it brings in before it is lost (`mex_brings`). Set
             // against the whole gap, 78,689, the Construction Aircraft #3072 was sent to `armmex@4768,3472 v=-1034
             // kept=0/461` with `lab #2981 v=12` to help, and the Construction Vehicle #1147 to four extractors 1,700-5,900
             // out at `v=-108..-327`, each left at the next foe seen and none built (sims we8 f=21978-22891 and we7
             // f=27271-28951, the unfinished stops at 12:43 and 16:05). The other kinds stand at home and answer the gap
             // whole: we don't answer a loss by building less there (v1a36 above)
+            // - and each only the gap it closes (`gap_answered`): energy and metal short together, an energy maker answers
+            // the energy alone. Set against the sum, two Fusion Reactors were ordered 2.5 s apart at `v=-4298` and
+            // `v=-4964` with energy short by 31 and 614 and metal by 114,577 and 129,896; both drew energy and gave none
+            // (owner's Comet Catcher game, 2026-12-23, f=58726-58801; 75 of its 227 losing orders)
             let brings = |j: &Pick| {
                 let b = self.mex_brings.borrow();
                 b.iter().find(|x| x.0 == j.def && x.1.d2(&j.pos) < f32::EPSILON).map_or(f32::INFINITY, |x| x.2)
             };
             let answers = |j: &Pick| {
-                self.def(j.def).map_or(0.0, |d| gap.min(brings(j)) + d.cost_m.min(m_thrown) + d.cost_e.min(e_thrown) / self.defs.e_per_m)
+                self.def(j.def).map_or(0.0, |d| gap_answered(energy_rate(d, g) > 0.0, d.is_mex() || d.param("energyconv_capacity").is_some(), gap_e, gap_m, brings(j)) + d.cost_m.min(m_thrown) + d.cost_e.min(e_thrown) / self.defs.e_per_m)
             };
-            let best = best.filter(|j| gap + m_thrown + e_thrown <= 0.0 || j.value > -answers(j));
+            let best = best.filter(|j| gap_e + gap_m + m_thrown + e_thrown <= 0.0 || j.value > -answers(j));
             // nor is a place under a tower of theirs: what goes up there is dead before it yields, so it answers nothing.
             // With every open spot near taken, metal short sent the Construction Bot #2841 to `armmex@5504,1568 v=-196
             // [kept=0/293 held=0.00 tw=1]`, one of four builds in a minute none of which was finished (sim vh12 f=25606,
@@ -4948,6 +5300,8 @@ impl Brain {
                 "jammer"
             } else if d.radar > 0.0 {
                 "radar"
+            } else if crate::brain::jobs::antinuke::interceptor(d).is_some() {
+                "antinuke"
             } else {
                 "other"
             };
@@ -5252,20 +5606,33 @@ impl Brain {
             // the way to a site is weighed once for all the jobs there (a spot's extractor, its energy kinds, its towers share
             // one route): only the seconds built there differ. And a job already worth nothing is never taken, so its way
             // is not weighed (bb10 31:00: `route_fire` 44,898 times a game minute, one route per job)
-            let mut ways: Vec<(Vec3, (f32, f32, f32, f32, usize))> = Vec::new();
+            let mut ways: Vec<(Vec3, (f32, f32, f32, f32, usize), f32)> = Vec::new();
+            // - and their army on the road, for every builder that walks: only the commander's way counted those that move
+            // (`com_risk_rel`). The Advanced Construction Vehicle #4587 was sent 102 s west for `cormoho@1280,320 v=15293
+            // risk=0`, their tanks (`corraid`) and Thugs known by it, and was killed among them at (4797,1812) (the
+            // owner's game of 2026-12-23, f=27842-28621)
+            let movers = if b.commander || b.flies { Vec::new() } else { self.way_foes(b) };
             for p in out.iter_mut() {
                 // (a job under way is asked what their fire adds whatever it is worth now: `foe_undoes`)
                 if p.value <= 0.0 && !self.foe_asked.get() {
                     continue;
                 }
-                let w = match ways.iter().find(|w| w.0.d2(&p.pos) <= f32::EPSILON) {
-                    Some(w) => w.1,
+                let (w, met) = match ways.iter().find(|w| w.0.d2(&p.pos) <= f32::EPSILON) {
+                    Some(w) => (w.1, w.2),
                     None => {
                         let w = self.route_fire(g, b, o.pos, p.pos);
-                        ways.push((p.pos, w));
-                        w
+                        let met = self.way_met(g, b, b.health, (o.pos, p.pos), (w.0, 0.0), &movers);
+                        ways.push((p.pos, w, met));
+                        (w, met)
                     }
                 };
+                if met > 0.0 {
+                    let risk = way_loss(met, stake, p.value);
+                    p.value -= risk;
+                    p.risk += risk;
+                    p.face -= risk;
+                    p.note.push_str(&format!("[way_met={risk:.0} share={met:.2}]"));
+                }
                 let tb = (p.busy - self.travel_secs(g, b, o.pos, p.pos)).max(0.0);
                 let (secs, dmg, n) = (w.0 + tb * w.2, w.1 + tb * w.3, w.4);
                 if dmg <= 0.0 {
@@ -5356,6 +5723,49 @@ impl Brain {
         }
         self.job_time("after", &mut tj);
         out
+    }
+
+    /// Their fighters on the ground that can hurt builder `b` and that we know the place of (in sight, on radar, or standing
+    /// where nobody has looked since: `World::stands`), each as (where, its way a second, its reach, its fire on it). Read
+    /// once for all the places a builder weighs
+    fn way_foes(&self, b: &Def) -> Vec<(Vec3, Vec3, f32, f32)> {
+        self.world
+            .enemies
+            .values()
+            .filter(|e| self.world.stands(e, &self.defs))
+            .filter_map(|e| {
+                let d = self.def(e.def).filter(|d| d.mobile && !d.flies && d.is_armed() && (!d.builder || d.commander))?;
+                let vel = if e.stood() { Vec3::default() } else { Vec3::new(e.vel.x * FPS, 0.0, e.vel.z * FPS) };
+                Some((e.pos, vel, self.defs.range_vs(d, b), self.defs.dps(d, b)))
+            })
+            .filter(|f| f.2 > 0.0 && f.3 > 0.0)
+            .collect()
+    }
+
+    /// The share of builder `b`, `hp` left, lost to `foes` (`way_foes`) on its walk from `from` to `to`: each met where its
+    /// own way and the walk cross (`met_on`). One that moves is there as often as a raider read as coming that many seconds
+    /// ahead did come this game (`threat_came`): a raider passing by far off takes little, one that stands on the road is
+    /// there. The walk takes `walk` seconds and is followed by `stand` at its end: 0 for a job being priced, whose site is
+    /// its own to price (`exposure`). One too far off to meet it in that time at both their speeds is left out before the
+    /// route is asked
+    fn way_met(&self, g: &Game, b: &Def, hp: f32, (from, to): (Vec3, Vec3), (walk, stand): (f32, f32), foes: &[(Vec3, Vec3, f32, f32)]) -> f32 {
+        let near = |f: &&(Vec3, Vec3, f32, f32)| from.d2(&f.0) <= f.2 + b.speed * walk + f.1.d2(&Vec3::default()) * (walk + stand);
+        if !foes.iter().any(|f| near(&f)) {
+            return 0.0;
+        }
+        self.tally("ask.way");
+        let route = self.walk_route(g, b.path_type, from, to, b.build_distance);
+        let route = if route.len() >= 2 { route } else { vec![from, to] };
+        let by = foes
+            .iter()
+            .filter(near)
+            .filter_map(|&(at, vel, r, dps)| {
+                let (first, secs) = met_on(&route, b.speed, stand, at, vel, r)?;
+                let came = if vel.x == 0.0 && vel.z == 0.0 { 1.0 } else { self.threat_came(first) };
+                Some((came, secs * dps))
+            })
+            .collect();
+        share_met(by, hp)
     }
 
     /// The fire a builder takes on its way from `from` to `to` and while it builds there `tb` seconds: for each enemy
@@ -5820,6 +6230,11 @@ impl Brain {
     /// and walked to for 17 s, no job built, while the extractor and Construction Bot it fired on were lost anyway)
     fn at_ours(&self, e: &crate::world::Enemy, me: i32, from: Vec3, md: &Def) -> bool {
         self.def(e.def).is_some_and(|ed| {
+            // what can't walk to ours and shoot it is at ours only where the commander has it in reach already (no life of
+            // ours is at stake below): the line says so, no walk is asked
+            if !(ed.is_armed() && ed.mobile) {
+                return self.line_own(md, from, e.pos, md.range_ground) <= 0.0;
+            }
             let close = self.walk_own(md, from, e.pos, md.range_ground);
             let between = ed
                 .weapons
@@ -5836,38 +6251,33 @@ impl Brain {
             // `hold t_kill=1.3 near=764 on_ours=0`; 0 extractors at 4:00 and 6:00, the same-map winners 7 and 15)
             let reach = self.world.reach(e.id, ed);
             let mut lives = 0.0f32;
-            if ed.is_armed() && ed.mobile {
-                for b in self.world.own.values().filter(|b| b.done && b.id != me) {
-                    let gap = b.pos.d2(&e.pos);
-                    if gap > reach + ed.speed * (between + close) {
-                        continue;
-                    }
-                    let Some(bd) = self.def(b.def).filter(|bd| !bd.mobile || bd.builder) else { continue };
-                    let hp = if b.hp > 0.0 { b.hp } else { bd.health };
-                    lives += hp / self.dps_vs(ed, &[(b.def, 1.0)]).max(f32::EPSILON);
+            for b in self.world.own.values().filter(|b| b.done && b.id != me) {
+                let gap = b.pos.d2(&e.pos);
+                if gap > reach + ed.speed * (between + close) {
+                    continue;
                 }
+                let Some(bd) = self.def(b.def).filter(|bd| !bd.mobile || bd.builder) else { continue };
+                let hp = if b.hp > 0.0 { b.hp } else { bd.health };
+                lives += hp / self.dps_vs(ed, &[(b.def, 1.0)]).max(f32::EPSILON);
             }
             close <= lives
         })
     }
 
-    /// Damage per second a unit took over the last army tick, and from whom (the attackers we know of).
+    /// The fire a unit of ours is under now, as damage a second, and from whom (the attackers we know of): each shooter's
+    /// hits over its own reload (`fire_rate`).
     fn fire_on(&self, g: &Game, o: &crate::world::Own) -> (f32, Vec<i32>) {
-        let span = (2 * SLOW) as f32 / FPS;
-        let recent: Vec<&(i32, f32, i32)> = o
-            .hits
-            .iter()
-            .filter(|h| g.frame - h.0 <= 2 * SLOW)
-            .collect();
-        let dps = recent.iter().map(|h| h.1).sum::<f32>() / span;
-        let mut who: Vec<i32> = recent
-            .iter()
-            .map(|h| h.2)
-            .filter(|a| self.world.enemies.contains_key(a))
-            .collect();
-        who.sort_unstable();
-        who.dedup();
+        let (dps, mut who) = fire_rate(&o.hits, g.frame, |a| self.shot_gap(a));
+        who.retain(|a| self.world.enemies.contains_key(a));
         (dps, who)
+    }
+
+    /// Frames between two shots of the enemy `id`, by its slowest weapon that fires by itself: how long a hit of its
+    /// stands for its fire (`fire_on`), and how long the hit is kept. None for a shooter we don't know
+    fn shot_gap(&self, id: i32) -> Option<i32> {
+        let ed = self.def(self.world.enemies.get(&id)?.def)?;
+        let secs = ed.weapons.iter().filter(|w| !w.manual && w.damages.iter().any(|d| *d > 0.0)).map(|w| w.reload).fold(0.0f32, f32::max);
+        (secs > 0.0).then(|| (secs * FPS).ceil() as i32)
     }
 
     /// Seconds before an enemy's fire turns to our unit `me` at `from`: none unless it is busy at a building or constructor
@@ -6170,7 +6580,12 @@ impl Brain {
                     // - and neither does a foe still in sight hold one whose order has run out: the commander reached the end
                     // of its fight walk with a Grunt still seen and stood there with no order (sim vw5 f=12300-12360, the idle
                     // stop at 6:52). The fight is over, and the pick or the next threat gives it work
-                    if ordered && (on || !g.order_room(id, crate::game::ORDER_PACE)) {
+                    // - and neither rule holds a fight whose foes are all dead: they can't step back into sight, and the walk
+                    // to where one was is for nothing. The commander walked 38 s on after a Rover #1106 that had died at
+                    // f=3514, its minute having no room, its Solar left and the plant short of energy (sims pc_0, pc_1, pd_0
+                    // f=3495-4680: the first constructor at 4:03 for 1:48)
+                    let left = foes_left(foes, |f| self.world.enemies.contains_key(f));
+                    if left && ordered && (on || !g.order_room(id, crate::game::ORDER_PACE)) {
                         continue;
                     }
                     g.log(&format!(
@@ -6209,7 +6624,7 @@ impl Brain {
                     let name = d.name.clone();
                     let my_speed = d.speed;
                     match pick {
-                        Some((to, note, foes, worth)) => {
+                        Some((to, note, foes, worth, secs)) => {
                             if let Some(r) = self.rescue.get_mut(&id) {
                                 r.1 = foes.clone();
                             }
@@ -6225,7 +6640,8 @@ impl Brain {
                             }
                             // the builder is taken from the task it holds only when the rescue saves more than that task
                             // is worth (`take`): one decision tree, the job's claim let go in the same step
-                            if (since >= SLOW || !fighting) && !self.take(g, id, "rescue", worth) {
+                            // - for as long as it is away: the job is resumed after, so it loses that time and no more
+                            if (since >= SLOW || !fighting) && !self.take_for(g, id, "rescue", worth, secs) {
                                 continue;
                             }
                             if since >= SLOW || !fighting {
@@ -6572,7 +6988,9 @@ impl Brain {
             // min, four Construction Bots fleeing a Rover (corfav) at `t_die=23.9` while the commander fought it at
             // `t_kill=13.8`)
             if !wins && their_hp > 0.0 {
-                let t_help = self
+                // asked only whether one is in time, not when the first is: who can't hurt them, or by the line can't be
+                // there, is not walked (95,667 walks, v1a80 replayed to 31:11)
+                let helped = self
                     .world
                     .own
                     .values()
@@ -6582,24 +7000,18 @@ impl Brain {
                             .filter(|qd| qd.mobile && qd.is_armed())
                             .map(|qd| (q, qd))
                     })
-                    .map(|(q, qd)| {
+                    .any(|(q, qd)| {
                         let dps: f32 = foes
                             .iter()
                             .filter_map(|e| self.def(e.def))
                             .map(|ed| self.defs.dps(qd, ed))
                             .sum::<f32>()
                             / foes.len().max(1) as f32;
-                        let reach = near.map_or(f32::INFINITY, |p| {
-                            self.walk_own(qd, q.pos, p, qd.range_ground)
-                        });
-                        if dps > 0.0 {
-                            reach + their_hp / dps
-                        } else {
-                            f32::INFINITY
-                        }
-                    })
-                    .fold(f32::INFINITY, f32::min);
-                if t_help < t_die {
+                        let Some(p) = near.filter(|_| dps > 0.0) else { return false };
+                        let left = t_die - their_hp / dps;
+                        self.line_own(qd, q.pos, p, qd.range_ground) < left && self.walk_own(qd, q.pos, p, qd.range_ground) < left
+                    });
+                if helped {
                     continue;
                 }
             }
@@ -6628,6 +7040,10 @@ impl Brain {
                 // [corak#4469:74@1856]`, 17 s and no job while the extractor it fired on died anyway)
                 .flat_map(|b| {
                     let (dps, who) = self.fire_on(g, b);
+                    // nobody fires on it: nothing to walk to (176,101 walks to every building of ours, v1a80 replayed)
+                    if who.is_empty() {
+                        return who;
+                    }
                     let hp = if b.hp > 0.0 {
                         b.hp
                     } else {
@@ -6804,7 +7220,8 @@ impl Brain {
                 })
                 && !in_reach;
             let mut gain = 0.0f32;
-            let walk_pays = walk_risk <= 0.0 || held_off || {
+            // what the fight brings: the foes it kills, and what of ours stands in their reach
+            let brings = || {
                 let kill: f32 = foes.iter().filter_map(|e| self.def(e.def)).map(|ed| self.priced(ed, &eco)).sum();
                 let saved: f32 = self
                     .world
@@ -6819,7 +7236,10 @@ impl Brain {
                     .filter_map(|b| self.def(b.def))
                     .map(|bd| self.priced(bd, &eco))
                     .sum();
-                gain = kill + saved;
+                kill + saved
+            };
+            let walk_pays = walk_risk <= 0.0 || held_off || {
+                gain = brings();
                 cover_why += &format!(" walk={walk_risk:.0}/{gain:.0}");
                 gain > walk_risk
             };
@@ -7178,11 +7598,32 @@ impl Brain {
                 // `[ANV-SIM] now flows=` against `use=`)
                 let came = if fire_at > 0.0 { self.threat_came(fire_at) } else { 1.0 };
                 let at_risk = came * d.value(self.defs.e_per_m);
-                if com.is_none() && produces && (t_go >= t_die || rate * 2.0 * t_go >= at_risk) {
+                // - and one still on its way to its site builds nothing yet: a stay is no stand, its order walks it on. What
+                // it loses is what walking on into them and building there loses, the job with it (`way_met`, `way_loss`), and leaving puts its
+                // job off by the walk to cover and back (`put_off`). Credited with the work it was not doing yet, the Advanced
+                // Construction Vehicle #4587 read `stay` on 25 looks, its cover 15 s off under no fire (`t_go=15.0 t_die=25.9
+                // work=491 worth=701 came=0.62`), and walked 530 on into their army, dead at (4797,1812) (the owner's game of
+                // 2026-12-23, f=28260-28621)
+                let site = match &o.job {
+                    Job::Build { def, pos } if com.is_none() => self
+                        .def(*def)
+                        .filter(|jd| o.pos.d2(pos) > d.build_distance + (jd.xsize.max(jd.zsize) * 8) as f32)
+                        .map(|jd| (*pos, jd.build_time / d.build_speed.max(f32::EPSILON))),
+                    _ => None,
+                };
+                let (work, at_risk) = match site {
+                    Some((p, stand)) => {
+                        let walk = self.walk_own(d, o.pos, p, d.build_distance);
+                        let met = self.way_met(g, d, hp, (o.pos, p), (walk, stand), &self.way_foes(d));
+                        cover_why += &format!(" way_met={met:.2}");
+                        (super::put_off("job", o.task_v, 2.0 * t_go, self.horizon(g)), way_loss(met, self.at_stake(g, &eco, d), o.task_v))
+                    }
+                    None => (rate * 2.0 * t_go, at_risk),
+                };
+                if com.is_none() && produces && (t_go >= t_die || work >= at_risk) {
                     stay_why = format!(
-                        " fire={fire:.0} hp={hp:.0} t_go={t_go:.1} work={:.0} worth={:.0} came={came:.2} job={}",
-                        rate * 2.0 * t_go,
-                        d.value(self.defs.e_per_m),
+                        " fire={fire:.0} hp={hp:.0} t_go={t_go:.1} work={work:.0} worth={:.0} came={came:.2} job={}",
+                        if site.is_some() { at_risk } else { d.value(self.defs.e_per_m) },
                         match &o.job {
                             Job::None => "none",
                             Job::Build { .. } => "build",
@@ -7373,7 +7814,21 @@ impl Brain {
             {
                 continue;
             }
-            let keep = d.value(self.defs.e_per_m) + self.world.own.get(&id).map_or(0.0, |o| o.task_v);
+            // - a walk out is for the unit's life, with the task it carries: it beats that task whatever it is worth
+            // - a fight is a choice: it is worth what it brings, and what the unit would lose to foes that hit it from
+            // beyond its reach if it kept on with its task (`fight_worth`), against what the task loses while it is away
+            // (`take_for`). Offered at the walk out's worth, any fight beat any job by construction: the commander left a
+            // Solar worth 15,520 for one Rover 2,816 off (sims pc_0, pc_1 f=3450)
+            // - one under way keeps the worth it was taken at
+            let (keep, away) = if what != "fight" {
+                (d.value(self.defs.e_per_m) + o.task_v, f32::INFINITY)
+            } else if o.by == "safe" {
+                (o.task_v, f32::INFINITY)
+            } else {
+                let secs = rescue_secs(self.walk_own(d, o.pos, to, d.range_ground), t_kill);
+                let stake = if outranging.is_empty() { 0.0 } else { self.at_stake(g, &eco, d) };
+                (fight_worth(brings(), stake, dps_in * (secs - fire_at).max(0.0) / hp.max(f32::EPSILON)), secs)
+            };
             let mex = match self.world.own.get(&id).map(|o| o.job.clone()) {
                 Some(Job::Build { def, pos }) if self.def(def).is_some_and(|d| d.is_mex()) => Some(pos),
                 _ => None,
@@ -7381,7 +7836,7 @@ impl Brain {
             // its def and foes owned past the hand-over (`take` changes the Brain), only for a unit safety orders
             let d = &d.clone();
             let foes: Vec<crate::world::Enemy> = foes.into_iter().cloned().collect();
-            if !self.take(g, id, "safe", keep) {
+            if !self.take_for(g, id, "safe", keep, away) {
                 continue;
             }
             if let Some(p) = mex {
@@ -7623,9 +8078,18 @@ impl Brain {
             o.cloaked = hide.contains(&o.id) || walking.contains(&o.id) || hiding.contains(&o.id);
         }
         // old hits drop out once past the window
+        // - a slow gun's hit stands for its fire till it can fire again (`shot_gap`), asked only for a hit past the window
         let f = g.frame;
+        let gaps: std::collections::HashMap<i32, i32> = self
+            .world
+            .own
+            .values()
+            .flat_map(|o| o.hits.iter())
+            .filter(|h| f - h.0 > 2 * SLOW)
+            .filter_map(|h| Some((h.2, self.shot_gap(h.2)?)))
+            .collect();
         for o in self.world.own.values_mut() {
-            o.hits.retain(|h| f - h.0 <= 2 * SLOW);
+            o.hits.retain(|h| f - h.0 <= 2 * SLOW || gaps.get(&h.2).is_some_and(|w| f - h.0 < *w));
             o.heard.retain(|h| f - h.0 <= 2 * SLOW);
         }
     }
@@ -7726,7 +8190,7 @@ impl Brain {
         on: Option<(Vec3, Vec<i32>)>,
         eco: &Eco,
         ends: bool,
-    ) -> Option<(Vec3, String, Vec<i32>, f32)> {
+    ) -> Option<(Vec3, String, Vec<i32>, f32, f32)> {
         let hp = if o.hp > 0.0 { o.hp } else { d.health };
         let ev = self.defs.e_per_m;
         // the commander's walk there risks the game as its jobs' walks do (`com_risk`: caught on the way or at the site,
@@ -7747,7 +8211,7 @@ impl Brain {
             let stake = d.value(ev).max(owned + (eco.m_inc + eco.e_inc / ev.max(f32::EPSILON)) * self.horizon(g));
             (stake, self.com_hold(), raider, ready)
         });
-        let mut best: Option<(f32, Vec3, String, Vec<i32>, f32)> = None;
+        let mut best: Option<(f32, Vec3, String, Vec<i32>, f32, f32)> = None;
         // each building under fire that was not taken, and the first test it failed: the refusals were never logged,
         // and rs218's base raid (7:59-8:30, a Leveler and a Brute razing 12 buildings 150-450 from the commander) left
         // no line at all to say why the commander stayed
@@ -8125,7 +8589,7 @@ impl Brain {
                 );
                 r.0
             });
-            let cost = rate * (2.0 * t_go + t) + spent + walk;
+            let cost = rate * rescue_secs(t_go, t) + spent + walk;
             let net = worth - cost;
             if net <= 0.0 {
                 why.push(format!(
@@ -8142,7 +8606,7 @@ impl Brain {
                     foes.iter().map(|(e, ed)| format!("{}#{}", ed.name, e.id)).collect::<Vec<_>>().join(",")
                 );
                 // in the order it kills them: the first is the one it attacks
-                best = Some((net, b.pos, note, line.iter().map(|x| x.2).collect(), worth));
+                best = Some((net, b.pos, note, line.iter().map(|x| x.2).collect(), worth, rescue_secs(t_go, t)));
             }
         }
         if best.is_none() && !why.is_empty() {
@@ -8156,8 +8620,9 @@ impl Brain {
                 why.join("; ")
             ));
         }
-        // with what the rescue saves (`worth`), the value it offers `take` against the task the builder holds
-        best.map(|(_, p, n, f, w)| (p, n, f, w))
+        // with what the rescue saves (`worth`), the value it offers `take_for` against the task the builder holds, and how
+        // long it is away
+        best.map(|(_, p, n, f, w, s)| (p, n, f, w, s))
     }
 
     /// Safety gives a builder back to the economy: its fight or rescue is over, and this same pass picks for it
@@ -8244,9 +8709,9 @@ impl Brain {
             //   job was measured at every slow update: `walkers` over its limit, 2,137-2,600 calls a game minute in 8-19
             //   minutes of each of the gate's 4 games in memory against BARb_det (hf_0-3, ts_0-3, 2026-12-21). A walk
             //   that came nearer is seen at that time, not at once, and its time starts again from there
-            let due = |e: (Vec3, f32, i32)| {
+            let due = |e: (Vec3, f32, i32, Option<f32>)| {
                 // along: `e.1`, the best walk left, is over the ground (`path_len`, else `walk_len`), as `rest` below
-                let rest = if e.1 <= reach { 0.0 } else { e.1 };
+                let rest = if e.1 <= reach { 0.0 } else { e.3.unwrap_or(e.1) };
                 rest > 0.0 && g.frame - e.2 > (rest / speed * FPS) as i32 + self.order_delay
             };
             if !fresh && !kept.is_some_and(due) {
@@ -8262,12 +8727,14 @@ impl Brain {
             let e = match kept {
                 Some(e) if !fresh && dist >= e.1 => e,
                 _ => {
-                    self.walk_best.insert(id, (pos, dist, g.frame));
+                    // the way round it was timed by stays with the same walk (`way_left` wants the next one shorter)
+                    self.walk_best.insert(id, (pos, dist, g.frame, kept.filter(|_| !fresh).and_then(|e| e.3)));
                     continue;
                 }
             };
-            let (best, from) = (e.1, e.2);
-            let rest = if best <= reach { 0.0 } else { best };
+            let (best, from, round) = (e.1, e.2, e.3);
+            // by the engine's way round our buildings once it was asked (`way_left`), else by the ground's
+            let rest = if best <= reach { 0.0 } else { round.unwrap_or(best) };
             // and still walking: one at work, or waiting on its order, stands (rs189 f=2100-2190: the commander built a
             // Solar from 185 off its centre, the reach counted to the footprint's corner, at speed 0)
             // asked last, of one that has way left and is past the time it takes: asked first, of every standing
@@ -8324,6 +8791,20 @@ impl Brain {
             let walks = self.world.own.get(&id).is_some_and(|o| o.vel.x.hypot(o.vel.z) > 0.0);
             if late && !began && !(frame_here && near <= reach) && (walks || !frame_here) {
                 let at = self.world.own.get(&id).map_or(pos, |o| o.pos);
+                // late by a walk forecast without our buildings: the engine's own way, asked once for this late builder in
+                // the one walk slot, tells one walking round them from one that can't get there. An answer asked for since
+                // this walk was last timed is taken, however far the builder has come in that time
+                if pt >= 0 {
+                    let moved = speed * (g.frame - from) as f32 / FPS;
+                    // to its build distance, as the forecast was (`path_len` above)
+                    let goal = self.def(def).map_or(reach, |b| b.build_distance);
+                    let Some(course) = self.engine_walk(g, pt, at, pos, goal, moved) else { continue };
+                    if let Some(left) = way_left(&course, pos, reach, round) {
+                        g.log(&format!("[ANV-ROUND] f={} #{id} site ({:.0},{:.0}) best={best:.0} left={left:.0} near={near:.0}", g.frame, pos.x, pos.z));
+                        self.walk_best.insert(id, (pos, dist, g.frame, Some(left)));
+                        continue;
+                    }
+                }
                 stuck.push((id, pt, pos, best, (g.frame - from) as f32 / FPS,
                     format!(" at ({:.0},{:.0}) near={near:.0} reach={reach:.0} frame={frame_here}", at.x, at.z)));
             }
@@ -8800,7 +9281,18 @@ impl Brain {
         // the walked site weighed off and nothing else taken: the walk is stopped and the claim let go. Given back, the
         // commander walked on to `armmex@2400,2880` read `no job of it now ... [frame killed there]` twice, through the
         // Pillagers that killed it there 25 s later (sim seed_od1_4 f=25876-26427, the game lost at 14:41)
-        let off = self.walk_off.replace(false) && !self.budget.cut();
+        let mut off = self.walk_off.replace(false) && !self.budget.cut();
+        // - but in the round's first half "nothing taken" is only "handed up" (`offers`): where the one job it was handed up
+        // with is this very site (`decided` found it the least loss), the answer is to walk on. Stopped first, it was sent
+        // there again by the split a moment later: 21 of the 24 walks stopped and given the same site within 2 s, in 11
+        // games (#3506 `corsolar@648,3464`, sim cor_n19w_1 f=33346-33362)
+        let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+        let offered = |of: &crate::brain::command::Offer| of.jobs.iter().map(|j| (j.def, j.pos)).collect::<Vec<_>>();
+        if off && self.offers.get(&bid).is_some_and(|of| only_its_walk(&offered(of), (def, pos), foot)) {
+            self.offers.remove(&bid);
+            off = false;
+            g.log(&format!("[ANV-WALK] f={} u={bid} walks on: its site is the one job it has", g.frame));
+        }
         if off && self.world.own.get(&bid).is_some_and(|o| o.job == Job::None) {
             self.stop_unit(g, bid, "job");
             self.walk_best.remove(&bid);
@@ -9194,10 +9686,7 @@ impl Brain {
         }
         self.pick_jobs = Some((bid, eco.clone(), jobs.clone()));
         jobs.retain(|j| {
-            !self
-                .refused
-                .iter()
-                .any(|r| r.0 == bid && r.1 == j.def && r.2.d2(&j.pos) < f32::EPSILON)
+            !super::place_refused(&self.refused.borrow(), j.def, &j.pos)
         });
         self.drop_late(bid, g, &mut jobs);
         jobs.sort_by(|a, b| {
@@ -10002,11 +10491,7 @@ impl Brain {
                     // Construction Vehicle being made worth 11 to the commander's assist against a Solar's 242; the boost
                     // stop gate, the vehicle done alone at 2:47 while the same-map winners' commanders boost theirs out
                     // at 1:31-1:46)
-                    let stand_pace: f32 = (0..k0)
-                        .filter(|&i| base.flows[i].who == crate::brain::sim::WHO_LAB)
-                        .map(|i| out.made[i])
-                        .sum::<f32>()
-                        / h;
+                    let stand_pace: f32 = (0..k0).filter(|&i| base.flows[i].who == crate::brain::sim::WHO_LAB).map(|i| out.made[i]).sum::<f32>() / h;
                     let kept_of = |com: f32| -> Vec<f32> {
                         let pace_t = their_pace.unwrap_or(ours_pace);
                         // at the sim's own step
@@ -11094,6 +11579,9 @@ impl Brain {
                     if let Some((p, from, _, sp)) = won_pace {
                         let now = seconds(g.frame);
                         self.plan_army.set(Some((now + from, p, sp, now)));
+                        // told, so that it is closed with the fighters the labs made (`tools/army_close.py`): every spot's
+                        // hold reads it (`plan_held`), and it was said nowhere
+                        g.log(&format!("[ANV-PLANARMY] f={} from={:.0} pace={p:.3} stand={sp:.3}", g.frame, now + from));
                     }
                 }
             }
@@ -11958,11 +12446,6 @@ impl Brain {
             ));
         }
         self.order_watch.retain(|w| w.0 != bid);
-        // and an order of its read as lost: the new one replaces its queue, so the same build held later is this order,
-        // not that one arriving (rs213 f=8700-9877: an extractor at (1096,1272) read as lost, the job idle at f=9335,
-        // ordered again by a later pick and held: `late order ... held after 1177 frames`, and `order_delay` read 39 s
-        // for the rest of the game)
-        self.order_late.retain(|l| l.0 != bid);
         self.order_watch
             .push((bid, g.frame, j.def, j.pos, false, 0));
         self.claims.push((j.def, j.pos, bid));
@@ -12932,14 +13415,17 @@ impl Brain {
             //   1,013 a minute), 98% of them within .10 of their piece's
             // - what differs from spot to spot inside a piece stays the spot's own: a tower of theirs that reaches it, and
             //   how long the extractors on it have lived
-            let (held, back, won) = self.memo(&self.spot_hold_cache, super::ground::area_of(&s.pos), "cv.hold_miss", (0.0, 0.0, 0.0), || {
+            let (held, back, won) = self.memo(&self.spot_hold_cache, (super::ground::area_of(&s.pos), a.build.to_bits()), "cv.hold_miss", (0.0, 0.0, 0.0), || {
                 let (raid, en_raid, arrive) =
                     self.raid_aimed(g, s.pos, ready, raider, || self.raid_first(g, s.pos, ready, raider));
                 // held too by the army our plan's lab makes by the time the raid comes, as the plan counts it
-                // (`plan_held`): the lab's constructor is the one the plan leaves its jobs to
+                // (`plan_held`): the lab's constructor is the one the plan leaves its jobs to. Less the fighters this lab
+                // would make in the seconds it makes the constructor instead: counted in full, the same seconds paid for
+                // both (owner's game of 2026-12-23 f=5115: a Construction Vehicle at 26.2 over a Brute at 10.4 for the spot
+                // (5664,768) read held .92, one fighter of ours alive from 2:43 to 5:03, a Grunt on it at 5:55)
                 let held = self
                     .spot_held_memo(s.pos, d, &raid, en_raid, whole, None)
-                    .max(self.plan_held(g, &raid, arrive));
+                    .max(self.plan_held(g, &raid, arrive, a.build));
                 let (back, won) = self.retake_memo(s.pos, &raid, held);
                 (held, back, won)
             });

@@ -169,9 +169,11 @@ impl Brain {
                 out.push((e.def, 1.0));
             }
         }
+        // what comes from their base makes one walk, whatever its kind: asked of the ground once a move type
+        let mut from_home = super::walk::OneWalk::default();
         if !com_known {
             if let Some(c) = self.def(self.their_com) {
-                if self.walks_by(c, self.enemy_home, at, c.range_ground, t) {
+                if self.walks_by_once(&mut from_home, c, self.enemy_home, at, c.range_ground, t) {
                     out.push((c.id, 1.0));
                 }
             }
@@ -192,7 +194,7 @@ impl Brain {
                 let Some(d) = self.def(u).filter(|d| !d.flies) else {
                     continue;
                 };
-                if self.walks_by(d, self.enemy_home, at, d.range_ground, t) {
+                if self.walks_by_once(&mut from_home, d, self.enemy_home, at, d.range_ground, t) {
                     out.push((u, w * share));
                 }
             }

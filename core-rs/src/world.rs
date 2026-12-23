@@ -604,14 +604,10 @@ impl World {
             // out, not asked. Asked again each read while damaged, the questions grew with the hurt units the game
             // piled up (rs275 replayed: `Unit_getHealth@w.refresh` 4.3 a unit in use a minute at 10:00-12:00, 13.7 at
             // 19:00-24:00). Read once it would be whole, to see it so
+            // - and only from a health once read (`own_healing`)
             let healed = d.filter(|_| !full && o.done && o.hit < since).and_then(|d| {
-                let secs = (f - since).max(0) as f32 / 30.0;
-                let idle = (f - since.max(o.hit + d.idle_time)).max(0) as f32 / 30.0;
-                let hp = o.hp + d.auto_heal * secs + d.idle_heal * idle;
                 // a builder's queue read only for one still short of whole by its own healing
-                if hp >= d.health {
-                    return None;
-                }
+                let hp = own_healing(d, o.hp, o.hit, since, f)?;
                 // and asked once more after the mending: a repair that ended between two reads was never seen, so the
                 // Sentry #2631, whole again, was kept as hurt and healing by itself alone, and the builders #4465 and
                 // #5214 were sent to mend it over and over, each order over as it landed (sim wd7 f=32641-33424, the
@@ -1110,4 +1106,39 @@ impl World {
 /// stands. A mobile one is read where it stands at the next news, and an unknown kind is read by none
 pub fn armed_static(defs: &Defs, d: i32) -> bool {
     defs.get(d).is_some_and(|d| d.is_armed() && !d.mobile)
+}
+
+/// The health at frame `f` of a finished unit last read with `hp` at `since`, last hit at `hit`, by its own healing
+/// alone. None where the engine must be asked: once it would be whole, and where no health of it was ever read. A unit
+/// enters our books with 0 there, and healed on from that 0 our unhurt commander read `hp=850` of 3,700 at 1:55 and 2,905
+/// at 5:20 of the owner's own game, never asked until 6:40 (`[ANV-SAFE]` of 24 openings and 5 real games, all alike)
+fn own_healing(d: &crate::defs::Def, hp: f32, hit: i32, since: i32, f: i32) -> Option<f32> {
+    if hp <= 0.0 {
+        return None;
+    }
+    let secs = (f - since).max(0) as f32 / 30.0;
+    let idle = (f - since.max(hit + d.idle_time)).max(0) as f32 / 30.0;
+    Some(hp + d.auto_heal * secs + d.idle_heal * idle).filter(|&hp| hp < d.health)
+}
+
+#[cfg(test)]
+mod healing_tests {
+    use super::own_healing;
+
+    fn commander() -> crate::defs::Def {
+        crate::defs::Def { health: 3700.0, auto_heal: 0.0, idle_heal: 10.0, idle_time: 900, ..Default::default() }
+    }
+
+    /// Never read, it is asked: healed on from 0 the unhurt commander read 850 of 3,700 at f=3450
+    #[test]
+    fn a_health_never_read_is_asked() {
+        assert_eq!(own_healing(&commander(), 0.0, 0, 0, 3450), None);
+    }
+
+    /// Read and hurt, unhit since: worked out with no question, and asked again once it would be whole
+    #[test]
+    fn a_hurt_unit_heals_without_a_question() {
+        assert_eq!(own_healing(&commander(), 1000.0, 0, 3000, 3300), Some(1100.0));
+        assert_eq!(own_healing(&commander(), 3650.0, 0, 3000, 3300), None);
+    }
 }

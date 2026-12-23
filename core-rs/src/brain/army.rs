@@ -3407,7 +3407,7 @@ impl Brain {
                 .filter(|x| x.1 < blast)
                 .collect();
             // the buildings it kills while we close, nearest its path first: its run there, its time to kill, the value
-            let mut near_all: Vec<(f32, f32, f32)> = self
+            let mut near_all: Vec<(f32, f32, f32, Vec3)> = self
                 .world
                 .own
                 .values()
@@ -3432,7 +3432,7 @@ impl Brain {
                     } else {
                         od.value(ev)
                     };
-                    (dps > 0.0).then(|| (self.walk_own(rd, o.pos, rpos, rd.range_ground), hp / dps, v))
+                    (dps > 0.0).then(|| (self.walk_own(rd, o.pos, rpos, rd.range_ground), hp / dps, v, o.pos))
                 })
                 .collect();
             near_all.sort_by(|x, y| x.0.total_cmp(&y.0));
@@ -3442,6 +3442,48 @@ impl Brain {
             // #3437 among our far extractors (4452,5824), nearer their start than ours, was left `not met, runs home
             // first` and killed eight extractors, a Light Laser Tower frame and a radar there in 80 s (sim gh3
             // f=33708-35349)
+            // which of them it gets to, left alone: a building in the reach of armed ones of ours that beat it and what goes
+            // with it is not taken, hunted or not, as in the lab's forecast raid (`raid_takes`); they fire on what comes
+            // into their reach without an order. Read as a tour nothing of ours shoots at, the largest single raider of
+            // each two minutes before 8:00 was to take 5,336 of buildings, where all we lost to anyone was 85 in the next
+            // two minutes and 926 in the next ten; 8 of ours went to lose 766 for 447 on `saved=695` (sims n27-n33; n27_0
+            // f=24967)
+            let stops: Vec<(f32, f32, f32, Held)> = {
+                let guards: Vec<(Vec3, &Def)> = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|o| o.done)
+                    .filter_map(|o| self.def(o.def).filter(|d| d.is_armed()).map(|d| (o.pos, d)))
+                    .collect();
+                let pack: Vec<(i32, f32)> = super::econ::merge_kinds(
+                    &armed
+                        .iter()
+                        .filter(|a| a.5 == rid || a.1.d2(&rpos) + a.4 <= a.2)
+                        .map(|a| (a.0, 1.0))
+                        .collect::<Vec<_>>(),
+                );
+                let mut when = 0.0;
+                near_all
+                    .iter()
+                    .take_while(|x| {
+                        when += x.0 + x.1;
+                        when <= h
+                    })
+                    .map(|&(run, kill, v, p)| {
+                        let there: Vec<&(Vec3, &Def)> = guards.iter().filter(|g| g.0.d2(&p) <= g.1.range_ground).collect();
+                        let kinds = super::econ::merge_kinds(&there.iter().map(|g| (g.1.id, 1.0)).collect::<Vec<_>>());
+                        let beaten = !there.is_empty()
+                            && self.force_of(&kinds, &pack).strength() >= self.force_of(&pack, &kinds).strength();
+                        let held = match beaten {
+                            false => Held::Open,
+                            true if there.iter().any(|g| g.1.speed >= rd.speed) => Held::Ends,
+                            true => Held::Round,
+                        };
+                        (run, kill, v, held)
+                    })
+                    .collect()
+            };
             let abroad = !ours_side(rpos) && near_all.first().is_none_or(|x| x.0 > self.walk_own(rd, rpos, enemy_home, 0.0));
             // the fewest nearest hunters that win, found by halving, as the raid party's (`raid_party`): weighed for every
             // count from one up, each raider every tick was two force values per hunter tried, and most raiders beat
@@ -3506,9 +3548,17 @@ impl Brain {
             // the seconds until all `k` are there, where, and the seconds until the raider leaves there
             // (each hunter's walk to each stop is asked once a raider: the counts tried by halving are the same hunters again,
             // 4.5 million walks of a 31-minute game, v1a80 replayed)
+            // - and its length once for all of one move type on one piece of ground, each hunter timed by its own reach and
+            // speed: asked for each kind, 269,776 walks, 104,689 of them different (v1a80 replayed to 31:11)
             let to_stop: std::cell::RefCell<crate::det::HashMap<(usize, (i32, i32, i32)), f32>> = Default::default();
             let walk_to_stop = |i: usize, p: &(i32, Vec3, &Def), at: Vec3| -> f32 {
-                *to_stop.borrow_mut().entry((i, crate::brain::clump(p.2.id, p.1))).or_insert_with(|| self.walk_own(p.2, p.1, at, p.2.range_ground))
+                let straight = p.1.d2(&at);
+                if straight <= p.2.range_ground {
+                    return 0.0;
+                }
+                let path = if p.2.flies { -1 } else { p.2.path_type };
+                let len = *to_stop.borrow_mut().entry((i, crate::brain::clump(path, p.1))).or_insert_with(|| self.walk_len(p.2, p.1, at));
+                crate::brain::est::walk::secs_over(len, straight, p.2.range_ground, p.2.speed)
             };
             let meet = |cands: &Hunters, k: usize| -> Option<(f32, Vec3, f32)> {
                 let legs = &tour.as_ref()?.2;
@@ -3701,7 +3751,6 @@ impl Brain {
                 // on it falls hunted or not; what falls after is what the hunt saves. Priced the other way round - only
                 // what it kills while we close - a lone Incisor was worth `saved=139` against `loss=232` and let be (sim
                 // hg1 f=17107), then killed three extractors at f=17757-18370 and six in all before f=21973
-                let mut when = 0.0;
                 // (a constructor dead takes its build power's share of their income with it: `kill_worth`, as the attack
                 // weighs it)
                 let mut saved = if rd.builder && !rd.is_armed() { self.kill_worth(g, rd, rpos, their_bp) } else { rd.value(ev) };
@@ -3729,16 +3778,9 @@ impl Brain {
                     - rd.value(ev))
                 .max(0.0);
                 pt[2] = saved - pt[0] - pt[1];
-                for &(run, kill, v) in &near_all {
-                    when += run + kill;
-                    if when > h {
-                        break;
-                    }
-                    if when > t {
-                        saved += v;
-                        pt[3] += v;
-                    }
-                }
+                let kept = tour_takes(&stops, t, h);
+                saved += kept;
+                pt[3] = kept;
                 // and what it denies by standing there: the spots in its reach make nothing while it stays - our
                 // constructors leave them and build none there - for as long again as it has stayed so far (rs108: two
                 // Grunts held our constructors off our spots from 6:39 to 13:20, 1784 `leave` lines, extractors 8 -> 1
@@ -4304,12 +4346,12 @@ impl Brain {
             if dead <= 0.0 {
                 format!("worth. {did:.0} metal of yours for none of mine xd")
             } else {
-                format!("c00ked. {did:.0} metal of yours for {dead:.0} of mine (I said {worth:.0} for {loss:.0}).")
+                format!("c00ked. {did:.0} metal of yours for {dead:.0} of mine (I expected {worth:.0} for {loss:.0}).")
             }
         } else {
-            format!("That attack went worse than I said: {did:.0} killed for {dead:.0} lost, against {worth:.0} for {loss:.0}.")
+            format!("That attack went worse than I expected: {did:.0} killed for {dead:.0} lost, against {worth:.0} for {loss:.0}.")
         };
-        Brain::chat(g, g.frame, &line);
+        self.chat(g, g.frame, crate::game::Hear::All, &line);
     }
 
     /// A party ended: what it was weighed at goes into the book against what it did.
@@ -5013,7 +5055,7 @@ impl Brain {
                         }
                     }
                     let what = by.iter().map(|(h, n)| format!("{n} {h}")).collect::<Vec<_>>().join(", ");
-                    Brain::chat(g, f, &format!("Raiding with {what} toward ({:.0},{:.0}).", at.x, at.z));
+                    self.chat(g, f, crate::game::Hear::Allies, &format!("Raiding with {what} toward ({:.0},{:.0}).", at.x, at.z));
                 }
                 // walked leg by leg round the towers, together: each member is given the first leg only, and the next
                 // once every member stands idle at this one (`raid_gather`, on the engine's idle event; never an
@@ -5985,7 +6027,7 @@ impl Brain {
         {
             // the run in chat: what it goes for and what it expects to take (`Brain::chat`)
             let human = self.world.enemies.get(&t).and_then(|e| self.def(e.def)).map_or("a target", |d| d.human.as_str()).to_string();
-            Brain::chat(g, f, &format!("Sending {} bombers at their {human}: worth {worth:.0} metal, expecting to lose {loss:.0}.", went.len()));
+            self.chat(g, f, crate::game::Hear::Allies, &format!("Sending {} bombers at their {human}: worth {worth:.0} metal, expecting to lose {loss:.0}.", went.len()));
         }
         let n = went.len();
         for u in went {
@@ -10121,9 +10163,10 @@ impl Brain {
                             ));
                             let ids: Vec<String> = members.iter().map(|m| m.0.to_string()).collect();
                             g.log(&format!("[ANV-SENT] f={f} squad=#{key} members={}", ids.join(",")));
-                            Brain::chat(
+                            self.chat(
                                 g,
                                 f,
+                                crate::game::Hear::Allies,
                                 &format!(
                                     "Attacking with {} units: I expect to kill about {:.0} metal and lose {:.0}.",
                                     members.len(),
@@ -10853,8 +10896,59 @@ fn hunt_stands(age: i32, news: &[(f32, f32)], lost: bool) -> bool {
     !lost && (news.is_empty() || age < REDECIDE_FRAMES && news.iter().all(|&(d, run)| d > run))
 }
 
+/// What a raider finds at a building of ours on its tour (`tour_takes`)
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Held {
+    /// nothing there that beats it: it takes the building
+    Open,
+    /// guards that beat it but can't catch it: it goes on to the next
+    Round,
+    /// guards that beat it and are as fast: its tour ends there
+    Ends,
+}
+
+/// What a raider left alone takes of ours from `t` on, when a hunt would have it, until `h`: its stops in order (the run
+/// there, the seconds to kill it, its value, what holds it). What falls before `t` falls hunted or not
+fn tour_takes(stops: &[(f32, f32, f32, Held)], t: f32, h: f32) -> f32 {
+    let (mut when, mut taken) = (0.0, 0.0);
+    for &(run, kill, v, held) in stops {
+        match held {
+            Held::Ends => break,
+            Held::Round => continue,
+            Held::Open => {}
+        }
+        when += run + kill;
+        if when > h {
+            break;
+        }
+        if when > t {
+            taken += v;
+        }
+    }
+    taken
+}
+
 #[cfg(test)]
 mod hunt_tests {
+    use super::{tour_takes, Held};
+
+    /// A raider among our buildings with nothing of ours in reach takes them all, but what falls before we are on it
+    #[test]
+    fn an_unguarded_tour_is_counted_whole() {
+        let s = [(10.0, 5.0, 100.0, Held::Open), (10.0, 5.0, 200.0, Held::Open), (10.0, 5.0, 400.0, Held::Open)];
+        assert_eq!(tour_takes(&s, 0.0, 1000.0), 700.0);
+        assert_eq!(tour_takes(&s, 20.0, 1000.0), 600.0);
+        assert_eq!(tour_takes(&s, 0.0, 40.0), 300.0);
+    }
+
+    /// What our own guards beat is not saved by a hunt: the tour ends at guards that catch it, and goes round slower ones
+    #[test]
+    fn guards_end_a_tour() {
+        let s = |h| [(10.0, 5.0, 100.0, Held::Open), (10.0, 5.0, 200.0, h), (10.0, 5.0, 400.0, Held::Open)];
+        assert_eq!(tour_takes(&s(Held::Ends), 0.0, 1000.0), 100.0);
+        assert_eq!(tour_takes(&s(Held::Round), 0.0, 1000.0), 500.0);
+    }
+
     use super::*;
 
     // A raider seen far from the hunt is no reason to weigh it again before the ten seconds are over

@@ -39,10 +39,46 @@ impl Rect2 {
     }
 }
 
+/// A building as the wall tests take it: its footprint and which of its squares a walker can cross (`build::Shape`). Taken
+/// as whole rectangles, buildings hid the pockets between Solars, whose corners the engine lets units over: a Construction
+/// Vehicle standing over two Solars' corners at (674,2608) was shut in by the Solar at (680,2680), and the commander at
+/// (613,2640) by the Advanced Solar at (560,2576), each site read as walling nothing (memory game n34_0, f=17033 and
+/// f=17244)
+#[derive(Clone, Copy, Debug)]
+pub struct Block {
+    pub rect: Rect2,
+    pub shape: crate::build::Shape,
+}
+
+impl std::ops::Deref for Block {
+    type Target = Rect2;
+    /// its footprint, for the tests that ask only where it lies
+    fn deref(&self) -> &Rect2 {
+        &self.rect
+    }
+}
+
+impl From<Rect2> for Block {
+    /// a footprint blocked whole
+    fn from(rect: Rect2) -> Block {
+        Block { rect, shape: Default::default() }
+    }
+}
+
+impl Block {
+    /// what tells two blocks apart: the footprint's edges and the shape
+    pub fn bits(&self) -> BlockBits {
+        ([self.x0, self.x1, self.z0, self.z1].map(f32::to_bits), self.shape.id)
+    }
+}
+
+/// `Block::bits`
+pub type BlockBits = ([u32; 4], u32);
+
 /// The walls our buildings make together, as a group number per building: two are joined when a walker `w` squares
 /// wide can't pass between them (each grown by its width, they overlap). Asked once per site search, so each candidate
 /// site needs only `may_wall`
-pub fn wall_groups(blocks: &[Rect2], w: i32) -> Vec<usize> {
+pub fn wall_groups(blocks: &[Block], w: i32) -> Vec<usize> {
     let wf = w as f32 * 8.0;
     let mut up: Vec<usize> = (0..blocks.len()).collect();
     /// The group a building belongs to: follows the union-find links to the root, halving the path as it goes.
@@ -69,7 +105,7 @@ pub fn wall_groups(blocks: &[Rect2], w: i32) -> Vec<usize> {
 /// rectangle beside another encloses nothing, and walls apart are joined into one by it without a ring through it. The
 /// full test (`walls_in`) floods the ground; this one spared it at most sites (perf_check gate23 2:00: the energy
 /// options' site searches 41 ms of a 51 ms frame, every side and ring candidate flooded)
-pub fn may_wall(blocks: &[Rect2], groups: &[usize], new: Rect2, w: i32) -> bool {
+pub fn may_wall(blocks: &[Block], groups: &[usize], new: Rect2, w: i32) -> bool {
     let wf = w as f32 * 8.0;
     let g = Rect2 { x0: new.x0 - wf, x1: new.x1 + wf, z0: new.z0 - wf, z1: new.z1 + wf };
     let mut seen: Vec<usize> = Vec::new();
@@ -90,11 +126,11 @@ pub fn may_wall(blocks: &[Rect2], groups: &[usize], new: Rect2, w: i32) -> bool 
 
 /// The bounds of the chain of buildings joined to `new` (each within `wf` elmos of the next), `new` included: the window
 /// `walls_in` floods, before its margin. `blocks` holds none on `new`'s own ground
-pub fn chain_window(blocks: &[Rect2], new: Rect2, wf: f32) -> Rect2 {
+pub fn chain_window(blocks: &[Block], new: Rect2, wf: f32) -> Rect2 {
     // (each building of the chain looks once for its neighbours among those not yet in it: the work grows with the base
     // squared at most, never with the game's length)
     let mut win = new;
-    let mut left: Vec<&Rect2> = blocks.iter().collect();
+    let mut left: Vec<&Rect2> = blocks.iter().map(|b| &b.rect).collect();
     let mut todo = vec![new];
     while let Some(c) = todo.pop() {
         let g = Rect2 { x0: c.x0 - wf, x1: c.x1 + wf, z0: c.z0 - wf, z1: c.z1 + wf };
@@ -116,7 +152,7 @@ pub fn chain_window(blocks: &[Rect2], new: Rect2, wf: f32) -> Rect2 {
 /// width (the blocked squares are the same for each; only the footprint tested differs), the window taken at the widest:
 /// its chain holds every narrower one's, and a wider window reads a pocket's edge as truly as a narrower one. Built per
 /// width, they were most of a 0.5-1 ms test in a packed base (vs99 replayed 16:00: `walls=22/23` of a 43 ms frame)
-pub fn walls_any(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> bool {
+pub fn walls_any(blocks: &[Block], new: Block, ws: &[i32]) -> bool {
     walls_read(blocks, new, ws).0
 }
 
@@ -133,7 +169,7 @@ pub struct WallRead {
 /// Whether an answer about `new` that read `rd` still stands with the grounds `added` laid among `blocks` (all of them,
 /// those added too): none of them on a square it read, and the chain's window where it was. Then the flood's walk is the
 /// same step for step, and its answer too (`kept_answers_hold`)
-pub fn read_holds(rd: &WallRead, new: Rect2, blocks: &[Rect2], added: &[Rect2]) -> bool {
+pub fn read_holds(rd: &WallRead, new: Rect2, blocks: &[Block], added: &[Block]) -> bool {
     if added.iter().any(|c| c.overlaps(&rd.read)) {
         return false;
     }
@@ -142,14 +178,14 @@ pub fn read_holds(rd: &WallRead, new: Rect2, blocks: &[Rect2], added: &[Rect2]) 
     if !added.iter().any(|c| c.overlaps(&g)) {
         return true;
     }
-    let rest: Vec<Rect2> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
+    let rest: Vec<Block> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
     let w = chain_window(&rest, new, rd.wf);
     [w.x0, w.x1, w.z0, w.z1].map(f32::to_bits) == [rd.win.x0, rd.win.x1, rd.win.z0, rd.win.z1].map(f32::to_bits)
 }
 
 /// `walls_any`, and what it read (`WallRead`); none when no walker is wider than nothing (the answer is no wall, whatever
 /// the ground)
-pub fn walls_read(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> (bool, Option<WallRead>) {
+pub fn walls_read(blocks: &[Block], new: Block, ws: &[i32]) -> (bool, Option<WallRead>) {
     let Some(&wmax) = ws.iter().filter(|&&w| w > 0).max() else {
         return (false, None);
     };
@@ -165,14 +201,14 @@ pub fn walls_read(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> (bool, Option<Wal
     // and the Bot Lab shut 143 squares). Only one whose centre it covers: dropped for any overlap, the Solar beside it whose body met its corner left the
     // ring, and the commander was walled in by its own four Solars from 0:56 to 7:26 (v1a07: each site read open, the
     // pocket of 7 squares about (1356,2644) shut by the second)
-    let blocks: Vec<Rect2> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
+    let blocks: Vec<Block> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
     let blocks = &blocks[..];
-    let chain = chain_window(blocks, new, wf);
+    let chain = chain_window(blocks, new.rect, wf);
     let m = wf + 8.0;
     let win = Rect2 { x0: chain.x0 - m, x1: chain.x1 + m, z0: chain.z0 - m, z1: chain.z1 + m };
     let (gx0, gz0) = ((win.x0 / 8.0).floor() as i32, (win.z0 / 8.0).floor() as i32);
     let (nx, nz) = (((win.x1 / 8.0).ceil() as i32 - gx0).max(1) as usize, ((win.z1 / 8.0).ceil() as i32 - gz0).max(1) as usize);
-    let near: Vec<&Rect2> = blocks.iter().filter(|r| r.overlaps(&win)).collect();
+    let near: Vec<&Block> = blocks.iter().filter(|r| r.overlaps(&win)).collect();
     if near.is_empty() {
         // read: the whole window, a building anywhere in it is one more near
         return (false, Some(WallRead { win: chain, wf, read: win }));
@@ -188,22 +224,39 @@ pub fn walls_read(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> (bool, Option<Wal
             (((r.z1 / 8.0).round() as i32) - gz0).clamp(0, nz as i32) as usize,
         )
     };
-    let mut before = vec![0u8; nx * nz];
-    for r in &near {
-        let (i0, i1, j0, j1) = span(r);
+    // the squares a building blocks of those it covers: its yard's open ones are walked over (`Block`)
+    let stamp = |grid: &mut [u8], b: &Block| {
+        let (i0, i1, j0, j1) = span(b);
+        let (bx, bz) = (((b.x0 / 8.0).round() as i32) - gx0, ((b.z0 / 8.0).round() as i32) - gz0);
         for j in j0..j1 {
             for i in i0..i1 {
-                before[j * nx + i] = 1;
+                if b.shape.blocks((i as i32 - bx) as usize, (j as i32 - bz) as usize) {
+                    grid[j * nx + i] = 1;
+                }
             }
         }
-    }
-    // the blocked squares summed, once for every width
-    let mut sum = vec![0u32; (nx + 1) * (nz + 1)];
-    for j in 0..nz {
-        for i in 0..nx {
-            sum[(j + 1) * (nx + 1) + i + 1] = before[j * nx + i] as u32 + sum[j * (nx + 1) + i + 1] + sum[(j + 1) * (nx + 1) + i] - sum[j * (nx + 1) + i];
+    };
+    // a grid's blocked squares summed, once for every width
+    let summed = |grid: &[u8]| {
+        let mut sum = vec![0u32; (nx + 1) * (nz + 1)];
+        for j in 0..nz {
+            for i in 0..nx {
+                sum[(j + 1) * (nx + 1) + i + 1] = grid[j * nx + i] as u32 + sum[j * (nx + 1) + i + 1] + sum[(j + 1) * (nx + 1) + i] - sum[j * (nx + 1) + i];
+            }
         }
+        sum
+    };
+    let mut before = vec![0u8; nx * nz];
+    for r in &near {
+        stamp(&mut before, r);
     }
+    let sum = summed(&before);
+    // the new building's own blocked squares; none kept for one blocked whole, whose footprint says it
+    let own = (new.shape.id != 0).then(|| {
+        let mut grid = vec![0u8; nx * nz];
+        stamp(&mut grid, &new);
+        summed(&grid)
+    });
     let (si0, si1, sj0, sj1) = span(&new);
     let mut ws: Vec<usize> = ws.iter().filter(|&&w| w > 0).map(|&w| w as usize).collect();
     ws.sort_unstable();
@@ -215,12 +268,15 @@ pub fn walls_read(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> (bool, Option<Wal
         let (ie, je) = (nx - w, nz - w);
         // a walker's footprint (w x w squares from its corner) with no blocked square before the new building, by the
         // summed table; with it, the same and clear of the new footprint (a building only takes room)
+        let free = |sum: &[u32], i: usize, j: usize| {
+            sum[(j + w) * (nx + 1) + i + w] + sum[j * (nx + 1) + i] - sum[j * (nx + 1) + i + w] - sum[(j + w) * (nx + 1) + i] == 0
+        };
         let fit_b = |i: usize, j: usize| {
             let (a, b, c, d) = seen.get();
             seen.set((a.min(i), b.max(i + w), c.min(j), d.max(j + w)));
-            sum[(j + w) * (nx + 1) + i + w] + sum[j * (nx + 1) + i] - sum[j * (nx + 1) + i + w] - sum[(j + w) * (nx + 1) + i] == 0
+            free(&sum, i, j)
         };
-        let hit = |i: usize, j: usize| i < si1 && i + w > si0 && j < sj1 && j + w > sj0;
+        let hit = |i: usize, j: usize| i < si1 && i + w > si0 && j < sj1 && j + w > sj0 && own.as_ref().is_none_or(|o| !free(o, i, j));
         let ok_a = |i: usize, j: usize| fit_b(i, j) && !hit(i, j);
         let next = move |i: usize, j: usize| {
             [(i.wrapping_sub(1), j), (i, j.wrapping_sub(1)), (i + 1, j), (i, j + 1)].into_iter().filter(move |&(a, b)| a <= ie && b <= je)
@@ -330,7 +386,7 @@ pub fn walls_read(blocks: &[Rect2], new: Rect2, ws: &[i32]) -> (bool, Option<Wal
 /// in a window about it (its own half and two walker widths beyond), the squares a walker's footprint fits on that reach
 /// the window's edge without it and no longer do with it. Ground already cut off before is not this building's doing.
 /// Terrain is not read: a pocket a cliff closes is the walk check's (`no_reach`)
-pub fn walls_in(blocks: &[Rect2], new: Rect2, w: i32) -> bool {
+pub fn walls_in(blocks: &[Block], new: Block, w: i32) -> bool {
     walls_any(blocks, new, &[w])
 }
 
@@ -377,6 +433,16 @@ pub(crate) fn snap(v: f32, size: i32) -> f32 {
     }
 }
 
+/// Where a building of ours stands, from the place the engine answers for it. An AI is told a unit's middle (Recoil
+/// `CUnit::GetErrorPos`: `midPos`), and a model's middle need not be over its base: a Cortex Metal Extractor on
+/// (1168,3472) answers (1168.01,3472.01), an Armada one its base to the bit (runs/mexmid, 38 extractors). The base was
+/// put on the build grid when it was placed (`snap`), so the grid gives it back, as long as the middle lies within half
+/// a grid step of it. The game's `cmd_mex_denier` takes an upgrade only on the old extractor's base, to the bit: in the
+/// owner's game as Cortex 39 of 43 Advanced Metal Extractor orders over a standing extractor were never held
+pub(crate) fn base_of(mid: Vec3, xsize: i32, zsize: i32) -> Vec3 {
+    Vec3 { x: snap(mid.x, xsize), y: mid.y, z: snap(mid.z, zsize) }
+}
+
 /// The engine's facings: 0 south (+z), 1 east (+x), 2 north, 3 west.
 fn dir(facing: i32) -> (f32, f32) {
     match facing.rem_euclid(4) {
@@ -409,9 +475,14 @@ pub struct SiteGround {
     pub lanes: Vec<Rect2>,
     pub groups: Vec<usize>,
     pub key: u64,
-    pub blocks: Vec<Rect2>,
+    pub blocks: Vec<Block>,
     pub widths: Vec<i32>,
     pub walker: i32,
+}
+
+/// The building of def `d` at `pos` in `facing` as the wall tests take it (`Block`)
+pub fn block(g: &Game, d: &Def, pos: Vec3, facing: i32) -> Block {
+    Block { rect: body(d, pos, facing), shape: g.shape(d.id, facing) }
 }
 
 /// The ground a building of def `d` covers at `pos` in `facing`: its footprint (8 elmos a square), x and z
@@ -637,18 +708,18 @@ impl Brain {
     /// holds for it (`lab_sites`): the lab goes up there later, and a building set beside it meanwhile closes a pocket with
     /// it (sim self130: the Advanced Bot Lab's site (1512,3800) held from 3:19, a Radar at (1360,3920) at 11:47 passed
     /// against the buildings standing, and the lab at 13:09 shut 3 squares between them and the Solars)
-    pub fn own_bodies(&self, g: &Game) -> Vec<Rect2> {
-        let mut v: Vec<Rect2> = self
+    pub fn own_bodies(&self, g: &Game) -> Vec<Block> {
+        let mut v: Vec<Block> = self
             .world
             .own
             .values()
             .filter_map(|o| {
                 self.def(o.def)
                     .filter(|u| !u.mobile)
-                    .map(|u| body(u, o.pos, if u.factory { g.unit_facing(o.id) } else { 0 }))
+                    .map(|u| block(g, u, o.pos, if u.factory { g.unit_facing(o.id) } else { 0 }))
             })
             .collect();
-        v.extend(self.lab_sites.borrow().iter().filter_map(|e| self.def(e.0).map(|ld| body(ld, e.2, e.3))));
+        v.extend(self.lab_sites.borrow().iter().filter_map(|e| self.def(e.0).map(|ld| block(g, ld, e.2, e.3))));
         // and the buildings other builders are on their way to put up (`claims`): each site tested against what stood
         // alone, two closed a ring between them (vs98 21:00: a Construction Turret at (1656,3912) and its neighbours,
         // 8 pockets from 1)
@@ -661,13 +732,13 @@ impl Brain {
         v.extend(self.claims.iter().filter_map(|c| {
             let u = self.def(c.0).filter(|u| !u.mobile)?;
             if !u.factory {
-                return Some(body(u, c.1, 0));
+                return Some(block(g, u, c.1, 0));
             }
             if self.lab_sites.borrow().iter().any(|e| e.0 == c.0 && e.2.d2(&c.1) < 1.0) {
                 return None;
             }
             let face = self.lab_facing.borrow().iter().find(|e| e.0.d2(&c.1) < 1.0).map_or(0, |e| e.1);
-            Some(body(u, c.1, face))
+            Some(block(g, u, c.1, face))
         }));
         v
     }
@@ -681,11 +752,11 @@ impl Brain {
     }
 
     /// The key `walls_kept` keeps its answers under: our grounds as they stand (`own_bodies`)
-    pub fn grounds_key(blocks: &[Rect2]) -> u64 {
+    pub fn grounds_key(blocks: &[Block]) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for b in blocks {
-            [b.x0, b.x1, b.z0, b.z1].map(f32::to_bits).hash(&mut h);
+            b.bits().hash(&mut h);
         }
         h.finish()
     }
@@ -696,24 +767,23 @@ impl Brain {
     /// in one pick, 22 ms of 43). A ground added is let go only where the flood's walk could differ (`WallRead`): on a
     /// square it read, or where it moves the chain's window. Let go for one anywhere in the reach, a packed base's every
     /// new building was in all of them: v1a77 to 42:00, 5,514 floods, 9,450 ms, 5,337 answers let go by ground added
-    pub fn walls_kept(&self, key: u64, blocks: &[Rect2], new: Rect2, widths: &[i32]) -> bool {
+    pub fn walls_kept(&self, key: u64, blocks: &[Block], new: Block, widths: &[i32]) -> bool {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         widths.hash(&mut h);
-        let bits = |r: &Rect2| [r.x0, r.x1, r.z0, r.z1].map(f32::to_bits);
-        let k = (h.finish(), bits(&new));
+        let k = (h.finish(), new.bits());
         {
             let mut seen = self.wall_seen.borrow_mut();
             if seen.0 != key {
-                let old: crate::det::HashSet<[u32; 4]> = seen.1.iter().map(bits).collect();
-                let now: crate::det::HashSet<[u32; 4]> = blocks.iter().map(bits).collect();
-                let gone: Vec<Rect2> = seen.1.iter().filter(|r| !now.contains(&bits(r))).copied().collect();
-                let added: Vec<Rect2> = blocks.iter().filter(|r| !old.contains(&bits(r))).copied().collect();
+                let old: crate::det::HashSet<BlockBits> = seen.1.iter().map(Block::bits).collect();
+                let now: crate::det::HashSet<BlockBits> = blocks.iter().map(Block::bits).collect();
+                let gone: Vec<Block> = seen.1.iter().filter(|r| !now.contains(&r.bits())).copied().collect();
+                let added: Vec<Block> = blocks.iter().filter(|r| !old.contains(&r.bits())).copied().collect();
                 seen.2.retain(|k, (_, reach, read)| {
                     if gone.iter().any(|c| c.overlaps(reach)) {
                         return false;
                     }
-                    let [x0, x1, z0, z1] = k.1.map(f32::from_bits);
+                    let [x0, x1, z0, z1] = k.1.0.map(f32::from_bits);
                     read.as_ref().is_none_or(|rd| read_holds(rd, Rect2 { x0, x1, z0, z1 }, blocks, &added))
                 });
                 seen.0 = key;
@@ -726,7 +796,7 @@ impl Brain {
         let _t = super::econ::TimeOnDrop::new(self, "walls");
         let (w, read) = walls_read(blocks, new, widths);
         // the reach for a ground gone: the chain, its window's margin and the joining distance beyond it
-        let reach = read.map_or(new, |rd| {
+        let reach = read.map_or(new.rect, |rd| {
             let g = 2.0 * rd.wf + 8.0;
             Rect2 { x0: rd.win.x0 - g, x1: rd.win.x1 + g, z0: rd.win.z0 - g, z1: rd.win.z1 + g }
         });
@@ -754,7 +824,7 @@ impl Brain {
     pub fn walls_at(&self, g: &Game, def: i32, p: Vec3) -> bool {
         self.def(def).is_some_and(|d| {
             let blocks = self.own_bodies(g);
-            !d.mobile && self.walls_kept(Self::grounds_key(&blocks), &blocks, body(d, p, self.facing_for(def, p)), &self.walker_widths_for(def))
+            !d.mobile && self.walls_kept(Self::grounds_key(&blocks), &blocks, block(g, d, p, self.facing_for(def, p)), &self.walker_widths_for(def))
         })
     }
 
@@ -926,10 +996,10 @@ impl Brain {
     /// whether `p` still passes every test the search gave the site for `d` (`site_in`'s `fits`): off the lanes and
     /// grounds, on ground that takes it (`can_build_at`), and walling nothing in
     fn site_fits(&self, g: &Game, def: i32, d: &Def, sg: &SiteGround, p: Vec3) -> bool {
-        let b = body(d, p, 0);
+        let b = block(g, d, p, 0);
         !sg.lanes.iter().any(|l| l.overlaps(&b))
             && g.can_build_at(def, p, 0)
-            && !(may_wall(&sg.blocks, &sg.groups, b, sg.walker) && self.walls_kept(sg.key, &sg.blocks, b, &sg.widths))
+            && !(may_wall(&sg.blocks, &sg.groups, b.rect, sg.walker) && self.walls_kept(sg.key, &sg.blocks, b, &sg.widths))
     }
 
     /// Searches a site for `def` about `at`: the nearest buildable spot if it is off the lanes and walls
@@ -942,8 +1012,8 @@ impl Brain {
         let SiteGround { lanes, groups, key, blocks, widths, walker } = self.site_ground(g, def, d);
         drop(t_g);
         let walls = |p: Vec3| {
-            let b = body(d, p, 0);
-            may_wall(&blocks, &groups, b, walker) && self.walls_kept(key, &blocks, b, &widths)
+            let b = block(g, d, p, 0);
+            may_wall(&blocks, &groups, b.rect, walker) && self.walls_kept(key, &blocks, b, &widths)
         };
         let open = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0)));
         let clear = |p: Vec3| open(p) && !walls(p);
@@ -1419,7 +1489,7 @@ impl Brain {
         // lanes
         let spot_ground: Vec<Rect2> = spot_ground.into_iter().chain(self.lanes(g)).collect();
         cands.retain(|&(p, facing)| {
-            let b = body(d, p, facing);
+            let b = block(g, d, p, facing);
             !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &widths)
         });
         if cands.is_empty() {
@@ -1428,7 +1498,7 @@ impl Brain {
                 cands.extend(
                     (0..if air { 1 } else { 4 })
                         .filter(|&f| {
-                            let b = body(d, p, f);
+                            let b = block(g, d, p, f);
                             !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &widths)
                         })
                         .map(|f| (p, f)),
@@ -1500,6 +1570,13 @@ impl Brain {
         if !self.chain(g, u, "job") {
             return -1;
         }
+        // written down for what the queue later shows (`first_sent`)
+        let mut sends = self.order_sends.borrow_mut();
+        let s = sends.entry(u).or_default();
+        let landed = s.iter().rposition(|o| o.0 <= self.order_heard).unwrap_or(0);
+        s.drain(..landed);
+        s.push((g.frame, def, pos));
+        drop(sends);
         g.build(u, def, pos, facing, opt)
     }
 
@@ -1601,26 +1678,29 @@ mod walls_tests {
     use super::*;
 
     // the whole-window flood `walls_in` was before the search from the taken corners: kept as the reference it must match
-    fn walls_flood(blocks: &[Rect2], new: Rect2, w: i32) -> bool {
+    fn walls_flood(blocks: &[Block], new: Block, w: i32) -> bool {
         let wf = w as f32 * 8.0;
-        let blocks: Vec<Rect2> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
-        let win = chain_window(&blocks, new, wf);
+        let blocks: Vec<Block> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
+        let win = chain_window(&blocks, new.rect, wf);
         let m = wf + 8.0;
         let win = Rect2 { x0: win.x0 - m, x1: win.x1 + m, z0: win.z0 - m, z1: win.z1 + m };
         let (gx0, gz0) = ((win.x0 / 8.0).floor() as i32, (win.z0 / 8.0).floor() as i32);
         let (nx, nz) = (((win.x1 / 8.0).ceil() as i32 - gx0).max(1) as usize, ((win.z1 / 8.0).ceil() as i32 - gz0).max(1) as usize);
-        let near: Vec<&Rect2> = blocks.iter().filter(|r| r.overlaps(&win)).collect();
+        let near: Vec<&Block> = blocks.iter().filter(|r| r.overlaps(&win)).collect();
         if near.is_empty() {
             return false;
         }
-        let stamp = |grid: &mut Vec<u8>, r: &Rect2| {
+        let stamp = |grid: &mut Vec<u8>, r: &Block| {
+            let (bx, bz) = (((r.x0 / 8.0).round() as i32) - gx0, ((r.z0 / 8.0).round() as i32) - gz0);
             let i0 = (((r.x0 / 8.0).round() as i32) - gx0).max(0) as usize;
             let i1 = (((r.x1 / 8.0).round() as i32) - gx0).clamp(0, nx as i32) as usize;
             let j0 = (((r.z0 / 8.0).round() as i32) - gz0).max(0) as usize;
             let j1 = (((r.z1 / 8.0).round() as i32) - gz0).clamp(0, nz as i32) as usize;
             for j in j0..j1 {
                 for i in i0..i1 {
-                    grid[j * nx + i] = 1;
+                    if r.shape.blocks((i as i32 - bx) as usize, (j as i32 - bz) as usize) {
+                        grid[j * nx + i] = 1;
+                    }
                 }
             }
         };
@@ -1670,6 +1750,59 @@ mod walls_tests {
         (0..nx * nz).any(|k| ok_a[k] && !r_a[k] && r_b[k])
     }
 
+    /// A Solar Collector about (x, z) as the unit files give its yard (test helper)
+    fn solar(x: f32, z: f32) -> Block {
+        yarded("yyoyy yoooy ooooo yoooy yyoyy", 10, x, z)
+    }
+
+    /// A square building of `n` squares with the yard `yard` about (x, z) (test helper)
+    fn yarded(yard: &str, n: i32, x: f32, z: f32) -> Block {
+        let k = crate::build::Kind { xs: n, zs: n, yard: crate::build::parse_yard(yard, n, n), ..Default::default() }.shaped();
+        Block { rect: sq(x, z, n as f32 * 4.0).rect, shape: k.shapes[0] }
+    }
+
+    /// The buildings about the Construction Vehicle and the commander before the Solar at (680,2680) went up (memory game
+    /// n34_0, f=17033; test helper)
+    fn n34_yard() -> Vec<Block> {
+        vec![
+            sq(784.0, 2464.0, 32.0),
+            solar(840.0, 2568.0),
+            solar(856.0, 2504.0),
+            solar(744.0, 2584.0),
+            solar(776.0, 2696.0),
+            solar(648.0, 2440.0),
+            sq(680.0, 2504.0, 24.0),
+            solar(648.0, 2568.0),
+            solar(584.0, 2680.0),
+        ]
+    }
+
+    // n34_0: the Construction Vehicle (5 squares) stood over the corners of two Solars, and the Solar at (680,2680) shut it
+    // in for minutes; drawn as whole rectangles the same site walls nothing in
+    #[test]
+    fn solar_corners_are_walked_over() {
+        let yard = n34_yard();
+        let new = solar(680.0, 2680.0);
+        assert!(walls_in(&yard, new, 5));
+        assert!(walls_flood(&yard, new, 5));
+        assert!(may_wall(&yard, &wall_groups(&yard, 5), new.rect, 5));
+        let whole: Vec<Block> = yard.iter().map(|b| b.rect.into()).collect();
+        assert!(!walls_in(&whole, new.rect.into(), 5));
+    }
+
+    // the opposite: ground only reached over a Solar's corners is no pocket. Four Solars about a walker of 2 squares, each
+    // meeting the next at its corner: whole rectangles shut it in, the corners let it out. And a Solar away from the
+    // yard, or beside one other alone, walls nothing
+    #[test]
+    fn corners_let_a_walker_out() {
+        let ring = [(0.0, -64.0), (-64.0, 0.0), (0.0, 64.0)].map(|(x, z)| solar(1000.0 + x, 1000.0 + z));
+        let last = solar(1064.0, 1000.0);
+        assert!(!walls_in(&ring, last, 2));
+        assert!(walls_in(&ring.map(|b| b.rect.into()), last.rect.into(), 2));
+        assert!(!walls_in(&n34_yard(), solar(400.0, 2300.0), 5));
+        assert!(!walls_in(&[solar(1000.0, 1000.0)], solar(1080.0, 1000.0), 5));
+    }
+
     // the search agrees with the flood on generated bases: buildings of 2-6 squares set on a 16-elmo lattice (a fixed
     // sequence, the same every run), each new building tested at walker widths 2-7
     #[test]
@@ -1684,11 +1817,12 @@ mod walls_tests {
         let mut walled = 0;
         for _ in 0..400 {
             let n = 4 + (step() % 24) as usize;
-            let mut blocks: Vec<Rect2> = Vec::new();
+            let mut blocks: Vec<Block> = Vec::new();
             for _ in 0..n {
                 let (cx, cz) = (1000.0 + (step() % 24) as f32 * 16.0, 1000.0 + (step() % 24) as f32 * 16.0);
                 let (hx, hz) = ((1 + step() % 3) as f32 * 8.0, (1 + step() % 3) as f32 * 8.0);
-                blocks.push(Rect2 { x0: cx - hx, x1: cx + hx, z0: cz - hz, z1: cz + hz });
+                // (every third a Solar, its corners open)
+                blocks.push(if step() % 3 == 0 { solar(cx, cz) } else { Rect2 { x0: cx - hx, x1: cx + hx, z0: cz - hz, z1: cz + hz }.into() });
             }
             let new = blocks.pop().unwrap();
             for w in 2..=7 {
@@ -1714,22 +1848,25 @@ mod walls_tests {
             x ^= x << 17;
             x
         };
-        let mut rect = |step: &mut dyn FnMut() -> u64| {
+        let rect = |step: &mut dyn FnMut() -> u64| {
             let (cx, cz) = (1000.0 + (step() % 32) as f32 * 16.0, 1000.0 + (step() % 32) as f32 * 16.0);
             let (hx, hz) = ((1 + step() % 3) as f32 * 8.0, (1 + step() % 3) as f32 * 8.0);
-            Rect2 { x0: cx - hx, x1: cx + hx, z0: cz - hz, z1: cz + hz }
+            if step() % 3 == 0 {
+                return solar(cx, cz);
+            }
+            Block::from(Rect2 { x0: cx - hx, x1: cx + hx, z0: cz - hz, z1: cz + hz })
         };
         let ws: Vec<i32> = (2..=7).collect();
         let (mut kept, mut kept_walled) = (0, 0);
         for _ in 0..3000 {
             let n = 4 + (step() % 28) as usize;
-            let mut blocks: Vec<Rect2> = (0..n).map(|_| rect(&mut step)).collect();
+            let mut blocks: Vec<Block> = (0..n).map(|_| rect(&mut step)).collect();
             let new = blocks.pop().unwrap();
             let (w, read) = walls_read(&blocks, new, &ws);
             let Some(rd) = read else { continue };
-            let added: Vec<Rect2> = (0..1 + step() % 4).map(|_| rect(&mut step)).collect();
-            let after: Vec<Rect2> = blocks.iter().chain(added.iter()).copied().collect();
-            if read_holds(&rd, new, &after, &added) {
+            let added: Vec<Block> = (0..1 + step() % 4).map(|_| rect(&mut step)).collect();
+            let after: Vec<Block> = blocks.iter().chain(added.iter()).copied().collect();
+            if read_holds(&rd, new.rect, &after, &added) {
                 assert_eq!(walls_any(&after, new, &ws), w, "new={new:?} blocks={blocks:?} added={added:?}");
                 kept += 1;
                 kept_walled += usize::from(w);
@@ -1739,8 +1876,8 @@ mod walls_tests {
     }
 
     /// A rectangle from its edges (test helper).
-    fn r(x0: f32, x1: f32, z0: f32, z1: f32) -> Rect2 {
-        Rect2 { x0, x1, z0, z1 }
+    fn r(x0: f32, x1: f32, z0: f32, z1: f32) -> Block {
+        Rect2 { x0, x1, z0, z1 }.into()
     }
 
     // v1a07: the commander at (1349,2619) ringed by its own Solars; the second, A, whose body meets E's at a corner, shut
@@ -1758,8 +1895,8 @@ mod walls_tests {
     }
 
     /// A square of half side `half` about (x, z) (test helper).
-    fn sq(x: f32, z: f32, half: f32) -> Rect2 {
-        Rect2 { x0: x - half, x1: x + half, z0: z - half, z1: z + half }
+    fn sq(x: f32, z: f32, half: f32) -> Block {
+        Rect2 { x0: x - half, x1: x + half, z0: z - half, z1: z + half }.into()
     }
 
     // sim self125/126: Solars (10 squares) about the extractor at (1152,1712), the fourth closing 49 squares a commander
@@ -1768,8 +1905,8 @@ mod walls_tests {
     fn fourth_solar_of_a_ring_walls() {
         let ring = vec![sq(1152.0, 1712.0, 32.0), sq(1080.0, 1784.0, 40.0), sq(1000.0, 1864.0, 40.0), sq(1176.0, 1864.0, 40.0)];
         assert!(walls_in(&ring, sq(1080.0, 1960.0, 40.0), 6));
-        assert!(may_wall(&ring, &wall_groups(&ring, 6), sq(1080.0, 1960.0, 40.0), 6));
-        assert!(!may_wall(&ring, &wall_groups(&ring, 6), sq(1400.0, 2400.0, 40.0), 6));
+        assert!(may_wall(&ring, &wall_groups(&ring, 6), sq(1080.0, 1960.0, 40.0).rect, 6));
+        assert!(!may_wall(&ring, &wall_groups(&ring, 6), sq(1400.0, 2400.0, 40.0).rect, 6));
         assert!(!walls_in(&ring[..2], sq(1000.0, 1864.0, 40.0), 6));
         assert!(!walls_in(&ring, sq(1400.0, 2400.0, 40.0), 6));
     }

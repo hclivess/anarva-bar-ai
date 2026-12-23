@@ -200,6 +200,64 @@ fn order_made(acts: &[Handed], u: i32) -> bool {
     acts.iter().any(|h| h.u == u && h.queues())
 }
 
+/// Who a remark in chat is for
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hear {
+    All,
+    Allies,
+}
+
+/// The most bytes of one chat message the engine carries; the rest is cut off (Recoil `ChatMessage::MAX_MSG_SIZE`,
+/// `UINT8_MAX / 2`)
+const CHAT_MAX: usize = 127;
+
+/// The engine commands that say `msg` in chat, one for each message it takes. Plain text says nothing: the engine reads an
+/// AI's text as a command and drops one without a leading `/` (`CAICallback::SendTextMsg`, `CGame::ProcessCommandText`),
+/// so no remark of ours was ever seen (owner, 2026-12-23). `/say` goes to everyone, `/say a:` to allies
+/// (`CGame::SendNetChat`). The words can't become anything else:
+/// - a newline or other control character is a space (a second line would read as another player's);
+/// - `//` is parted, as the engine drops what follows it (`Action::Action`);
+/// - a remark that itself begins `a:` or `s:` is parted, or it would go to other ears than meant;
+/// - one longer than a message goes on in the next, parted between words.
+pub fn say_lines(to: Hear, msg: &str) -> Vec<String> {
+    let mut text: String = msg.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    while text.contains("//") {
+        text = text.replace("//", "/ /");
+    }
+    // one byte is kept for the space that parts a leading `a:`
+    let room = CHAT_MAX - 1;
+    let mut lines = vec![String::new()];
+    for w in text.split_whitespace() {
+        let last = lines.last_mut().expect("begun with one");
+        if !last.is_empty() {
+            if last.len() + 1 + w.len() > room {
+                lines.push(String::new());
+            } else {
+                last.push(' ');
+            }
+        }
+        for c in w.chars() {
+            if lines.last().expect("begun with one").len() + c.len_utf8() > room {
+                lines.push(String::new());
+            }
+            lines.last_mut().expect("begun with one").push(c);
+        }
+    }
+    lines
+        .into_iter()
+        .filter(|l| !l.is_empty())
+        .map(|mut l| match to {
+            Hear::Allies => format!("/say a:{l}"),
+            Hear::All => {
+                if matches!(l.as_bytes(), [b'a' | b'A' | b's' | b'S', b':', ..]) {
+                    l.insert(1, ' ');
+                }
+                format!("/say {l}")
+            }
+        })
+        .collect()
+}
+
 pub struct Game {
     /// Command is sending: only then does an order method reach the engine (`Brain::carry_out`).
     pub commanded: Cell<bool>,
@@ -348,6 +406,10 @@ pub struct Game {
     /// Units whose order outlived the slowest arrival without landing (`forget_econ`): idle before it, read with no order
     /// since and no event of the unit. Its arrival, once read, is the slowest measured (`landed`). Bounded by `orders_sent`
     unlanded: std::cell::RefCell<std::collections::BTreeSet<c_int>>,
+    /// The builders whose build order the Brain still holds to be under way (`Brain::order_watch`): its wait ends with
+    /// that watch and by no clock. Ended at twice the slowest arrival, a builder whose order was minutes on its way
+    /// read as one with no order (the owner's DSD game, 2026-12-22, from 18:00)
+    watched_builds: std::cell::RefCell<Vec<c_int>>,
     /// A queue's length alone, for a unit whose orders were not read (`unit_order_count`), let go with them. Asked anew at
     /// each look at a builder's head, 11,340 of 11,344 a game minute were the answer already had (rs275 replayed with the
     /// finished orders told, 23:00: `Unit_getCurrentCommands@cv.head`)
@@ -519,6 +581,7 @@ impl Game {
             orders_by: Default::default(),
             order_delay: Default::default(),
             unlanded: Default::default(),
+            watched_builds: Default::default(),
             fdef_seen: Default::default(),
             fres_seen: Default::default(),
             feature_seen: Default::default(),
@@ -545,13 +608,13 @@ impl Game {
         cb!(self, Log_log, s.as_ptr());
     }
 
-    pub fn say(&self, msg: &str) {
-        let s = CString::new(msg).unwrap_or_default();
-        let mut c = SSendTextMessageCommand {
-            text: s.as_ptr(),
-            zone: 0,
-        };
-        self.command(COMMAND_TO_ID_ENGINE, COMMAND_SEND_TEXT_MESSAGE, &mut c);
+    /// Sends a remark to the game's chat, as the engine's own chat command (`say_lines`)
+    pub fn say(&self, to: Hear, msg: &str) {
+        for line in say_lines(to, msg) {
+            let s = CString::new(line).unwrap_or_default();
+            let mut c = SSendTextMessageCommand { text: s.as_ptr(), zone: 0 };
+            self.command(COMMAND_TO_ID_ENGINE, COMMAND_SEND_TEXT_MESSAGE, &mut c);
+        }
     }
 
     /// The orders given to units since the last call (`[ANV-RATE] orders=`), and the count begun again
@@ -1345,6 +1408,10 @@ impl Game {
             e.1 = None;
         }
     }
+    /// The builders with a build order still under way, told by the Brain after each look at them (`watched_builds`)
+    pub fn watch_builds(&self, v: Vec<c_int>) {
+        *self.watched_builds.borrow_mut() = v;
+    }
     /// An order waited for past the slowest arrival (`unlanded`) read as arrived: its age is the slowest measured, as the
     /// Brain's late builds raise it (`answer_orders`). A refused order is never read as arrived and raises nothing
     fn landed(&self, u: c_int) {
@@ -1462,11 +1529,6 @@ impl Game {
     pub fn sent_before(&self, u: c_int) -> Option<i32> {
         self.sent_prev.borrow().get(&u).copied()
     }
-    /// An order sent to the unit after frame `f0` is no longer waited for (arrived, or past the slowest arrival): one
-    /// unit's orders arrive in the order sent, so any sent to it at or before `f0` has arrived or never will
-    pub fn order_came_after(&self, u: c_int, f0: i32) -> bool {
-        self.last_sent.borrow().get(&u).is_some_and(|&f| f > f0) && !self.orders_sent.borrow().contains_key(&u)
-    }
     /// The engine's slope map: squares of 16 elmos (half the heightmap's), row by row, and the row's width.
     /// The terrain types' speed for move class `class` per slope-map square (`Map_getSpeedModMap`: the typemap's
     /// tankSpeed/kbotSpeed/hoverSpeed/shipSpeed), read once with the ground; empty when the engine gives none
@@ -1575,7 +1637,8 @@ impl Game {
                 let mut unlanded = self.unlanded.borrow_mut();
                 self.orders_sent.borrow_mut().retain(|u, e| {
                     let wait = if e.1.is_some() { 2 * delay } else { delay };
-                    let mut on = at.get(u).is_none_or(|&f0| self.frame - f0 <= wait);
+                    let mut on = at.get(u).is_none_or(|&f0| self.frame - f0 <= wait)
+                        || e.1.is_some() && self.watched_builds.borrow().contains(u);
                     // - but an order to a unit with none before it, read with none since and no event of the unit (that
                     // lets the read go, `forget_orders`), has not landed: an order given takes a place in the queue until
                     // it is done, and its end is an event. It is waited for on, as a build is, to twice the slowest, and
@@ -1955,7 +2018,9 @@ impl Game {
                     levels: cb!(self, UnitDef_isLevelGround, d.id),
                     geo: d.need_geo,
                     yard,
-                },
+                    ..Default::default()
+                }
+                .shaped(),
             );
         }
         // a feature def's facts asked once a def
@@ -2045,6 +2110,12 @@ impl Game {
         while s.freed_at.front().is_some_and(|e| e.0 <= n) {
             s.freed_at.pop_front();
         }
+    }
+
+    /// The squares a building of `def` turned to `facing` blocks for walkers (`build::Shape`); its whole footprint when its
+    /// yard is not known
+    pub fn shape(&self, def: c_int, facing: i32) -> crate::build::Shape {
+        self.sites.borrow().kinds.get(&def).map_or_else(Default::default, |k| k.shapes[facing.rem_euclid(4) as usize])
     }
 
     /// Whether the ground takes a building there, worked out from what we know (`crate::build`): no engine question
@@ -3050,5 +3121,45 @@ mod wind_tests {
         // from a calm reading the next minute is below the mean, from a gale above
         assert!(wind_forecast(&a, (1.0, 19.0), wind_bin((1.0, 19.0), a.step.len(), 1.0), 4, f32::INFINITY) < ma);
         assert!(wind_forecast(&a, (1.0, 19.0), wind_bin((1.0, 19.0), a.step.len(), 19.0), 4, f32::INFINITY) > ma);
+    }
+}
+
+#[cfg(test)]
+mod say_tests {
+    use super::*;
+
+    /// A remark reaches the chat only as the engine's `/say` command, to the ears meant (sent plain, none was ever seen)
+    #[test]
+    fn a_remark_is_a_say_command() {
+        assert_eq!(say_lines(Hear::All, "gl hf!"), ["/say gl hf!"]);
+        assert_eq!(say_lines(Hear::Allies, "Raiding."), ["/say a:Raiding."]);
+        assert!(say_lines(Hear::All, " \n").is_empty());
+        assert!(say_lines(Hear::Allies, "").is_empty());
+    }
+
+    /// No text makes another command, another line, or goes to other ears
+    #[test]
+    fn odd_text_stays_one_remark() {
+        assert_eq!(say_lines(Hear::All, "hi\n/cheat\r\0x"), ["/say hi /cheat x"]);
+        assert_eq!(say_lines(Hear::All, "/cheat"), ["/say /cheat"]);
+        assert_eq!(say_lines(Hear::All, "a: b"), ["/say a : b"]);
+        assert_eq!(say_lines(Hear::All, "S:b"), ["/say S :b"]);
+        assert_eq!(say_lines(Hear::Allies, "s:b"), ["/say a:s:b"]);
+        assert_eq!(say_lines(Hear::All, "a///b"), ["/say a/ / /b"]);
+        // plain words are left as they are
+        assert_eq!(say_lines(Hear::All, "worth: 5/6 xd"), ["/say worth: 5/6 xd"]);
+    }
+
+    /// A long remark is said whole, in messages the engine carries whole
+    #[test]
+    fn a_long_remark_goes_on_in_the_next() {
+        let msg = "word ".repeat(60);
+        for to in [Hear::All, Hear::Allies] {
+            let head = if to == Hear::All { "/say " } else { "/say a:" };
+            let said: Vec<String> = say_lines(to, &msg).iter().map(|l| l.strip_prefix(head).unwrap().to_string()).collect();
+            assert!(said.len() > 1 && said.iter().all(|l| l.len() <= CHAT_MAX));
+            assert_eq!(said.join(" "), msg.trim());
+        }
+        assert!(say_lines(Hear::All, &"é".repeat(200)).iter().all(|l| l.len() <= CHAT_MAX + "/say ".len()));
     }
 }

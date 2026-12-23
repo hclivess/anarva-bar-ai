@@ -7,6 +7,15 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: candidate n41 installed for 5 real games on the owner's word, without the install gate's pass
+
+- **Gate:** the calls gate FAILS (128 parts at 390 calls a game minute or more on v1a80's tape, 4.16M walk questions in
+  31 minutes for n40). The gates after it (36-minute game, stop gates, ratchet, perf) were not run. Tests 179 of 179,
+  comment and line gates pass. No stamp was written.
+- **In memory** (Armada, seeds 0-3): n40 18:20, 21:43, 15:08, 19:30; n41 18:20, 24:24, 15:08, 19:30. Not wins against BARb.
+- **In it since v0.4.0:** late orders refused only on proof, refused places barred, upgrade base offset, anti-nuke wired
+  back, all chat, start at the rich spots, health read right, stuck rule, musters, fire read by each gun's reload.
+
 ## 2026-12-23: v0.4.0 (candidate n19) installed and released on the owner's word, without the install gate's pass
 
 - **Gate:** FAILED at the calls gate (168 parts or questions at 390 calls a game minute or more; the walk questions alone

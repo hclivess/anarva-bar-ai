@@ -140,6 +140,7 @@ flowchart LR
 | `[ANV-SKIP]` | army.rs:5158 | the post's fields with `react=` and `stand=`: a post not sent | [army.md](army.md) |
 | `[ANV-HUNT]` | army.rs:3653 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` | [army.md](army.md) |
 | `[ANV-EWAKE]` | mod.rs:2433 | `store= at=`: the energy store reached what a held plant was short, and the next round decides it again (`e_wake`) | [economy-sim.md](economy-sim.md) |
+| `[ANV-NUKE]` | mod.rs (`on_damaged`) | `weapon <id> landed on #u`: a nuke of theirs known by its blast, its launcher seen or not (`Brain::nuked`) | [architecture.md](architecture.md) |
 | `[ANV-HUNT] end` | army.rs:2977 | `#hunter on #raider <reason>` | [army.md](army.md) |
 | `[ANV-HUNT] left` | army.rs:3684 | `<name> #raider at (x,z) <why>`; `no win with k of n: ours A against B, N of theirs M metal` gives both sides' strength at the meeting and what of theirs it met | [army.md](army.md) |
 | `[ANV-RAIDP] sent` | army.rs:2033 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at an extractor of theirs we know, its walk round their towers | [army.md](army.md) |
@@ -163,6 +164,9 @@ The army's `[ANV-FORM]`, `[ANV-POST]` and `[ANV-SKIP]` lines are collected durin
 | Tag | Writer | Fields |
 |---|---|---|
 | `[ANV-CHECK]` | army.rs:5559 | every 60 s, read by `tools/check_game.py` and `tools/swing.py`: `t=Nm metal= energy= banked= army= enemyArmyKnown= ratio= moving= attack= raid= defend= none= killed= lost= idleBuilders= idleFactories= mInc= eInc= mex= ops= created= pulledBack= microContact= microFired= microNoReply= microOutranged= microIdleInRange= microStillHit= microShort= microStepped= microAimed=`. The `micro*` fields are unit-seconds this minute, counted in the micro pass (mod.rs:3825-3843); `microStepped` is the steps ordered, `microAimed` the targets given (`[ANV-AIM]`) |
+| `[ANV-PLANARMY]` | econ.rs, est/hold.rs | `f= from= pace= stand= labs=`: the fighters still to come, set by the order search and renewed when a building of ours goes up or is lost or another number of labs draws: a planned lab's turn to the army and pace, and what the standing labs make (metal/s). Closed by `tools/army_close.py` |
+| `[ANV-PLANCON]` | command.rs | `f= lab #id <name> begun= secs= share=`: a constructor given to a lab, the seconds it takes from the fighters and that lab's part of our labs |
+| `[ANV-WALK] ... walks on: its site is the one job it has` | econ.rs | a walk weighed again and kept, no other job offered (it was stopped and sent to the same place again) |
 | `[ANV-WALK]` | army.rs:5611 | after each check: `sum= n= id:job@dist s= age= ...`, each builder's claim on our metal (rs105) |
 | `[ANV-TIME]` | mod.rs:2434, 1573 | each minute: `world= safety= builders= factories= army= total= own= enemies= worst= over= worst_at= worst_parts=a/b/c/d/e worst_jobs=`; then `jobs ms/calls: <part>=ms/n ... <kind>@<who>=ms/n`. `worst` is the slowest frame, `over` the frames over 1000/30 ms; see [frame-budget.md](frame-budget.md) |
 | `[ANV-PANIC]` | lib.rs:60 | a Rust panic with its backtrace |

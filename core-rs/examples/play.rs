@@ -68,6 +68,11 @@ fn main() {
     let order_delay: Option<i32> = opt("--order-delay").and_then(|s| s.parse().ok());
     w.borrow_mut().order_delay = order_delay;
     // a recorded game's own landing frames, one a line: is a split between it and memory the net's doing?
+    // the game copy falling behind the server: `frame:behind,frame:behind` (`Play::order_lag`)
+    if let Some(s) = opt("--order-lag") {
+        w.borrow_mut().order_lag =
+            s.split(',').filter_map(|x| x.split_once(':')).filter_map(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))).collect();
+    }
     if let Some(p) = opt("--landings") {
         let s = std::fs::read_to_string(&p).expect("the landings file");
         w.borrow_mut().landings = s.split_whitespace().filter_map(|x| x.parse().ok()).collect();

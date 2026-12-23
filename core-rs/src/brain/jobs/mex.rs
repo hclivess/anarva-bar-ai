@@ -99,7 +99,7 @@ impl Brain {
                 // (a player's advanced constructors go to their extractors first; rs077: BARb's advanced lab at 13:39,
                 // Mohos from 17:00, 12 by 26:00 and income 162.6 against our 57.1 - we had no such job, so an advanced
                 // constructor, and the lab that makes it, were worth nothing: `lab:armalab@1672,2776 v=-618`)
-                // the order goes where the old extractor stands, to the bit: BAR's `cmd_mex_denier` gadget refuses an
+                // the order goes where the old extractor stands, to the bit (`upgrade_site`): BAR's `cmd_mex_denier` gadget refuses an
                 // extractor order near one of ours unless its x and z are that unit's own (`ux == cmdX and uz == cmdZ`,
                 // "exclude upgrading mexes"); sent to the spot's centre, every Moho order was refused (vs100: 58 of 58
                 // `[ANV-DROP] ... armmoho`, `never held`; vs101: 6 Moho frames all game). Players' Mohos stand on their
@@ -127,8 +127,9 @@ impl Brain {
                             if ext.ours.iter().any(|p| p.0 != q.0 && p.0.d2(&s.pos) < g.extractor_radius()) {
                                 continue;
                             }
-                            site = q.0;
-                            self.def(q.1)
+                            let od = self.def(q.1);
+                            site = od.map_or(q.0, |od| upgrade_site(q.0, od.xsize, od.zsize));
+                            od
                         }
                         _ => continue,
                     }
@@ -423,5 +424,42 @@ impl Brain {
             return Then::NextOption;
         }
         Then::NextKind
+    }
+}
+
+/// Where an upgrade is ordered over an extractor of ours that the engine answers at `mid`: on that one's base, which is
+/// the only place BAR takes it (`base_of`). Its footprint is the old one's, not the new one's: the old one's place is compared
+pub(crate) fn upgrade_site(mid: Vec3, xsize: i32, zsize: i32) -> Vec3 {
+    super::super::site::base_of(mid, xsize, zsize)
+}
+
+#[cfg(test)]
+mod base_tests {
+    use super::upgrade_site;
+    use crate::game::Vec3;
+
+    /// A place on flat ground
+    fn at(x: f32, z: f32) -> Vec3 {
+        Vec3 { x, y: 100.0, z }
+    }
+
+    // runs/mexmid: Cortex Metal Extractors as the engine answered them, and their bases
+    #[test]
+    fn an_upgrade_goes_on_the_old_extractors_base_to_the_bit() {
+        for (mid, base) in [((1168.01, 3472.01), (1168.0, 3472.0)), ((624.01, 4528.009765625), (624.0, 4528.0)), ((736.01, 2496.01), (736.0, 2496.0))] {
+            let p = upgrade_site(at(mid.0, mid.1), 4, 4);
+            assert!(p.x == base.0 && p.z == base.1, "{p:?} for {base:?}");
+        }
+    }
+
+    // the opposite: one answered at its base stays there, on a corner of the grid or, for an odd footprint, on a middle
+    #[test]
+    fn an_extractor_answered_at_its_base_is_not_moved() {
+        for (x, z) in [(6800.0, 752.0), (7104.0, 544.0), (7536.0, 784.0)] {
+            let p = upgrade_site(at(x, z), 4, 4);
+            assert!(p.x == x && p.z == z, "{p:?}");
+        }
+        let p = upgrade_site(at(6808.0, 760.0), 6, 6);
+        assert!(p.x == 6808.0 && p.z == 760.0, "{p:?}");
     }
 }

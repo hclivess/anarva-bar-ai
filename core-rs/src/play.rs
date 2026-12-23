@@ -165,6 +165,17 @@ pub struct WindWalk {
     pub timer: i32,
 }
 
+/// Frames the game copy running the AI is behind the server at frame `f`: straight between the points given, the first
+/// and the last held outside them (`Play::order_lag`)
+fn lag_at(lag: &[(i32, i32)], f: i32) -> i32 {
+    let i = lag.partition_point(|p| p.0 <= f);
+    match (i.checked_sub(1).map(|j| lag[j]), lag.get(i)) {
+        (Some(a), Some(b)) => a.1 + ((b.1 - a.1) as i64 * (f - a.0) as i64 / (b.0 - a.0) as i64) as i32,
+        (Some(a), None) => a.1,
+        (None, Some(b)) => b.1,
+        (None, None) => 0,
+    }
+}
 /// Recoil `EnvResourceHandler::Update`, one frame: every WIND_UPDATE_RATE (15 s) a new target, the last one pushed by
 /// (rand-0.5)*most on x and z and its length clamped to [least, most]; between, a smoothstep blend. `rand` is the
 /// engine's `gsRNG.NextFloat` in [0, 1). The strength now, None when the map has no wind. Checked against the engine's
@@ -1399,6 +1410,9 @@ pub struct Play {
     /// sooner than the real game's (vs115 against its tape: the lab 72 s in memory, 86 s real)
     /// None: drawn (`landing`)
     pub order_delay: Option<i32>,
+    /// How far the game copy running the AI is behind the server, over the game: (frame, frames behind), straight
+    /// between two (`--order-lag`). The owner's DSD game of 2026-12-22 fell 6 minutes behind; empty: never
+    pub order_lag: Vec<(i32, i32)>,
     /// The frames a recorded game's orders landed at, in order; empty: drawn (`Play::landing`)
     pub landings: Vec<i32>,
     /// the frame the orders on their way land at, and the net's own dice
@@ -1419,6 +1433,36 @@ fn v3(p: [f32; 3]) -> crate::game::Vec3 {
 
 fn d2(a: &[f32; 3], b: &[f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+/// Whether a unit that has reached waypoint `k` of its way steers at the goal `to` from there: that waypoint lies inside
+/// the goal's radius `reach` (Recoil `CGroundMoveType::CanSetNextWayPoint`: `earlyCurrWayPoint`, the one reached, within
+/// `goalRadius` of `goalPos`, sets `atEndOfPath`), or the next one is the goal itself. The next one lying inside the
+/// radius is not enough: read so, a Construction Bot at (1571,3184) with its last bend at (2584,2390), 136 elmos from the
+/// site at (2560,2256), left that bend out, went straight at the site into a closed hollow at (2440,2376) and stood there
+/// from f=11970 to the game's end, over 38 orders (sim lag_n26_3 u=1175)
+fn to_goal(pts: &[crate::game::Vec3], k: usize, to: &[f32; 3], reach: f32) -> bool {
+    let off = |i: usize| d2(&[pts[i].x, 0.0, pts[i].z], to);
+    reach > 0.0 && (off(k) <= reach || k + 2 == pts.len() && off(k + 1) <= f32::EPSILON)
+}
+
+#[cfg(test)]
+mod bend_tests {
+    use super::*;
+    use crate::game::Vec3;
+
+    /// A bend far off is walked to though it lies within reach of the goal; a point reached inside that reach, or with
+    /// only the goal after it, is where the unit turns to the goal
+    #[test]
+    fn the_last_bend_is_not_cut() {
+        let to = [2560.0, 0.0, 2256.0];
+        let way = [Vec3::new(1571.0, 0.0, 3184.0), Vec3::new(2584.0, 0.0, 2390.0), Vec3::new(2560.0, 0.0, 2256.0)];
+        assert!(!to_goal(&way, 0, &to, 141.0));
+        assert!(to_goal(&way, 1, &to, 141.0));
+        // the commander of v1a78: its only waypoint (6980,636) lies in its build range of the site (7104,544)
+        assert!(to_goal(&[Vec3::new(6980.0, 0.0, 636.0)], 0, &[7104.0, 0.0, 544.0], 160.0));
+        assert!(to_goal(&way[1..], 0, &to, 100.0));
+    }
 }
 
 impl Play {
@@ -1546,6 +1590,7 @@ impl Play {
             ending: Default::default(),
             pending: Vec::new(),
             order_delay: None,
+            order_lag: Vec::new(),
             landings: Vec::new(),
             net: (i32::MIN / 2, seed.max(1) ^ 0x9e37_79b9_7f4a_7c15),
             sight: vec![HashMap::default(); teams],
@@ -1917,7 +1962,9 @@ impl Play {
             levels: fact("isLevelGround").map_or(levels, |x| x != 0.0),
             geo: df.need_geo,
             yard: df.yard.clone(),
-        };
+            ..Default::default()
+        }
+        .shaped();
         self.sites.kinds.insert(d, kind);
     }
     /// Whether a building can stand there (Recoil `CGameHelper::TestUnitBuildSquare`: the slope and the water under each
@@ -3743,9 +3790,9 @@ impl Play {
         let gain = df.turn * if df.speed_class == 3 { 0.033 } else { 0.333 };
         let (mut cur, mut head, mut sp, mut spin, mut k) = (pos, hull, v0, 0.0f32, 0usize);
         let mut seen = old;
-        // steering at the goal itself: the engine's `atEndOfPath`, set when the waypoint it moves on to lies inside the
-        // goal's radius (`CanSetNextWayPoint`: `earlyCurrWayPoint` within `goalRadius` of `goalPos`, then both waypoints
-        // are the goal). Steered at the raw search's square to the end instead, our commander walked 1.25 a frame straight
+        // steering at the goal itself: the engine's `atEndOfPath`, set when the waypoint it has reached lies inside the
+        // goal's radius (`to_goal`; `CanSetNextWayPoint`: `earlyCurrWayPoint` within `goalRadius` of `goalPos`, then both
+        // waypoints are the goal). Steered at the raw search's square to the end instead, our commander walked 1.25 a frame straight
         // into its build range; the real one came within 7.6 of the square (6980,636) at f=414, turned to the extractor's
         // site (7104,544) at 0.41 a frame, was stopped by its slow update at f=420 2 elmos short of ours, and that 2 elmos
         // later put it on the Solar's site (v1a78 Cortex commander, `tools/trace_replay.py`)
@@ -3774,16 +3821,14 @@ impl Play {
                     break;
                 }
                 let last = k + 1 == pts.len();
-                if !last {
-                    k += 1;
-                }
-                if reach > 0.0 && d2(&[pts[k].x, 0.0, pts[k].z], &to) <= reach {
+                if to_goal(pts, k, &to, reach) {
                     end = true;
                     continue;
                 }
                 if last {
                     break;
                 }
+                k += 1;
             }
             // the turn (`GetDeltaHeading`): it looks ahead by what it needs to stop turning
             let lead = if spin.abs() >= gain { spin * spin.abs() / (2.0 * gain) } else { 0.0 };
@@ -3963,13 +4008,13 @@ impl Play {
             let (ux, uz) = ((q[0] - cur[0]) / dist, (q[2] - cur[2]) / dist);
             let mut left = dist;
             let mut last = false;
-            // the waypoint after this one (itself, for the last) inside the goal's radius: within a square of this one the
-            // engine steers at the goal instead (`CanSetNextWayPoint`, `atEndOfPath`), slowed and turning; `set_off` walks
-            // that part frame by frame. How far along this line that is
+            // this waypoint inside the goal's radius, or the next one the goal itself: within a square of this one the
+            // engine steers at the goal (`to_goal`), slowed and turning; `set_off` walks that part frame by frame. How far
+            // along this line that is
             // - a ground unit alone, as at its setting off: an aircraft has no such steering, and turned by a turn rate of 0 its
             //   place read NaN for the rest of its life (Thunder #5291 at f=30900, sim off_3; three of the four games blip_0-3).
             //   BARb's threat map was then indexed by it and faulted (`CThreatMap::GetThreatAt`)
-            let fin = !df.flies && df.turn > 0.0 && there && !ends && d2(&pts.get(k + 1).map_or(q, |v| [v.x, 0.0, v.z]), &p) <= reach;
+            let fin = !df.flies && df.turn > 0.0 && there && !ends && to_goal(&pts, k, &p, reach);
             let mut swing = if fin { dist - SQ } else { f32::INFINITY };
             if there && k + 1 == pts.len() {
                 // how far along this line it comes within `reach` of the goal, which may lie off the line; a line that
@@ -5509,6 +5554,11 @@ impl Play {
     /// come closer (4 to 12 frames from 20000 on), and now and then the grid shifts by about 11. Read from `[ANV-DELAY]`,
     /// which a game logs once, it was 30 for every order of every game in memory
     fn landing(&mut self) -> i32 {
+        self.landing_near() + lag_at(&self.order_lag, self.frame)
+    }
+
+    /// The landing with the game copy level with the server
+    fn landing_near(&mut self) -> i32 {
         // a recorded game's own landings, while they last (`--landings`)
         if let Some(&f) = self.landings.iter().find(|&&f| f >= self.frame) {
             return f;

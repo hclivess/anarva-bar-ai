@@ -40,7 +40,7 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
 | a job's decision value | `task.value` | 2026-11-26 | towers and evacuations competing on value |
 | a job's metal and energy (a wreck's, for reclaim) | `task.GetCostM()`, `task.GetCostE()` | 2026-11-26 | rez bots' evacuation (their jobs counted 0) |
 | enemy faction (their commanders, from the setup's team sides) | `AiEnemyCommanders(names)` | 2026-11-27 | raid model's labs and the unseen mix: Cortex, not every faction (swe79) |
-| game chat | `AiSay(text)` | 2026-11-26 | telling a watching player which side is Anarvā |
+| game chat | `Brain::chat` (`say_lines`: the engine's `/say`, `/say a:`; plain text is dropped by the engine) | 2026-12-23 | remarks to all; plans to human allies, only when one of them hosts us (`Setup::allies_hear`: the engine sends our chat as the hosting player's) |
 | wind as it blows | core `GetWindMean/Low/LullShare` | 2026-11-25 | turbine value, lulls |
 | damage per enemy type: dealt us / we dealt it, and totals | `AiDamageFrom(type)`, `AiDamageTo(type)`, `AiDamageFromAll()`, `AiDamageToAll()` | 2026-11-26 | exposed; a live enemy threat from it (cmd_m122) made the army shy and was reverted - unused for now |
 | damage taken / dealt per our unit type (live trade) | `AiDamageReceived(type)`, `AiDamageDealt(type)` | 2026-11-26 | unit choice: corrects the modelled trade by the live one (Pawns x0.13 vs Levelers) |
@@ -199,6 +199,10 @@ known; `jobs/antinuke.rs` weighs the anti-nuke against them. Every tape since 3b
 answers (v1a35 and v1a66: all 858 weapons); an older one answers 0, so no nuke is known in its replay and an anti-nuke
 there guards nothing. Still blind: a launcher's stock (`Unit_getStockpile` of theirs is not ours to ask), so every
 known launcher is taken as loaded now.
+
+eb31df2 (2026-12-19), core-rs set back to a9abba0, took all of this out again except `jobs/antinuke.rs`, which no module named; put back 2026-12-23,
+with a stocked shot's metal (`Weapon::cost_m`) and the limit the game stocks to (`Weapon::stock_max`). A test holds every
+file of `jobs/` to `JOB_KINDS` (`every_kind_in_the_folder_is_weighed`).
 
 ### Known 2026-12-06 (a building seen stays where it was, sim self92)
 

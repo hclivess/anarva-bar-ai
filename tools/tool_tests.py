@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import army_close  # noqa: E402
 import attack  # noqa: E402
 import hold_check  # noqa: E402
 import stop_gates  # noqa: E402
@@ -203,6 +204,43 @@ class Face(unittest.TestCase):
     def test_the_fault_is_seen_and_a_face_at_plain_metal_is_not(self):
         self.assertTrue(self.feeds("let v = lost * eco.p_m - eco.cost(d); Pick { value: v, face: v }"))
         self.assertFalse(self.feeds("let (v, face) = eco.valued(|e| lost * e.p_m); Pick { value: v, face }"))
+
+
+class Refused(unittest.TestCase):
+    """A building the game refused at a place and refused there again is told (`stop_gates.refused_again`): runs/cortape
+    had 276 such orders and no gate named them. One refusal is no fault, nor the same kind refused elsewhere."""
+
+    LINE = "[ANV-ORDER] f=%d u=%d build cormoho at (%d,4096) refused: 60 frames, resent 30 ago, an order after it landed"
+
+    def test_a_second_refusal_at_one_place_is_told(self):
+        import stop_gates
+        text = "\n".join(self.LINE % x for x in ((9000, 7, 672), (9900, 8, 672), (9950, 8, 900)))
+        self.assertEqual(stop_gates.refused_again(text), [(9900, "cormoho", "672", "4096", 2)])
+
+    def test_one_refusal_a_place_is_no_fault(self):
+        import stop_gates
+        self.assertEqual(stop_gates.refused_again("\n".join(self.LINE % x for x in ((9000, 7, 672), (9950, 8, 900)))), [])
+
+
+class ArmyClose(unittest.TestCase):
+    """`army_close.py`: a forecast is set against the same seconds it speaks of. Its whole count since it was made was set
+    against the next minute's fighters at first, and a forecast four times too low read as right (sims pa_0-3, 4:00 on)"""
+
+    def test_only_the_seconds_ahead_are_told(self):
+        # 4 metal/s since 100 s: 240 in the next 60 s, whatever was made before
+        self.assertEqual(army_close.said((float("inf"), 0.0, 4.0, 100.0), 400, 60), 240.0)
+
+    def test_a_constructor_in_those_seconds_is_no_fighter(self):
+        plan = (float("inf"), 0.0, 4.0, 100.0)
+        self.assertEqual(army_close.said(plan, 400, 60, [(410.0, 20.0, 1.0)]), 160.0)
+        self.assertEqual(army_close.said(plan, 400, 60, [(310.0, 20.0, 1.0)]), 240.0)
+
+    def test_the_games_lines_are_read(self):
+        lines = ["[ANV-PLANARMY] f=3000 from=inf pace=0.000 stand=4.000 labs=1",
+                 "[ANV-PLANCON] f=3300 lab #7 armcv begun=112 secs=20.0 share=1.00", "[ANV] built armpw t=130s"]
+        plans, made, cons = army_close.read(lines, {"armpw": (54, "fighter")})
+        self.assertEqual((plans, made), ([(100.0, (float("inf"), 0.0, 4.0, 100.0))], [(130.0, 54, "fighter")]))
+        self.assertEqual(cons, [(110.0, (112.0, 20.0, 1.0))])
 
 
 if __name__ == "__main__":

@@ -146,6 +146,9 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              not sent ... told by safe, now under job`): the unit decided on is left without the decision. Added
              2026-12-22 with its fix (`Game::no_order`): 5 of 12 memory games without it fail (ev_1, ev_3, st_3, sr_0,
              sr_3), the commander's walk out of fire among them 37 of 51 times
+    refused  a building the game refused at a place, ordered there again and refused again, by any builder (`[ANV-ORDER]
+             ... refused:`). Added 2026-12-23: as Cortex 276 of 341 refused extractor upgrades were repeats at a place
+             already refused (runs/cortape); the place is barred until a building comes or goes there (`place_refused`)
     recurring  a fault of the decision gate (not a stop gate itself) found in this game and in at least half of its peers
              (a memory game's the other seeds of its batch, a real game's the 10 real games before it; 4 peers at
              least): a fault that comes back is one never fixed (the owner, 2026-12-18: "especially add gates on
@@ -201,7 +204,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -830,6 +833,7 @@ def check(path, mapname=MAP, back=False):
     against_gate(w, text)
     undone_gate(w, text)
     redecided_gate(w, text)
+    refused_gate(w, text)
     alone(w, os.path.dirname(path), mapname)
     exposed(w, os.path.dirname(path), mapname)
     recurring(w, path)
@@ -1110,6 +1114,27 @@ def redecided_gate(w, text):
         f, what = first
         w.fail("redecided", f // 30, "one building at one place decided more than once",
                f"{what}; {extra} extra decisions over {len(seen)} sites")
+
+
+def refused_again(text):
+    """Every building the game refused at one place more than once: [(frame of the refusal after the first, kind, x, z,
+    refusals there)], from `[ANV-ORDER] ... refused:` (`brain/mod.rs` `order_fate`: an order after it landed, twice)"""
+    at = {}
+    for m in re.finditer(r"\[ANV-ORDER\] f=(\d+) u=\d+ build (\S+) at \((-?\d+),(-?\d+)\) refused:", text):
+        at.setdefault((m.group(2), m.group(3), m.group(4)), []).append(int(m.group(1)))
+    return sorted((fs[1], *k, len(fs)) for k, fs in at.items() if len(fs) > 1)
+
+
+def refused_gate(w, text):
+    """`refused`: a building the game refused at a place, ordered there again and refused again, by any builder. The
+    refusal is the game's rule about the place, so another builder is told no as well. As Cortex on Comet Catcher Remake
+    (runs/cortape, 40 min) 341 of 843 build orders were written off, all of them upgrades of our own extractors, 276 a
+    kind and place already written off by another builder (one Advanced Extractor 16 times); no gate named it"""
+    again = refused_again(text)
+    if again:
+        f, kind, x, z, n = again[0]
+        w.fail("refused", f // 30, "a building the game refused at a place was ordered there again",
+               f"{kind} at ({x},{z}) refused {n} times; {sum(a[4] - 1 for a in again)} such orders at {len(again)} places")
 
 
 # --- the army's gates: what it trades, kind by kind, what of theirs it leaves unanswered, and whether it fights at all ---

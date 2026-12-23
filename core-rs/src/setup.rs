@@ -144,6 +144,23 @@ impl Setup {
             starts,
         }
     }
+    /// Whether an ally chat line of ours is heard by our human allies, and by no enemy. The engine sends an AI's chat in the
+    /// name of the player whose machine runs it, and "allies" are that player's (Recoil `CGame::SendNetChat`:
+    /// `gu->myPlayerNum`; `HandleChatMsg`: `AllyTeam(player->team)`). So it is heard only when that player (`[aiN] host=`)
+    /// plays on our side: hosted by a human we fight, a plan told to "allies" is told to the enemy's; hosted by a
+    /// spectator, only spectators read it
+    pub fn allies_hear(&self, team: i32, ally: i32) -> bool {
+        let num = |s: &Section, k: &str| s.get(k).and_then(|v| v.trim().parse::<i32>().ok());
+        self.game
+            .sub
+            .iter()
+            .filter(|(n, s)| n.strip_prefix("ai").is_some_and(|n| n.parse::<i32>().is_ok()) && num(s, "team") == Some(team))
+            .filter_map(|(_, s)| self.game.sub.get(&format!("player{}", num(s, "host")?)))
+            .any(|p| {
+                num(p, "spectator").unwrap_or(0) == 0
+                    && num(p, "team").is_some_and(|t| self.team_ally.get(&t) == Some(&ally))
+            })
+    }
     pub fn modoption(&self, k: &str) -> Option<&str> {
         self.game.sub.get("modoptions")?.get(k)
     }
@@ -163,5 +180,20 @@ mod tests {
         assert_eq!(st.team_ally[&1], 1);
         assert_eq!(st.start_type, 2);
         assert_eq!(st.modoption("deathmode"), Some("com"));
+    }
+
+    /// Our plan goes to ally chat only when the player hosting us plays on our side: never to the human we fight
+    #[test]
+    fn allies_hear_only_from_our_own_side() {
+        let game = |spec: i32, player_team: i32| {
+            let s = format!(
+                "[game]{{[team0]{{allyteam=0;}}[team1]{{allyteam=0;}}[team2]{{allyteam=1;}}\
+                 [ai0]{{team=1;host=3;}}[player3]{{team={player_team};spectator={spec};}}}}"
+            );
+            Setup::read(&s, 1.0, 1.0).allies_hear(1, 0)
+        };
+        assert!(game(0, 0), "our human ally hosts us");
+        assert!(!game(0, 2), "the human we fight hosts us");
+        assert!(!game(1, 0), "a spectator hosts us");
     }
 }

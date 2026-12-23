@@ -268,7 +268,7 @@ no Sentry built; the three Comet Catcher 1v1 winners in `runs/replays.db`, 18a20
 within about 300 of nearly every extractor 1,100-3,400 from their start, 25, 13 and 10 of them by 10:00).
 The pair is checked again when the builder comes to it (`pair_job`): a tower whose hold no longer adds (`held_t`
 carried on `Pick.pair`) is not built. The hold an extractor is valued at is the larger of the spot's remembered hold
-and the army plan's (`plan_held`, est/hold.rs): an army going to the spot holds it as a tower would. The pick's spot
+and that of the fighters still to come (`plan_held`, est/hold.rs: at the labs' pace today, less the constructors in hand): an army going to the spot holds it as a tower would. The pick's spot
 news (`spot_news_key`) mixes in every builder's kept plan, and the labs' pick reads the same news (`read_news`) before
 weighing a constructor, so the plant no longer values one on a stream kept from before the commander's plan.
 

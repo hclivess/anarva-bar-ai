@@ -6,7 +6,68 @@ use crate::brain::jobs::{JobCtx, Then};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
+/// The labs that can spend the metal a new lab of kind `opt` would take, one of each kind: (kind, place, the second it
+/// works from). A finished lab works from `from`, the second the new one would stand; a lab another builder is ordered to
+/// build (`coming`, with the second it is done) only from its own finish, and not at all when that is after `end`.
+/// Counted from the finished labs alone, the Advanced Bot Lab was valued 188,083 on 20.1 metal a second 6.5 s after the
+/// Advanced Vehicle Plant had been ordered on the same metal, and both went up at once (owner's game, Comet Catcher
+/// Remake 1.8, 2026-12-23, f=17822 and f=18017; the vehicle plant done at 12:15, the bot lab at 8% then). In the 28
+/// captured 1v1 replays five sides finished one advanced lab and began a second, 10 to 27 minutes later (2195046b, 56acec6a,
+/// f29a046b; `runs/sim/t2_pairs.py`).
+pub(crate) fn labs_sharing(done: &[(i32, Vec3)], coming: &[(i32, Vec3, f32)], opt: i32, from: f32, end: f32) -> Vec<(i32, Vec3, f32)> {
+    let mut all: Vec<(i32, Vec3, f32)> = done.iter().map(|&(k, p)| (k, p, from)).collect();
+    // (the new lab's own kind under way is this very job: the builder resumes that frame)
+    all.extend(coming.iter().filter(|c| c.0 != opt).map(|&(k, p, t)| (k, p, t.max(from))).filter(|c| c.2 < end));
+    all.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.total_cmp(&b.2)));
+    all.dedup_by_key(|l| l.0);
+    all
+}
+
 impl Brain {
+    /// The labs other builders are ordered to build, one of each kind: (kind, place, seconds until it is done). Its
+    /// builders' work together with the turrets that reach it, from the soonest of them to arrive, less what its frame has.
+    pub(crate) fn labs_coming(&self, bid: i32) -> Vec<(i32, Vec3, f32)> {
+        let mut by: std::collections::BTreeMap<i32, (Vec3, i32, f32, f32)> = Default::default();
+        for &(kind, at, u) in self.claims.iter().filter(|c| c.2 != bid) {
+            if !self.def(kind).is_some_and(|d| d.factory) {
+                continue;
+            }
+            let Some((o, b)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|b| (o, b))) else { continue };
+            let walk = self.walk_own(b, at, o.pos, 0.0);
+            let e = by.entry(kind).or_insert((at, u, f32::INFINITY, 0.0));
+            e.2 = e.2.min(walk);
+            e.3 += b.build_speed;
+        }
+        by.into_iter()
+            .filter_map(|(kind, (at, u, walk, speed))| {
+                let d = self.def(kind)?;
+                let up = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|q| !q.done && q.def == kind)
+                    .map(|q| (q.hp / d.health.max(f32::EPSILON)).clamp(0.0, 1.0))
+                    .fold(0.0, f32::max);
+                let power = speed + self.spare_bp(u, at, d);
+                Some((kind, at, walk + (1.0 - up) * d.build_time / power.max(f32::EPSILON)))
+            })
+            .collect()
+    }
+
+    /// What the best of the labs `labs` (`labs_sharing`) makes of `metal` and `energy` a second from `from` to `end`. A lab
+    /// not done yet makes nothing before it is, so until then the metal is the best finished lab's.
+    pub(crate) fn shared_output(&self, g: &Game, eco: &Eco, labs: &[(i32, Vec3, f32)], metal: f32, energy: f32, from: f32, end: f32) -> f32 {
+        let one = |l: &(i32, Vec3, f32)| {
+            let span = end - l.2;
+            self.def(l.0).map_or(0.0, |d| self.lab_output_value(g, eco, d, l.1, metal * span, energy * span, l.2, span))
+        };
+        let now = labs.iter().filter(|l| l.2 <= from).map(one).fold(0.0, f32::max);
+        labs.iter()
+            .filter(|l| l.2 > from)
+            .map(|l| one(l) + now * (l.2 - from) / (end - from).max(f32::EPSILON))
+            .fold(now, f32::max)
+    }
+
     /// A lab: the units it turns metal into, and what it plans to draw once it stands
     pub(crate) fn job_lab(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
         let JobCtx { bid, o, b, h, ev, .. } = *cx;
@@ -276,37 +337,24 @@ impl Brain {
                 // its energy over the same time (rs081: the moved metal valued at pM=1.00, as if our Bot Lab made
                 // nothing of it - a second and third Bot Lab at 4:02 and 4:44 took the first one's 7.3 metal/s, made
                 // 3490-5873 'over' it, and the army stood at 0 against 1174-1348)
-                let kept = if disp > 0.0 {
-                    let labs: Vec<(i32, Vec3)> = self
+                // - and the labs other builders are ordered to build, each from its finish (`labs_sharing`)
+                let (from, end) = (tt + tb, tt + tb + left);
+                let sharing = {
+                    let done: Vec<(i32, Vec3)> = self
                         .world
                         .own
                         .values()
                         .filter(|q| q.done && self.def(q.def).is_some_and(|qd| qd.factory))
                         .map(|q| (q.def, q.pos))
                         .collect();
+                    labs_sharing(&done, &self.labs_coming(bid), opt, from, end)
+                };
+                let kept = if disp > 0.0 {
                     // one of each kind: a lab of the same kind fed the same metal makes the same units (the twin's rule,
                     // `alt` below). Each lab valued for each lab kind and site a builder weighed, the labs were valued 28
                     // times a pick, `lab.out` 2,437 calls and 2,314 ms of one game minute, `lab.split` 4,870 (sim gr_1
                     // minute 18)
-                    let mut labs = labs;
-                    labs.sort_by_key(|l| l.0);
-                    labs.dedup_by_key(|l| l.0);
-                    labs.iter()
-                        .filter_map(|&(ld, lp)| {
-                            self.def(ld).map(|ldef| {
-                                self.lab_output_value(
-                                    g,
-                                    eco,
-                                    ldef,
-                                    lp,
-                                    disp * left,
-                                    e_free * left,
-                                    tt + tb,
-                                    left,
-                                )
-                            })
-                        })
-                        .fold(0.0, f32::max)
+                    self.shared_output(g, eco, &sharing, disp, e_free, from, end)
                 } else {
                     0.0
                 };
@@ -433,25 +481,7 @@ impl Brain {
                         left,
                     );
                     let kept_f = if disp > 0.0 {
-                        self.world
-                            .own
-                            .values()
-                            .filter(|q| q.done)
-                            .filter_map(|q| {
-                                self.def(q.def).filter(|qd| qd.factory).map(|ldef| {
-                                    self.lab_output_value(
-                                        g,
-                                        &fe,
-                                        ldef,
-                                        q.pos,
-                                        disp * left,
-                                        e_free * left,
-                                        tt + tb,
-                                        left,
-                                    )
-                                })
-                            })
-                            .fold(0.0, f32::max)
+                        self.shared_output(g, &fe, &sharing, disp, e_free, from, end)
                     } else {
                         0.0
                     };
@@ -604,5 +634,38 @@ impl Brain {
             .filter(|(q, qd)| q.pos.d2(&pos) <= qd.build_distance + (d.xsize.max(d.zsize) * 8) as f32 / 2.0)
             .map(|(_, qd)| qd.build_speed)
             .sum()
+    }
+}
+
+#[cfg(test)]
+mod sharing_tests {
+    use super::labs_sharing;
+    use crate::game::Vec3;
+
+    const BOT_LAB: i32 = 1;
+    const ADV_VEHICLE: i32 = 2;
+    const ADV_BOT: i32 = 3;
+
+    /// A lab's place along one line
+    fn at(x: f32) -> Vec3 {
+        Vec3 { x, y: 0.0, z: 0.0 }
+    }
+
+    /// The owner's game, 2026-12-23: the Advanced Vehicle Plant ordered 6.5 s before spends the metal the Advanced Bot Lab
+    /// is weighed on. Without the labs under way only the Bot Lab was in the list.
+    #[test]
+    fn a_lab_just_ordered_spends_the_metal_of_the_next_one() {
+        let labs = labs_sharing(&[(BOT_LAB, at(0.0))], &[(ADV_VEHICLE, at(5.0), 90.0)], ADV_BOT, 63.0, 400.0);
+        assert_eq!(labs.iter().map(|l| (l.0, l.2)).collect::<Vec<_>>(), vec![(BOT_LAB, 63.0), (ADV_VEHICLE, 90.0)]);
+    }
+
+    /// The opposite: nothing on order leaves the finished labs alone, and one done only after the new lab's time is over,
+    /// or of the new lab's own kind (the same job), takes nothing from it.
+    #[test]
+    fn a_lab_that_comes_too_late_takes_nothing() {
+        let done = [(BOT_LAB, at(0.0))];
+        assert_eq!(labs_sharing(&done, &[], ADV_BOT, 63.0, 400.0).len(), 1);
+        assert_eq!(labs_sharing(&done, &[(ADV_VEHICLE, at(5.0), 500.0)], ADV_BOT, 63.0, 400.0).len(), 1);
+        assert_eq!(labs_sharing(&done, &[(ADV_BOT, at(5.0), 90.0)], ADV_BOT, 63.0, 400.0).len(), 1);
     }
 }

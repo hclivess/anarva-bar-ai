@@ -106,6 +106,8 @@ def steps(run):
          ROOT, None),
         ("hold_check", "each spot's survival price against what happened to the building: the first raid on it, or none came",
          PY + [t("hold_check.py"), run], ROOT, None),
+        ("army_close", "the fighters our labs were forecast to make in the next 60 and 120 s, which hold each new spot, against "
+         "the fighters made (CLAUDE.md: close every forecast)", PY + [t("army_close.py"), os.path.join(g, "infolog.txt")], ROOT, None),
         ("fight_close", "each army fight's forecast closed with what happened: what the squad sent was forecast to lose and "
          "kill, against what it lost and what died at the place (CLAUDE.md: close every forecast)",
          PY + [t("fight_close.py"), g, "--worst", "8"], ROOT, None),

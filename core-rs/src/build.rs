@@ -29,9 +29,57 @@ pub struct Kind {
     pub geo: bool,
     /// its yard map, unturned, one state a square (Recoil `YardmapStates`); empty for none
     pub yard: Vec<u8>,
+    /// the squares it blocks for walkers, by facing (`shaped`)
+    pub shapes: [Shape; 4],
+}
+
+/// Which squares of a building's turned footprint a walker can cross: the yard map's open ones (`y`), as the engine lets
+/// units over a Solar's corners. `id` 0 is a footprint blocked whole; equal shapes have one id, so a shape is compared and
+/// keyed by it. Each distinct shape is kept once for the program's life: there are as many as the unit files have yards
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shape {
+    pub id: u32,
+    mask: Option<&'static Mask>,
+}
+
+/// A shape's squares: its width, and row by row whether each is open
+#[derive(Debug, PartialEq)]
+struct Mask {
+    xs: usize,
+    open: Vec<bool>,
+}
+
+static SHAPES: std::sync::Mutex<Vec<&'static Mask>> = std::sync::Mutex::new(Vec::new());
+
+impl Shape {
+    /// The shape of a footprint `xs` squares wide whose squares, row by row, are `open`
+    pub fn of(xs: i32, open: Vec<bool>) -> Shape {
+        if xs <= 0 || !open.contains(&true) {
+            return Shape::default();
+        }
+        let m = Mask { xs: xs as usize, open };
+        let mut all = SHAPES.lock().unwrap_or_else(|e| e.into_inner());
+        let k = all.iter().position(|o| **o == m).unwrap_or_else(|| {
+            all.push(Box::leak(Box::new(m)));
+            all.len() - 1
+        });
+        Shape { id: k as u32 + 1, mask: Some(all[k]) }
+    }
+    /// whether square (x, z) of the footprint blocks a walker
+    pub fn blocks(&self, x: usize, z: usize) -> bool {
+        self.mask.is_none_or(|m| x >= m.xs || !m.open.get(z * m.xs + x).copied().unwrap_or(false))
+    }
 }
 
 impl Kind {
+    /// This kind with the squares it blocks worked out for each facing, once as its facts are read
+    pub fn shaped(mut self) -> Kind {
+        self.shapes = std::array::from_fn(|f| {
+            let (xs, zs) = self.foot(f as i32);
+            Shape::of(xs, (0..zs).flat_map(|z| (0..xs).map(move |x| (x, z))).map(|(x, z)| self.yard_at(f as i32, x, z) == Some(0)).collect())
+        });
+        self
+    }
     /// footprint in squares as it stands turned (`facing` odd: its sides swap)
     fn foot(&self, facing: i32) -> (i32, i32) {
         if facing % 2 == 0 { (self.xs, self.zs) } else { (self.zs, self.xs) }

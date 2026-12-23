@@ -8,6 +8,96 @@ use crate::brain::Brain;
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
+/// One kind of our ground fighters on one piece of ground (`clump`), as a spot reads it (`Brain::muster`): the seconds
+/// until the spot is in its reach, its def and how many stand there
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mustered {
+    pub secs: f32,
+    pub def: i32,
+    pub n: u32,
+}
+
+/// Whether the walks of our fighters to the spots are worked out again (`Brain::muster`): at a hold news, as what reads
+/// them is, and once they are 10 s old, as the fighters have walked on (owner, 2026-12-11: "you are allowed to redecide
+/// every 10 seconds max")
+fn muster_due(began: Option<(i32, i64)>, hold: i64, now: i32) -> bool {
+    began.is_none_or(|(at, was)| was != hold || now - at >= crate::brain::army::REDECIDE_FRAMES)
+}
+
+/// `units` as `at` reads them. `len` gives a walk's length, asked once for each move type and piece of ground: kinds of one
+/// move type on one piece walk one way, to within the piece's width, and only their speed and reach differ. One that has
+/// `at` in reach walks nothing
+fn mustered(units: &[(Vec3, &Def, u32)], at: Vec3, mut len: impl FnMut(&Def, Vec3) -> f32) -> Vec<Mustered> {
+    let mut walked: crate::det::HashMap<(i32, i32, i32), f32> = Default::default();
+    units
+        .iter()
+        .map(|&(p, d, n)| {
+            let secs = if p.d2(&at) <= d.range_ground {
+                0.0
+            } else if d.speed <= 0.0 {
+                f32::INFINITY
+            } else {
+                let l = *walked.entry(crate::brain::clump(d.path_type, p)).or_insert_with(|| len(d, p));
+                // along: `l` is the ground walk's own length, asked by `len` (`Brain::muster` gives `walk_len`)
+                (l - d.range_ground).max(0.0) / d.speed
+            };
+            Mustered { secs, def: d.id, n }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod muster_tests {
+    use super::*;
+
+    /// a fighter of one move type, with its own speed and reach
+    fn kind(id: i32, path_type: i32, speed: f32, range_ground: f32) -> Def {
+        Def { id, path_type, speed, range_ground, ..Default::default() }
+    }
+
+    /// a place on flat ground
+    fn at(x: f32, z: f32) -> Vec3 {
+        Vec3 { x, y: 0.0, z }
+    }
+
+    /// Two kinds of one move type on one piece of ground are one walk, each at its own speed and reach
+    #[test]
+    fn one_piece_of_ground_walks_once() {
+        let (a, b) = (kind(1, 3, 50.0, 200.0), kind(2, 3, 100.0, 400.0));
+        let mut asked = 0;
+        let m = mustered(&[(at(10.0, 10.0), &a, 4), (at(20.0, 10.0), &b, 1)], at(1000.0, 10.0), |_, _| {
+            asked += 1;
+            1200.0
+        });
+        assert_eq!(asked, 1);
+        assert_eq!(m, [Mustered { secs: 20.0, def: 1, n: 4 }, Mustered { secs: 8.0, def: 2, n: 1 }]);
+    }
+
+    /// The opposite: another move type or another piece finds its own way, and one with the spot in reach walks nothing
+    #[test]
+    fn other_ways_are_walked_for_themselves() {
+        let (a, b) = (kind(1, 3, 50.0, 200.0), kind(2, 4, 50.0, 200.0));
+        let mut asked = 0;
+        let far = at(5000.0, 10.0);
+        let m = mustered(&[(at(10.0, 10.0), &a, 1), (at(10.0, 10.0), &b, 1), (at(2000.0, 10.0), &a, 1), (at(4900.0, 10.0), &a, 1)], far, |d, p| {
+            asked += 1;
+            p.d2(&far) + d.path_type as f32
+        });
+        assert_eq!(asked, 3);
+        assert_eq!(m[3].secs, 0.0);
+        assert!(m[0].secs != m[1].secs && m[2].secs < m[0].secs);
+    }
+
+    /// Walked again at a hold news or 10 s on, and at nothing else
+    #[test]
+    fn a_muster_is_walked_again_as_the_fighters_move() {
+        assert!(muster_due(None, 1, 0));
+        assert!(!muster_due(Some((900, 1)), 1, 1199));
+        assert!(muster_due(Some((900, 1)), 1, 1200));
+        assert!(muster_due(Some((900, 1)), 2, 901));
+    }
+}
+
 impl Brain {
     /// `raid_first`, the same for every builder this frame (it reads the enemies seen, the clock and their base): asked
     /// once a site and frame, not by each builder's tower and extractor jobs again (rs265 decide 20:00:
@@ -108,7 +198,7 @@ impl Brain {
             0.0
         } else {
             let h = self.spot_held_memo(at, d, &raid, raid_hp, whole, None);
-            if h.is_nan() { h } else { h.max(self.plan_held(g, &raid, arrive)) }
+            if h.is_nan() { h } else { h.max(self.plan_held(g, &raid, arrive, 0.0)) }
         };
         // a spot the raid takes is not lost for good: our army comes back to it, wins it at its share against
         // the raid and the extractor goes up again - the income runs again from then, for a second extractor's
@@ -167,17 +257,41 @@ impl Brain {
         crate::brain::MexFacts { towered, guarded, raid, raid_hp, arrive, held, back, won, life, own, reach, towers }
     }
 
-    /// Whether `u` of def `ud` can hold a spot at `at` against `them`: a fighter is sent there and stays, but the commander
+    /// How long each piece of our ground fighters (and the commander) walks until `at` is in its reach: worked out once a
+    /// place for the muster round, whatever raid is weighed there (`spot_fight`, `retake`), one walk for each move type and
+    /// piece of ground (`mustered`). Those two keep their answers by the raid too, and each new raid at a spot walked all
+    /// our fighters there again: 846,136 walks of `retake` and 362,681 of `spot_fight` in 31 minutes, of 5.6 million in
+    /// all, though `retake` asked for about 10,100 places in 10 s windows (v1a80 replayed, n38). Read once by each asker
+    /// (`ask.muster`)
+    fn muster(&self, at: Vec3) -> std::rc::Rc<[Mustered]> {
+        self.tally("ask.muster");
+        let (hold, now) = (self.hold_news.get().0, (self.now * crate::brain::FPS) as i32);
+        let (r, began) = self.muster_round.get();
+        if muster_due(began, hold, now) {
+            self.muster_round.set((r + 1, Some((now, hold))));
+        }
+        let (stamp, key) = (self.muster_round.get().0, (at.x.to_bits(), at.z.to_bits()));
+        if let Some(m) = self.musters.get(stamp, &key) {
+            return m;
+        }
+        let lists = self.own_lists();
+        let units: Vec<(Vec3, &Def, u32)> =
+            lists.clumps.iter().filter_map(|&(p, d, n)| self.def(d).map(|d| (p, d, n))).collect();
+        let m: std::rc::Rc<[Mustered]> = mustered(&units, at, |d, from| self.walk_len(d, from, at)).into();
+        self.keep(&self.musters, key, m.clone());
+        m
+    }
+
+    /// Whether a unit of def `ud`, `walk` seconds from a spot, can hold it against `them`: a fighter is sent there and stays, but the commander
     /// works elsewhere and holds it only against raiders that cannot open its reach while it walks there (the rescue's
     /// `stays`, rs218): a faster one sees it coming, leaves and comes back once it has gone. Counted against every raid,
     /// the commander held and won back every far spot, `armck=14.9` over `armham=4.4` at 1:25 and three Construction
     /// Bots before a second fighter, while the rescue itself declined the Incisor at the middle (`armtide worth=0`) and
     /// it took the Tidal and our one extractor (rs263 f=2550, f=3795)
-    pub(crate) fn holds_spot(&self, from: Vec3, ud: &Def, at: Vec3, them: &[(i32, f32)]) -> bool {
+    pub(crate) fn holds_spot(&self, walk: f32, ud: &Def, them: &[(i32, f32)]) -> bool {
         if !ud.commander {
             return true;
         }
-        let walk = self.walk_own(ud, from, at, ud.range_ground);
         them.iter()
             .filter_map(|&(id, _)| self.def(id))
             .filter(|rd| rd.mobile)
@@ -192,18 +306,38 @@ impl Brain {
     /// to the first raid for good (`held=0 won=0 kept=0`, 65 spots, sim gateN f=2625), the constructor at -0.7 against a
     /// Rover's 38, and the plan's Solars, left for the constructor the plan counted on, had no builder: energy empty
     /// 2:01-2:40, the first Construction Vehicle at 2:43 (same-map winners: one at 1:31-1:46 after one or two Rovers).
-    /// 0 with no plan, or no raid
-    pub(crate) fn plan_held(&self, g: &Game, raid: &[(i32, f32)], arrive: f32) -> f32 {
-        let Some((from, pace, stand, set)) = self.plan_army.get() else {
+    /// 0 with no plan, or no raid. `con`: the seconds a constructor being weighed takes its lab, 0 for a builder's own spot;
+    /// those already given are booked (`con_booked`)
+    pub(crate) fn plan_held(&self, g: &Game, raid: &[(i32, f32)], arrive: f32, con: f32) -> f32 {
+        let Some(army) = self.plan_army.get() else {
             return 0.0;
         };
         let theirs: f32 = raid.iter().filter_map(|&(k, n)| self.def(k).map(|d| d.cost_m * n)).sum();
         if theirs <= 0.0 {
             return 0.0;
         }
-        let at = seconds(g.frame) + arrive;
-        let ours = pace * (at - from).max(0.0) + stand * (at - set).max(0.0);
-        crate::brain::army::share(ours, theirs)
+        let now = seconds(g.frame);
+        let mut cons = self.plan_cons.borrow().clone();
+        if con > 0.0 {
+            cons.push((now, con, self.lab_share()));
+        }
+        crate::brain::army::share(army_by(army, &cons, now + arrive), theirs)
+    }
+
+    /// One lab's part of what our standing labs make, each taken as making as much as another
+    pub(crate) fn lab_share(&self) -> f32 {
+        let labs = self.world.own.values().filter(|o| o.done && self.def(o.def).is_some_and(|d| d.factory && !d.mobile)).count();
+        1.0 / labs.max(1) as f32
+    }
+
+    /// A constructor given to a lab, begun at the game second `from` and `secs` long: booked against the plan's army
+    /// (`plan_cons`), and the ones done before the forecast in force was made let go
+    pub(crate) fn con_booked(&self, from: f32, secs: f32) {
+        let share = self.lab_share();
+        let since = self.plan_army.get().map_or(0.0, |(turn, _, _, set)| turn.min(set));
+        let mut cons = self.plan_cons.borrow_mut();
+        cons.retain(|c| c.0 + c.1 > since);
+        cons.push((from, secs, share));
     }
 
     /// `retake` kept until a hold news (`retake_cache`, `memo::Forget::HoldNews`): it reads what `spot_held` reads - our
@@ -233,14 +367,13 @@ impl Brain {
         let mut t: f32 = 0.0;
         // the fighters that hold the spot, found once for both the time and the fight (each walk asked every unit again)
         let mut holding: Vec<(i32, f32)> = Vec::new();
-        let lists = self.own_lists();
-        for &(pos, ud, n) in &lists.clumps {
-            let Some(ud) = self.def(ud) else { continue };
-            if !self.holds_spot(pos, ud, at, raid) {
+        for m in self.muster(at).iter() {
+            let Some(ud) = self.def(m.def) else { continue };
+            if !self.holds_spot(m.secs, ud, raid) {
                 continue;
             }
-            holding.push((ud.id, n as f32));
-            t = t.max(self.walk_own(ud, pos, at, ud.range_ground));
+            holding.push((ud.id, m.n as f32));
+            t = t.max(m.secs);
         }
         // what we meet there: the raid, and what of theirs holds the place by the time we arrive
         drop(_r1);
@@ -439,10 +572,8 @@ impl Brain {
         // their fire, none finished (sim gy2 f=19923-21334, the unfinished stop at 11:51)
         let _h1 = TimeOnDrop::new(self, "held.def");
         let lists = self.own_lists();
-        let first = self.first_in(
-            &lists.clumps.iter().filter_map(|&(pos, ud, _)| self.def(ud).map(|ud| (pos, ud))).collect::<Vec<_>>(),
-            at,
-        );
+        let muster = self.muster(at);
+        let first = muster.iter().map(|m| m.secs).fold(f32::INFINITY, f32::min);
         // with no fighter of ours there is no answer to wait for: what stands there already, as before any was made
         let first = if first.is_finite() { first } else { 0.0 };
         let mut them = raid;
@@ -468,12 +599,10 @@ impl Brain {
         let en = self.raid_strength(&them);
         drop(_h4);
         let _h5 = TimeOnDrop::new(self, "held.walk");
-        let mut walk: Vec<(f32, i32)> = lists
-            .clumps
+        let mut walk: Vec<(f32, i32)> = muster
             .iter()
-            .filter_map(|&(pos, ud, n)| self.def(ud).map(|ud| (pos, ud, n)))
-            .filter(|&(pos, ud, _)| self.holds_spot(pos, ud, at, &them))
-            .flat_map(|(pos, ud, n)| std::iter::repeat_n((self.walk_own(ud, pos, at, ud.range_ground), ud.id), n as usize))
+            .filter(|m| self.def(m.def).is_some_and(|ud| self.holds_spot(m.secs, ud, &them)))
+            .flat_map(|m| std::iter::repeat_n((m.secs, m.def), m.n as usize))
             .collect();
         walk.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
         let hp = them.iter().filter_map(|&(k, n)| self.def(k).map(|d| d.health * n)).sum();
@@ -633,4 +762,45 @@ fn by_kind(raid: &[(i32, f32)]) -> Vec<(i32, f32)> {
     }
     by_kind.sort_by_key(|x| x.0);
     by_kind
+}
+
+/// The fighter metal our labs will have made by the game second `at`, by the plan's forecast `army` (`plan_army`: its turn to
+/// the army, its pace from there, the standing labs' pace, when it was made), less what they would have made in the seconds
+/// they make the constructors `cons` (`plan_cons`). Closed with the fighters made by `tools/army_close.py`: with the
+/// constructors left out, 120 s ahead in the first two minutes it told 11x what came as Cortex and 5x as Armada, in 20 of 24
+/// cases more than twice; from 4:00 on .74-1.02x (sims pa_0-3, cpa_0-3)
+pub(crate) fn army_by(army: (f32, f32, f32, f32), cons: &[(f32, f32, f32)], at: f32) -> f32 {
+    let (turn, pace, stand, set) = army;
+    let made = |from: f32, pace: f32| {
+        let lost: f32 = cons.iter().map(|&(s, secs, share)| share * (at.min(s + secs) - from.max(s)).max(0.0)).sum();
+        // (a turn that never comes is infinite: nothing made)
+        pace * ((at - from).max(0.0) - lost).max(0.0)
+    };
+    made(turn, pace) + made(set, stand)
+}
+
+#[cfg(test)]
+mod army_by_tests {
+    use super::army_by;
+
+    /// A lab makes no fighters in the seconds it makes a constructor
+    #[test]
+    fn a_constructor_takes_its_seconds_from_the_army() {
+        let army = (100.0, 5.0, 0.0, 100.0);
+        assert_eq!(army_by(army, &[], 160.0), 300.0);
+        assert_eq!(army_by(army, &[(100.0, 40.0, 1.0)], 160.0), 100.0);
+        // and none at all when the raid is there before it is done
+        assert_eq!(army_by(army, &[(100.0, 90.0, 1.0)], 160.0), 0.0);
+        // the standing labs' pace as the plan's
+        assert_eq!(army_by((f32::INFINITY, 0.0, 5.0, 100.0), &[(100.0, 40.0, 1.0)], 160.0), 100.0);
+    }
+
+    /// and only those: not another lab's, not the seconds before the plan's turn to the army or after the raid
+    #[test]
+    fn a_constructor_takes_no_more_than_its_own_seconds() {
+        let army = (100.0, 5.0, 0.0, 100.0);
+        assert_eq!(army_by(army, &[(100.0, 40.0, 0.5)], 160.0), 200.0);
+        assert_eq!(army_by(army, &[(60.0, 40.0, 1.0)], 160.0), 300.0);
+        assert_eq!(army_by(army, &[(160.0, 40.0, 1.0)], 160.0), 300.0);
+    }
 }

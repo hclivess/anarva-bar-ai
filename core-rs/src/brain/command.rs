@@ -128,7 +128,19 @@ impl Brain {
                     g.produce(lab, at, def, 0);
                     // a constructor given: its help is weighed by the builders whose plan stepped earlier in the round
                     // (`help_given`), before it is begun
-                    if self.def(def).is_some_and(|d| d.mobile && d.builder) {
+                    if let Some(d) = self.def(def).filter(|d| d.mobile && d.builder) {
+                        // and the lab makes no fighter while it makes this one: the plan's army comes that much later
+                        // (`plan_held`), for every builder's spot and the labs' next pick
+                        let secs = d.build_time / draw.2.max(f32::EPSILON);
+                        let now = g.frame as f32 / super::FPS;
+                        self.con_booked(now + draw.0, secs);
+                        g.log(&format!(
+                            "[ANV-PLANCON] f={} lab #{lab} {} begun={:.0} secs={secs:.1} share={:.2}",
+                            g.frame,
+                            d.name,
+                            now + draw.0,
+                            self.lab_share()
+                        ));
                         self.lab_given.insert(lab, def);
                     }
                 }

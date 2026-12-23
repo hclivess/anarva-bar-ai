@@ -144,7 +144,7 @@ use crate::det::HashMap;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::defs::{Def, Defs};
-use crate::game::{Game, Vec3};
+use crate::game::{Game, Hear, Vec3};
 use crate::setup::Setup;
 use crate::world::{Branch, Job, World};
 
@@ -171,8 +171,65 @@ struct OrderReads {
     /// per watched order: its building stands at the site; the unit's queue holds the build (None: not read, not due),
     /// and holds it at its very site
     watch: Vec<(bool, Option<(bool, bool)>)>,
-    /// per order read as lost: a later order to the unit arrived; this very order is held
-    late: Vec<(bool, bool)>,
+    /// per watched order: the short walk sent behind its resend has landed (`witness_at`)
+    seen: Vec<bool>,
+}
+/// What becomes of a build order not yet seen in its unit's queue (`order_fate`)
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum Fate {
+    /// still under way: the builder keeps its job
+    Wait,
+    /// it landed and was not taken, or nothing sent after it can tell: sent once more
+    Resend,
+    /// landed twice and not taken: the game refuses it
+    Refused,
+}
+/// Whether a build order not held is under way or refused. Told by proof, never by a clock: the server takes our orders
+/// one by one in the order sent (the owner's DSD game of 2026-12-22: 1,097 sends paired with their arrivals, none out of
+/// order between any two units), so an order landed proves every one sent before it landed too. Written off at twice the
+/// slowest arrival, 499 orders of that game were called refused and 497 of them were still on their way: the owner's
+/// game ran up to 6 minutes behind the server
+/// `sent`, `resent` (0: not yet): its frames; `heard`: the send frame of the latest order seen landed; `witness`: the walk
+/// sent behind the resend has landed; `alone`: past the slowest arrival, with no order of ours after it that could tell
+pub(crate) fn order_fate(sent: i32, resent: i32, heard: i32, witness: bool, alone: bool) -> Fate {
+    if resent > 0 {
+        // the resend itself landed, and the order is not there
+        if heard > resent || witness { Fate::Refused } else { Fate::Wait }
+    } else if heard > sent || alone {
+        Fate::Resend
+    } else {
+        Fate::Wait
+    }
+}
+/// The frame sent of the order a builder's queue shows, a build of `def` at `site`: the earliest it can be. Of its `sends`
+/// (oldest first) the last one landed by `heard` may still stand in the queue, and any after it may have come; the same
+/// building at the same place sent twice is taken for the first, as the second may be on its way yet
+pub(crate) fn first_sent(sends: &[(i32, i32, Vec3)], heard: i32, def: i32, site: Vec3) -> Option<i32> {
+    let from = sends.iter().rposition(|s| s.0 <= heard).unwrap_or(0);
+    sends[from..].iter().find(|s| s.1 == def && s.2.d2(&site) < 1.0).map(|s| s.0)
+}
+/// Whether a building of half-size `half` at `at` stands on the place refused, `reach` about `site` (its footprint, or an
+/// extractor's whole spot, which the game's rule reads)
+pub(crate) fn place_changed(site: Vec3, reach: f32, at: Vec3, half: f32) -> bool {
+    site.d2(&at) < reach + half
+}
+/// Whether the building is barred at that place (`Brain::refused`), whoever asks
+pub(crate) fn place_refused(refused: &[(i32, Vec3, f32)], def: i32, pos: &Vec3) -> bool {
+    refused.iter().any(|r| r.0 == def && r.1.d2(pos) < f32::EPSILON)
+}
+/// Where a builder at `from` is told to walk behind the resend of a build at `site` it reaches from `reach`: the point it
+/// would build from; in reach already, its own `body` further from the site. The build taken, the walk waits behind it;
+/// the build refused, the walk is what the queue holds, and it tells that both landed. Without it the only builder's
+/// refused order has nothing sent after it to tell (rs093: the commander's Wind Turbine, its queue empty 1:33-2:55)
+pub(crate) fn witness_at(from: Vec3, site: Vec3, reach: f32, body: f32) -> Vec3 {
+    let d = from.d2(&site);
+    let to = if d > reach + body { reach } else { d + body };
+    let k = if d > f32::EPSILON { to / d } else { 0.0 };
+    if k > 0.0 {
+        Vec3::new(site.x + (from.x - site.x) * k, from.y, site.z + (from.z - site.z) * k)
+    } else {
+        Vec3::new(site.x + to, from.y, site.z)
+    }
 }
 pub static PROF: [std::sync::atomic::AtomicU64; 12] = [const { std::sync::atomic::AtomicU64::new(0) }; 12];
 pub(crate) struct ProfOnDrop(pub usize, pub std::time::Instant);
@@ -265,6 +322,96 @@ pub(crate) fn clumps(units: &[(Vec3, i32)]) -> Vec<(Vec3, i32, u32)> {
 }
 
 #[cfg(test)]
+mod order_fate_tests {
+    use super::*;
+
+    /// An order two minutes under way is no refusal, however old: 497 of the owner's DSD game's 499 written off were
+    /// The order in the queue is dated to the first send it can be, never to a later one still on its way, and one whose
+    /// site was never sent dates nothing (the frame standing there before the order: sim lag_n26_0, 136 written off)
+    #[test]
+    fn an_order_seen_is_the_first_it_can_be() {
+        let (a, b) = (Vec3::new(8.0, 0.0, 8.0), Vec3::new(800.0, 0.0, 8.0));
+        let sends = [(100, 7, a), (500, 7, a), (600, 7, b)];
+        assert_eq!(first_sent(&sends, -1, 7, a), Some(100));
+        assert_eq!(first_sent(&sends, 100, 7, a), Some(100));
+        // known landed later: the first can't show any more
+        assert_eq!(first_sent(&sends, 550, 7, a), Some(500));
+        assert_eq!(first_sent(&sends, -1, 7, b), Some(600));
+        assert_eq!(first_sent(&sends, -1, 8, a), None);
+    }
+    /// An order nothing sent after it has overtaken is late, not refused: it is waited for
+    #[test]
+    fn a_late_order_is_waited_for() {
+        assert_eq!(order_fate(36_000, 0, 35_990, false, false), Fate::Wait);
+        assert_eq!(order_fate(36_000, 36_600, 36_500, false, false), Fate::Wait);
+    }
+
+    /// The opposite case: orders sent after it landed, and it is not there. Sent once more, then given up
+    #[test]
+    fn a_refused_order_is_given_up() {
+        assert_eq!(order_fate(1_000, 0, 1_004, false, false), Fate::Resend);
+        assert_eq!(order_fate(1_000, 1_030, 1_031, false, false), Fate::Refused);
+    }
+
+    /// The only builder's order has nothing sent after it to tell: the walk behind its resend does (rs093)
+    #[test]
+    fn a_lone_order_is_told_by_the_walk_behind_it() {
+        assert_eq!(order_fate(1_000, 0, 0, false, true), Fate::Resend);
+        assert_eq!(order_fate(1_000, 1_030, 0, false, true), Fate::Wait);
+        assert_eq!(order_fate(1_000, 1_030, 0, true, true), Fate::Refused);
+    }
+
+    /// A place refused bars that building there and nothing else, until a building comes or goes on it
+    #[test]
+    fn a_refused_place_is_barred_until_it_changes() {
+        let at = Vec3::new(672.0, 0.0, 4096.0);
+        let list = [(9, at, 32.0)];
+        assert!(place_refused(&list, 9, &at));
+        assert!(!place_refused(&list, 8, &at));
+        assert!(!place_refused(&list, 9, &Vec3::new(900.0, 0.0, 4096.0)));
+        assert!(place_changed(at, 32.0, Vec3::new(700.0, 0.0, 4096.0), 32.0));
+        assert!(!place_changed(at, 32.0, Vec3::new(1700.0, 0.0, 4096.0), 32.0));
+    }
+
+    /// The walk is always one to make: never the ground the builder stands on, and in reach of the site from afar
+    #[test]
+    fn the_walk_behind_is_a_walk() {
+        let site = Vec3::new(1000.0, 0.0, 1000.0);
+        let far = witness_at(Vec3::new(2000.0, 0.0, 1000.0), site, 150.0, 32.0);
+        assert!((far.x - 1150.0).abs() < 0.1, "{far:?}");
+        let by = Vec3::new(1100.0, 0.0, 1000.0);
+        assert!(witness_at(by, site, 150.0, 32.0).d2(&by) > 31.0);
+        assert!(witness_at(site, site, 150.0, 32.0).d2(&site) > 31.0);
+    }
+}
+
+#[cfg(test)]
+mod commander_tests {
+    use super::*;
+
+    /// A kind with only what the choice reads: its id, its name, and whether it is a commander
+    fn def(id: i32, name: &str, commander: bool) -> Def {
+        Def { id, name: name.into(), commander, ..Default::default() }
+    }
+
+    /// A faction the lobby left to the draw still has commanders to weigh a start with (without it: (0,0) was sent), and
+    /// the stand-in the game publishes meanwhile is not one of them
+    #[test]
+    fn a_faction_not_drawn_yet_still_has_a_start_to_weigh() {
+        let all = [def(1, "armcom", true), def(2, "corcom", true), def(3, "dummycom", false), def(4, "armpw", false)];
+        assert_eq!(commanders_to_weigh(&all, -1), vec![1, 2]);
+        assert_eq!(commanders_to_weigh(&all, 3), vec![1, 2]);
+    }
+
+    /// A known faction is weighed as itself alone
+    #[test]
+    fn a_known_faction_is_weighed_as_itself() {
+        let all = [def(1, "armcom", true), def(2, "corcom", true)];
+        assert_eq!(commanders_to_weigh(&all, 2), vec![2]);
+    }
+}
+
+#[cfg(test)]
 mod clump_tests {
     use super::*;
 
@@ -338,6 +485,8 @@ pub struct Brain {
     /// the candidates whose route the last start reasoning searched (the rest were bounded out, start.rs)
     pub start_searched: std::cell::Cell<usize>,
     pub our_com: i32,
+    /// every commander we may be given: ours alone once known (`commanders_to_weigh`), read by the ground made before frame 0
+    pub our_coms: Vec<i32>,
     pub their_com: i32,
     /// defs the enemy's faction can make in tier 1 (its commander's options and their labs' options)
     pub their_t1: Vec<i32>,
@@ -440,7 +589,7 @@ pub struct Brain {
     /// Turret site was flood-filled 15 times a search, 10 ms each, 20-odd searches in a row with the base unchanged (vs99
     /// replayed 11:00-16:00: 1,026 ms of site searches at 15:00, `found=Some((1672, 3768))` every time). Bounded by the
     /// sites tried about the grounds we hold
-    pub wall_seen: std::cell::RefCell<(u64, Vec<site::Rect2>, crate::det::HashMap<(u64, [u32; 4]), (bool, site::Rect2, Option<site::WallRead>)>)>,
+    pub wall_seen: std::cell::RefCell<(u64, Vec<site::Block>, crate::det::HashMap<(u64, site::BlockBits), (bool, site::Rect2, Option<site::WallRead>)>)>,
     /// per (def, x, z, facing), with the radius it was searched to (`build_site`)
     pub site_cache: memo::Memo<SiteKey, (f32, Option<Vec3>)>,
     /// the engine's closest build sites kept past their frame, each with the frame it was found: valid while nothing
@@ -488,6 +637,11 @@ pub struct Brain {
     pub held_cache: memo::Memo<HeldKey, Option<std::rc::Rc<HeldParts>>>,
     /// `retake` by its inputs (`retake_memo`): the spot, the raid by kind and the share held, until a hold news
     pub retake_cache: memo::Memo<HeldKey, (f32, f32)>,
+    /// how long each piece of our ground fighters walks to a spot (`Brain::muster`), by the spot alone, for the muster
+    /// round (`muster_round`)
+    pub musters: memo::Memo<(u32, u32), std::rc::Rc<[est::hold::Mustered]>>,
+    /// the muster round, and the frame and hold news it began at (`est::hold::muster_due`)
+    pub muster_round: std::cell::Cell<(i64, Option<(i32, i64)>)>,
     /// `spot_fight` by the spot and the raid
     pub fight_cache: memo::Memo<HeldKey, Option<std::rc::Rc<SpotFight>>>,
     /// what is in time for a building's frame by its health as the raid comes and its gain a second (`frame_held_memo`),
@@ -528,7 +682,7 @@ pub struct Brain {
     pub cv_asked: std::cell::RefCell<BTreeMap<econ::AskKey, econ::Asked>>,
     /// the set of spot values being worked out, and what it has kept so far (`econ::spot_refresh`)
     pub cv_next: std::cell::RefCell<Option<econ::SpotRefresh>>,
-    pub hold_next: memo::Memo<(i32, i32), SpotHold>,
+    pub hold_next: memo::Memo<((i32, i32), u32), SpotHold>,
     pub cv_spot_next: memo::Memo<(i32, i32, i32, i32, u64, i32, usize), Option<(f32, f32, f32)>>,
     /// the walks the set in use has whole: the lab's place, and the best spot and best one passed over for the note
     /// (`cv_note`)
@@ -790,7 +944,7 @@ pub struct Brain {
     /// the hold of each piece of the map with an open spot, the same from every lab site and lab and for every spot and
     /// extractor in it: `ground::area_of` -> (held, back, won). Worked out again for every site, the lab pick took 40 ms a call on Comet Catcher
     /// Remake (rs264 4:24 `lab=32349/750`), the game at a third of real time
-    pub spot_hold_cache: memo::Memo<(i32, i32), SpotHold>,
+    pub spot_hold_cache: memo::Memo<((i32, i32), u32), SpotHold>,
     /// when their raid can be at a spot (`raid_home`), by the spot, their raid's start and pace: one walk a spot and frame
     /// for every lab and constructor that weighs it (`constructor_value_now`)
     pub spot_raid_cache: memo::Memo<(i32, i32, u32, u32), f32>,
@@ -814,6 +968,10 @@ pub struct Brain {
     /// at, the metal a second our standing labs make, the game second the plan was made), what a spot's hold counts against
     /// their raid when it comes (`plan_held`), as the plan's own `kept_of` does
     pub plan_army: std::cell::Cell<Option<(f32, f32, f32, f32)>>,
+    /// the constructors our labs were given since that forecast's plan: (the game second begun, the seconds it takes its lab,
+    /// that lab's share of our labs). No fighter is made in them (`est::hold::army_by`). Those done before the forecast in
+    /// force was made are dropped as the next is given, so it holds no more than one plan's constructors
+    pub plan_cons: std::cell::RefCell<Vec<(f32, f32, f32)>>,
     /// their commander's route from where we read their start (`their_com_route`), kept for that start
     pub their_route: std::cell::RefCell<Option<(Vec3, Route)>>,
     /// the walks between two places of the start model's routes (unit kind, place, place -> seconds): the places are the
@@ -932,6 +1090,10 @@ pub struct Brain {
     pub lab_short: std::cell::RefCell<Vec<(i32, f32)>>,
     /// planned buildings not yet placed (def, pos, builder) to keep two builders off one site
     pub claims: Vec<(i32, Vec3, i32)>,
+    /// their nukes that landed on ours (weapon -> the frame it first did), kept until a launcher of it is killed: one
+    /// fired from the dark fires again (`jobs::antinuke`; v1a66: the unseen Apocalypse's blasts at 33:07 and 36:07).
+    /// Bounded by the nuke weapons there are
+    pub nuked: BTreeMap<i32, i32>,
     /// idle builders waiting to weigh their jobs, one a frame (`pick_next`), with the job frame they were queued at
     pub pick_queue: std::collections::VecDeque<(i32, i32)>,
     /// the round's first half: each free builder's jobs are priced and handed up (`offers`), none given yet (`next_phase`)
@@ -968,10 +1130,11 @@ pub struct Brain {
     /// the last `jobs` answered a decision (`Brain::decided`): its best job is taken whatever its value alone, the
     /// decision having said whether, the search only where
     pub decided_now: std::cell::Cell<bool>,
-    /// what the decision being searched answers (`Brain::decided`): the gap a shortage closes in metal-eq, the metal
-    /// the forecast throws away, and the energy it throws away (in energy); all 0 for their tier. A spend that loses
+    /// what the decision being searched answers (`Brain::decided`): the energy gap in metal-eq, the metal gap, the metal
+    /// the forecast throws away, and the energy it throws away (in energy); all 0 for their tier. The two gaps are kept
+    /// apart: added up, a Fusion Reactor was credited with the metal short (`gap_answered`). A spend that loses
     /// more than the gap and the part of the throw its own cost takes is no answer to it (`Brain::jobs`)
-    pub thrown_now: std::cell::Cell<(f32, f32, f32)>,
+    pub thrown_now: std::cell::Cell<(f32, f32, f32, f32)>,
     /// the metal each extractor priced in this search brings in before it is lost, by its kind and spot (`job_mex`): as
     /// much of a metal gap as it closes (`jobs`). Begun again at each search (`jobs_of`)
     pub mex_brings: std::cell::RefCell<Vec<(i32, Vec3, f32)>>,
@@ -1128,14 +1291,16 @@ pub struct Brain {
     /// taking, so the army's front stays there until the builder gets its next job (army, the front)
     pub leave_claim: BTreeMap<i32, Vec3>,
     /// a walking builder's closest distance to its site so far: (site, distance, frame it got there)
-    pub walk_best: BTreeMap<i32, (Vec3, f32, i32)>,
+    /// and, once it was late, how long the engine's own way round our buildings was (`way_left`), which times it since
+    pub walk_best: BTreeMap<i32, (Vec3, f32, i32, Option<f32>)>,
     /// sites a builder of a move type walked at and never got closer to: (path type, site)
     pub no_reach: Vec<(i32, Vec3)>,
     /// builder -> the foes its safety fight took on, each with its distance when the fight began (econ::safety)
     pub engaged: BTreeMap<i32, Vec<(i32, f32)>>,
     /// build orders watched frame by frame until they are held or let go: (builder, frame, def, place, held yet)
-    /// (unit, frame sent, def, where, held, frame resent or 0)
+    /// (unit, frame sent, def, where, held, frame resent or 0), and the walk sent behind each resend, by unit
     pub order_watch: Vec<(i32, i32, i32, Vec3, bool, i32)>,
+    pub order_witness: BTreeMap<i32, Vec3>,
     /// The loop is driven by events, never by the clock (owner, 2026-12-07: "The whole loop becomes event-driven. Nothing
     /// runs per frame"; 2026-12-12: "implement the work done only on events"). `dirty`: an engine event came since the
     /// last pass; the pass runs at the slow update's frame after it, and at no other
@@ -1156,10 +1321,10 @@ pub struct Brain {
     pub combat_dirty: bool,
     /// the frame of the last pass: what the pass integrates over (`their_income_total`) spans the time since
     pub last_pass: i32,
-    /// orders read as lost, still watched for arriving late: (unit, frame sent, def, where)
-    pub order_late: Vec<(i32, i32, i32, Vec3)>,
-    /// (builder, def, site) the engine never took even when resent: not offered to that builder again
-    pub refused: Vec<(i32, i32, Vec3)>,
+    /// (def, site, how far about it the game's rule reads) the game refused twice (`order_fate`): a rule about the place, so no builder is offered it until a
+    /// building comes or goes there (`forget_ground`). Kept per builder, each builder asked in turn: one Advanced Extractor
+    /// at (672,4096) 16 times, 276 of 341 refusals at a place already refused (runs/cortape, Cortex, 40 min)
+    pub refused: std::cell::RefCell<Vec<(i32, Vec3, f32)>>,
     /// (site, killer) of each frame of ours an enemy killed: no job there while that enemy is alive and not seen
     /// outside its reach of the site (`jobs_of`). The frame went up again under it each time the builder picked
     /// (the in-memory gate game, 20:56-21:03: an Extractor at (1888,1760) ordered five times in seven seconds, each
@@ -1168,8 +1333,11 @@ pub struct Brain {
     /// the frames of ours shot down by a gun we did not see, and where it can stand (`FrameDark`): their ground is
     /// no site until we have looked there (`killed_site`). One per site; each ends in `update_ghosts`
     pub frame_dark: Vec<FrameDark>,
-    /// the frame of the latest order seen held
+    /// the send frame of the latest order seen landed: every order sent before it has landed too (`order_fate`)
     pub order_heard: i32,
+    /// Each builder's build orders that may still show in its queue, oldest first: frame sent, building, site
+    /// (`first_sent`). Kept to those sent since the last known landed, and that one
+    pub order_sends: std::cell::RefCell<BTreeMap<i32, Vec<(i32, i32, Vec3)>>>,
     /// the longest an order of ours has taken to reach its unit so far (frames)
     pub order_delay: i32,
     /// `order_delay` is only a bound: no look told the order it was read on not yet held within a pass before. Orders are
@@ -1233,6 +1401,20 @@ pub fn commander_of(defs: &Defs, side: &str) -> i32 {
     match defs.com_of.get(&side.to_lowercase()) {
         Some(&c) => c,
         None => commander_in(&defs.all, side),
+    }
+}
+
+/// The commanders we may be given: ours alone once it is known, else every faction's. A lobby's `Random` faction is drawn
+/// as the commanders spawn, and until then the game publishes a stand-in (`dummycom`, game_initial_spawn.lua:151, 581), so
+/// nothing can name ours before frame 0. Read as no commander at all, no start was weighed: (0,0) was sent and refused and
+/// the game put the commander down itself (the owner's games on Comet Catcher, 2026-12-23, and DSD, 2026-12-22:
+/// `ourCom=-`, `sent (0,0) REFUSED`). The first is the one the start is weighed with; the spawned one replaces it
+/// (`learn_commander`)
+pub fn commanders_to_weigh(all: &[Def], known: i32) -> Vec<i32> {
+    if all.iter().any(|d| d.id == known && d.commander) {
+        vec![known]
+    } else {
+        starting_commanders(all)
     }
 }
 
@@ -1346,10 +1528,23 @@ impl Brain {
     /// Says a line in the game's chat and logs it (`[ANV-CHAT]`, read by the live page). Chat says only the few decisions
     /// a watcher would follow (the greeting, an attack, a raid, a bomber run), each with what it expects, so a forecast is
     /// seen in the game as it is made (owner, 2026-12-21: "btw please add chit chat please"). A line of words, never an
-    /// order: no unit's queue is touched and the order count (`[ANV-RATE]`) does not see it
-    pub fn chat(g: &Game, f: i32, msg: &str) {
-        g.say(msg);
-        g.log(&format!("[ANV-CHAT] f={f} {msg}"));
+    /// order: no unit's queue is touched and the order count (`[ANV-RATE]`) does not see it.
+    ///
+    /// Who hears it: what is over (an attack closed) and the greeting go to all; what is about to happen (an attack, a raid,
+    /// a bomber run) tells our plan, so only to human allies (owner, 2026-12-23: remarks in all chat, plans to allies),
+    /// and to nobody when ally chat would not reach them or would reach the enemy (`Setup::allies_hear`). The log keeps
+    /// every line, with who heard it
+    pub fn chat(&self, g: &Game, f: i32, to: Hear, msg: &str) {
+        let heard = to == Hear::All || self.setup.allies_hear(g.team, g.ally);
+        if heard {
+            g.say(to, msg);
+        }
+        let who = match to {
+            _ if !heard => "nobody",
+            Hear::All => "all",
+            Hear::Allies => "allies",
+        };
+        g.log(&format!("[ANV-CHAT] f={f} to={who} {msg}"));
     }
 
     /// The truth replaces the estimate: our spawned commander, or theirs once seen.
@@ -1359,6 +1554,7 @@ impl Brain {
         }
         if ours {
             self.our_com = def;
+            self.our_coms = vec![def];
         } else if self.their_com != def {
             self.their_com = def;
             self.their_t1 = t1_of(&self.defs, def);
@@ -1448,6 +1644,13 @@ impl Brain {
             d if defs.get(d).is_some_and(|c| c.commander) => d,
             _ => commander_of(&defs, &our_side),
         };
+        // not drawn yet: weighed with the first the game could give us, never with none (`commanders_to_weigh`)
+        let our_coms = commanders_to_weigh(&defs.all, our_com);
+        if our_coms.len() > 1 {
+            let names: Vec<&str> = our_coms.iter().filter_map(|&c| defs.get(c)).map(|d| d.name.as_str()).collect();
+            g.log(&format!("[ANV-INIT] our faction is not drawn yet: one of {}, the start weighed with the first", names.join(",")));
+        }
+        let our_com = our_coms.first().copied().unwrap_or(our_com);
         // the engine's spot is the metal's centre; where an extractor does not fit there (the map's edge), a player puts
         // it where it fits and still reaches the metal - the nearest buildable site inside the extractor's reach
         // (rs109, Hooked 1.1.1: the corner spot by our start at (3024,48) was never offered, all game; players build it
@@ -1488,10 +1691,12 @@ impl Brain {
         // the water a tidal generator stands in, as a player sees it on the map: every point at the generator's own
         // footprint where the engine lets it be built (rs109 on Hooked: sites were searched round the start only, the one
         // pond 1800 away never; players put 3-4 there by 0:34-1:30 - f644ae.. sakura, f2b2c4.. thompha, 1415ee.. draintic)
-        let tide_sites: Vec<(i32, Vec<Vec3>)> = defs
-            .get(our_com)
-            .map(|c| c.options.clone())
-            .unwrap_or_default()
+        // (of every commander we may be given: with the faction not drawn yet the list was empty all game)
+        let tide_sites: Vec<(i32, Vec<Vec3>)> = our_coms
+            .iter()
+            .filter_map(|&c| defs.get(c))
+            .flat_map(|c| c.options.iter().copied())
+            .collect::<BTreeSet<i32>>()
             .into_iter()
             .filter_map(|i| defs.get(i))
             .filter(|d| d.tidal_gen > 0.0 && !d.mobile)
@@ -1636,6 +1841,7 @@ impl Brain {
             start_sent: None,
             start_searched: Default::default(),
             our_com,
+            our_coms,
             their_com,
             their_t1,
             their_all,
@@ -1698,6 +1904,8 @@ impl Brain {
             front_cache: std::cell::Cell::new((-1, f32::NEG_INFINITY)),
             held_cache: memo::Memo::new("held_cache", memo::Forget::HoldNews),
             retake_cache: memo::Memo::new("retake_cache", memo::Forget::HoldNews),
+            musters: memo::Memo::new("musters", memo::Forget::Stamp),
+            muster_round: std::cell::Cell::new((0, None)),
             fight_cache: memo::Memo::new("fight_cache", memo::Forget::HoldNews),
             frame_cache: memo::Memo::new("frame_cache", memo::Forget::HoldNews),
             budget: Default::default(),
@@ -1852,6 +2060,7 @@ impl Brain {
             plan_lab_first: Default::default(),
             plan_pace: Default::default(),
             plan_army: Default::default(),
+            plan_cons: Default::default(),
             their_route: Default::default(),
             route_walks: memo::Memo::new("route_walks", memo::Forget::Never),
             start_walks: memo::Memo::new("start_walks", memo::Forget::Never),
@@ -1894,6 +2103,7 @@ impl Brain {
             turret_base: Default::default(),
             lab_short: Default::default(),
             claims: Vec::new(),
+            nuked: BTreeMap::new(),
             rescue: BTreeMap::new(),
             rescue_at: BTreeMap::new(),
             plan_next: BTreeMap::new(),
@@ -1929,11 +2139,12 @@ impl Brain {
             econ_dirty: true,
             combat_dirty: true,
             last_pass: 0,
-            order_late: Vec::new(),
-            refused: Vec::new(),
+            order_witness: BTreeMap::new(),
+            refused: Default::default(),
             frame_killed: Vec::new(),
             frame_dark: Vec::new(),
             order_heard: -1,
+            order_sends: Default::default(),
             order_delay: 0,
             order_loose: true,
             order_look: 0,
@@ -2100,8 +2311,11 @@ impl Brain {
                 placed.iter().map(|(t, p)| format!("team {t} ({:.0},{:.0})", p.x, p.z)).collect::<Vec<_>>().join(" ")
             ));
         }
-        // the greeting, once at the start: what the chat will carry from here on (`Brain::chat`)
-        Brain::chat(g, -1, "gl hf! Anarva here. I'll call my attacks, raids and bomber runs in chat, with what I expect each to win.");
+        // the greeting, once at the start, and to allies what their chat will carry from here on (`Brain::chat`). The
+        // engine takes chat this early: its command table stands before the AIs are made (Recoil `CGame::Load`), and it
+        // sends its own messages about the AI over the same connection around this event (`CreateSkirmishAI`)
+        b.chat(g, -1, Hear::All, "gl hf! Anarva here.");
+        b.chat(g, -1, Hear::Allies, "I'll call my attacks, raids and bomber runs here, with what I expect each to win.");
         b
     }
 
@@ -3793,7 +4007,7 @@ impl Brain {
         }
     }
 
-    /// What the engine holds of the orders still watched (`order_watch`, `order_late`), read by the world read for
+    /// What the engine holds of the orders still watched (`order_watch`), read by the world read for
     /// `answer_orders`. An AI's orders reach the units through the net, in the order given, 15-62 frames later in a fast
     /// headless game (rs080: 35 of 36 orders read as dropped at the next slow update arrived after it). Read when an event
     /// brings a pass, never on an order's own clock: read at every update, 724 of 729 queue reads of the first minute were
@@ -3823,21 +4037,14 @@ impl Brain {
                 .values()
                 .any(|q| q.def == def && q.pos.d2(&pos) < r)
         };
-        // the queue is read once past the slowest arrival yet (held, or resent), and at every pass after a resend
-        // (held, timed to the pass, or lost); none measured yet, at every pass. An order held before the slowest
-        // yet changes no measure: read at every update until then, the watch was most of the game's queue reads
-        // (gate11 replayed, 18:00: `Unit_CurrentCommand_getId@update` 2,226 of 2,355 the answer it had). Late
-        // arrivals past twice it are measured by `order_late`
-        // After a resend, not before the resend has had the slowest yet to arrive: held within it is the resend
-        // arriving (`resend_came`), which measures nothing and ends the watch a few frames sooner. Read at every
-        // update from the resend, one builder's resent Advanced Solar was read 1,250 times in a game minute for the
-        // queue it had (vs105 replayed, 18:00, `Unit_getCurrentCommands@update` 1,250 of 1,260, u=4028)
+        // the queue is read at each pass past the slowest arrival yet, until the order is there or known refused; before
+        // that at none, as an order held sooner changes no measure (gate11 replayed, 18:00: read at every update,
+        // `Unit_CurrentCommand_getId@update` 2,226 of 2,355 the answer it had). One an order sent later has overtaken
+        // has landed: read at once
         let delay = self.order_delay;
         let due = |w: &(i32, i32, i32, Vec3, bool, i32)| {
-            // read at the latest where it is read as lost (`f - at > 2 * delay`) or the resend has had the slowest
-            // to arrive
             // - and at every pass while the slowest is only a bound (`order_loose`)
-            delay == 0 || self.order_loose || (w.5 > 0 && (f - w.5 >= delay || f - w.1 > 2 * delay)) || (w.5 == 0 && f - w.1 > delay)
+            delay == 0 || self.order_loose || self.order_heard > w.1 || f - w.1 > delay
         };
         let watch = self
             .order_watch
@@ -3847,8 +4054,25 @@ impl Brain {
                 (stand, (stand || due(w)).then(|| (has(g, w.0, w.2), has_at(g, w.0, w.2, w.3))))
             })
             .collect();
-        let late = self.order_late.iter().map(|l| (g.order_came_after(l.0, l.1), has_at(g, l.0, l.2, l.3))).collect();
-        OrderReads { watch, late }
+        // the walk behind a resend: in the queue, or walked (the unit stands on it, within its body and what it walks
+        // between two passes)
+        let seen = self
+            .order_watch
+            .iter()
+            .map(|w| {
+                w.5 > 0
+                    && self.order_witness.get(&w.0).is_some_and(|p| {
+                        g.unit_orders(w.0).iter().any(|o| {
+                            o.0 == crate::game::CMD_MOVE && o.1.len() >= 3 && (o.1[0] - p.x).abs() < 1.0 && (o.1[2] - p.z).abs() < 1.0
+                        }) || self.world.own.get(&w.0).is_some_and(|o| {
+                            self.def(o.def).is_some_and(|d| {
+                                o.pos.d2(p) < (d.xsize.max(d.zsize) * 4) as f32 && !g.order_on_way(w.0)
+                            })
+                        })
+                    })
+            })
+            .collect();
+        OrderReads { watch, seen }
     }
 
     /// The orders the events since the last round called for (`due`), given here: an event's handler only writes down what
@@ -3964,13 +4188,14 @@ impl Brain {
     }
 
     /// Each build order is watched until the unit holds it and lets it go, from what the world read found (`read_orders`):
-    /// held, it ends its wait and may time the slowest arrival (`order_delay`); older than the slowest yet, it is sent
-    /// again once; not held after that, it is lost and its site refused to that builder; arriving after all, the builder
-    /// takes it back. An order is in flight until it is held, so no wait is guessed
+    /// held, it ends its wait and may time the slowest arrival (`order_delay`); an order sent after it landed and it not
+    /// held, it is sent again once; the same again, its site is refused to that builder (`order_fate`). An order is in
+    /// flight until one of these is seen, however long that takes, so no wait is guessed
     fn answer_orders(&mut self, g: &mut Game, reads: OrderReads) {
         // the slowest the game layer timed on an order that landed late (`Game::landed`) holds for the builds too
         self.order_delay = self.order_delay.max(g.order_delay.get());
-        if self.order_watch.is_empty() && self.order_late.is_empty() {
+        if self.order_watch.is_empty() {
+            g.watch_builds(Vec::new());
             return;
         }
         let f = g.frame;
@@ -3985,7 +4210,15 @@ impl Brain {
             // as lost and 19 jobs dropped - the commander's Vehicle Plant became a Bot Lab - while most were built)
             if !w.4 && (stand || holds) {
                 w.4 = true;
-                self.order_heard = self.order_heard.max(w.1);
+                // its own order at its own site, in its own queue: one of the same kind elsewhere in the queue is an order
+                // before it. The building standing there tells nothing: a builder sent to a frame begun before read as
+                // landed 12 frames on, where orders took 474 (the lagging Cortex game in memory, seed 0 f=27450), and
+                // every order sent before it was called refused with it, 136 in that game, all still on their way
+                if here {
+                    if let Some(at) = self.order_sends.borrow().get(&w.0).and_then(|s| first_sent(s, self.order_heard, w.2, w.3)) {
+                        self.order_heard = self.order_heard.max(at);
+                    }
+                }
                 // the delay is measured on an order seen held: one first seen as the building standing was held at some
                 // time before, and its age is the walk and the build too. Read as the delay, it set `order_delay` to
                 // 1177 frames for the rest of rs213 (late orders logged at 56 at most): a scout that walked 819 of a
@@ -4016,7 +4249,8 @@ impl Brain {
                         g.log(&format!("[ANV-DELAY] f={f} u={} {} sent f={} held after {age} frames (timed={})", w.0, self.def(w.2).map_or("?", |d| d.name.as_str()), w.1, !self.order_loose));
                     }
                 }
-                let timed = w.5 > 0;
+                // timed: the look before this one read it as not yet held (every pass past the slowest does)
+                let timed = w.5 > 0 || self.order_look - w.1 > self.order_delay;
                 // It came some time after the look before this one (`order_look`, not held then), so the resend is the one
                 // held when it could have arrived within the slowest by that look. Judged by this look's age, a pass 15
                 // frames later read the resend as too old to be it: a Sentry sent f=20012, resent f=20055, held at the look
@@ -4039,115 +4273,63 @@ impl Brain {
                     self.order_delay = f - w.1;
                     g.order_delay.set(self.order_delay);
                 }
-                // one unit's orders arrive in the order sent: one held ends the wait for those sent to it before
-                self.order_late.retain(|l| l.0 != w.0 || l.1 > w.1);
             }
         }
         self.order_look = f;
-        // an order read as lost that arrives after all is measured too: read as lost at twice the slowest yet, the
-        // slowest could never pass that window (rs097: `the slowest order took 11` until f=7737, then 32-47; the
-        // commander's Solar at (1656,3000) read as lost twice at 23 frames, `can_build=true`, and never built while
-        // energy stood at 0 of 1300 at 5:00)
-        let late = std::mem::take(&mut self.order_late);
-        let mut back: Vec<(i32, i32, Vec3)> = Vec::new();
-        self.order_late = late
-            .into_iter()
-            .zip(reads.late)
-            .filter(|&((u, at, def, pos), (after, holds))| {
-                // an order sent to the unit after it and arrived (or past waiting for) ends the watch: one unit's
-                // orders arrive in the order sent. Watched until its unit died, a lost order's queue was read at every
-                // update for minutes (gate11 replayed: up to 7 at once, the oldest 3,358 frames)
-                if after {
-                    return false;
-                }
-                if holds {
-                    back.push((u, def, pos));
-                    if f - at > self.order_delay {
-                        g.log(&format!("[ANV-DELAY] f={f} u={u} late order sent f={at} held after {} frames", f - at));
-                        self.order_delay = f - at;
-                        g.order_delay.set(self.order_delay);
-                    }
-                    // late, not refused: offered again (rs176 f=525-540: the commander's Bot Lab at home read as lost
-                    // at 15 frames, held at 30, and never offered again - the lab came at 4:27, 900 forward)
-                    self.refused.retain(|r| !(r.0 == u && r.1 == def && r.2.d2(&pos) < 1.0));
-                    g.log(&format!("[ANV-ORDER] f={f} u={u} build {} at ({:.0},{:.0}) arrived late: {} frames", self.def(def).map_or("?", |d| d.name.as_str()), pos.x, pos.z, f - at));
-                    return false;
-                }
-                self.world.own.contains_key(&u)
-            })
-            .map(|(l, _)| l)
-            .collect();
-        // the builder takes the late order back: the engine is carrying it out and the job picked in its place was the
-        // plan's next, which stays next (rs178 f=540-583: the commander's Bot Lab read as lost at 27 frames, held at
-        // 36 and begun, then replaced by the extractor picked meanwhile - the frame left at 0:19, the plant at 0:42)
-        for (u, def, pos) in back {
-            let Some(o) = self.world.own.get(&u) else {
-                continue;
-            };
-            if o.job == (Job::Build { def, pos }) {
-                continue;
-            }
-            let was = match o.job {
-                Job::Build { def: d2, pos: p2 } => Some((d2, p2)),
-                _ => None,
-            };
-            self.build_order(g, u, def, pos);
-            g.log(&format!(
-                "[ANV-ORDER] f={f} u={u} build {} at ({:.0},{:.0}) taken back",
-                self.def(def).map_or("?", |d| d.name.as_str()),
-                pos.x,
-                pos.z
-            ));
-            if let Some(x) = was {
-                self.plan_next.insert(u, x);
-            }
-            if let Some(o) = self.world.own.get_mut(&u) {
-                o.job = Job::Build { def, pos };
-                o.job_frame = f;
-            }
-            watch.push((u, f, def, pos, false, 0));
-        }
-        // and orders to different units are not held in the order given (rs082: `f=7842 never held`, held at 7846
-        // after a later one to another unit): lost only once it is older than any order has taken to arrive
+        // each order still not held: under way, sent once more, or refused (`order_fate`). Only a builder that lives and
+        // still has that job is sent it again: one gone, or given another since, has its watch dropped below. Sent before
+        // that was looked at, a Construction Bot #2806 shot dead on its walk was ordered to its extractor once more (sim
+        // idle50 f=23190, `ordered by job, its commander is none`, the insub stop at 12:53)
         let (heard, delay) = (self.order_heard, self.order_delay);
-        // an order older than the slowest yet is sent again once, the builder keeping its job: the slowest yet is a
-        // floor, not a bound - early it is one or two orders (rs095: 90 of 91 `never held: 13 frames, the slowest
-        // order took 12`, and the commander, its extractor order read as lost, took the plant instead 15 frames on).
-        // A slow order resent replaces itself with itself; a lost one is recovered. Lost is an order resent and still
-        // not held once the resend, sent at the slowest delay, has had the slowest delay to arrive: twice it.
-        // Only to a builder that lives and still has that job: one gone, or given another since, has its watch dropped
-        // below. Sent before that was looked at, a Construction Bot #2806 shot dead on its walk was ordered to its
-        // extractor once more (sim idle50 f=23190, `ordered by job, its commander is none`, the insub stop at 12:53)
+        let last = watch.iter().filter(|w| !w.4 && !g.order_held(w.0)).map(|w| w.1.max(w.5)).max().unwrap_or(0);
+        let fate: Vec<Fate> = watch
+            .iter()
+            .zip(&reads.seen)
+            .map(|(w, &seen)| {
+                // one command still holds for the round's split is not sent yet, so not late: resent, it left twice in one
+                // frame (sim ln2o f=7725, the Construction Vehicle #1301's extractor)
+                if w.4 || g.order_held(w.0) {
+                    return Fate::Wait;
+                }
+                let alone = delay > 0 && f - w.1 > delay && w.1 >= last;
+                order_fate(w.1, w.5, heard, seen, alone)
+            })
+            .collect();
         let own = &self.world.own;
         let due: Vec<usize> = (0..watch.len())
             .filter(|&i| {
                 let w = &watch[i];
-                !w.4 && w.5 == 0 && (w.1 < heard || delay > 0) && f - w.1 > delay
-                    && own.get(&w.0).is_some_and(|o| o.job == Job::Build { def: w.2, pos: w.3 })
-                    // and one command still holds for the round's split is not sent yet, so not late: resent, it left
-                    // twice in one frame (sim ln2o f=7725, the Construction Vehicle #1301's extractor)
-                    && !g.order_held(w.0)
+                fate[i] == Fate::Resend && own.get(&w.0).is_some_and(|o| o.job == Job::Build { def: w.2, pos: w.3 })
             })
             .collect();
         for i in due {
             let w = &mut watch[i];
             self.build_order(g, w.0, w.2, w.3);
+            // and the walk behind it that tells it landed
+            let from = self.world.own.get(&w.0).and_then(|o| self.def(o.def).filter(|d| d.mobile).map(|d| (o.pos, d)));
+            if let (Some((at, d)), Some(sd)) = (from, self.def(w.2)) {
+                let half = |d: &Def| (d.xsize.max(d.zsize) * 4) as f32;
+                let p = witness_at(at, w.3, d.build_distance + half(sd), 2.0 * half(d));
+                if self.chain(g, w.0, "job") {
+                    g.move_to(w.0, p, crate::game::OPT_SHIFT);
+                    self.order_witness.insert(w.0, p);
+                }
+            }
             g.log(&format!("[ANV-ORDER] f={f} u={} build {} resent: {} frames, the slowest order took {delay}", w.0, self.def(w.2).map_or("?", |d| d.name.as_str()), f - w.1));
             w.5 = f;
         }
-        let mut lost = Vec::new();
+        let mut fates = fate.into_iter();
         watch.retain(|&(u, at, def, pos, held, resent)| {
-            let resent = resent > 0;
             let name = self.def(def).map_or("?", |d| d.name.as_str());
-            // ...or once it is older than the slowest order yet: with no order after it, a lost one was waited on for
-            // good (rs093: the commander's wind turbine at f=2775, its queue empty 1:33-2:55, while it was the only
-            // builder - no later order was held to tell it lost - and the base stalled on energy)
-            if !held && resent && f - at > 2 * delay {
-                g.log(&format!("[ANV-ORDER] f={f} u={u} build {name} at ({:.0},{:.0}) never held: {} frames, resent, the slowest order took {delay}", pos.x, pos.z, f - at));
-                lost.push((u, at, def, pos));
+            if fates.next() == Some(Fate::Refused) {
+                g.log(&format!("[ANV-ORDER] f={f} u={u} build {name} at ({:.0},{:.0}) refused: {} frames, resent {} ago, an order after it landed", pos.x, pos.z, f - at, f - resent));
                 // a player whose order is refused builds elsewhere (rs134: the commander's Wind Turbine at
                 // (2536,1368) never held 15 times from 0:37 to 2:40, `can_build=true` each time, picked again each time)
-                self.refused.push((u, def, pos));
+                let reach = self.def(def).map_or(0.0, |d| {
+                    let foot = econ::footprint_half(d);
+                    if d.extracts > 0.0 { foot.max(g.extractor_radius()) } else { foot }
+                });
+                self.refused.borrow_mut().push((def, pos, reach));
                 // and its queue is no longer read at every update for it (`Game::order_given_up`)
                 g.order_given_up(u, def);
                 return false;
@@ -4163,8 +4345,11 @@ impl Brain {
             }
             keep
         });
+        // a unit gone has no queue to read
+        self.order_sends.borrow_mut().retain(|u, _| self.world.own.contains_key(u));
+        self.order_witness.retain(|u, _| watch.iter().any(|w| w.0 == *u && w.5 > 0));
+        g.watch_builds(watch.iter().map(|w| w.0).collect());
         self.order_watch = watch;
-        self.order_late.extend(lost);
     }
 
 
@@ -4563,8 +4748,8 @@ impl Brain {
         // alone): every site is tested before its order, so one logged here came by a way the test missed (`walled.py`
         // finds the pockets from the truth; this names the building, its builder and the job it was on)
         if let (Some(d), Some(o)) = (self.def(def).filter(|d| !d.mobile), self.world.own.get(&u)) {
-            let me = site::body(d, o.pos, if d.factory { g.unit_facing(u) } else { 0 });
-            let stand: Vec<site::Rect2> = self
+            let me = site::block(g, d, o.pos, if d.factory { g.unit_facing(u) } else { 0 });
+            let stand: Vec<site::Block> = self
                 .world
                 .own
                 .values()
@@ -4572,7 +4757,7 @@ impl Brain {
                 .filter_map(|o2| {
                     self.def(o2.def)
                         .filter(|d2| !d2.mobile)
-                        .map(|d2| site::body(d2, o2.pos, if d2.factory { g.unit_facing(o2.id) } else { 0 }))
+                        .map(|d2| site::block(g, d2, o2.pos, if d2.factory { g.unit_facing(o2.id) } else { 0 }))
                 })
                 .collect();
             if site::walls_any(&stand, me, &self.walker_widths()) {
@@ -4598,8 +4783,8 @@ impl Brain {
                 .iter()
                 .map(|&(ld, at, face)| {
                     self.def(ld).is_some_and(|ld| {
-                        let me = site::body(ld, at, face);
-                        let rest: Vec<site::Rect2> = all.iter().copied().filter(|b| !b.same(&me)).collect();
+                        let me = site::block(g, ld, at, face);
+                        let rest: Vec<site::Block> = all.iter().copied().filter(|b| !b.same(&me)).collect();
                         site::walls_any(&rest, me, &self.walker_widths_for(ld.id))
                     })
                 })
@@ -4628,6 +4813,8 @@ impl Brain {
     /// `freed`: the building went (ours or an enemy's destroyed) rather than came up or came into sight. A building put
     /// up only blocks ground, so a walk found to have no path still has none; only one taken down can open one.
     pub fn forget_ground(&self, at: Vec3, d: &Def, gone: Option<i32>, freed: bool) {
+        // a place the game refused is asked again once a building came or went on it, or an extractor on its spot
+        self.refused.borrow_mut().retain(|r| !place_changed(r.1, r.2, at, econ::footprint_half(d)));
         // a kept lab site stays while the building is off its body and its door lane: the only ground its choice read
         // besides the walk from each door, which a building off the lab moves alike for every facing
         let on = site::body(d, at, 0);
@@ -5347,7 +5534,7 @@ impl Brain {
 
     /// `take` for a task that holds the unit `secs`: an economy job it interrupts is resumed after (its plan's front), so
     /// the task has to beat only what the wait costs (`put_off`), and holds the unit at both worths while it runs
-    fn take_for(&mut self, g: &Game, u: i32, by: &'static str, v: f32, secs: f32) -> bool {
+    pub(crate) fn take_for(&mut self, g: &Game, u: i32, by: &'static str, v: f32, secs: f32) -> bool {
         let Some(o) = self.world.own.get(&u) else { return true };
         let (was, was_v) = (o.by, put_off(o.by, o.task_v, secs, self.h));
         // the job it goes back to is still its work: held at the shot's worth alone, the economy's next look would take the
@@ -6320,6 +6507,13 @@ impl Brain {
         // site (`follow_plan`). Let go at every hit on a building, every builder's plan went at once, wherever the hit
         // (rs275 replayed to 25:00: 298 of 330 plans let go for a loss or a hit, 17 jobs followed)
         self.landed_hit(g, u, vd, attacker, dmg, weapon);
+        // a nuke landed on ours: their launcher is known by it, seen or not (v1a66: the Apocalypse that hit at 33:07 was
+        // never seen; `jobs::antinuke` weighs the Citadel against it)
+        let theirs = !self.world.own.contains_key(&attacker);
+        if theirs && self.defs.weapon.get(&weapon).is_some_and(|w| w.targetable != 0) && !self.nuked.contains_key(&weapon) {
+            self.nuked.insert(weapon, g.frame);
+            g.log(&format!("[ANV-NUKE] f={} weapon {weapon} landed on #{u}: a nuke of theirs known", g.frame));
+        }
         // a raider of theirs hitting what does not fight back, on our side: counted once, until it dies (`hit_book`)
         if !self.raiders_hit.contains_key(&attacker) {
             let ours = self.world.own.get(&u).filter(|o| o.pos.d2(&self.home) < o.pos.d2(&self.enemy_home)).and_then(|o| {
@@ -8109,6 +8303,12 @@ impl Brain {
             self.forget_ground(at, d, None, true);
             self.no_reach.clear();
         }
+        // a launcher of a nuke that landed killed: the blasts known are its (`nuked`)
+        if let Some(d) = self.world.enemies.get(&e).filter(|x| x.id >= 0).and_then(|x| self.defs.get(x.def)) {
+            for w in d.weapons.iter().chain(d.dgun.iter()) {
+                self.nuked.remove(&w.id);
+            }
+        }
         self.world.enemy_destroyed(&self.defs, e, g.frame);
     }
 }
@@ -8337,7 +8537,7 @@ pub fn come_as_they_walk(c: &mut [Comer], members: &[f32], given: f32) -> (f32, 
 /// What a unit loses when its task `by`, worth `v`, is put off `secs` of the horizon `h`: a job of the economy earns its worth
 /// over the horizon and is resumed after, so it loses that share of it. Any other task is for now (a walk out of fire, a
 /// rescue before the building falls): put off, it is lost whole
-fn put_off(by: &str, v: f32, secs: f32, h: f32) -> f32 {
+pub(crate) fn put_off(by: &str, v: f32, secs: f32, h: f32) -> f32 {
     if by == "job" && v > 0.0 {
         v * (secs / h.max(1.0 / FPS)).min(1.0)
     } else {
@@ -8345,9 +8545,31 @@ fn put_off(by: &str, v: f32, secs: f32, h: f32) -> f32 {
     }
 }
 
+/// How long a rescue keeps its builder from its job: the walk there, the fight and the walk back, the time its own cost is
+/// charged for. Taken as for good (`take`), the rescue had to be worth more than the whole job it interrupts: the
+/// commander kept a job worth 9663 against a rescue worth 4185, then 3950, at every look from 2:47 to 2:51 while a Grunt
+/// shot our building (owner's game 2026-12-23, f=5010-5115)
+pub(crate) fn rescue_secs(t_go: f32, t_fight: f32) -> f32 {
+    2.0 * t_go + t_fight
+}
+
 #[cfg(test)]
 mod put_off_tests {
-    use super::put_off;
+    use super::{put_off, rescue_secs};
+
+    /// The owner's game of 2026-12-23, f=5100: a job worth 9663 kept against a rescue worth 3950. The walk and the fight
+    /// are of the size logged for the same commander at f=6795 (6.4 s and 1.9 s), the horizon that of the shot below
+    #[test]
+    fn a_rescue_puts_a_job_off_and_does_not_end_it() {
+        assert!(3950.0 > put_off("job", 9663.0, rescue_secs(6.4, 1.9), 599.0));
+    }
+
+    /// The opposite: a rescue worth less than the time it takes from the job is refused, here and far off
+    #[test]
+    fn a_rescue_worth_less_than_its_time_is_refused() {
+        assert!(57.0 < put_off("job", 9663.0, rescue_secs(6.4, 1.9), 599.0));
+        assert!(3950.0 < put_off("job", 9663.0, rescue_secs(140.0, 5.0), 599.0));
+    }
 
     /// The owner's game of 2026-12-22 (DSD, f=16095): an Incisor in D-gun reach, the shot worth 1829, the commander walking
     /// to a Bot Lab worth 2005 over a horizon of 599 s

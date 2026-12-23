@@ -32,8 +32,8 @@ forecast prevision then fix micro").
   3. **The model.** Extend it where it is wrong: walking foes, each gun's aim, fire on the clump. Never add a
      correction term.
 - **A forecast invalidated is said plainly**, in chat, commits and PROGRESS.md, with its numbers. Each forecast has its
-  closing tool (`join_close.py` for fights, `sim_check` for the economy, `priced`/`misjudged`/`overrated` in the stop
-  gates). A new forecast gets its closing tool and gate in the same step.
+  closing tool (`join_close.py` for fights, `sim_check` for the economy, `army_close.py` for our labs' fighters,
+  `priced`/`misjudged`/`overrated` in the stop gates). A new forecast gets its closing tool and gate in the same step.
 - **Micro and strategy are fixed only on a forecast that holds.** A decision tuned on a forecast that is not validated
   is tuned on noise.
 - **Before changing a forecast, measure its error both ways, case by case.** Owner, 2026-12-21: "how do improvements
@@ -383,6 +383,8 @@ WHY".
     resulting in losses"; the winners 2/42, 0/114, 20/163 army deaths, memory 32-53 of ~170).
   - buildings that can stand anywhere (energy, converters, storages) shot down, over every same-map winner's share
     (`exposed`; Solars put up beside a forward extractor, 7 of 8 memory games by 4:00, the winners none before 14:00).
+  - any building the game refused at a place and that we ordered there again (`refused`; as Cortex 276 of 341 refused
+    extractor upgrades were repeats at a place already refused, runs/cortape).
   - any order made and never sent, its unit given back in the same round by the branch that made it (`unsent`; the
     commander's walk out of fire refused at 14:03, dead 12 s later, sim ev_3).
   - any decision-gate fault found again in at least half of the game's peers: its batch's other seeds, or the 10 real

@@ -3,6 +3,6 @@
 
 pub(crate) mod arrive;
 pub mod claims;
-mod hold;
+pub mod hold;
 pub(super) mod raid;
 pub(crate) mod walk;
