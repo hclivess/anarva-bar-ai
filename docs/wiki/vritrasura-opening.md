@@ -30,7 +30,9 @@ tests decide them: does the store last until the building is up (stall), and doe
 3. **A job not begun goes to whoever starts it soonest.** He hands an unstarted job from a walking worker to a free one
    that is nearer. Where ours keep a job on a long walk while a nearer builder stands free, the one plan should swap them.
    To be measured on our games before any code.
-4. **A lab of an ally's.** Our own given labs count; whether an ally's lab beside us should change our own first lab is
-   not weighed anywhere (part of playing with allies, issue #156).
+4. **A lab already standing.** His plan's "build a lab" is done once a lab stands in the base, whether we built it, it was
+   given or captured, or an ally built it there (`hqSatisfied`), so no second one goes up beside a gift. Ours counts one
+   given to us. One an ally keeps is never ours: we can't order it and its units are the ally's, so it must not stand in
+   for our first lab. It may change which kind of our own is worth most (part of playing with allies, issue #156).
 
 Each is adopted only as a value the plan computes, with its consequences stated first, a test and games.
