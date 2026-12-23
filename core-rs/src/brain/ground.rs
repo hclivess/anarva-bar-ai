@@ -1755,6 +1755,18 @@ impl Coarse {
         !ends.is_empty() && self.parts_by(w, h, from, reach).iter().any(|c| ends.contains(c))
     }
 
+    /// Whether a unit that starts at `from` gets to where it works on `to` from `reach` away (a fighter: its weapon's
+    /// range): a part of the ground within `reach` of `to` is the part it starts on - the one under `from`, or the nearest
+    /// where nothing under it can be stood on (a ship's start on land, a lab on the spot). Unlike `works_at` the start is
+    /// never widened by the reach: a long gun on a plateau would start from the foot of the cliff. Unlike `length` a start
+    /// that is shut in stays shut in: `entry` walks on from the nearest ground that leads there, over the cliff, and on
+    /// AcidicQuarry every bot and vehicle read as reaching 24 of 24 spots from a plateau joined to 3 (v1a84: 19,488 metal
+    /// of ground army never left the start)
+    pub fn gets_at(&self, w: usize, h: usize, from: Vec3, to: Vec3, reach: f32) -> bool {
+        let Some((q, _)) = self.snap(w, h, from, &|_| true) else { return false };
+        self.parts_by(w, h, to, reach).contains(&self.part[q as usize])
+    }
+
     /// Where a walk from `from` joins the field: the nearest piece that leads there and the step to it
     fn entry(&self, w: usize, h: usize, f: &(Vec<u32>, Vec<f32>), from: Vec3) -> Option<(u32, f32)> {
         let mut parts: Vec<u32> = f.0.iter().map(|&q| self.part[q as usize]).collect();
@@ -1971,6 +1983,39 @@ mod walk_tests {
         let (g, c) = land(&|x, z| (100..106).contains(&x) && (100..106).contains(&z));
         let ledge = Vec3::new(103.0 * SQ, 0.0, 103.0 * SQ);
         assert!(c.works_at(g.w, g.h, Vec3::new(300.0, 0.0, 300.0), ledge, 130.0));
+    }
+
+    // A start walled in by cliffs gets to what stands on its plateau and to nothing beyond, whatever a walk's length
+    // reads. The failure it holds off: v1a84 on AcidicQuarry, 3 of 24 spots joined to the start and all 24 read as reached
+    #[test]
+    fn a_plateau_shuts_its_units_in() {
+        // a ring of cliff, 4 squares wide, round the squares 60-100
+        let ring = |x: usize, z: usize| {
+            let out = |a: usize, b: usize| (a..b).contains(&x) && (a..b).contains(&z);
+            out(56, 104) && !out(60, 100)
+        };
+        let (g, c) = land(&ring);
+        let at = |x: f32, z: f32| Vec3::new(x * SQ, 0.0, z * SQ);
+        let (home, far) = (at(80.0, 80.0), at(150.0, 80.0));
+        let f = c.field(g.w, g.h, far).expect("a field");
+        assert!(c.length(g.w, g.h, &f, home, far).is_some(), "the walk's length alone reads as a way");
+        assert!(!c.gets_at(g.w, g.h, home, far, 100.0), "a spot past the cliff");
+        assert!(c.gets_at(g.w, g.h, home, at(65.0, 90.0), 100.0), "a spot on the plateau");
+        assert!(!c.gets_at(g.w, g.h, at(98.0, 80.0), far, 600.0), "a long gun does not start from the cliff's foot");
+    }
+
+    // The opposite case: a start or a spot just off the ground that can be stood on is no wall. A start on a ledge goes
+    // from the ground beside it, a spot on a ledge is shot at from there, and a ship's start on land is the nearest water
+    #[test]
+    fn a_step_off_the_ground_shuts_nothing_in() {
+        let (g, c) = land(&|x, z| (100..106).contains(&x) && (100..106).contains(&z));
+        let (ledge, far) = (Vec3::new(103.0 * SQ, 0.0, 103.0 * SQ), Vec3::new(300.0, 0.0, 300.0));
+        assert!(c.gets_at(g.w, g.h, ledge, far, 100.0), "from the ledge");
+        assert!(c.gets_at(g.w, g.h, far, ledge, 130.0), "to the ledge");
+        let (g, c) = shore();
+        let inland = Vec3::new(80.0 * SQ, 0.0, 1500.0);
+        assert!(c.gets_at(g.w, g.h, inland, Vec3::new(300.0, 0.0, 300.0), 100.0), "a ship from the shore's water");
+        assert!(!c.gets_at(g.w, g.h, inland, Vec3::new(2000.0, 0.0, 1500.0), 150.0), "and not to a spot inland");
     }
 
     // One search answers the way to the nearest of many places as a walk to each of them does: never shorter than the

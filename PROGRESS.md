@@ -7,6 +7,20 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: units that can't get to the enemy (candidate n43, on main, not installed)
+
+- **Real game v1a85 (n41):** won 29:19 as Legion on Shore_to_Shore_V3 against Cortex. It says nothing about beating BARb:
+  the enemy put up its first lab at about 16:00 and never had more than 73 metal of army. Aircraft and 7 Cetuses killed
+  its Commander, while our army of 56,839 metal had killed 1,864: most of it stood across the water from the enemy.
+- **Cause:** `map_reach` read every land unit as reaching all 60 spots. The walk's start was moved to the nearest ground
+  that leads to the goal, over the sea or the cliff between. It now asks `Coarse::gets_at`: the same part of the map as
+  the start, or none. A Decurion reaches 0.25 of the spots there, an amphibious tank all.
+- **Memory, 4 seeds of v1a85's map, 30 minutes:** cut-off units fell from 296 of 937 made (n42) to 160 of 1,433 (n43),
+  most of the difference made as aircraft. Won 2 of 4 with each, the other two undecided: no gain in wins is shown.
+- **Open:** the first lab is still a Vehicle Plant there, orders to places a unit can't reach still go out, and no gate
+  names either. Tests: `a_plateau_shuts_its_units_in`, `a_step_off_the_ground_shuts_nothing_in`; none covers `map_reach`
+  itself. gate.py was not run.
+
 ## 2026-12-23: v0.4.1 (candidate n42) released on the owner's word, without the install gate's pass
 
 - **The order:** "release the current code as 0.4.1 latest because it is much better". n42 is n41 (c2166c0) and the

@@ -2952,7 +2952,7 @@ impl Brain {
             let by_m = m / d.cost_m.max(f32::EPSILON);
             if d.cost_e > 0.0 { by_m.min(e / d.cost_e) } else { by_m }
         };
-        let (secs_d, reach_d) = super::start::map_reach(self, g, d);
+        let (secs_d, reach_d) = super::start::map_reach(self, g, d, false);
         // one of ours against one `r` and back (dps): a fact of the two defs, read once per kind, the counts only scale it
         // (asked in every cell of the split's table, `dps_vs` twice a cell made `lab.out` 13 ms over 28 calls on one frame,
         // perf_check v1a04 39:00)
@@ -2975,7 +2975,7 @@ impl Brain {
             .into_iter()
             .filter_map(|i| self.def(i))
             .map(|r| {
-                let (sr, rr) = super::start::map_reach(self, g, r);
+                let (sr, rr) = super::start::map_reach(self, g, r, true);
                 let pr = pair(r);
                 let f = present(r, pr, n0, n0 * d.cost_m / r.cost_m.max(f32::EPSILON), sr, rr);
                 (share(f.1, f.0), r, pr, sr, rr)

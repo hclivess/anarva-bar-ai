@@ -166,7 +166,9 @@ is worth the best split of its metal, played as a game against the enemy's best 
 - **The map.** Each side's strength is `sqrt(dps x hp)` (the square law), counted by the share of its life it spends
   fighting: `reach x lasts / (lasts + secs)`.
   - `secs` and `reach` come from `map_reach` (start.rs, `[ANV-MAPREACH]`): the mean walk from our start to the map's
-    spots, over its slopes and ground.
+    spots, over its slopes and ground. A spot counts only if the kind can get to it from its own start
+    (`Coarse::gets_at`); each side is walked from its own start (`theirs=`). Before n43 the walk began at the nearest
+    ground leading to the spot, so every kind reached everything, and v1a85 filled a shore with Decurions.
   - A fast kind on a wide map loses little to the walk. A slow kind loses more on a big map.
 - **The value.** For each `(s, t)`, `held` is our share of the fight and `kept = held x (js + jt)`.
   - We take the `s` whose worst `t` (by our lead, `held x js - (1 - held) x jt`) leaves the most.

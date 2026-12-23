@@ -1306,15 +1306,19 @@ pub(super) fn walk_len(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal:
     l
 }
 
-/// `walk_len` over the ground model, not counted on its own: a read of the field kept to `to` at `from` (~0.24 us,
-/// v1a02's start: 287,877 in 69 ms), for a part that counts the reads it makes as one (`walks_from`)
-/// How far this map is for a unit kind: the mean seconds `d` takes from our start to the map's metal spots over the ground
-/// read once (its climb limit and its terrain's pace, `ground::speed_mod`), and the share of the spots it reaches at all.
+/// How far this map is for a unit kind of ours, or of `theirs`: the mean seconds `d` takes from its side's start to the
+/// map's metal spots over the ground read once (its climb limit and its terrain's pace, `ground::speed_mod`), and the
+/// share of the spots it gets within its weapon's range of at all (`Coarse::gets_at`: a start shut in by cliffs reaches
+/// what stands on its plateau; the walk's length alone read 24 of 24 spots on AcidicQuarry where bots and vehicles had 3,
+/// and v1a84 made ground fighters that never left the start). Theirs start from their home: our plateau shuts them out
+/// of our spots, not into them.
 /// The fights of a 1v1 are for the spots (raids on extractors, holding them): a kind that takes long to cross the map is
 /// at fewer of them for its metal, one that can't climb to some is at none of those. A fact of the map and the kind, worked
-/// out once for the game: one field to our start per move type, every spot read from it
-pub fn map_reach(b: &Brain, g: &Game, d: &Def) -> (f32, f32) {
-    if let Some(v) = b.map_reach.peek(&d.id) {
+/// out once for each start of theirs we come to know: one field to the start per move type, every spot read from it
+pub fn map_reach(b: &Brain, g: &Game, d: &Def, theirs: bool) -> (f32, f32) {
+    let home = if theirs { b.enemy_home } else { b.home };
+    let key = (d.id, theirs, home.x as i32, home.z as i32);
+    if let Some(v) = b.map_reach.peek(&key) {
         return v;
     }
     let n = b.spots.len();
@@ -1323,9 +1327,11 @@ pub fn map_reach(b: &Brain, g: &Game, d: &Def) -> (f32, f32) {
     } else {
         let walk = |p: Vec3| -> Option<f32> {
             if d.path_type < 0 || !ground_of(b, g).knows(d.path_type) {
-                Some(p.d2(&b.home))
+                Some(p.d2(&home))
+            } else if gets_at(b, d.path_type, home, p, d.range_ground) {
+                walk_len_in(b, g, d.path_type, p, home, 0.0)
             } else {
-                walk_len_in(b, g, d.path_type, p, b.home, 0.0)
+                None
             }
         };
         let lens: Vec<f32> = b.spots.iter().filter_map(|s| walk(s.pos)).collect();
@@ -1335,9 +1341,9 @@ pub fn map_reach(b: &Brain, g: &Game, d: &Def) -> (f32, f32) {
     };
     // against the straight line at full speed: what the ground (climb, terrain) adds for this kind
     // along: the line only to log what the ground adds over it, timing nothing
-    let line = b.spots.iter().map(|s| s.pos.d2(&b.home)).sum::<f32>() / n.max(1) as f32 / d.speed.max(f32::EPSILON);
+    let line = b.spots.iter().map(|s| s.pos.d2(&home)).sum::<f32>() / n.max(1) as f32 / d.speed.max(f32::EPSILON);
     g.log(&format!(
-        "[ANV-MAPREACH] {} speed={:.0} climb={:.3} spots={n} reached={:.2} secs={:.1} line={line:.1} ground={}",
+        "[ANV-MAPREACH] {} theirs={theirs} speed={:.0} climb={:.3} spots={n} reached={:.2} secs={:.1} line={line:.1} ground={}",
         d.name,
         d.speed,
         d.max_slope,
@@ -1345,7 +1351,7 @@ pub fn map_reach(b: &Brain, g: &Game, d: &Def) -> (f32, f32) {
         v.0,
         d.path_type >= 0 && ground_of(b, g).knows(d.path_type)
     ));
-    b.map_reach.put(d.id, v);
+    b.map_reach.put(key, v);
     v
 }
 
@@ -1626,6 +1632,13 @@ fn pieces_of(b: &Brain, ground: &super::ground::Ground, pt: i32) -> Option<std::
 pub(super) fn works_at(b: &Brain, pt: i32, from: Vec3, to: Vec3, reach: f32) -> bool {
     let Some(ground) = b.ground.get().filter(|g| g.knows(pt)) else { return true };
     pieces_of(b, ground, ground.canon(pt)).is_some_and(|c| c.works_at(ground.w, ground.h, from, to, reach))
+}
+
+/// Whether a unit of move type `pt` starting at `from` gets within `reach` of `to` (`Coarse::gets_at`). A move type the
+/// ground doesn't know is left to the walk's own answer
+fn gets_at(b: &Brain, pt: i32, from: Vec3, to: Vec3, reach: f32) -> bool {
+    let Some(ground) = b.ground.get().filter(|g| g.knows(pt)) else { return true };
+    pieces_of(b, ground, ground.canon(pt)).is_some_and(|c| c.gets_at(ground.w, ground.h, from, to, reach))
 }
 
 /// The walk's length for move type `pt` between `from` and `to` along the ground read once (no game at hand, no engine

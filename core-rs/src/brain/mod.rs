@@ -980,9 +980,10 @@ pub struct Brain {
     /// the start's walks from each candidate to its places, by builder kind (`start::walks_from`): bounded by the
     /// candidates of the boxes
     pub start_walks: memo::Memo<(i32, i32, i32, i32), std::rc::Rc<Vec<f32>>>,
-    /// how far the map is for a unit kind (`start::map_reach`): the mean seconds from our start to the metal spots and the
+    /// how far the map is for a unit kind (`start::map_reach`), by kind, side and that side's start (theirs moves as we come
+    /// to know it: a few places a game): the mean seconds from the start to the metal spots and the
     /// share of them it reaches, a fact of the map and the kind, kept for the game
-    pub map_reach: memo::Memo<i32, (f32, f32)>,
+    pub map_reach: memo::Memo<(i32, bool, i32, i32), (f32, f32)>,
     /// what each commander kind builds on the way in the start model (`start::places`), made once from fixed facts: one
     /// entry a commander kind
     pub places_kept: memo::Memo<i32, std::rc::Rc<(Vec<start::Item>, f32)>>,

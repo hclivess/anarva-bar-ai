@@ -273,7 +273,7 @@ fn main() {
                 }
                 let per_min = 60.0 * lab.build_speed / d.build_time.max(f32::EPSILON);
                 let n = k.min(secs * per_min / 60.0);
-                let (walk, reached) = SkirmishAI::brain::start::map_reach(&b, &g, d);
+                let (walk, reached) = SkirmishAI::brain::start::map_reach(&b, &g, d, false);
                 let (force, lasts) = b.force_value_t(d, n, n * d.value(ev));
                 let turn = if d.turn_rate > 0.0 { 90.0 / d.turn_rate } else { 0.0 };
                 let stand = ((secs - walk - turn) / secs.max(f32::EPSILON)).max(0.0);

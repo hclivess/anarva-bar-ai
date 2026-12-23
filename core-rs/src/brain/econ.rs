@@ -6079,7 +6079,7 @@ impl Brain {
                     // army stands at the fights for ((span - arrive) / span)^2 of what it would if it stood there the
                     // moment it was made (the integral of span - t - arrive over the units' birth times t, against that of
                     // span - t). A big map takes more from a slow kind, a hill shuts out the kinds that can't climb it
-                    let (secs, reached) = super::start::map_reach(self, g, d);
+                    let (secs, reached) = super::start::map_reach(self, g, d, false);
                     // and turning to face a fight from any side, half a turn off on the mean: 90 degrees at the kind's
                     // turn rate. A vehicle turns 2-4 times slower than a bot (Stumpy 56, Janus 45 deg/s; Pawn 200, Hammer
                     // 207) (owner, 2026-11-24: "are you aware of the unit turning rates and how they negatively impact

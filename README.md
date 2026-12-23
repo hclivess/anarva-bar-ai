@@ -40,7 +40,8 @@ from a table. Anarvā removes them. Every choice is argued from the situation in
 
 **Anarvā does not reliably beat BARb** (2026-12-23). Real games against BARb hard_aggressive with the code of v0.4.1
 before its start-choice fix (c2166c0): won 32:12 and 24:23 as Armada on Comet Catcher Remake (v1a81, v1a82), lost 37:03
-as Armada on Mariposa Island (v1a83), won 25:32 as Cortex on AcidicQuarry (v1a84, where BARb barely developed). v0.4.0
+as Armada on Mariposa Island (v1a83), won 25:32 as Cortex on AcidicQuarry
+(v1a84, where BARb barely developed), won 29:19 as Legion on Shore_to_Shore_V3 (v1a85, where BARb hardly played). v0.4.0
 played five short ones on Avalanche 3.4 (runs/check_040, runs/cmp040_new_1..4): one win (6:17), one loss (10:47), three
 stopped unfinished at 12:00 or 15:00, one of those far behind. v0.3.0 won one (v1a79, 23:55) and lost one, the owner's
 game (runs/owner_1221), at about 27:30. Wins in memory games are not wins against
@@ -1360,6 +1361,10 @@ each leg and whether it is open; with `--truth <truth.txt> --when F` every build
 is put on the ground first. This tells the ground from what stood on it: a hunter that stopped 1,500 elmos short of
 the Solar it guarded had an open way on the bare ground (sim hh3, #1399 at f=6900).
 `cargo run --release --example ground_check -- ../runs/v1a35/g00 --way armflash 981,2528 664,4008 40 --truth ../runs/sim/hh3/g00/truth.txt --when 6900`
+
+`--reach x,z [reach]` counts, for each kind of mover, the metal spots it can get to from a place, on the map's own heights
+and water (v1a85, our start: land units 15 of 60, amphibious units and Commanders 60).
+`cargo run --release --example ground_check -- ../runs/v1a85/g00 --reach 652,1268 300`
 
 #### `sim_bias.py`: the live forecast against what came
 Each `[ANV-SIM]` line's 30 s forecast (`in30 m= e=`) against the stores logged 30 game seconds later, by minute: the

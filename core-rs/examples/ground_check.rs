@@ -21,10 +21,15 @@ fn main() {
     }
     let mut movers = SkirmishAI::det::HashMap::default();
     for d in b.defs.all.iter().filter(|d| d.path_type >= 0) {
-        movers.entry(d.path_type).or_insert(Mover { slope_mod: 0.0, class: -1, depth_mod: Vec::new(), max_slope: d.max_slope, max_depth: f32::INFINITY, min_water: d.min_water, reach: Mover::reach_of(d.move_xsize) });
+        movers.entry(d.path_type).or_insert(Mover { slope_mod: 0.0, class: -1, depth_mod: Vec::new(), max_slope: d.max_slope, max_depth: d.max_depth, min_water: d.min_water, reach: Mover::reach_of(d.move_xsize) });
     }
     let t = std::time::Instant::now();
-    let ground = Ground::new(b.slope.clone(), b.slope_w, &[], movers);
+    // the heightmap's squares as the game's own ground reads them (`start::ground_of`), so water is water here too. Made
+    // with none, every sea read as land: Shore to Shore's home side reached 56 of 60 spots by tank (v1a85, where 54
+    // Decurions never left the shore)
+    let (hw, hh) = (2 * b.slope_w, 2 * b.slope.len() / b.slope_w);
+    let heights: Vec<f32> = (0..hw * hh).map(|i| g.elevation((i % hw) as f32 * 8.0 + 4.0, (i / hw) as f32 * 8.0 + 4.0)).collect();
+    let ground = Ground::new(b.slope.clone(), b.slope_w, &heights, movers);
     eprintln!("ground {}x{} squares", ground.w, ground.h);
     // `--at x,z`: the ground at a point as the start gadget tests it (a stand there and a step each way): each square's
     // slope and whether the commander's move type stands on it (why a start was refused)
@@ -44,6 +49,24 @@ fn main() {
                     .collect();
                 println!("  {}", row.join(" "));
             }
+        }
+        return;
+    }
+    // `--reach x,z [reach]`: for each move type, how many of the map's spots a unit starting at a point gets within `reach`
+    // of (`Coarse::gets_at`, as `start::map_reach` counts them), bare of buildings: which kinds a start shuts in (v1a84's
+    // plateau on AcidicQuarry, v1a85's shore)
+    if let Some(i) = args.iter().position(|a| a == "--reach") {
+        let v: Vec<f32> = args[i + 1].split(',').filter_map(|x| x.parse().ok()).collect();
+        let at = Vec3::new(v[0], 0.0, v[1]);
+        let near: f32 = args.get(i + 2).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        let mut types: Vec<i32> = b.defs.all.iter().map(|d| d.path_type).filter(|&t| t >= 0).collect();
+        types.sort_unstable();
+        types.dedup();
+        for pt in types {
+            let Some(c) = ground.coarse(pt, 2 * SkirmishAI::brain::ground::BLOCK) else { continue };
+            let n = b.spots.iter().filter(|s| c.gets_at(ground.w, ground.h, at, s.pos, near)).count();
+            let who: Vec<&str> = b.defs.all.iter().filter(|d| d.path_type == pt).map(|d| d.name.as_str()).take(6).collect();
+            println!("type {pt} spots {n}/{} {}", b.spots.len(), who.join(" "));
         }
         return;
     }
