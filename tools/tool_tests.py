@@ -658,6 +658,36 @@ class OwnersWordsAreKept(unittest.TestCase):
         self.assertEqual(self.lost('"never drop\n  this word"', "x"), ["never drop\n  this word"])
 
 
+class DamageKeepsItsVictim(unittest.TestCase):
+    """The recorder writes a second's damage after the deaths in it (2026-12-23: 18% of the rows had no victim)."""
+
+    def rows(self, only_damage):
+        """d_dmg of a small capture: unit 7 is killed at 10 s, its id is given to a new unit in 11 s, hit again at 12 s"""
+        import replay_deep
+        lines = ["U 0 5 armllt 0 - 0 0 0", "U 30 7 armflea 1 - 0 0 0", "D 310 7 5 armllt 0 laser 0 0",
+                 "U 335 7 corak 1 - 0 0 0", "H 10 5 7 laser 75 1 0", "H 12 5 7 laser 40 1 0"]
+        with tempfile.TemporaryDirectory() as d:
+            raw = os.path.join(d, "x.tsv")
+            with open(raw, "w", encoding="utf8") as fh:
+                fh.write("\n".join(x.replace(" ", "\t") for x in lines) + "\n")
+            db = replay_deep.connect(os.path.join(d, "x.db"))
+            try:
+                for only in ((False, True) if only_damage else (False,)):
+                    replay_deep.ingest(db, "r", raw, *([True] if only else []))
+                return db.execute("select sec, att_u, vic_u, dmg from d_dmg order by sec").fetchall()
+            finally:
+                db.close()
+
+    def test_the_killing_shot_is_the_dead_units(self):
+        self.assertEqual(self.rows(False)[0], (10, 0, 1, 75.0))
+
+    def test_a_reused_id_is_the_new_units(self):
+        self.assertEqual(self.rows(False)[1], (12, 0, 2, 40.0))
+
+    def test_redone_alone_it_is_the_same(self):
+        self.assertEqual(self.rows(True), self.rows(False))
+
+
 class GatesToldOnce(unittest.TestCase):
     """One report of every gate (owner, 2026-12-23: "consolidate the gates, tests and claude.md"): two tools told every
     stop-gate fault twice, and the decision gate judged every map's games by Comet Catcher's winners."""

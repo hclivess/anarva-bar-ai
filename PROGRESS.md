@@ -7,6 +7,17 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-23: the killing shot was missing from every deep recording
+
+- The recorder writes a second's damage after the deaths in it, and `replay_deep.py` had by then forgotten the dead unit:
+  167,354 of 941,259 damage rows had no victim, 92,998 no shooter. Any time-to-kill read from `d_dmg` before today is too
+  long, most of all for frail units. Our own brain's live hit rates come from the engine's event and never had the hole.
+- Fixed (`held`), and the table redone from the kept captures (`redamage`): the same rows and the same damage in all, 0
+  without a victim, 58,605 without a shooter. Tests: `DamageKeepsItsVictim`; the killing-shot test fails on the old code.
+- A lone raider in reach of exactly one Guard, first 15 minutes, 40 games. Visits; share never hit; share dead within the
+  visit or a second after (by anyone); mean seconds: Tick 20, 0.40, 0.95, 1.9; Rover 72, 0.29, 0.71, 3.8; Grunt 65, 0.12,
+  0.85, 2.0; Blitz 225, 0.27, 0.60, 3.3; Incisor 165, 0.28, 0.50, 5.9; Thug 19, 0.21, 0.47, 3.6. No raider is safe there.
+
 ## 2026-12-23: v0.4.1 lost its second 1v2 too (v1a89, Legion)
 
 v1a89: Legion alone against two BARb hard_aggressive (both Armada), Comet Catcher Remake 1.8. **Lost at 24:13**, our

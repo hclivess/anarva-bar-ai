@@ -8,6 +8,7 @@ re-ingests from it and no replay is played twice (owner, 2026-11-25).
 
   python tools/replay_deep.py ingest <replay_deep.tsv | .tsv.gz> --id <replay id>
   python tools/replay_deep.py reingest            # every kept .tsv.gz again (after a schema change)
+  python tools/replay_deep.py redamage            # d_dmg alone, of every kept capture (412 games in 2.5 minutes)
   python tools/replay_deep.py status
 
 Unit ids: the engine gives a dead unit's id to a later unit, so every table refers to a unit by `u`, its life (the
@@ -152,11 +153,13 @@ def _open(path):
         open(path, encoding="utf-8", errors="replace")
 
 
-def ingest(db, rid, path):
-    """Parse one replay_deep.tsv into the tables (replacing earlier rows of that replay). Returns the line count."""
-    for t in PER_REPLAY:
+def ingest(db, rid, path, only_damage=False):
+    """Parse one replay_deep.tsv into the tables (replacing earlier rows of that replay). Returns the line count.
+    `only_damage` redoes d_dmg alone, from the same lives, and leaves every other table as it is."""
+    for t in (("d_dmg",) if only_damage else PER_REPLAY):
         db.execute(f"DELETE FROM {t} WHERE replay_id=?", (rid,))
     life = {}        # engine id -> current life
+    gone = {}        # engine id -> (its last life that ended, the second it ended in)
     units = {}       # life -> row dict
     feats = {}
     rows = {t: [] for t in PER_REPLAY}
@@ -167,11 +170,20 @@ def ingest(db, rid, path):
     def L(uid):
         return life.get(_i(uid)) if uid not in (None, "-", "-1") else None
 
+    def held(uid, sec):
+        """The life that held an engine id in second `sec`. The widget writes a second's damage once the second is over,
+        after the deaths in it: read by the lives of that moment, all damage of a unit's last second lost its victim, the
+        killing shot always (2026-12-23: 167,354 of 941,259 rows; dead Ticks showed 0.31 of their health taken)."""
+        last = gone.get(_i(uid)) if uid not in (None, "-", "-1") else None
+        return last[0] if last and sec <= last[1] else L(uid)
+
     with _open(path) as fh:
         for line in fh:
             n += 1
             p = line.rstrip("\n").split("\t")
             k = p[0]
+            if only_damage and k not in ("U", "D", "H"):
+                continue
             try:
                 if k == "P":
                     rows["d_pos"].append((rid, _i(p[1]), L(p[2]), _i(p[3]), _i(p[4]), _f(p[5]), _f(p[6]), _i(p[7]),
@@ -197,6 +209,7 @@ def ingest(db, rid, path):
                         r.update(died=_i(p[1]), ku=L(p[3]), kdef=None if p[4] == "-" else p[4], kteam=_i(p[5]),
                                  weapon=None if p[6] == "-" else p[6], dx=_i(p[7]), dz=_i(p[8]))
                         life.pop(_i(p[2]), None)
+                        gone[_i(p[2])] = (u, _i(p[1]) // 30)
                 elif k == "G" and len(p) <= 5:
                     u = L(p[2])
                     rows["d_given"].append((rid, _i(p[1]), u, _i(p[3]), _i(p[4])))
@@ -224,7 +237,8 @@ def ingest(db, rid, path):
                                             _i(sh[0]), _f(sh[1] if len(sh) > 1 else None), _i(st[0]),
                                             _i(st[1] if len(st) > 1 else None), rp))
                 elif k == "H":
-                    rows["d_dmg"].append((rid, _i(p[1]), L(p[2]), L(p[3]), p[4], _f(p[5]), _i(p[6]), _f(p[7])))
+                    rows["d_dmg"].append((rid, _i(p[1]), held(p[2], _i(p[1])), held(p[3], _i(p[1])), p[4], _f(p[5]),
+                                          _i(p[6]), _f(p[7])))
                 elif k == "W":
                     rows["d_shot"].append((rid, _i(p[1]), L(p[2]), p[3]))
                 elif k == "R":
@@ -271,6 +285,10 @@ def ingest(db, rid, path):
             if len(rows["d_pos"]) >= 50000:
                 db.executemany("INSERT INTO d_pos VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", rows["d_pos"])
                 rows["d_pos"] = []
+    if only_damage:
+        db.executemany("INSERT INTO d_dmg VALUES (?,?,?,?,?,?,?,?)", rows["d_dmg"])
+        db.commit()
+        return n
     for fr in feats.values():
         rows["d_feat"].append(tuple(fr))
     for u, r in units.items():
@@ -320,7 +338,7 @@ def capture(db, rid, a, work):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["ingest", "reingest", "capture", "status"])
+    ap.add_argument("cmd", choices=["ingest", "reingest", "redamage", "capture", "status"])
     ap.add_argument("path", nargs="?")
     ap.add_argument("--id")
     ap.add_argument("--db", default=DB)
@@ -358,6 +376,12 @@ def main():
             capture(db, rid, a, work)
         finally:
             os.remove(lock)
+    elif a.cmd == "redamage":
+        # d_dmg alone, of every kept capture that is in the db: minutes, where a whole reingest writes 15 GB
+        for (rid,) in db.execute("SELECT replay_id FROM d_meta WHERE status='done'").fetchall():
+            raw = os.path.join(KEEP, rid + ".tsv.gz")
+            if os.path.exists(raw):
+                ingest(db, rid, raw, only_damage=True)
     elif a.cmd == "reingest":
         for fn in sorted(os.listdir(KEEP)):
             if fn.endswith(".tsv.gz"):

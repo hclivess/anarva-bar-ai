@@ -43,7 +43,8 @@ that used them), so earlier playbacks carried almost no data.
 
 The same playback also writes `LuaUI/Config/replay_deep.tsv` (BAR lets user widgets write only under
 `luaui/config/` and `luaui/widgets/`). `replay_db.py run` gzips it to `runs/replay_deep/<id>.tsv.gz` and ingests
-it into `runs/replays_deep.db`. A schema change re-ingests from the kept files (`tools/replay_deep.py reingest`) and
+it into `runs/replays_deep.db`. A schema change re-ingests from the kept files (`tools/replay_deep.py reingest`; `redamage` redoes the
+damage table alone) and
 never plays a replay again. `python tools/replay_db.py deep` plays once more the replays done before the capture
 existed (`--map <name part>` only that map's). Unit ids are lives (`u`, the order of creation): the engine reuses the ids of dead units.
 
