@@ -100,6 +100,14 @@ def replay_boxes(map_name, n0=1, n1=1):
     return tuple(tuple(x) for x in json.loads(seen.most_common(1)[0][0]))
 
 
+def any_core(cpus):
+    """The engine setting that lets a test game's main thread run on every core. Left alone, each engine pins it to the
+    one core it finds best, the same for every game on this PC: beside the owner's own game, and below it in priority, a
+    test game got 0.05 s of processor in 5 s and played 0.3 frames a second (v1a91 f=11587-11784, 21:32-21:38), then 260
+    once it was moved"""
+    return "SetCoreAffinity = %d\n" % ((1 << min(cpus, 32)) - 1)
+
+
 def make_script(args):
     # given (`--boxes l,r,t,b;l,r,t,b`), else the players' own on this map, else two corners
     given = [tuple(b.split(",")) for b in args.boxes.split(";")] if args.boxes else None
@@ -198,6 +206,7 @@ def main():
         # BAR turns off "the user widget most likely to blame" at 80% of LuaUI's memory, and only user widgets can be
         # blamed: the harness went (rs278, f=22944), and with it the STOP, the quit at game over and the results
         f.write("UserWidgetMemoryLimits = 0\n")
+        f.write(any_core(os.cpu_count() or 1))
     seed_widgets(args.out)
     script =os.path.join(args.out, "script.txt")
     with open(script, "w") as f:

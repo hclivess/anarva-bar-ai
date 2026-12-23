@@ -712,6 +712,22 @@ class GoneClose(unittest.TestCase):
         self.assertEqual(got, [(40, 90, 1000)])
 
 
+class AnyCore(unittest.TestCase):
+    """A test game is never held on the one core the owner's game runs on (v1a91: 0.3 frames a second beside it)."""
+
+    def test_the_main_thread_may_run_on_every_core(self):
+        import run_match
+        self.assertEqual(run_match.any_core(16), "SetCoreAffinity = 65535\n")
+        self.assertEqual(run_match.any_core(1), "SetCoreAffinity = 1\n")
+        # the engine reads 32 bits: more cores may not overflow it to 0, which means its own pin again
+        self.assertEqual(run_match.any_core(64), "SetCoreAffinity = 4294967295\n")
+
+    def test_a_game_is_started_with_it(self):
+        import inspect
+        import run_match
+        self.assertIn("f.write(any_core(", inspect.getsource(run_match))
+
+
 class OneHeadlessGame(unittest.TestCase):
     """The short game after an install waits for a headless game of ours, never for the owner's own (2026-12-23: be33501
     could not be checked while the owner played)."""
