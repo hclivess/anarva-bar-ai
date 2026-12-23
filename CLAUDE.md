@@ -322,7 +322,11 @@ WHY".
   20%"); the README has the numbers in force. How a gate counts is unchanged, and the yes/no gates have none.
 - Every gate is in the README (*Every gate*). A failure no gate names becomes a gate in the same step. Gates are
   generic: no kind, no subsystem where avoidable. Never weaken one without the owner's word.
-- **No install without `python -I tools/gate.py`**. In order, it runs:
+- **Gates and tools are reworked whenever needed** (owner, 2026-12-23: "optimize gates and rework tools and gates whenever
+  needed"): one that wastes time, hides a failure or measures the wrong thing. Each rework is told plainly, with its test;
+  a limit is not loosened because the code fails it.
+- **No install without `python -I tools/gate.py`**. It runs all of these and tells every failure in one run (a step is
+  skipped only when the build or game it reads failed; any failure means no stamp):
   1. the comment gate;
   2. the tests (`cargo test` and `tools/tool_tests.py`: no fixed failure is back);
   3. the calls gate (`tools/calls_gate.py`: nothing 390 times a game minute, inner questions too, on a late game);

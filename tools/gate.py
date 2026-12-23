@@ -157,6 +157,21 @@ def mem_glob(run):
     return mem_of.sets(run)[3]
 
 
+def run_all(steps):
+    """every step run in order, each (name, the steps it reads from, its check), and the names that did not pass. One
+    that failed hides nothing after it: stopping at the first, n40's failing calls gate left the 36-minute game, the stop
+    gates and perf_check untold for 20 versions (owner, 2026-12-23: "optimize gates and rework tools and gates whenever
+    needed"). Only a step whose own source failed is skipped, and counts as not passed: a stamp still needs every one"""
+    fails = []
+    for name, needs, check in steps:
+        lost = [n for n in needs if n in fails]
+        if lost:
+            print(f"== {name}: NOT RUN (needs {', '.join(lost)})")
+        if lost or not check():
+            fails.append(name)
+    return fails
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     if os.path.exists(STAMP):
@@ -164,39 +179,42 @@ def main():
     core = os.path.join(ROOT, "core-rs")
     env = dict(os.environ, CARGO_TARGET_DIR="target/tools3")
     py = [sys.executable, "-I"]
-    # every part of the decision tree carries a comment (owner, 2026-12-10: "EVERY PART OF THE DECISION TREE MUST HAVE
-    # A COMMENT OTHERWISE YOU WILL RUN IN CIRCLES")
-    ok = (step("comment gate (every part of the decision tree commented)", py + ["tools/comment_gate.py"], show=12)
-          and step("line gate (no trip timed along the straight line)", py + ["tools/line_gate.py"], show=12)
-          and step("decider gate (each decision weighed in its one decider)", py + ["tools/decider_gate.py"], show=12)
-          and tape_step()
-          and step("tests (no fixed failure is back)", ["cargo", "test", "-q", "--release", "--lib"], core, env, 12)
-          and step("tests of the tools (no fixed failure is back)", py + ["tools/tool_tests.py"], show=12)
-          # no question or part 390 times a game minute, told before the game in memory is played and whatever it ends in
-          # (owner, 2026-12-22: "a gate should catch this")
-          and step("calls gate (nothing 390 times a game minute, on a late game)", py + ["tools/calls_gate.py"], show=45)
-          and step("build the library", ["cargo", "build", "-q", "--release"], core, show=6)
-          and step("build the in-memory game", ["cargo", "build", "-q", "--release", "--example", "play"], core, env, 6)
-          and step(f"{MINUTES} minutes in memory", [os.path.join(core, "target", "tools3", "release", "examples", "play.exe"),
-                                             os.path.join("..", TAPE), os.path.join("..", "runs", "sim", "gate"),
-                                             "--teams", "2", "--minutes", MINUTES, "--barb", BARB, "--barb-profile", BARB_PROFILE], core, show=1)
-          and (barb_profile_ok() or print(f"== refused: BARb did not load {BARB_PROFILE}"))
-          and (print("== the in-memory game won against hosted BARb") or won())
-          # the owner's stop gates on the in-memory game, each alone refusing (CLAUDE.md: "Each alone refuses the install"),
-          # every failure printed against the real players' games up to the same moment (owner, 2026-12-10: "EACH TIME YOU
-          # FAIL ANY OF THE GATES AND DO NOT COMPARE THE REPLAY UP TO THAT POINT TO A REAL PLAYER, YOU ARE FIRED")
-          and step("stop gates (each alone stops; compared with the players)",
-                   py + ["tools/stop_gates.py", "runs/sim/gate"], show=200)
-          and step("decision gate (ratchet)", py + ["tools/decision_gate.py", "runs/sim/gate", "--ratchet"]
-                   + (["--set"] if "--set" in sys.argv else []), show=8)
-          and diverge_step(py)
-          and step("perf_check", py + ["tools/perf_check.py"] + PERF, show=6)
-          and step("perf_check (8v8)", py + ["tools/perf_check.py"] + PERF_TEAM, show=6))
+    exe = os.path.join(core, "target", "tools3", "release", "examples", "play.exe")
+    fails = run_all([
+        # every part of the decision tree carries a comment (owner, 2026-12-10: "EVERY PART OF THE DECISION TREE MUST HAVE
+        # A COMMENT OTHERWISE YOU WILL RUN IN CIRCLES")
+        ("comment", (), lambda: step("comment gate (every part of the decision tree commented)", py + ["tools/comment_gate.py"], show=12)),
+        ("line", (), lambda: step("line gate (no trip timed along the straight line)", py + ["tools/line_gate.py"], show=12)),
+        ("decider", (), lambda: step("decider gate (each decision weighed in its one decider)", py + ["tools/decider_gate.py"], show=12)),
+        ("tape", (), tape_step),
+        ("tests", (), lambda: step("tests (no fixed failure is back)", ["cargo", "test", "-q", "--release", "--lib"], core, env, 12)),
+        ("tool tests", (), lambda: step("tests of the tools (no fixed failure is back)", py + ["tools/tool_tests.py"], show=12)),
+        # no question or part 390 times a game minute, told before the game in memory is played and whatever it ends in
+        # (owner, 2026-12-22: "a gate should catch this")
+        ("calls", (), lambda: step("calls gate (nothing 390 times a game minute, on a late game)", py + ["tools/calls_gate.py"], show=45)),
+        ("library", (), lambda: step("build the library", ["cargo", "build", "-q", "--release"], core, show=6)),
+        ("play", (), lambda: step("build the in-memory game", ["cargo", "build", "-q", "--release", "--example", "play"], core, env, 6)),
+        ("game", ("play",), lambda: step(f"{MINUTES} minutes in memory", [exe, os.path.join("..", TAPE), os.path.join("..", "runs", "sim", "gate"),
+                                    "--teams", "2", "--minutes", MINUTES, "--barb", BARB, "--barb-profile", BARB_PROFILE], core, show=1)),
+        ("barb profile", ("game",), lambda: barb_profile_ok() or print(f"== refused: BARb did not load {BARB_PROFILE}")),
+        ("won", ("game",), lambda: print("== the in-memory game won against hosted BARb") or won()),
+        # the owner's stop gates on the in-memory game, each alone refusing (CLAUDE.md: "Each alone refuses the install"),
+        # every failure printed against the real players' games up to the same moment (owner, 2026-12-10: "EACH TIME YOU
+        # FAIL ANY OF THE GATES AND DO NOT COMPARE THE REPLAY UP TO THAT POINT TO A REAL PLAYER, YOU ARE FIRED")
+        ("stop gates", ("game",), lambda: step("stop gates (each alone stops; compared with the players)",
+                                               py + ["tools/stop_gates.py", "runs/sim/gate"], show=200)),
+        ("decision", ("game",), lambda: step("decision gate (ratchet)", py + ["tools/decision_gate.py", "runs/sim/gate", "--ratchet"]
+                                             + (["--set"] if "--set" in sys.argv else []), show=8)),
+        ("diverge", (), lambda: diverge_step(py)),
+        ("perf", (), lambda: step("perf_check", py + ["tools/perf_check.py"] + PERF, show=6)),
+        ("perf 8v8", (), lambda: step("perf_check (8v8)", py + ["tools/perf_check.py"] + PERF_TEAM, show=6)),
+    ])
+    ok = not fails
     if ok:
         json.dump({"pass": True, "at": time.strftime("%Y-%m-%d %H:%M:%S")}, open(STAMP, "w"))
         print("GATE PASS: stamped, install may run")
     else:
-        print("GATE FAIL: nothing stamped, install will refuse")
+        print(f"GATE FAIL ({len(fails)}): {', '.join(fails)}: nothing stamped, install will refuse")
     sys.exit(0 if ok else 1)
 
 

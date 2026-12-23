@@ -243,5 +243,24 @@ class ArmyClose(unittest.TestCase):
         self.assertEqual(cons, [(110.0, (112.0, 20.0, 1.0))])
 
 
+class GateRunsAll(unittest.TestCase):
+    """gate.py tells every failure in one run: stopping at the first hid what came after it (n20-n41, the calls gate)"""
+
+    def test_a_failure_hides_nothing_after_it(self):
+        import gate
+        ran = []
+        check = lambda n, ok: (lambda: ran.append(n) or ok)
+        fails = gate.run_all([("a", (), check("a", False)), ("b", (), check("b", True)), ("c", (), check("c", False))])
+        self.assertEqual((ran, fails), (["a", "b", "c"], ["a", "c"]))
+
+    def test_what_needs_a_failed_step_is_not_passed(self):
+        import gate
+        ran = []
+        check = lambda n, ok: (lambda: ran.append(n) or ok)
+        fails = gate.run_all([("game", (), check("game", False)), ("won", ("game",), check("won", True)), ("d", ("won",), check("d", True))])
+        self.assertEqual((ran, fails), (["game"], ["game", "won", "d"]))
+        self.assertEqual(gate.run_all([("x", (), check("x", True))]), [])
+
+
 if __name__ == "__main__":
     unittest.main()
