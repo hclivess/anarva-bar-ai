@@ -298,5 +298,237 @@ class LegionIsPlayed(unittest.TestCase):
         self.assertEqual(self.script("Cortex", "Armada"), "")
 
 
+class LivePage(unittest.TestCase):
+    """`live.py`: the page and the API over one small game, written into a folder of its own (100 game seconds, Legion
+    against Cortex, on a map the library has no 1v1 of)"""
+
+    MAP, OTHER = "Quiet Flats", "Loud Peaks"
+    TEAM = ("team=%d units=3 army_m=%d static_m=155 m_inc=2.0 e_inc=30 m=900/1000 e=800/1000 killed_m=0 lost_m=0 dmg_out=0 "
+            "dmg_in=0 build_m=0 dmgm_out=0 dmgm_in=0 bp=300 bp_used=200.0 bp_s=1500 bp_used_s=600 killed_n=0 lost_n=%d")
+
+    def setUp(self):
+        import sqlite3
+        import live
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.live, self.runs = live, os.path.join(tmp.name, "runs")
+        for name, value in (("ROOT", tmp.name), ("RUNS", self.runs), ("CACHE", None)):
+            self.swap(name, value)
+        # judging runs every gate over a whole game in a process of its own: not what is tested here
+        for name in ("gates_kept", "gate_view"):
+            self.swap(name, lambda run: {"rows": [], "judging": True})
+        os.makedirs(self.runs)
+        db = sqlite3.connect(os.path.join(self.runs, "replays.db"))
+        db.execute("CREATE TABLE replays (id, file, format, map, minutes)")
+        db.execute("CREATE TABLE teams (replay_id, team, ally, side, name, skill, won)")
+        db.execute("CREATE TABLE built (replay_id, frame, team, unit, metal, tl, air, sea, static, builder, armed, range, fac, x, z)")
+        for rid, mapn in (("a1", self.OTHER), ("a2", self.OTHER)):
+            db.execute("INSERT INTO replays VALUES (?, '1v1/x.sdfz', '1v1', ?, 20)", (rid, mapn))
+            db.execute("INSERT INTO teams VALUES (?, 0, 0, 'Armada', ?, 40, 1)", (rid, "Winner_" + rid))
+            db.execute("INSERT INTO built VALUES (?, 9000, 0, 'armalab', 2600, 2, 0, 0, 1, 0, 0, 0, 1, 5, 5)", (rid,))
+        db.commit()
+        db.close()
+        self.forget()
+
+    def swap(self, name, value):
+        if hasattr(self.live, name):
+            self.addCleanup(setattr, self.live, name, getattr(self.live, name))
+            setattr(self.live, name, value)
+
+    def forget(self):
+        """The server started anew: nothing kept in memory."""
+        for v in vars(self.live).values():
+            if isinstance(v, dict) and type(v) is not dict:   # its bounded caches
+                v.clear()
+        for name in ("_MEMO", "_OUTCOME", "_MAPN", "_WT", "_WB", "_TPW", "_FB", "_TP", "_DF"):
+            if isinstance(getattr(self.live, name, None), dict):
+                getattr(self.live, name).clear()
+        gn = getattr(self.live, "_GN", None)
+        if gn is not None:
+            gn.clear()
+            gn.update({"names": {}, "read": set()} if hasattr(self.live, "namelist") else {})
+
+    def lines(self, upto=3000, since=0):
+        """(infolog, unit snapshots) of the game's frames in (since, upto]"""
+        log, hist = [], []
+        for f in range(since + 150, upto + 1, 150):
+            for team in (0, 1):
+                log.append("[f=%07d] [HARNESS] stats f=%d dead=false %s" % (f, f, self.TEAM % (team, f // 3, 1 if f > 2000 else 0)))
+            log.append("[f=%07d] Skirmish AI <Anarva-stable>: [ANV-ARMY] f=%d raid (400,500) n=2 ours=12 enemy=17" % (f, f))
+            if f == 1500:
+                log.append("[ANV-RESCUE] f=1500 legcom #7 at (10,20) to (300,400) move [save=leglab@300,400 worth=9")
+            hist.append(str(f))
+            hist.append("0\tlegcom\tLegion Commander\t%d\t500\t100\t100\t11" % (600 + f // 30))
+            hist.append("0\tlegmex\tMetal Extractor\t736\t1200\t100\t100\t0")
+            hist.append("1\tcorcom\tCortex Commander\t3300\t3400\t100\t100\t11")
+            if f <= 2000:
+                hist.append("1\tcorak\tGrunt\t2000\t2000\t100\t100\t3")
+        return "\n".join(log) + "\n", "\n".join(hist) + "\n"
+
+    def path(self, run, *rest):
+        return os.path.join(self.runs, run, "g00", *rest)
+
+    def put(self, p, text, how="w"):
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, how, encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+
+    def play(self, run, upto=3000, mapn=None, over=True):
+        log, hist = self.lines(upto)
+        self.put(self.path(run, "infolog.txt"), 'using map "%s"\n' % (mapn or self.MAP) + log +
+                 ("[HARNESS] RESULT winners=0\n" if over else ""))
+        self.put(self.path(run, "LuaUI", "Config", "live_units_hist.txt"), hist)
+        self.put(self.path(run, "LuaUI", "Config", "live_map.txt"), "4096 4096 2048 %s\n10 10 10\n10 20 10\n10 10 10\n" % (mapn or self.MAP))
+        self.put(self.path(run, "script.txt"), "[game]\n{\n" + "".join(
+            "[ai%d]\n{\nshortname=%s;\nteam=%d;\n}\n[team%d]\n{\nallyteam=%d;\nside=%s;\n}\n" % (t, ai, t, t, t, s)
+            for t, ai, s in ((0, "Anarva", "Legion"), (1, "BARb", "Cortex"))) + "mapname=%s;\n}\n" % (mapn or self.MAP))
+        return run
+
+    def seen(self, run):
+        return self.live._data(run)
+
+    def get(self, url):
+        import json
+        import threading
+        import urllib.error
+        import urllib.request
+        if not hasattr(self, "srv"):
+            self.srv = self.live.http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.live.H)
+            threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+            self.addCleanup(self.srv.server_close)
+            self.addCleanup(self.srv.shutdown)
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:%d%s" % (self.srv.server_address[1], url), timeout=30) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    # what tools and agents read: these paths and fields stay
+
+    FIELDS = ("anarvas army armyd built busy checkrows checks dmg euse fac flags flee gates hasmap issues live map maps names notes of "
+              "outcomes picks plan pts rate result run runs scouts sides stances stand starts statsrc status story swing tape think "
+              "tiers topics totals turbines uframe units version wind winners wtiers deaths").split()
+
+    def test_the_api_keeps_its_paths_and_fields(self):
+        run = self.play("g1")
+        self.live.data(run, wait=True)
+        got = self.get("/data.json?run=g1")
+        self.assertEqual([k for k in self.FIELDS if k not in got], [])
+        self.assertEqual((got["result"], got["map"], got["pts"][-1]["us"]["army"]), ("WIN", self.MAP, 1000))
+        for url, keys in (("/history.json", "src kinds frames snaps"), ("/map.json", "name x z step h"),
+                          ("/overview.json", "run subsystems tools"), ("/log.json?tag=ANV-ARMY", "lines"),
+                          ("/api", "run runs flags views view text text_url log tags"), ("/api/flags", "run result flags"),
+                          ("/api/view/pts", "run key value"), ("/api/view/stances.army", "run key value"),
+                          ("/api/log/ANV-ARMY", "lines"), ("/api/text/nothing", "error tools")):
+            with self.subTest(url):
+                got = self.get(url + ("&" if "?" in url else "?") + "run=g1")
+                self.assertEqual([k for k in keys.split() if k not in got], [])
+        self.assertTrue(all(p["t"] <= 60 for p in self.get("/api/view/pts?run=g1&at=1:00")["value"]))
+        self.assertEqual(len(self.get("/history.json?run=g1&since=2700")["frames"]), 3)
+
+    def test_a_tag_answers_with_and_without_its_prefix(self):
+        # /api itself named ARMY as the example, and it answered no line
+        self.play("g1")
+        self.assertEqual(len(self.live.api("/api/log/ARMY", {"run": ["g1"]})["lines"]), 20)
+        self.assertEqual(len(self.live.api("/api/log/ANV-ARMY", {"run": ["g1"]})["lines"]), 20)
+        self.assertEqual(self.live.api("/api/log/ARM", {"run": ["g1"]})["lines"], [])
+
+    def test_a_run_is_never_a_path_out_of_the_runs(self):
+        self.play("g1")
+        self.put(os.path.join(self.runs, "..", "out", "g00", "infolog.txt"), "[ANV-ARMY] f=1 secret\n")
+        got = self.get("/log.json?tag=ANV-ARMY&run=../out")
+        self.assertNotIn("secret", str(got))
+        self.assertEqual(len(self.get("/log.json?tag=ANV-ARMY&run=g1")["lines"]), 20)
+
+    # a live game is read on from where it was read to
+
+    def test_a_game_read_as_it_grows_is_the_game_read_whole(self):
+        run = self.play("g1", 900, over=False)
+        log, hist = self.lines(3000, 900)
+        self.seen(run)
+        files = (self.path(run, "infolog.txt"), log), (self.path(run, "LuaUI", "Config", "live_units_hist.txt"), hist)
+        for a, b in ((0.0, 0.31), (0.31, 0.32), (0.32, 0.8), (0.8, 1.0)):   # cut in the middle of lines
+            for p, text in files:
+                self.put(p, text[int(a * len(text)):int(b * len(text))], "a")
+            self.seen(run)
+        grown, moves = self.seen(run), self.live.history(run)
+        self.forget()
+        self.assertEqual(grown, self.seen(run))
+        self.assertEqual(moves, self.live.history(run))
+        self.assertEqual((len(moves["frames"]), len(moves["snaps"][-1])), (20, 3))
+
+    def test_a_game_played_again_under_its_name_is_read_anew(self):
+        run = self.play("g1")
+        self.seen(run)
+        self.play(run, 600, over=False)
+        got = self.seen(run)
+        self.assertEqual((got["pts"][-1]["t"], got["result"]), (20, None))
+        self.assertEqual(self.live.history(run)["frames"][-1], 600)
+
+    def test_a_new_run_leaves_a_finished_one_as_it_is(self):
+        # every new folder under runs/ had every finished game worked out again, its gates too
+        run = self.play("g1")
+        was = self.live.stamp(run)
+        self.play("g2")
+        self.assertEqual(self.live.stamp(run), was)
+        self.put(self.path(run, "infolog.txt"), "[ANV-ARMY] f=3150 more\n", "a")   # and its own log still counts
+        self.assertNotEqual(self.live.stamp(run), was)
+
+    def test_what_is_kept_is_bounded(self):
+        k = self.live.Kept(3)
+        for i in range(10):
+            k[i] = i
+        self.assertEqual(list(k), [7, 8, 9])
+
+    # players only of the same map
+
+    def test_a_map_without_a_1v1_has_no_players(self):
+        # v1a84 on AcidicQuarry stood beside "all 110 1v1 winners", every one on another map
+        for look in (self.live.winner_tiers, self.live.winner_built, self.live.winner_topics):
+            with self.subTest(look.__name__):
+                self.assertEqual(look(self.MAP)[0], [])
+                self.assertNotIn("all 2", look(self.MAP)[-1])
+        self.play("g1")
+        self.assertNotIn("Winner_", str(self.seen("g1")))
+
+    def test_the_winners_of_the_map_are_there(self):
+        self.assertEqual([w[1] for w in self.live.winner_tiers(self.OTHER)[0]], ["Winner_a1", "Winner_a2"])
+        self.assertEqual([w[0] for w in self.live.winner_built(self.OTHER)[0]], ["Winner_a1", "Winner_a2"])
+
+    def test_winners_not_drawn_are_not_claimed(self):
+        # Mariposa Island drew one of its three winners as "the 3 1v1 winners"; here neither is in the deep capture
+        rows, _spots, which = self.live.winner_topics(self.OTHER)
+        self.assertEqual(rows, [])
+        self.assertIn("none of them in the deep capture", which)
+
+    # what the page says of the game
+
+    def test_every_faction_has_its_commander(self):
+        # only Armada's was known: a game as Cortex or Legion showed no rescue
+        self.play("g1")
+        self.assertEqual([c[:2] for c in self.seen("g1")["stances"]["com"]], [[50, "rescue"]])
+
+    def test_a_unit_the_newest_game_lacks_is_still_named(self):
+        # v1a85's first tech 2 lab read "legaap": the newest game was played without Legion
+        for run, names, at in (("g1", "legaap\tAdvanced Aircraft Plant\narmpw\tPawn\n", 1000), ("g2", "armpw\tPawn\n", 2000)):
+            self.play(run)
+            p = self.path(run, "LuaUI", "Config", "live_names.txt")
+            self.put(p, names)
+            for q in (p, self.path(run, "infolog.txt")):
+                os.utime(q, (at, at))
+        self.assertEqual(self.live.hum("armpw", ""), "Pawn")
+        self.assertEqual(self.live.hum("legaap", ""), "Advanced Aircraft Plant")
+        self.assertEqual(self.live.hum("nosuch", ""), "nosuch")
+
+    def test_no_more_dead_than_the_game_counted(self):
+        # v1a85: 1,840 named where 18 were killed. Here the Grunt is the only loss, and our moving Commander none
+        self.play("g1")
+        self.assertEqual([(d[1], d[3]) for d in self.seen("g1")["deaths"]], [("them", "Grunt")])
+
+    def test_the_page_needs_nothing_from_outside(self):
+        page = self.live.PAGE() if callable(self.live.PAGE) else self.live.PAGE
+        self.assertEqual(re.findall(r"""(?:src|href)=["']?(?:https?:)?//[^"' >]+|url\(["']?https?:[^)]+|@import[^;]+""", page), [])
+
+
 if __name__ == "__main__":
     unittest.main()

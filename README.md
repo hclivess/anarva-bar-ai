@@ -73,24 +73,30 @@ bar). The decision gate also runs on every real game, in `overview.py` and on th
 
 ### Watching a game live
 
-![The live page for v1a14 on Comet Catcher: score, battlefield, economy, every decision and the minute-by-minute checks](docs/live_page.gif)
+![The live page for v1a83 on Mariposa Island: who was ahead, the battlefield, what decided the game and its largest problems](docs/live_page.gif)
 
-*`python tools/live.py`, then <http://localhost:8790> (`?run=<run>` for a finished game; the newest run by default). It
-reads the game's log and the harness files and refreshes every 5 s; the game is never touched. Recorded from v1a14
-(Comet Catcher Remake 1.8, Anarvā as Armada against BARb hard as Cortex, lost at 18:10). Regenerate with
+*`python tools/live.py`, then <http://localhost:8790> (`?run=<run>` for one game; the newest by default). It reads the
+game's log and the harness files, asks again every 5 s while a game is played, and never touches the game. Recorded from
+v1a83 (Mariposa Island, Anarvā as Armada against BARb as Cortex, lost at 36:56). Regenerate with
 `python tools/make_live_gif.py --run <run>`.*
 
-The page shows, for both sides:
+The first screen says which game it is, how it stands or ended, who is ahead and since when, what decided it and what
+cost us most. The bar at the bottom is the whole game: drag it, or use the keys, and everything on the page shows that
+moment. Every table and log is behind a title further down. All of it, and what each part is read from:
 
 | Section | What it shows | From |
 |---|---|---|
-| Score | clock, metal income, army (with our guess of BARb's army against the truth), metal killed, units killed | `[HARNESS] stats`, the army's estimate |
-| Battlefield | the ground, every unit (building, unit, under construction), start box, chosen and assumed starts, scout targets, retreats, the army's last stance | `live_map.txt`, `live_units.txt`, `[ANV-START]`, `[ANV-SCOUT]`, `[ANV-SAFE]` |
-| Units on the field | every kind each side has, by role (commanders, fighters, constructors, labs, towers, buildings); hover a kind and its marks light up on the map while the rest fade | `live_units.txt` |
-| Stats | one small chart per stat, every 10 game seconds, in collapsible groups: Economy (metal and energy income, energy:metal, both stores, buildings), Combat & movement (army, metal and units killed and lost, walked), Build power (standing, in use, share), Conversion & reclaim (converters, reclaimed, revived), Produced & wasted; a stat the game lacks is named on one line; totals by team in the same groups | `live_series.txt` (further stats from games of 2026-12-08 on); older: unit history x defs, `[ANV-SIM] conv=` |
-| Decision timeline | what each lab made, what was finished, the builders' choice, the army's action, scouts, retreats | `[ANV-FAC]`, `[ANV]`, `[ANV-PICK]`, `[ANV-ARMY]` |
-| Decision charts | the army's inputs (ours, BARb as we reckoned it, BARb real, budget), builders' choices and lab output per minute, compute time per part | `[ANV-ARMY]`, `[ANV-PICK]`, `[ANV-FAC]`, `[ANV-TIME]` |
-| Checks | each minute: stall or waste, stores, incomes, extractors, army ratio, movement, trades, idle builders and labs | `[ANV-CHECK]` |
+| Header | the result or the clock, the map, both sides with their factions, and in a sentence who led and since when | `[HARNESS] RESULT` and `stats`, the start script; `story.head` |
+| At m:ss | metal and energy income, army, buildings, extractors and metal killed of both sides at the moment shown, beside the players who won a 1v1 on the same map at that minute (or a line saying our library has none) | `[HARNESS] stats`, `runs/replays.db`; `winners` |
+| Largest problems | what cost us most, ranked by metal: fights lost, constructors and extractors lost, income under every same-map winner's, stalls | `story.problems` |
+| What decided it | the lead changing hands, the costliest fights and where, the first tech 2 and 3 labs; each a jump to its time | `story.moments` |
+| Battlefield | the ground, every unit at the moment shown (the outline is its side, the fill its kind), zoom and drag; what was lost lately, our orders (scouts, retreats, the army's target), start box and starts, each switched on or off | `live_map.txt`, `live_units_hist.txt`, `[ANV-START]`, `[ANV-SCOUT]`, `[ANV-SAFE]` |
+| Units on the field | every kind each side has, by role; point at a kind and its marks light up on the map while the rest fade | `live_units_hist.txt` |
+| The game over time | metal income, energy income, army, extractors, metal killed and lost, with the same-map winners in grey; click a chart to go to that time | `live_series.txt`, `runs/replays.db` |
+| More figures | one small chart per stat, every 10 game seconds, in groups: Economy, Combat and movement, Build power, Conversion and reclaim, Produced and wasted, Sight and sensors; a stat the game lacks is named on one line; totals by team | `live_series.txt` (further stats from games of 2026-12-08 on); older: unit history x defs, `[ANV-SIM] conv=` |
+| What Anarva decided: timeline | what each lab made, what was finished, the builders' choice, the army's action, scouts, retreats | `[ANV-FAC]`, `[ANV]`, `[ANV-PICK]`, `[ANV-ARMY]` |
+| What Anarva decided: charts | the army's inputs (ours, BARb as we reckoned it, BARb real, budget), builders' choices and lab output per minute, compute time per part | `[ANV-ARMY]`, `[ANV-PICK]`, `[ANV-FAC]`, `[ANV-TIME]` |
+| Checks minute by minute | each minute: stall or waste, stores, incomes, extractors, army ratio, movement, trades, idle builders and labs | `[ANV-CHECK]` |
 | Cover | each minute: the metal of our buildings inside a radar of ours over all of it, the buildings outside every radar, how long ago a building of theirs was in sight | `[ANV-COVER]` |
 | Care | each minute: our extractors standing, the metal of hit points missing on what was not hit for a minute, our builders and how many repair, reclaim or stand idle, our resurrectors, the share of our dead they have fielded against us (`turned=`, which an attack's loss is charged with where we do not hold the field after), the stance | `[ANV-CARE]` |
 | Jobs given | every job given to a builder, at the order (a decision carried out is followed to it) | `[ANV-GO]` |
@@ -793,7 +799,7 @@ on every finished match real and in memory"): the stop, decision and issue gates
 (`runs/<run>`) and in memory (`runs/sim/<name>`), judged once per change of the game's log or a gate tool
 (`runs/gates_back.json`). It prints per gate how many real and in-memory games fail it and the latest, the stop gates
 that never fired, and the games passing every gate; a run over every game also writes `runs/gates_back_sum.json`, the
-across-games columns of the live page's *Gates* card.
+across-games columns of the live page's *Gates and version*.
 
 ### The decision gate (`tools/decision_gate.py`)
 
@@ -898,24 +904,36 @@ client runs), then compares the batch with the 1v1 winners (`vs_winners.py`).
 `tools/batch_vs_winners.sh rs171 rs172 rs173 rs174 rs175`
 
 #### `live.py`: the live page
-A read-only web page of the game being played (or any finished run): score, battlefield, economy, every decision, the
-checks. See [Watching a game live](#watching-a-game-live). `python tools/live.py`, then <http://localhost:8790>.
+A read-only web page of the game being played, or of any finished run: who is ahead and why, the battlefield, the game over
+time, and behind that every decision, gate, note and log. See [Watching a game live](#watching-a-game-live).
+`python tools/live.py`, then <http://localhost:8790>. The page is `tools/live.html`; it loads nothing from outside.
+
+- **Address**: `?run=<run>`, `?t=m:ss` opens at a moment, `?replay` plays from the start, `?theme=dark|light`.
+- **Keys**: space plays and stops, left and right go 10 s, N and P the next and previous moment, G the list of games.
+- **Options**: `python tools/live.py 8791` serves a second page beside the running one; `--runs DIR` reads the games of
+  another folder, `--cache DIR` keeps the worked-out views there instead of in each run's `overview/`.
+- **A live game** is asked for every 5 s and followed at its end; a reader who went back stays at their moment, scroll
+  place and open sections until they press *Live*. While another game is on show, a button names the one being played.
+- **Players** are the 1v1 winners on the same map only (owner: "ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BARB"). A map our
+  replay library has no 1v1 on says so and shows none; until 2026-12-23 v1a84 on AcidicQuarry stood beside "all 110 1v1
+  winners" of other maps. The issue charts need a winner's deep capture, and say how many have one.
+
+`story` in `data.json` (`/api/view/story`) is the first screen's reading of the game: `head` {text, who, since}; `lead`
+[from, to, us/them/even], a side leading while it has both the higher metal income and the larger army; `moments` {t, t1,
+kind (fight, lead, tier), side, x, z, title, text}; `problems`, the costliest first. `deaths` is [t, side, code, name, x, z,
+metal] per unit killed: from the deep capture where there is one, else from the unit snapshots held to the harness's own
+count of losses, so never more than were lost. `winners` is {which, players: [{player, replay, seconds, rows}]}, and
+`live` the runs being played now.
+
 The sides come from the game's start script (`[teamN]` ally team and faction, `[aiN]` who plays it): ours is team 0's
 ally team, the other is the rest, each named by who plays it ("Anarva · Armada" against "BARb · Cortex", or "Anarva ×8"
 on both sides in an Anarva 8v8, rs278). A side's numbers are the sum of its teams. With more than one Anarva the
 decisions in the log come from all of them and the page says so.
 
-*Stats* (owner, 2026-12-08; regrouped the same day: "stats are getting crowded"). The header keeps four tiles: metal
-income, army (with our guess of the enemy's army beside it), metal killed and units killed. Every stat is a small chart in
-a responsive grid, its title line carrying the latest value for each side (hover the title for what it counts, hover the
-chart for the values at a moment), one colour legend for the whole section. The charts sit in five groups: *Economy*
-(metal and energy income, energy:metal, both stores, buildings), *Combat & movement* (army, metal killed and lost, units
-killed and lost, distance walked), *Build power*, *Conversion & reclaim* and *Produced & wasted*. Each group opens and
-closes on its title; the choice is kept in the browser (`localStorage` `statgroups`, Economy and Combat open by default,
-"open all"/"close all" beside the legend), a closed group draws nothing and shows its headline stat on its line. A stat
-this game did not record gets no chart: the group names it on one "not recorded in this game" line. *Totals by team*
-(each team's last line) is the last group: a row per stat in the same groups, a column per team underlined in its side's
-colour, the stats no team recorded named below it. The further stats:
+*More figures* (owner, 2026-12-08: "stats are getting crowded"). Every stat is a small chart in a responsive grid, its title
+line carrying each side's value at the moment shown. The charts sit in groups that open and close, and the browser keeps
+which are open. A stat this game did not record gets no chart: the group names it on one "not recorded in this game"
+line. *Totals by team* is the last group. The further stats:
 build power standing and in use (and the share in use), energy:metal (energy income per metal income), converter
 capacity, energy converting now, energy converted and the metal it made, metal and energy reclaimed, units and metal
 revived, distance walked by ground units, the engine's metal/energy produced and wasted, and units killed and lost by
@@ -953,14 +971,14 @@ switched off still counts. Everything else is "not recorded"
 (never 0), and a side whose teams don't all have the stat shows "–" for it. `data.json` carries `statsrc` (each stat's source)
 and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
 
-*Decisions* opens with four charts (owner, 2026-12-08: "the most important chart should be queries per minute" /
+*What Anarva decided* opens with these charts (owner, 2026-12-08: "the most important chart should be queries per minute" /
 "another chart: events per minute" / "an energy draw chart on the web interface split by origin" / "the wind blow chart
 should probably also be there"): *Queries a minute* (`[ANV-RATE] q=`, the offline `[ANV-ASK] asked=` for a run without
 it), *Events a minute* by kind (`[ANV-RATE] by=`, the game ticks not counted), *Decisions a minute* (`[ANV-RATE] orders=` against the events and the events ÷ 50: the decision gate's `rate`; `/api/view/rate`, the fifth field), *Energy draw by origin* (`[ANV-EUSE]`, a
 bar per minute of who draws it as the model counts it, a line across it at the engine's measured use) and *Wind* (the
 engine's wind from `[ANV-SIM]`, captioned when the game blocks wind turbines on the map). Above them *Tier advancement* (owner, 2026-12-08: "make a
 chart on tier advancement (t2, t3) and first unit popped of that type (same chart)"): a lane per side and per 1v1 winner
-on the same map (all 1v1 winners when the map has none), a square where the first lab of tech 2 or 3 stood finished and a
+on the same map (none when our library has no 1v1 there), a square where the first lab of tech 2 or 3 stood finished and a
 circle at the first finished unit of that tech, from the unit history (to within its 5 s) x the defs' tech level; a
 winner's lane ends at the minute it won, from the `built` table of `runs/replays.db`. `data.json` carries it as `tiers`
 and `wtiers`; `python -I tools/tiers.py <run>` prints the same as text, and `overview.py` runs it. Below it *Damage by unit
@@ -972,20 +990,23 @@ carries the weapon (read once from the defs) and its team the victim's one foe (
 its own hits (`Play::dealt`). Both write `LuaUI/Config/live_dmg_hist.txt` every 5 s (blocks of `team name human hp
 metal`, each headed by its frame). `data.json` and `/api/view/dmg[?at=m:ss]` carry the rows that changed, [t, team,
 name, human name, hp, metal]; a type's total at a moment is its last row up to it. A run played in memory has no
-map or harness stats; the page shows its decisions, and borrows unit names from the newest real run. The header's *Real
-games* / *In memory* tabs list the two apart (the in-memory runs are `runs/sim/<name>`, newest 40). Unit codes never
+map or harness stats; the page shows its decisions, and borrows unit names from the newest real runs. The list of games'
+*Real games* and *In memory* tabs list the two apart (the in-memory runs are `runs/sim/<name>`, newest 40). Unit codes never
 show (owner: "unit codes suck make them real unit names"): every `armX`/`corX`/`legX` in the notes, the tool outputs
 and the log lines is shown under its in-game name from the run's names list.
 
-A theme button in the header switches dark and light. The choice is kept in the browser (`localStorage`), Alt-click
-returns to the system's setting, and with no choice the page follows `prefers-color-scheme` (`?theme=dark|light` wins).
-`python tools/live.py 8791` serves a second page on another port, to try a change beside the running one.
+A theme button in the header switches dark and light. The choice is kept in the browser (`localStorage`), and with no choice
+the page follows `prefers-color-scheme` (`?theme=dark|light` wins).
 
-Every route answers from one working-out of the run (`memo()`): it is done again only when one of the run's files, its
-notes, the replay databases or the list of runs changed (`stamp()`), requests arriving together wait for that one, and it
-is kept in `runs/<run>/overview/live_data.pkl` for the next start of the server. v1a52: a route took 1-3 minutes (each
-request worked the run out afresh, and the decision gate's line patterns backtracked: 61 s of a 67 s flags call); now the
-first view of a changed run takes about 14 s and every request after it under 2 s.
+**What it costs.** Every route answers from one working-out of the run (`memo()`), done again only when one of the run's
+own files, `live.py`, the asks of the issues or the map's winners changed (`stamp()`). The log, the unit history and the
+tape are read on from where the last reading stopped (`Tail`, `Log`): a line still being written waits for its end, and a
+file begun again is read from its start. The run lists, notes and gates are laid over it when it is answered (`dress()`),
+so a new run folder no longer works every finished game out again. Gates are judged in a process of their own, a live
+game's again when it has played another minute. An answer nothing changed is a 304, and the unit history of a live game is sent from the
+last frame held (`/history.json?since=<frame>`). Every cache holds a fixed number of entries (`Kept`). A finished game is
+kept in `runs/<run>/overview/live_data.pkl`. v1a83 (20 MB of log, 48 MB of tape): first view 20.7 s before 2026-12-23, 6.4 s
+after; each refresh while it is played 3.6 s before, about 0.1 s after; the answer 1.69 MB before, 242 KB after.
 
 #### `game_files.py`: files from the game archive
 
@@ -1505,18 +1526,18 @@ landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range
 in one minute (harness `lost_m`), raid parties beaten, builder retreat orders a minute, time short of
 metal or energy, any minute the army decided anew (stance or target, an `[ANV-ARMY]` line not `kept`) on a third of
 its looks or more (stance thrash), any look whose guard posts held more units than the body (`stances.post_hold`), nothing repaired while build power stood unused (`totals.rep_hp` 0, `bp_used_s` under `bp_s`), the start search over a second before frame 0 (`plan.ms`, from `[ANV-START] ms`; `start_all` holds the other parts), any part of our work more than once a frame (2,160 calls a game minute) and all parts together over 35,000 a game minute (`busy`: minute, busiest part, its calls, its ms, all parts' calls; from `[ANV-TIME] jobs`, the engine's questions too; drawn as
-*Busiest part* and *All parts*), and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes), `/api/view/<key>`
+*Busiest part* and *All parts*), and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes; none where the map has no such winner), `/api/view/<key>`
 (one key of `data.json`, dotted to reach inside one: `stances.raids`; `?at=m:ss` cuts its time rows there), `/api/text/<tool>` (an overview tool's kept text;
 `?fresh=1` runs a Python one again) and `/api/log/<TAG>`. The page shows the flags as *What is wrong*.
-`/api/view/version` is the version the game belongs to and every game it played (`version()`): in memory the build, read from the folder's name (`seed_<version>_<seed>` or `<version>_<seed>`), with every other version that played the same seeds and how many; in real games the commit in `code.json`. A version with fewer than 4 finished games, or compared with another over fewer than 4 shared seeds, is a flag (`version`): no version is judged on fewer than 4 games (owner, 2026-12-17). The page shows it as the *Version* card above *Gates*.
+`/api/view/version` is the version the game belongs to and every game it played (`version()`): in memory the build, read from the folder's name (`seed_<version>_<seed>` or `<version>_<seed>`), with every other version that played the same seeds and how many; in real games the commit in `code.json`. A version with fewer than 4 finished games, or compared with another over fewer than 4 shared seeds, is a flag (`version`): no version is judged on fewer than 4 games (owner, 2026-12-17). The page shows it in *Gates and version*.
 `/api/view/gates` is every gate on the game (`gate_view`, judged by `gates_back.judge`, the same as the backward run):
-a row per gate with its tool, its kind (*ends the game*, *held at 0*, *ratchet*, *issue*), this game's result
+a row per gate with its tool, its kind (*refuses the install*, *held at 0*, *ratchet*, *issue*), this game's result
 (`fail`, `blind` or `pass`), when it first failed, what and the evidence, and how many real and in-memory games fail it
-(from `runs/gates_back_sum.json`); the decision gate's copies of the stop gates are one row. The page shows it as the
-*Gates* card under the tiles, the game-ending failures first in the order the game met them; its faults are also the
+(from `runs/gates_back_sum.json`); the decision gate's copies of the stop gates are one row. The page shows it as
+*Gates and version*, the failures that refuse the install first in the order the game met them; its faults are also the
 gate flags of `/api/flags`. Every answer carries `outcomes` (each listed run's result, `win`/`loss`/`draw` or null while it plays,
-from the harness's `RESULT` line): the green, red or white dot before each run in the page's game list.
-No answer waits on working a run out (owner, 2026-12-19: "10 hours wait"; v1a77 at 50:00 took 142 s cold). A run never worked out answers at once with `building` and the seconds so far, while a background thread works it out; the page shows that in its status pill and asks again. Within a build the views come first with the gates as last judged (`gates.judging`, the *Gates* card says so), then the gates, two thirds of the time. `coverage` works out only frames new since its last answer, and `decision_gate.faults` is kept per log state, so the stop gates run once per build, not twice.
+from the harness's `RESULT` line): the word before each run in the page's list of games (won, lost, live, no result).
+No answer waits on working a run out (owner, 2026-12-19: "10 hours wait"; v1a77 at 50:00 took 142 s cold). A run never worked out answers at once with `building` and the seconds so far, while a background thread works it out; the page says so and asks again. The views come first with the gates as last judged (`gates.judging`, the page says so); the gates are judged beside them. `coverage` works out only frames new since its last answer, and `decision_gate.faults` is kept per log state, so the stop gates run once per build, not twice.
 
 #### `stances.py`: what each part of the AI was set to do
 
@@ -1528,7 +1549,7 @@ column, 1) or kept them (0), and the harness truth. The log's `ours=`/`enemy=` a
 sqrt(dps x hp), not metal: the API keeps both, the charts and flags use metal), every raid party with its size, target and how it ended
 (`[ANV-RAIDP]`, and what each did against its forecast: `[ANV-RAIDB]`), the targets the attack weighed each time its target changed (`[ANV-ATT]`, `/api/log/ANV-ATT`: the best eight with `v= t= on_way= round|short taken= killed= loss=`; `walk=round` and `via=` on the `[ANV-ARMY]` line mark an attack walking round their towers), every raider that hit a building or constructor of ours and whether we killed it (`[ANV-HITB]`), every tower ordered with its extractor (`[ANV-PAIR]`), hunts (`[ANV-HUNT]`: the raider, the hunters `n=`, the metal `saved=` (what it would kill after the meeting, to the horizon) against `loss=`, and the meeting `met=`; a hunter due at the meeting guards the building of ours nearest it there, and attacks a raider it only heard once that raider is within its own reach of where the shot came from; `end ... raider not met` when an unseen raider's meeting passed without it), the commander's states (`[ANV-SAFE]` fight/hold/leave, `[ANV-RESCUE]`,
 `[ANV-CLOAK]`), builder retreats, guard posts (`[ANV-POST]`) and what the economy was short of (`[ANV-DECIDE]`). The
-live page draws the same as the *Stances* card under Decisions: army metal over a stance band, then one lane per part
+live page draws the same as the *Stances* under *What Anarva decided*: army metal over a stance band, then one lane per part
 on one clock. Last it prints the decision tree as taken (every decision line as part > branch > outcome, with counts:
 the army kept or chose again and which stance, the raid planner's "no party" against parties sent and how they ended, the
 lab's roles and units, builders' picks and retreats, the plan going on, weighed again or stale and why, the commander,
@@ -1562,7 +1583,7 @@ did: extractor upgrades, the tech 2 lab, hovercraft on a dry map, the same lab t
 against the same-map 1v1 winners' first), constructor turrets against peak metal income, energy before the first lab,
 extractors by 4:00 and 8:00, Junos, seismic and AA, sight coverage and the result. The live page shows the same as
 an ask's status changes with the change that answers it. It then prints, at 5, 10 and 15 minutes, what the issues talk
-about, as the live page draws it over the whole game in "What the issues opened by hand talk about" (`topics` in
+about, as the live page draws it over the whole game in "What the issues ask for" (`topics` in
 `data.json`): extractors upgraded (share of standing extractors at tech 2), metal spots held (share of the map's spots),
 army at tech 2+ (share of army metal), constructor turrets, defences, scouts, radars, counter-intelligence (Junos,
 seismic), hovercraft and the map in sight. Ours and the opponent's come from the unit history (finished units every
@@ -1572,7 +1593,7 @@ value). `overview.py` runs it.
 
 #### `tiers.py`: tier advancement against the winners
 When each side finished its first lab of tech 2 and 3 and its first unit of that tech, next to the players who won 1v1
-on the same map (all 1v1 winners when the map has none), each with the minute it won. The live page's *Tier advancement*
+on the same map (a line saying so when our library has none), each with the minute it won. The live page's *Tier advancement*
 chart as text, from the same functions of `live.py`. `python -I tools/tiers.py <run>`; `overview.py` runs it. v1a14:
 ours T2 lab 10:55 (first unit, a Welder, 11:15); the three winners on Comet Catcher Remake 1.8 won at T1 (10:06, 14:30, 18:00).
 

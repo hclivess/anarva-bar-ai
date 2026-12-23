@@ -1,5 +1,5 @@
 """Tier advancement of one game, as text: when each side finished its first lab of tech 2 and 3 and its first unit of that
-tech, next to the players who won 1v1 on the same map (all 1v1 winners when the map has none; never BARb as the yardstick,
+tech, next to the players who won 1v1 on the same map (a line saying so when there are none; never BARb as the yardstick,
 CLAUDE.md). The same numbers as the live page's Tier advancement chart: both come from tools/live.py (tiers,
 winner_tiers), so they can't disagree.
 
@@ -52,7 +52,7 @@ def main():
         names = ", ".join(sd.get(k, {}).get("names", [])) if isinstance(sd.get(k), dict) else ""
         print(f"{'ours' if k == 'us' else 'opponent'}{' (' + names + ')' if names else ''}: {line(ours.get(k, []))}")
     w, which = live.winner_tiers(live.mapname(run))
-    print(f"\n{which}:")
+    print(f"\n{which}" + (":" if w else ""))
     for rid, name, end, steps in w:
         print(f"  {name} ({rid[:8]}, won at {mm(end)}): {line(steps)}")
 

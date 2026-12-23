@@ -2,247 +2,296 @@
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Anarva Live</title>
+<title>Anarva games</title>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23101820'/%3E%3Cpath d='M16 5 L27 27 H21.5 L16 15.5 L10.5 27 H5 Z' fill='%2338bdf8'/%3E%3Ccircle cx='16' cy='23' r='2.6' fill='%23f97316'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light;--bg:#f6f6f4;--card:#fff;--line:#e6e5e1;--grid:#efeeea;--fg:#191919;--mut:#666;--faint:#8b8b88;
---us:#257de0;--them:#f47230;--guess:#00b894;--good:#0f7b2c;--bad:#c4302b;
---c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647;--shadow:0 1px 2px rgba(0,0,0,.04),0 4px 16px rgba(0,0,0,.04)}
-@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#111112;--card:#191919;--line:#2a2a2b;--grid:#232324;--fg:#efefef;--mut:#9c9c9c;--faint:#77777a;
---us:#338ced;--them:#e76624;--guess:#00a888;--good:#3fbf62;--bad:#ff6b66;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263;--shadow:none}}
-:root[data-theme=dark]{color-scheme:dark;--bg:#111112;--card:#191919;--line:#2a2a2b;--grid:#232324;--fg:#efefef;--mut:#9c9c9c;--faint:#77777a;
---us:#338ced;--them:#e76624;--guess:#00a888;--good:#3fbf62;--bad:#ff6b66;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263;--shadow:none}
+/* Everything is local: no font, script or picture from outside (the page read Google's fonts until 2026-12-23).
+   The two sides' colors, the eight kind colors and both surfaces were checked with a color-blindness validator. */
+:root{color-scheme:light;--bg:#e7edea;--card:#fdfefd;--line:#c9d4d0;--grid:#e2e9e6;--fg:#16211e;--mut:#4f5e5a;--faint:#677571;
+--us:#257de0;--them:#e0601c;--guess:#00967a;--good:#0f7b2c;--bad:#c4302b;
+--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--c8:#ec4647;
+--disp:Bahnschrift,"DIN Alternate","Segoe UI Semibold",system-ui,sans-serif;--code:Consolas,ui-monospace,monospace}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#182023;--card:#212a2e;--line:#3a484e;--grid:#2d383d;--fg:#e9eeed;--mut:#a9b6b5;--faint:#8f9e9d;
+--us:#338ced;--them:#e76624;--guess:#00a888;--good:#4fc46c;--bad:#ff7d77;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#182023;--card:#212a2e;--line:#3a484e;--grid:#2d383d;--fg:#e9eeed;--mut:#a9b6b5;--faint:#8f9e9d;
+--us:#338ced;--them:#e76624;--guess:#00a888;--good:#4fc46c;--bad:#ff7d77;--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887ef;--c8:#eb6263}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 Inter,system-ui,sans-serif}
-.wrap{max-width:1280px;margin:0 auto;padding:24px 16px 48px}
-header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin-bottom:18px}
-h1{font-size:22px;font-weight:700;margin:0;letter-spacing:-.01em}
-h1 small{font-weight:500;color:var(--mut);font-size:14px;margin-left:8px}
-.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);background:var(--card);font-size:12px;font-weight:600}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--faint)}
-.live .dot{background:var(--good);animation:p 1.6s infinite}
-.pill.win{border-color:var(--good);color:var(--good);font-size:14px}.pill.win .dot{background:var(--good)}
-.pill.loss{border-color:var(--bad);color:var(--bad);font-size:14px}.pill.loss .dot{background:var(--bad)}
-@keyframes p{50%{opacity:.35}}
-select{font:inherit;padding:4px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
-.sp{flex:1}
-.iss{display:grid;grid-template-columns:repeat(auto-fill,minmax(400px,1fr));gap:12px;margin-bottom:18px}
-.iss .card h2 a{color:inherit;text-decoration:none}.iss .card h2 a:hover{text-decoration:underline}
-.iss .by{color:var(--mut);font-size:12px;margin:0 0 8px}
-.ask{display:grid;grid-template-columns:96px 1fr;gap:4px 10px;padding:7px 0;border-top:1px solid var(--grid);font-size:13px}
-.ask .v{grid-column:2;color:var(--mut);font-size:12px;font-family:"JetBrains Mono",monospace}
-.ask .n{grid-column:2;color:var(--faint);font-size:12px}
-.st{display:inline-flex;align-items:center;gap:4px;align-self:start;justify-self:start;padding:1px 8px;border-radius:99px;border:1px solid var(--line);font-size:11px;font-weight:600;white-space:nowrap;color:var(--mut)}
-.st.met{border-color:var(--good);color:var(--good)}.st.missed{border-color:var(--bad);color:var(--bad)}
-.st.partial{border-color:var(--c4);color:var(--fg)}.st.measured{border-color:var(--us);color:var(--fg)}
-.sw{color:var(--mut);font-size:13px;width:100%}
-.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:12px;margin-bottom:12px}
-.tile,.card{background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow)}
-.tile{padding:14px 16px;min-width:0}
-/* each tile line stays one line (a long value or "our guess" would wrap and change the row's height every refresh); the full text is in the tooltip */
-.tile .k,.tile .v,.tile .d{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.tile .k{color:var(--mut);font-size:12px;font-weight:500}
-.tile .v{font-size:26px;font-weight:700;letter-spacing:-.02em;margin-top:2px;font-variant-numeric:tabular-nums}
-.tile .v span{font-size:14px;color:var(--mut);font-weight:500}
-.tile .d{font-size:12px;font-weight:600;margin-top:2px}
-.up{color:var(--good)}.down{color:var(--bad)}.even{color:var(--mut)}
-.main{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(260px,1fr);gap:12px;align-items:start}
-.side .counts{grid-template-columns:1fr 1fr;margin-top:6px}
-.counts .k{display:flex;align-items:center;gap:5px;margin:0 0 1px}
-.counts .k svg{width:14px;height:14px;flex:none;overflow:visible}
-.counts h4{font-size:10.5px;text-transform:uppercase;letter-spacing:.04em;color:var(--faint);margin:6px 0 2px;font-weight:600}
-.mleg svg{width:13px;height:13px;vertical-align:-2px;overflow:visible}
-@media (max-width:980px){.main{grid-template-columns:1fr}}
-.legend{display:flex;gap:16px;margin:0 2px 10px;color:var(--mut);font-size:13px;flex-wrap:wrap}
-.legend i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
-.legend i.dash{background:repeating-linear-gradient(90deg,var(--guess) 0 5px,transparent 5px 8px)!important}
-.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-@media (max-width:560px){.charts{grid-template-columns:1fr}}
-.card{padding:14px 16px 10px;position:relative}
-.card h2{font-size:13px;font-weight:600;margin:0}
-.card p{margin:0 0 6px;color:var(--mut);font-size:12px}
+[hidden]{display:none!important}
+html{scroll-padding:16px 0 130px}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 "Segoe UI",system-ui,sans-serif;padding-bottom:128px}
+.wrap{max-width:1360px;margin:0 auto;padding:14px 20px 24px}
+h1,h2,h3,.num,.clock{font-family:var(--disp);font-weight:600}
+h1{font-size:30px;line-height:1.1;margin:0}
+h2{font-size:17px;line-height:1.2;margin:0}
+h3{font-size:14px;margin:0}
+p{margin:0}
+a{color:inherit}
+button,select,input{font:inherit;color:inherit}
+button,select{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:5px 11px;cursor:pointer}
+button:hover,select:hover{border-color:var(--mut)}
+button:disabled{opacity:.4;cursor:default}
+button[aria-pressed=true]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+:focus-visible{outline:2px solid var(--us);outline-offset:2px;border-radius:3px}
 svg{display:block;width:100%;height:auto;overflow:visible}
-.ax{fill:var(--faint);font-size:10px;font-family:Inter,system-ui;font-variant-numeric:tabular-nums}
-.tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.14);display:none;white-space:nowrap;z-index:3;color:var(--fg)}
-.tip b{font-weight:600}
-.tip .r{display:flex;gap:8px;align-items:center}
-.tip i{width:8px;height:8px;border-radius:50%;display:inline-block}
-.mhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
-.mleg{color:var(--mut);font-size:12px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:4px}
-.ms{width:10px;height:10px;border-radius:50%;display:inline-block}
-.ms.us{background:var(--us)}.ms.them{background:var(--them)}
-.sq{width:9px;height:9px;border-radius:2px;border:1.5px solid var(--mut);display:inline-block}
-.ci{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--mut);display:inline-block}
-.ring{width:9px;height:9px;border-radius:50%;border:1.5px dashed var(--mut);display:inline-block}
-.mapbox{position:relative;margin-top:8px;border-radius:10px;overflow:hidden;background:var(--grid)}
-.mapbox canvas{display:block;width:100%;height:auto;image-rendering:auto}
-.mapbox svg{position:absolute;inset:0;width:100%;height:100%}
-.nomap{color:var(--mut);font-size:13px;padding:40px 12px;text-align:center}
-.counts{display:grid;grid-template-columns:1fr 1fr;gap:6px 20px;margin-top:12px;font-size:12px;color:var(--mut)}
-.counts h3{font-size:12px;margin:0 0 4px;color:var(--fg);font-weight:600;display:flex;align-items:center;gap:6px}
+.mut{color:var(--mut)}.good{color:var(--good);font-weight:600}.bad{color:var(--bad);font-weight:600}.sp{flex:1}
+.sw{display:inline-block;width:11px;height:11px;border-radius:2px;background:var(--mut);margin-right:6px;vertical-align:-1px}
+.sw.us{background:var(--us)}.sw.them{background:var(--them)}.sw.win{background:none;border-top:2px dashed var(--mut);border-radius:0;height:0;width:16px;vertical-align:3px}
+.sw.guess{background:none;border-top:2px dashed var(--guess);border-radius:0;height:0;width:16px;vertical-align:3px}
+/* the time button: every m:ss on the page that can be gone to */
+button.t{padding:0 5px;border-color:transparent;background:var(--grid);font-family:var(--disp);font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
+button.t:hover{border-color:var(--us)}
 
-.counts b{color:var(--fg);font-weight:600}
-/* hover a kind in the legend: its marks on the map light up, the rest fade (owner, 2026-12-03) */
-.counts .k[data-k]{cursor:default;border-radius:4px;padding:0 3px;margin-left:-3px}
-.counts .k[data-k]:hover,.counts .k.on{background:rgba(127,127,127,.14)}
-#units g[data-k]{transition:opacity .12s}
-#units.hl g[data-k]{opacity:.12}
-#units.hl g[data-k].on{opacity:1;filter:brightness(1.35) drop-shadow(0 0 3px var(--fg))}
-.logs{display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:12px;margin-top:12px}
-.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:12px;margin-bottom:12px}
-.notes summary{cursor:pointer;list-style:none}.notes summary h2{display:inline}.notes summary::before{content:'▸ ';color:var(--mut)}.notes details[open] summary::before{content:'▾ '}
-.md{font-size:13px;line-height:1.55;max-height:520px;overflow:auto;margin-top:6px}
-.md h4{margin:12px 0 4px;font-size:13.5px}.md p{margin:4px 0}.md ul{margin:4px 0;padding-left:18px}.md li.sub{margin-left:16px}
-.md code{font:12px 'JetBrains Mono',ui-monospace,monospace;background:var(--grid,rgba(127,127,127,.12));padding:0 3px;border-radius:3px}
-.md pre{font:11.5px/1.5 'JetBrains Mono',ui-monospace,monospace;overflow:auto;white-space:pre;margin:6px 0}
-.subs{max-height:520px;overflow:auto}.subs table{width:100%;border-collapse:collapse;font-size:12.5px}
-.subs th{text-align:left;color:var(--mut);font-weight:500;position:sticky;top:0;background:var(--card,var(--bg))}
-.subs td,.subs th{padding:3px 6px;border-bottom:1px solid var(--grid,rgba(127,127,127,.15))}.subs td:last-child{width:38%}
-.subs svg{height:14px;overflow:hidden}.subs .r{text-align:right}.subs tr[data-tag]{cursor:pointer}.subs tr[data-tag]:hover{background:rgba(127,127,127,.08)}.subs tr.silent td{color:var(--mut)}
-.tool{border-bottom:1px solid var(--grid,rgba(127,127,127,.15));padding:6px 0}.tool summary{cursor:pointer}.tool .log{max-height:420px}
-.rp{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;width:100%;padding:8px 12px;border:1px solid var(--line);border-radius:12px;background:var(--card)}
-.rp[hidden],button[hidden]{display:none}
-.rp input[type=range]{flex:1;min-width:160px;accent-color:var(--us)}
-.rp .tm{font-variant-numeric:tabular-nums;font-weight:600;min-width:92px}
-button{font:inherit;font-size:13px;font-weight:600;padding:4px 12px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);cursor:pointer}
-button:hover{border-color:var(--us)}
-#theme{padding:4px 9px;min-width:34px}
-.tot{overflow:auto}.tot table{width:100%;border-collapse:collapse;font-size:12.5px;font-variant-numeric:tabular-nums}
-.tot th,.tot td{padding:4px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-.tot th:first-child,.tot td:first-child,.tot td.l{text-align:left}.tot thead th{color:var(--mut);font-weight:600}
-.pill.rpl{border-color:var(--us);color:var(--us)}.pill.rpl .dot{background:var(--us)}
-.mut{color:var(--mut)}.small{font-size:11.5px}.bad{color:var(--bad)}
-.log{font:11.5px/1.6 'JetBrains Mono',ui-monospace,monospace;color:var(--mut);white-space:pre-wrap;word-break:break-word;max-height:240px;overflow:auto;margin-top:6px}
-.sec{font-size:16px;font-weight:700;margin:28px 2px 10px;letter-spacing:-.01em}
-.dchart{margin-top:12px}
-.good{color:var(--good);font-weight:600}.bad{color:var(--bad);font-weight:600}
-.chk{overflow-x:auto}
-.chk table{border-collapse:separate;border-spacing:2px;font-size:11.5px;font-variant-numeric:tabular-nums;min-width:100%}
-.chk th{font-weight:500;color:var(--mut);text-align:left;padding:3px 8px 3px 0;white-space:nowrap}
-.chk thead th{text-align:center;padding:2px 4px}
-.chk td{text-align:center;padding:4px 5px;border-radius:5px;white-space:nowrap;color:var(--fg)}
-.chk td.g{background:color-mix(in srgb,var(--good) 16%,transparent)}
-.chk td.b{background:color-mix(in srgb,var(--bad) 18%,transparent)}
-.chk td.n{background:var(--grid)}
-#tl svg{margin-top:4px}
-.lg{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--mut);margin:2px 0 4px}
-.lg i{width:9px;height:9px;border-radius:2px;display:inline-block;margin-right:5px;vertical-align:-1px}
-.lg i.dash{height:3px;width:14px;border-radius:2px;background:repeating-linear-gradient(90deg,var(--guess) 0 5px,transparent 5px 8px)!important}
-/* stats: groups of small multiples, each group collapsible and remembered (owner, 2026-12-08: "stats are getting crowded") */
-.shead{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px;margin:24px 2px 8px}.shead .sec{margin:0}
-.shead button{font-size:12px;padding:2px 10px}
-details.sgrp{border-top:1px solid var(--line)}
-details.sgrp>summary{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 10px;cursor:pointer;list-style:none;padding:9px 2px}
-details.sgrp>summary::-webkit-details-marker{display:none}
-details.sgrp>summary::before{content:'▸';color:var(--mut);width:10px;flex:none}details.sgrp[open]>summary::before{content:'▾'}
-details.sgrp>summary:hover h3{color:var(--us)}
-.sgrp h3{font-size:14px;font-weight:600;margin:0}
-.sgrp .meta{color:var(--faint);font-size:12px}
-.sgrp .kv{margin-left:auto;font-size:12px;color:var(--mut);font-variant-numeric:tabular-nums;white-space:nowrap}
-.sgrp[open] .kv{visibility:hidden}
-.kv b,.now b{font-weight:600}.kv .u,.now .u{color:var(--us)}.kv .t,.now .t{color:var(--them)}
-.sm{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;padding:0 0 12px}
-.sm .card{padding:9px 11px 4px;border-radius:12px}
-.sm .hd{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
-.sm .hd h2{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:help}
-.sm .now{font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--faint)}
-.sm .ax{font-size:12px}
-.nrec{color:var(--faint);font-size:12px;margin:0 2px 12px}
-.sm+.nrec{margin-top:-4px}
-.sgrp .tot{display:inline-block;max-width:100%;vertical-align:top}.tot .nrec{width:0;min-width:100%}.tot table{width:auto;min-width:min(100%,520px)}
-.tot tr.g td{color:var(--mut);font-size:11px;text-transform:uppercase;letter-spacing:.04em;font-weight:600;text-align:left;padding-top:10px;border-bottom:1px solid var(--line)}
-.tot td.k{color:var(--fg);text-align:left;padding-right:18px}
-.tot td,.tot th{border-bottom:1px solid var(--grid)}
-.tot thead th{text-align:right;vertical-align:bottom;line-height:1.3}
-.tot thead th.us{box-shadow:inset 0 -3px var(--us)}.tot thead th.them{box-shadow:inset 0 -3px var(--them)}
-.tot thead th small{display:block;font-weight:500;color:var(--faint)}
-.tabs{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.tabs button{border:0;border-radius:0;background:transparent;color:var(--mut);padding:4px 10px;font:inherit;cursor:pointer}
-.tabs button.on{background:var(--grid);color:var(--fg);font-weight:600}
-@media (max-width:420px){.logs{grid-template-columns:1fr}.counts{grid-template-columns:1fr}}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:14px}
+#pick{font-family:var(--disp);font-weight:600;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#pick::after{content:'';display:inline-block;margin-left:8px;border:5px solid transparent;border-top-color:currentColor;border-bottom:0;vertical-align:2px}
+#livenote{padding:5px 11px;border-radius:4px;background:var(--good);color:var(--bg);font-weight:600;text-decoration:none}
+.head{margin-bottom:16px}
+.head .who{margin-top:6px;font-size:16px}.head .who span+span{margin-left:14px}
+#lead{font-size:16px;margin-top:2px;max-width:80ch}
+#say{margin-top:8px;padding:8px 12px;background:var(--card);border-left:3px solid var(--them)}
+
+.cols{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr);gap:16px 24px;align-items:start}
+.cols>div{display:grid;gap:18px;min-width:0}
+.sec>.hd{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin-bottom:6px}
+.hd p{color:var(--mut);font-size:13px}
+
+/* the battlefield */
+#mapbox{position:relative;background:var(--grid);border-radius:4px;overflow:hidden}
+#field{display:block;width:100%;touch-action:pan-y}
+#field.zoomed{cursor:grab;touch-action:none}
+.zoom{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:4px}
+.zoom button{width:32px;height:32px;padding:0;font-size:17px;line-height:1}
+.layers{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.layers button{font-size:13px;padding:3px 9px}
+.key{display:flex;flex-wrap:wrap;gap:2px 12px;color:var(--mut);font-size:12.5px;margin-top:6px;align-items:center}
+.key svg{display:inline-block;width:13px;height:13px;vertical-align:-2px;margin-right:4px}
+
+table{border-collapse:collapse;font-variant-numeric:tabular-nums}
+.fig{width:100%}
+.fig th,.fig td{padding:4px 0 4px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+.fig th:first-child{padding-left:0;text-align:left;font-weight:400;white-space:normal}
+.fig thead th{font-size:12.5px;font-weight:400;color:var(--mut);vertical-align:bottom;white-space:normal}
+.fig td{font-family:var(--disp);font-size:16px}
+.fig td.w{font-size:14px;color:var(--mut)}
+.fig .bar{width:22%;min-width:52px}.fig .bar i{display:flex;height:8px;gap:2px}.fig .bar b{display:block;height:8px;background:var(--them);flex:1}.fig .bar b:first-child{background:var(--us);flex:none}
+.under{display:block;font:12px "Segoe UI",system-ui,sans-serif;color:var(--bad)}
+
+/* the largest problems: the bar is the metal each cost */
+.prob{list-style:none;margin:0;padding:0}
+.prob li{padding:6px 0 7px;border-bottom:1px solid var(--line)}
+.prob .l{display:flex;gap:10px;align-items:baseline}.prob .l b{flex:1;font-weight:600}
+.prob .m{font-family:var(--disp);white-space:nowrap}
+.prob .b{height:4px;background:var(--bad);border-radius:0 2px 2px 0;margin:3px 0;min-width:2px}
+.prob .y{color:var(--mut);font-size:13px}
+.more{margin-top:8px;font-size:13px}
+.mom{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:0 24px}
+.mom li{display:grid;grid-template-columns:auto 1fr;gap:0 10px;padding:7px 0;border-bottom:1px solid var(--line);align-content:start}
+.mom li.on{box-shadow:inset 0 -2px var(--fg)}
+.mom .x{grid-column:2;color:var(--mut);font-size:13px}
+.mom b{font-weight:600}
+
+.counts{display:grid;grid-template-columns:1fr 1fr;gap:0 18px;font-size:13px}
+.counts h4{font-size:12.5px;color:var(--mut);margin:7px 0 1px;font-weight:400}
+.counts .k{display:flex;align-items:center;gap:6px;width:100%;text-align:left;border:0;background:none;padding:1px 4px;margin-left:-4px;border-radius:3px;font-size:13px;line-height:1.35}
+.counts .k:hover,.counts .k.on{background:var(--grid)}
+.counts .k svg{width:14px;height:14px;flex:none}.counts .k b{min-width:1.6em;text-align:right;font-family:var(--disp)}
+
+.legend{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--mut);font-size:13px}
+.charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));gap:14px}
+.charts.small{grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr))}
+.card{background:var(--card);border-radius:4px;padding:10px 12px 8px;min-width:0}
+.card.wide{grid-column:1/-1}
+.card .ct{display:flex;align-items:baseline;gap:10px}.card .ct h3{flex:1}
+.card .rd{font-family:var(--disp);font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
+.card .rd .sw{width:8px;height:8px;margin:0 4px 0 8px;vertical-align:0}
+.card>p{color:var(--mut);font-size:12.5px;margin:1px 0 6px;max-width:100ch}
+.ax{fill:var(--faint);font-size:11px;font-variant-numeric:tabular-nums}
+svg.tc{cursor:pointer}
+.veil{fill:var(--card);opacity:.62;pointer-events:none}.cl{stroke:var(--fg);stroke-width:1.2;pointer-events:none}
+.scroll{overflow-x:auto}.scroll>svg{min-width:900px}
+.lg{display:flex;flex-wrap:wrap;gap:3px 12px;font-size:12.5px;color:var(--mut);margin:2px 0 6px}
+.lg i{width:9px;height:9px;border-radius:2px;display:inline-block;margin-right:5px}
+#tip{position:fixed;pointer-events:none;background:var(--fg);color:var(--bg);border-radius:4px;padding:6px 9px;font-size:12.5px;z-index:9;max-width:min(380px,90vw)}
+#tip .r{display:flex;gap:6px;align-items:center}#tip i{width:9px;height:9px;border-radius:2px;flex:none}
+
+/* the details behind the game: one line each, drawn when opened */
+#mainc{margin:26px 0 26px}
+details.fold{border-top:1px solid var(--line)}details.fold:last-child{border-bottom:1px solid var(--line)}
+details.fold>summary{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 14px;padding:11px 2px;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+details.fold>summary::before,details.sg>summary::before{content:'';border:5px solid transparent;border-left-color:var(--mut);border-right:0;flex:none;align-self:center}
+details.fold[open]>summary::before,details.sg[open]>summary::before{transform:rotate(90deg)}
+details.fold>summary p{color:var(--mut);font-size:13px}
+details.fold>.body{padding:4px 0 22px}
+details.sg{border-top:1px solid var(--grid)}details.sg>summary{display:flex;gap:10px;align-items:baseline;padding:7px 2px;cursor:pointer;list-style:none}
+details.sg>.body{padding:2px 0 12px}
+details:not(.fold):not(.sg)>summary{cursor:pointer;padding:5px 0}details:not(.fold):not(.sg)>summary::before{content:'+ ';color:var(--mut)}details:not(.fold):not(.sg)[open]>summary::before{content:'\2212  '}
+.nrec{color:var(--mut);font-size:13px;margin:6px 0}
+.grid{width:100%;font-size:13px}.grid th{text-align:left;color:var(--mut);font-weight:400;padding:4px 12px 4px 0}
+.grid td{padding:5px 12px 5px 0;border-top:1px solid var(--line);vertical-align:top}.grid td.n,.grid th.n{text-align:right;white-space:nowrap}
+.grid small{display:block;font-size:12.5px;color:var(--mut)}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:14px 28px}
+.md{line-height:1.55;max-height:560px;overflow:auto;max-width:80ch;overflow-wrap:anywhere}
+.md h4{margin:12px 0 4px;font-size:14px}.md p{margin:4px 0}.md ul{margin:4px 0;padding-left:18px}.md li.sub{margin-left:16px}
+code,pre,.log{font-family:var(--code);font-size:12.5px}.md code{background:var(--grid);padding:0 3px;border-radius:3px}
+.md pre{overflow:auto}
+.log{line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto;margin:6px 0;color:var(--mut)}
+.subs{max-height:520px;overflow:auto}.subs svg{height:14px}.subs td:last-child{width:34%}.subs button{border:0;background:none;padding:0;text-align:left;text-decoration:underline;text-underline-offset:2px}
+.chk{overflow-x:auto}.chk table{border-collapse:separate;border-spacing:2px;font-size:12px}.chk th{font-weight:400;color:var(--mut);text-align:left;white-space:nowrap;padding:2px 6px 2px 0}
+.chk td{text-align:center;padding:3px 5px;white-space:nowrap;border-radius:2px;background:var(--grid)}
+.chk td.g{background:color-mix(in srgb,var(--good) 20%,transparent)}.chk td.b{background:color-mix(in srgb,var(--bad) 26%,transparent)}
+.st{font-weight:600}.st.met{color:var(--good)}.st.missed{color:var(--bad)}
+
+/* the player: the tide of the game is its time line, always within reach */
+#player{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);z-index:5}
+.pin{max-width:1360px;margin:0 auto;padding:6px 20px 10px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 18px;align-items:end}
+.ctl{display:grid;grid-template-columns:repeat(4,auto);gap:6px;align-items:center;justify-content:start}
+.clock{font-size:25px;line-height:26px;grid-column:1/span 3;grid-row:1;font-variant-numeric:tabular-nums;white-space:nowrap}.clock small{font-size:14px;color:var(--mut);font-weight:400}
+.ctl button{min-width:38px;height:32px;padding:0 9px}.ctl svg{width:14px;height:14px;fill:currentColor;margin:auto}
+#speed{height:32px;padding:0 4px}
+.tide{position:relative}
+#marks{position:relative;height:17px}
+#marks button{position:absolute;bottom:2px;width:12px;height:12px;margin-left:-6px;padding:0;border:0;border-radius:0;background:var(--mut);transform:rotate(45deg) scale(.75)}
+#marks button.lead{transform:none;border-radius:50%;width:10px;height:10px;margin-left:-5px}
+#marks button.tier{transform:none;width:4px;margin-left:-2px;height:9px}
+#marks button.us{background:var(--us)}#marks button.them{background:var(--them)}
+#marks button:hover,#marks button:focus-visible{outline:2px solid var(--fg);outline-offset:1px}
+#tide{position:relative;height:52px;border-radius:3px;overflow:hidden;background:var(--grid)}
+#tide svg{position:absolute;inset:0;height:100%}
+#range{position:absolute;left:0;right:0;bottom:16px;width:100%;height:52px;margin:0;opacity:0;cursor:pointer}
+#range:focus-visible+#ph{outline:2px solid var(--fg);outline-offset:2px}
+#ph{position:absolute;bottom:13px;height:58px;width:3px;margin-left:-1.5px;background:var(--fg);box-shadow:0 0 0 1.5px var(--card);pointer-events:none}
+#ticks{position:relative;height:16px;font-size:11.5px;color:var(--mut);font-variant-numeric:tabular-nums}#ticks span{position:absolute;transform:translateX(-50%)}#ticks span:first-child{transform:none}
+.ctl #golive{grid-column:4/-1;grid-row:1;justify-self:start;height:26px;font-size:13px;white-space:nowrap}
+
+dialog{border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);padding:0;width:min(640px,94vw);max-height:80vh;margin:60px auto auto 20px}
+@media (min-width:1360px){dialog{margin-left:calc((100vw - 1320px)/2)}}
+dialog::backdrop{background:rgb(0 0 0/.35)}
+.ph{display:flex;flex-wrap:wrap;gap:8px;padding:12px;border-bottom:1px solid var(--line)}
+.ph input{flex:1;min-width:150px;padding:5px 9px;background:var(--bg);border:1px solid var(--line);border-radius:4px}
+#games{overflow:auto;max-height:calc(80vh - 62px)}
+#games button{display:grid;grid-template-columns:86px minmax(90px,1fr) 1.4fr;gap:10px;width:100%;text-align:left;border:0;border-radius:0;border-bottom:1px solid var(--grid);padding:8px 14px;background:none}
+#games button:hover,#games button[aria-current]{background:var(--grid)}
+#games b{font-family:var(--disp)}
+@media (max-width:1000px){.cols{grid-template-columns:minmax(0,1fr)}.cols>div{display:contents}#now{order:1}#probs{order:2}#mapsec{order:3}#moms{order:4}#unitsec{order:5}}
+@media (max-width:640px){.wrap{padding:10px 14px 20px}h1{font-size:25px}.head .who span+span{display:block;margin-left:0}
+ .pin{grid-template-columns:minmax(0,1fr);padding:6px 14px 8px;gap:4px}.ctl{display:flex}.clock{font-size:20px;margin-right:auto}.clock small{font-size:12.5px}.ctl button{min-width:34px;padding:0 6px}
+ #tide,#range{height:38px}#ph{height:44px}body{padding-bottom:142px}#golive{padding:0 8px}.fig .bar{display:none}.fig td{font-size:15px}}
+@media (prefers-reduced-motion:no-preference){#livedot{animation:p 1.8s infinite}@keyframes p{50%{opacity:.3}}}
+#counts{max-height:460px;overflow:auto}
 </style>
 <div class="wrap">
-<header>
-  <h1 id="h1">Anarva <small id="vs"></small></h1>
-  <span id="st" class="pill"><span class="dot"></span><span id="stt">…</span></span>
+<div class="top">
+  <button id="pick" aria-haspopup="dialog" title="Choose a game (G)">Choose a game</button>
+  <button id="older" title="The game before this one">Older</button>
+  <button id="newer" title="The game after this one">Newer</button>
+  <a id="livenote" href="#" hidden></a>
   <span class="sp"></span>
-  <span class="tabs" role="tablist" aria-label="which games"><button id="tabreal" role="tab">Real games</button><button id="tabsim" role="tab" title="games played in memory (examples/play.rs), no engine">In memory</button></span>
-  <select id="run" aria-label="game"></select>
-  <button id="theme" title="dark / light (remembered) · Alt-click: follow the system" aria-label="switch dark or light theme"></button>
-  <button id="rpgo" title="play the game back over game time: charts, units, decisions">&#9654; Replay</button>
-  <div id="sw" class="sw"></div>
-  <div id="rp" class="rp" hidden>
-    <button id="rpplay" aria-label="play or pause">&#10074;&#10074;</button>
-    <input id="rpt" type="range" min="0" max="60" step="1" value="0" aria-label="game time">
-    <span class="tm" id="rptm">0:00</span>
-    <select id="rpsp" aria-label="speed"><option value="10">10&times;</option><option value="30" selected>30&times;</option><option value="60">60&times;</option><option value="120">120&times;</option><option value="300">300&times;</option></select>
-    <span class="mut small" id="rpsrc"></span>
-    <span class="sp"></span>
-    <button id="rplive">Back to live</button>
-  </div>
+  <button id="theme"></button>
+</div>
+<header class="head">
+  <h1 id="h1">Reading the games</h1>
+  <p class="who" id="who"></p>
+  <p id="lead"></p>
+  <p id="say" role="status" hidden></p>
 </header>
-<div class="tiles" id="tiles"></div>
-<div class="charts" id="gatebox"></div>
-<div class="main">
-  <div class="card" id="mapcard">
-    <div class="mhead"><h2>Battlefield</h2><p id="mapnote" style="margin:0"></p></div>
-    <div class="mleg" id="shapes"></div>
-    <div class="mapbox" id="mapbox"><canvas id="ground"></canvas><svg id="units"></svg><div class="tip" id="utip"></div></div>
+<main id="all" hidden>
+<div class="cols">
+  <div>
+    <section class="sec" id="mapsec">
+      <div class="hd"><h2>Battlefield</h2><p id="mapnote"></p></div>
+      <div id="mapbox"><canvas id="field" role="img"></canvas>
+        <div class="zoom"><button id="zin" aria-label="Zoom in" title="Zoom in">+</button><button id="zout" aria-label="Zoom out" title="Zoom out">&minus;</button></div></div>
+      <div class="layers" id="layers"></div>
+      <div class="key" id="mapkey"></div>
+    </section>
+    <section class="sec" id="moms"><div class="hd"><h2>What decided it</h2><p id="momnote"></p></div><ol class="mom" id="momlist"></ol></section>
   </div>
-  <div class="card side"><h2>Units on the field</h2><p>each kind its own color and shape, as on the map · ring: whose it is</p><div class="counts" id="counts"></div>
-    <div class="legend" id="sidelegend" style="margin:10px 0 0"></div></div>
+  <div>
+    <section class="sec" id="now"><div class="hd"><h2 id="nowt"></h2><p id="nowwho"></p></div><div id="figs"></div></section>
+    <section class="sec" id="probs"><div class="hd"><h2>Largest problems</h2><p>by the metal each cost us</p></div><div id="problist"></div></section>
+    <section class="sec" id="unitsec"><div class="hd"><h2>Units on the field</h2><p>point at a kind to find it on the map</p></div><div class="counts" id="counts" tabindex="0" role="region" aria-label="Units on the field"></div></section>
+  </div>
 </div>
-<div class="shead"><h2 class="sec">Stats</h2><div class="lg" id="statlegend"></div><span class="sp"></span>
-  <button id="sall" title="open or close every group (remembered)">open all</button></div>
-<p class="mut small" id="morenote" style="margin:-4px 2px 6px"></p>
-<div id="stats"></div>
-<div class="shead"><h2 class="sec">What the issues opened by hand talk about</h2></div>
-<p class="mut small" id="topicnote" style="margin:-4px 2px 6px"></p>
-<div class="charts" id="topics"></div>
-<h2 class="sec">Notes</h2>
-<div class="notes">
-  <details class="card" open><summary><h2>Ours</h2></summary><p>this game in PROGRESS.md: the result, what the change did, what comes next</p><div id="notes-ours" class="md"></div></details>
-  <details class="card"><summary><h2>Spectator</h2></summary><p>docs/spectator: watched as it played, the gaps against the truth</p><div id="notes-spec" class="md"></div></details>
+<section class="sec" id="mainc"><div class="hd"><h2>The game over time</h2><div class="legend" id="mainkey"></div></div><div class="charts" id="maincharts"></div></section>
+<div id="folds"></div>
+</main>
 </div>
-<h2 class="sec">Overview</h2>
-<div class="notes">
-  <div class="card"><h2>Subsystems</h2><p>every log the AI writes: its source, its lines, per minute; a silent one is listed too. Click a row for its lines.</p>
-    <div id="subs" class="subs"></div><div id="sublog" class="log" hidden></div></div>
-  <div class="card"><h2>Tools</h2><p>every tool run on this game (tools/overview.py, swing.py's post-game), with its output</p><div id="tools"></div></div>
-</div>
-<h2 class="sec">Decisions</h2>
-<div class="card"><h2>Timeline</h2><p id="tlnote">every decision Anarva logged, by game time · hover a mark</p><div id="tl"></div><div class="tip" id="ttip"></div></div>
-<div class="charts dchart" id="dcharts"></div>
-<h2 class="sec">Checks, minute by minute</h2>
-<div class="card"><p>the game's own check each minute · <span class="good">ok</span> / <span class="bad">problem</span> / plain = figure</p><div id="chk" class="chk"></div></div>
-<div class="logs">
-  <div class="card"><h2>Our checks</h2><div id="checks" class="log"></div></div>
-  <div class="card"><h2>Army decisions</h2><div id="army" class="log"></div></div>
-</div>
-</div>
+<section id="player" aria-label="Game time" hidden><div class="pin">
+  <div class="ctl">
+    <span class="clock" id="clock"></span>
+    <button id="prevm" title="Previous moment (P)" aria-label="Previous moment"><svg viewBox="0 0 14 14"><path d="M2 2h2v10H2zM13 2v10L5 7z"/></svg></button>
+    <button id="play" title="Play or pause (space)" aria-label="Play"></button>
+    <button id="nextm" title="Next moment (N)" aria-label="Next moment"><svg viewBox="0 0 14 14"><path d="M10 2h2v10h-2zM1 2v10l8-5z"/></svg></button>
+    <select id="speed" aria-label="Speed" title="Game seconds a second"><option value="10">10&times;</option><option value="30">30&times;</option><option value="60">60&times;</option><option value="120">120&times;</option><option value="300">300&times;</option></select>
+    <button id="golive" hidden>Follow live</button>
+  </div>
+  <div class="tide"><div id="marks"></div><div id="tide"></div><div id="ticks"></div>
+    <input id="range" type="range" min="0" max="60" step="1" aria-label="Game time"><div id="ph"></div></div>
+</div></section>
+<dialog id="picker" aria-label="Choose a game"><div class="ph"><input id="find" type="search" placeholder="Game or map" aria-label="Find a game or map"><button id="tabreal" aria-pressed="true">Real games</button><button id="tabsim" aria-pressed="false" title="Played in memory, without the engine">In memory</button></div><div id="games"></div></dialog>
+<div id="tip" hidden></div>
 <script>
-const $=s=>document.querySelector(s);
-let run=new URLSearchParams(location.search).get('run')||'';
-// the theme: ?theme= wins, then the choice remembered in this browser, else the system's (prefers-color-scheme)
-const THQ=new URLSearchParams(location.search).get('theme');
-function themeSet(t){const r=document.documentElement;if(t==='dark'||t==='light')r.dataset.theme=t;else delete r.dataset.theme}
-function themeLabel(){const b=document.querySelector('#theme');if(!b)return;const d=isDark(),own=THQ||localStorage.getItem('theme');
- b.innerHTML=d?'&#9790;':'&#9728;';b.title=`${d?'dark':'light'}${own?'':' (following the system)'} · click: ${d?'light':'dark'} · Alt-click: follow the system`}
-themeSet(THQ||localStorage.getItem('theme'));
-// the sides come from the game (live.py `sides`): not always Anarva against BARb (owner, 2026-12-03, rs278 8v8)
-let NM={us:'Anarva',them:'enemy',guess:'guess'};
-const sideOf=(D,t)=>(D.of&&D.of[t])||(t==0?'us':'them');
+const $=s=>document.querySelector(s),Q=new URLSearchParams(location.search);
+const store={get:(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch(e){return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+const reqRun=Q.get('run')||'';
+let run=reqRun,D=null,H=null,MAP=null;       // the game shown: its views, its unit history, its ground
+let T=Q.has('replay')?0:Q.has('t')?secs(Q.get('t')):null,END=60; // the time shown (null: the end, which a live game moves) and the last second known
+let NM={us:'Anarva',them:'enemy',guess:'our guess'};
+
+// ---------- words and numbers ----------
+function secs(s){const m=String(s).match(/^(\d+):(\d\d)$/);return m?m[1]*60+ +m[2]:Math.max(0,+s||0)}
+const at=()=>T==null?END:T;
+const mm=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmt=(v,u='')=>v==null?'–':(Math.abs(v)>=100?Math.round(v).toLocaleString('en'):(+v).toFixed(Math.abs(v)%1<.05?0:1))+u;
+const kf=v=>{const a=Math.abs(v);return a>=1e6?+(v/1e6).toFixed(a>=1e7?0:1)+'M':a>=1e3?+(v/1e3).toFixed(a>=1e4?0:1)+'k':String(+v.toFixed(v%1?1:0))};
+// ticks on a nice top (1, 2 or 5 x 10^n): five steps (20 -> 4s, 50 -> 10s, never 12.5 shown as 13); a small whole top, one a unit
+const TK=m=>m>=1&&m<5?Math.round(m):5,TL=v=>v<10&&v%1?v.toFixed(1):v>=1e4?kf(v):Math.round(v).toLocaleString('en');
+function nice(m){if(m<=0)return 1;const e=10**Math.floor(Math.log10(m)),f=m/e;return (f<=1?1:f<=2?2:f<=5?5:10)*e}
+const plural=(n,w)=>`${n.toLocaleString('en')} ${w}${n===1?'':'s'}`;
+const sideOf=t=>(D.of&&D.of[t])||(t==0?'us':'them');
+const nameOf=c=>(D.names&&D.names[c])||c;
+const label=s=>s.name.replace(/ · (.*)$/,' ($1)');
+// a time that can be gone to
+const tb=t=>t==null?'':`<button class=t data-t="${Math.round(t)}" title="Go to ${mm(t)}">${mm(t)}</button>`;
+// a tooltip: HTML whose names were escaped, escaped once more to sit in the attribute (until 2026-12-23 player and log
+// names went into the page as they were)
+const U=h=>`data-u="${esc(h)}"`;
+const C=i=>`var(--c${i+1})`;
+const sw=(c,n)=>`<span><i style="background:${c}"></i>${esc(n)}</span>`;
+
+// Puts a view on the page only when it changed, keeping the reader's place in it: the scroll of its boxes and the focus.
+function put(host,html){if(host._h===html)return false;host._h=html;const keep=[...host.querySelectorAll('[data-s]')].map(e=>[e.dataset.s,e.scrollTop,e.scrollLeft]),f=document.activeElement,
+  fk=f&&f!==document.body&&host.contains(f)?[f.tagName,f.textContent,f.dataset.t]:null;
+ host.innerHTML=html;for(const [k,y,x] of keep){const e=[...host.querySelectorAll('[data-s]')].find(e=>e.dataset.s===k);if(e){e.scrollTop=y;e.scrollLeft=x}}
+ if(fk){const e=[...host.querySelectorAll(fk[0])].find(e=>e.textContent===fk[1]&&e.dataset.t===fk[2]);if(e)e.focus({preventScroll:true})}
+ return true}
+// a part that opens: what is open is remembered in this browser, and a closed one is not drawn at all
+const OPEN=store.get('open',{});
+const isOpen=(id,def)=>id in OPEN?!!OPEN[id]:!!def;
+const part=(id,head,body,def,cls='')=>`<details class="${cls}" data-d="${esc(id)}" ${def?'data-def=1':''} ${isOpen(id,def)?'open':''}><summary>${head}</summary>${isOpen(id,def)?`<div class=body>${body()}</div>`:''}</details>`;
+document.addEventListener('toggle',e=>{const d=e.target;if(!d.dataset||!d.dataset.d)return;const id=d.dataset.d;if(d.open===isOpen(id,d.dataset.def))return;
+ OPEN[id]=d.open?1:0;const ks=Object.keys(OPEN);if(ks.length>200)delete OPEN[ks[0]];store.set('open',OPEN);renderFolds()},true);
+
+// ---------- the theme: ?theme= wins, then the choice remembered in this browser, else the system's ----------
+const isDark=()=>{const t=document.documentElement.dataset.theme;return t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches)};
+function theme(t){const r=document.documentElement;if(t==='dark'||t==='light')r.dataset.theme=t;else delete r.dataset.theme;
+ $('#theme').textContent=isDark()?'Light theme':'Dark theme';GROUND.key='';INK=null;if(D)drawMap()}
+const stored=()=>{try{return localStorage.getItem('theme')}catch(e){return null}};
+$('#theme').title='Alt-click follows the system';
+$('#theme').onclick=e=>{const t=e.altKey?null:isDark()?'light':'dark';try{t?localStorage.setItem('theme',t):localStorage.removeItem('theme')}catch(e){}theme(t)};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>theme(document.documentElement.dataset.theme));
+
+// ---------- the stats the game records ----------
 // every stat drawn, one small chart each; a chart whose stat this game lacks is listed as "not recorded", never a line at 0.
 // The further stats come from the harness from 2026-12-08 on (older games: build power from the unit history,
 // converter capacity from [ANV-SIM])
 const ST={
  minc:{t:'Metal income',u:'/s',p:'metal per second'},
  einc:{t:'Energy income',u:'/s',p:'energy per second'},
- eratio:{t:'Energy : metal',u:'',p:'energy income per metal income'},
- mbank:{t:'Metal store',u:'%',p:'100% = metal wasted',max:100},
- ebank:{t:'Energy store',u:'%',p:'0% = stall · 100% = wasted',max:100},
+ eratio:{t:'Energy per metal',u:'',p:'energy income per metal income'},
+ mbank:{t:'Metal store',u:'%',p:'at 100% metal is wasted',max:100},
+ ebank:{t:'Energy store',u:'%',p:'0% is a stall, 100% is wasted',max:100},
  static:{t:'Buildings',u:'',p:'metal in structures'},
  army:{t:'Army',u:'',p:'metal in fighting units (dashed: our guess of theirs)',s:['us','them','guess']},
  killed:{t:'Killed (metal)',u:'',p:'metal of the enemy units killed'},
@@ -292,7 +341,7 @@ const ST={
  cov_seis:{t:'Seismic',u:'%',p:'share of the map a seismic detector hears, overlap counted once'},
  walk:{t:'Distance walked',u:'',p:'total distance moved by ground units (elmos)'},
  bp:{t:'Build power',u:'',p:'build power of the finished builders and labs'},
- bpu:{t:'Build power in use',u:'',p:'average between points (buildSpeed x current build power)'},
+ bpu:{t:'Build power in use',u:'',p:'average between points (build speed times what is in use)'},
  bpshare:{t:'Build power used',u:'%',p:'share of the standing build power in use',max:100},
  conv_cap:{t:'Converter capacity',u:'/s',p:'energy the converters can take per second'},
  conv_use:{t:'Energy converting',u:'/s',p:'energy converted per second, now'},
@@ -302,7 +351,7 @@ const ST={
  rec_e:{t:'Energy reclaimed',u:'',p:'total, from trees and features'},
  rev:{t:'Units revived',u:'',p:'total units resurrected'},
  rev_m:{t:'Metal revived',u:'',p:'metal of the units resurrected'},
- rep_m:{t:'Repaired (metal)',u:'',p:'health builders gave back to finished units, at their cost (hp / max hp x metal)'},
+ rep_m:{t:'Repaired (metal)',u:'',p:'health builders gave back to finished units, at their cost (share of its health times its metal)'},
  rep_hp:{t:'Repaired (health)',u:'',p:'total health builders gave back to finished units'},
  m_prod:{t:'Metal produced',u:'',p:'total metal made (engine stats)'},
  e_prod:{t:'Energy produced',u:'',p:'total energy made (engine stats)'},
@@ -314,56 +363,27 @@ for(const k in ST){ST[k].k=k;ST[k].s=ST[k].s||['us','them']}
 // `key` is the stat shown on the group's line while it is closed
 const GROUPS=[
  {id:'eco',t:'Economy',open:1,key:'minc',ks:['minc','einc','eratio','mbank','ebank','static']},
- {id:'war',t:'Combat & movement',open:1,key:'army',ks:['army','killed','lost','killed_n','lost_n','rep_m','rep_hp','walk','juno_n','nuke_out','nuke_in']},
+ {id:'war',t:'Combat and movement',key:'army',ks:['army','killed','lost','killed_n','lost_n','rep_m','rep_hp','walk','juno_n','nuke_out','nuke_in']},
  {id:'dmg',t:'Damage by weapon type',key:'dd_plasma',ks:['dd_laser','dd_plasma','dd_missile','dd_torpedo','dd_bomb','dd_lightning','dd_flame','dd_dgun','dd_emg','dd_nuke','dd_explosion','dd_other']},
  {id:'taken',t:'Damage taken by target',key:'dt_building',ks:['dt_building','dt_commander','dt_bot','dt_vehicle','dt_hover','dt_air','dt_ship','dt_sub','dt_t1','dt_t2','dt_t3','dt_light','dt_heavy']},
  {id:'cov',t:'Area covered',key:'cov',ks:['cov','cov_u','cov_t','cov_aa','cov_shield','cov_anuke']},
- {id:'sense',t:'Sight & sensors',key:'cov_radar',ks:['cov_sight','cov_asight','cov_radar','cov_sonar','cov_jam','cov_sjam','cov_seis']},
+ {id:'sense',t:'Sight and sensors',key:'cov_radar',ks:['cov_sight','cov_asight','cov_radar','cov_sonar','cov_jam','cov_sjam','cov_seis']},
  {id:'bp',t:'Build power',key:'bp',ks:['bp','bpu','bpshare']},
- {id:'conv',t:'Conversion & reclaim',key:'conv_m',ks:['conv_cap','conv_use','conv_e','conv_m','rec_m','rec_e','rev','rev_m']},
- {id:'prod',t:'Produced & wasted',key:'m_excess',ks:['m_prod','e_prod','m_excess','e_excess']},
+ {id:'conv',t:'Conversion and reclaim',key:'conv_m',ks:['conv_cap','conv_use','conv_e','conv_m','rec_m','rec_e','rev','rev_m']},
+ {id:'prod',t:'Produced and wasted',key:'m_excess',ks:['m_prod','e_prod','m_excess','e_excess']},
 ];
 const val=(p,s,k)=>{if(s==='guess')return k==='army'?p.guess:undefined;const o=p[s];if(!o)return;
  if(k==='mbank')return 100*o.m/Math.max(1,o.msto);if(k==='ebank')return 100*o.e/Math.max(1,o.esto);return o[k]};
-const col=s=>`var(--${s})`;
-const fmt=(v,u)=>v==null?'–':(Math.abs(v)>=100?Math.round(v).toLocaleString():(+v).toFixed(1))+u;
-const mm=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
-const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-// ticks on a nice top (1, 2 or 5 x 10^n): five steps (20 -> 4s, 50 -> 10s, never 12.5 shown as 13); a small whole top, one a unit
-function TK(m){return m>=1&&m<5?Math.round(m):5}
-const TL=v=>v<10&&v%1?v.toFixed(1):Math.round(v).toLocaleString();
-function nice(m){if(m<=0)return 1;const e=10**Math.floor(Math.log10(m)),f=m/e;return (f<=1?1:f<=2?2:f<=5?5:10)*e}
-
-// the replay: the whole game (FULL) cut at the cursor; axes stay those of the whole game, so nothing rescales as it plays
-let FULL=null,RP=null,HISTD=null;
-// a small multiple: three gridlines, compact axis numbers (12k, 1.5M), the same time axis in every chart
-const kf=v=>{const a=Math.abs(v);return a>=1e6?+(v/1e6).toFixed(a>=1e7?0:1)+'M':a>=1e3?+(v/1e3).toFixed(a>=1e4?0:1)+'k':String(+v.toFixed(v%1?1:0))};
-function chart(c,P){
- const W=300,H=128,L=32,R=6,T=6,B=20,w=W-L-R,h=H-T-B,AP=RP?FULL.pts:P;
- const tmax=RP?RP.end:Math.max(60,...P.map(p=>p.t));
- // the axis follows the truth; a wild guess is clipped at the top, not allowed to flatten both sides (rs226 19:46: 88424448000)
- const ymax=c.max||nice(Math.max(1,...AP.flatMap(p=>c.s.filter(s=>s!=='guess').map(s=>val(p,s,c.k)||0)))*1.05);
- const x=t=>L+w*t/tmax,y=v=>T+h-h*Math.min(v,ymax)/ymax;let g='';
- for(let i=0;i<=2;i++){const v=ymax*i/2;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-5} y=${y(v)+4} text-anchor=end>${kf(v)}</text>`}
- const step=nice(tmax/60/4)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-4} text-anchor=middle>${t/60}:00</text>`;
- for(const s of c.s){const pp=P.filter(p=>val(p,s,c.k)!=null);if(!pp.length)continue;
-  const d=pp.map((p,i)=>`${i?'L':'M'}${x(p.t).toFixed(1)},${y(val(p,s,c.k)).toFixed(1)}`).join('');
-  g+=`<path d="${d}" fill=none stroke="${col(s)}" stroke-width=1.8 stroke-linejoin=round stroke-linecap=round ${s==='guess'?'stroke-dasharray="5 4"':''} />`;
-  const l=pp[pp.length-1];g+=`<circle cx=${x(l.t)} cy=${y(val(l,s,c.k))} r=3.2 fill="${col(s)}" stroke="var(--card)" stroke-width=1.5 />`}
- g+=`<line class=xh y1=${T} y2=${T+h} stroke="var(--faint)" stroke-dasharray="2 3" visibility=hidden /><rect class=hit x=${L} y=${T} width=${w} height=${h} fill=transparent />`;
- return {svg:`<svg viewBox="0 0 ${W} ${H}" role=img aria-label="${c.t}">${g}</svg>`,x,tmax,L,w,W};
-}
-
 // unit codes shown as the game names them (owner, 2026-12-08: "unit codes suck make them real unit names"): every
 // armX/corX/legX in notes, tool output and log lines becomes its in-game name, from the run's names list
 let NAMED=null;
 function setNames(N){const ks=Object.keys(N||{}).filter(k=>/^(arm|cor|leg)[a-z0-9_]+$/.test(k)&&N[k]&&N[k]!==k).sort((a,b)=>b.length-a.length);
  NAMED=ks.length?{re:new RegExp('\\b('+ks.join('|')+')\\b','g'),N}:null}
 const named=s=>NAMED?String(s).replace(NAMED.re,c=>NAMED.N[c]):String(s);
-// a small Markdown reader for the notes: headings, lists, bold, code, tables shown as preformatted text
+// a small Markdown reader for the notes: headings, lists, bold, code, tables
 function md(src){
  src=named(src||'');
- const inl=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+ const inl=s=>esc(s).replace(/`([^`]+)`/g,'<code>$1</code>').replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/(^|[\s(])\*([^*\s][^*]*)\*(?=[\s).,;:]|$)/g,'$1<i>$2</i>');
  let h='',list=0,pre=0;
  // a wrapped line (not a heading, item, table row or blank) continues the line before it
  const lines=[];
@@ -373,14 +393,14 @@ function md(src){
   else lines.push(line);
  }
  for(const line of lines){
-  if(/^\s*\|/.test(line)){if(list){h+='</ul>';list=0}if(!pre){h+='<pre>';pre=1}h+=esc(line)+'\n';continue}
-  if(pre){h+='</pre>';pre=0}
+  if(/^\s*\|/.test(line)){if(list){h+='</ul>';list=0}const c=line.trim().replace(/^\||\|$/g,'').split('|').map(x=>x.trim());if(c.every(x=>/^:?-*:?$/.test(x)))continue;const e=pre?'td':'th';if(!pre){h+='<div class=scroll><table class=grid>';pre=1}h+='<tr>'+c.map(x=>`<${e}>${inl(x)}</${e}>`).join('')+'</tr>';continue}
+  if(pre){h+='</table></div>';pre=0}
   const hd=line.match(/^(#{1,6})\s+(.*)/),li=line.match(/^(\s*)[-*]\s+(.*)/),ol=line.match(/^\s*\d+\.\s+(.*)/);
   if(li||ol){if(!list){h+='<ul>';list=1}h+=`<li${li&&li[1].length?' class=sub':''}>${inl(li?li[2]:ol[1])}</li>`;continue}
   if(list){h+='</ul>';list=0}
   if(hd)h+=`<h4>${inl(hd[2])}</h4>`;else if(line.trim())h+=`<p>${inl(line)}</p>`;
  }
- if(list)h+='</ul>';if(pre)h+='</pre>';
+ if(list)h+='</ul>';if(pre)h+='</table></div>';
  return h;
 }
 function spark(pm,last){
@@ -388,660 +408,416 @@ function spark(pm,last){
  const mx=Math.max(1,...vals),w=Math.max(1,vals.length);
  return `<svg viewBox="0 0 ${w} 10" preserveAspectRatio="none" width="100%" height="14" aria-hidden="true">${vals.map((v,i)=>v?`<rect x="${i+.1}" y="${10-10*v/mx}" width=".8" height="${10*v/mx}" rx=".2" fill="var(--a,var(--us))"/>`:'').join('')}</svg>`;
 }
-async function renderOverview(run){
- let O;try{O=await (await fetch('overview.json?run='+encodeURIComponent(run))).json()}catch(e){return}
- if(O.error){$('#subs').textContent=O.error;return}
- const S=O.subsystems||[];
- const last=Math.max(0,...S.flatMap(s=>Object.keys(s.per_min).map(Number)));
- $('#subs').innerHTML=`<table><thead><tr><th>log</th><th>written by</th><th class=r>lines</th><th>per minute 0-${last}</th></tr></thead><tbody>${
-  S.map(s=>`<tr data-tag="${esc(s.tag)}" class="${s.n?'':'silent'}"><td><code>${esc(s.tag)}</code></td><td>${esc(s.src.join(', ')||'harness')}</td><td class=r>${s.n}</td><td>${s.n?spark(s.per_min,last):'silent'}</td></tr>`).join('')}</tbody></table>`;
- $('#subs').querySelectorAll('tr[data-tag]').forEach(tr=>tr.onclick=async()=>{
-  const tag=tr.dataset.tag,box=$('#sublog');
-  if(!box.hidden&&box.dataset.tag===tag){box.hidden=true;return}
-  const L=await (await fetch(`log.json?run=${encodeURIComponent(run)}&tag=${encodeURIComponent(tag)}`)).json();
-  box.dataset.tag=tag;box.hidden=false;box.textContent=L.lines.length?named(L.lines.join('\n')):tag+': no lines in this game';
- });
- $('#tools').innerHTML=(O.tools||[]).map(t=>`<details class="tool"><summary><b>${esc(t.name)}</b> <span class="mut">${esc(t.what)}</span>${t.rc?` <span class="bad">exit ${t.rc}</span>`:''}</summary><div class="mut small"><code>${esc(t.cmd)}</code> · ${esc(t.at||'')}${t.secs!=null?` · ${t.secs}s`:''}</div><pre class="log">${esc(named(t.text||''))}</pre></details>`).join('')||'<p>no tool output yet: <code>python tools/overview.py '+esc(run)+'</code></p>';
-}
-let notesRun=null;
-function renderNotes(D){
- if(notesRun===D.run)return;notesRun=D.run;setNames(D.names);
- renderOverview(D.run);
- const N=D.notes||{};
- $('#notes-ours').innerHTML=N.ours?md(N.ours):'<p>no notes of ours on this game yet</p>';
- $('#notes-spec').innerHTML=N.spectator?md(N.spectator):'<p>no spectator note yet (written while the game plays)</p>';
-}
-
-// what the issues opened by hand talk about (#145 extractor upgrades and tech 2, #125 spots, turrets, defences, #48
-// scouting, radar, counter-intelligence, sight), each over the game: ours, the opponent's, each same-map 1v1 winner's
-let topicKey='';
-// the same-map winners' average every 10 s: the mean of those still playing (each its last value so far)
-function wavg(W,key){const out=[],end=Math.max(0,...W.map(w=>w[1]));
- for(let t=0;t<=end;t+=10){const v=W.filter(w=>w[1]>=t).map(w=>{const p=(w[2][key]||[]).filter(q=>q[0]<=t);return p.length?p[p.length-1][1]:null}).filter(v=>v!=null);
-  if(v.length)out.push([t,+(v.reduce((a,b)=>a+b,0)/v.length).toFixed(1)])}return out}
-function renderTopics(D){
- const T=D.topics;if(!T)return;const k=JSON.stringify([T.us,T.them,RP&&RP.t,D.pts&&D.pts.length]);if(k===topicKey)return;topicKey=k;
- const cov=s=>(D.pts||[]).filter(p=>p[s]&&p[s].cov_sight!=null).map(p=>[p.t,p[s].cov_sight]);
- const us=Object.assign({},T.us,{sight:cov('us')}),them=Object.assign({},T.them,{sight:cov('them')});
- $('#topicnote').textContent=`each chart a thing an open issue asks about (the issue named), standing units every 5 s from the unit history · dashed: ${T.which} (deep capture), each to the end of the game it won`+(T.spots?` · the map has ${T.spots} metal spots`:'');
- $('#topics').innerHTML=T.defs.map(([key,iss,title,sub,unit])=>lineChart(`${esc(title)} <span class=mut style="font-weight:500">${esc(iss)}</span>`,esc(sub),
-  [{n:NM.us,c:'var(--us)',pts:us[key]||[]},{n:NM.them,c:'var(--them)',pts:them[key]||[]}]
-  .concat(T.winners.map(([name,end,ser])=>({n:'winner '+name,c:'var(--mut)',dash:1,pts:ser[key]||[]})))
-  .concat(T.winners.length>1?[{n:`winners' average`,c:'var(--fg)',pts:wavg(T.winners,key)}]:[]),unit)).join('');
- for(const c of $('#topics').querySelectorAll('.card'))hoverTip(c,c.querySelector('.tip'));
-}
-
-function render(D){
- NM={us:(D.sides&&D.sides.us.short)||'Anarva',them:(D.sides&&D.sides.them.short)||'enemy',guess:'guess'};
- if(NM.us===NM.them){NM.us+=' (ours)';NM.them+=' (theirs)'}
- // the gates first, under the tiles: what ended or would end this game (owner, 2026-12-11)
- const gb=$('#gatebox'),gh=versionCard(D)+gateCard(D);if(gb.dataset.k!==gh){gb.innerHTML=gh;gb.dataset.k=gh}
- $('#vs').textContent=D.sides?`${D.sides.us.name} vs ${D.sides.them.name}`:'';
- $('#h1').firstChild.textContent=(D.sides?D.sides.us.short:'Anarva')+' ';
- $('#sidelegend').innerHTML=`<span><i style="background:var(--us)"></i>${esc(NM.us)}</span><span><i style="background:var(--them)"></i>${esc(NM.them)}</span>`+(D.anarvas>1?'':`<span><i class="dash"></i>our guess of their army</span>`);
- $('#stt').textContent=D.status;
- const R=(D.result||'').split(' ')[0];
- $('#st').className='pill '+(D.status==='live'?'live':'')+(R==='WIN'?' win':R==='LOSS'?' loss':'')+(RP&&!D.result?' rpl':'');
- renderNotes(D);renderTopics(D);
- $('#tlnote').textContent=D.anarvas>1?`every decision the ${D.anarvas} Anarva AIs logged (one log, not told apart), by game time · hover a mark`:'every decision Anarva logged, by game time · hover a mark';
- $('#sw').textContent=D.swing||'';
- // two tabs: the real games and those played in memory (runs/sim/<name>); the list shows the open run's kind
- const isSim=r=>r.startsWith('sim/'),simTab=TAB??isSim(D.run||'');
- $('#tabreal').classList.toggle('on',!simTab);$('#tabsim').classList.toggle('on',simTab);
- $('#tabreal').setAttribute('aria-selected',!simTab);$('#tabsim').setAttribute('aria-selected',simTab);
- $('#run').innerHTML=D.runs.filter(r=>isSim(r)===simTab).map(r=>`<option value="${esc(r)}" ${r===D.run?'selected':''}>${{win:'\u{1F7E2} ',loss:'\u{1F534} ',draw:'\u26AA '}[(D.outcomes||{})[r]]||''}${esc(r)}${(D.maps||{})[r]?' · '+esc(D.maps[r]):''}</option>`).join('');
- const P=D.pts||[],l=P[P.length-1];
- if(l){
-  const tile=(k,a,b,extra)=>{const r=b?a/b:1,cls=r>=1.1?'up':r<0.9?'down':'even',lab=r>=1.1?'ahead':r<0.9?'behind':'even';
-   return `<div class=tile><div class=k>${k} · ${esc(NM.us)} / ${esc(NM.them)}</div><div class=v>${fmt(a,'')} <span>/ ${fmt(b,'')}</span></div><div class=d title="${esc(String(lab))} ${esc(String(extra||'').replace(/<[^>]+>/g,''))}"><span class=${cls}>${lab}${b?` ${r>=1?'+':''}${Math.round((r-1)*100)}%`:''}</span>${extra||''}</div></div>`};
-  // the tiles: the few that matter at a glance; buildings and the rest are in the stats groups below
-  let gt='';if(l.guess!=null){const r=l.guess/Math.max(1,l.them.army);gt=` <span class=mut>· our guess ${fmt(l.guess,'')}</span> <span class=${Math.abs(r-1)<.25?'up':'down'}>(${r>=1?'+':''}${Math.round((r-1)*100)}%)</span>`}
-  $('#tiles').innerHTML=`<div class=tile><div class=k>Game clock</div><div class=v>${mm(l.t)}</div><div class="d even">${esc(D.run)}${D.map?' · '+esc(D.map):''}</div></div>`+
-   tile('Metal income',l.us.minc,l.them.minc)+tile('Army',l.us.army,l.them.army,gt)+tile('Killed (metal)',l.us.killed,l.them.killed)+(l.us.killed_n!=null&&l.them.killed_n!=null?tile('Units killed',l.us.killed_n,l.them.killed_n):'');
- } else $('#tiles').innerHTML='';
- $('#statlegend').innerHTML=`<span><i style="background:var(--us)"></i>${esc(NM.us)}</span><span><i style="background:var(--them)"></i>${esc(NM.them)}</span>`+(D.anarvas>1?'':'<span><i class=dash></i>our guess of their army</span>')+'<span>· hover a title for what it counts</span>';
- const src=D.statsrc||{},fb=Object.entries(src).filter(([k,v])=>v!=='harness'&&!v.startsWith('none:'));
- $('#morenote').textContent=((D.run||'').startsWith('sim/')?'played in memory: no engine, so no harness stats; the decisions below are what the brain logged':Object.values(src).includes('harness')?'further stats from the harness team lines':'this game\'s harness predates the further stats: each group lists what it did not record (a game from 2026-12-08 on has them all)')+
-  (fb.length?' · '+fb.map(([k,v])=>`${k} from ${v}`).join(' · '):'');
- LAST={P,AP:RP?FULL.pts:P,D};stats();
- $('#checks').innerHTML=(D.checks||[]).map(esc).join('\n');
- $('#army').innerHTML=(D.army||[]).map(esc).join('\n');
-}
-// ---------- stats: groups of small multiples, then the totals in the same groups ----------
-// open/closed per group is kept in this browser (localStorage `statgroups`); a closed group draws nothing
-let LAST=null;
-const SG=(()=>{try{return JSON.parse(localStorage.getItem('statgroups'))||{}}catch(e){return {}}})();
-const isOpen=g=>g.id in SG?!!SG[g.id]:!!g.open;
-const TOTG={id:'tot',t:'Totals by team',open:1};
-function statSkeleton(){const host=$('#stats');if(host.dataset.built)return;host.dataset.built=1;
- for(const g of [...GROUPS,TOTG]){const d=document.createElement('details');d.className='sgrp';d.id='g-'+g.id;d.open=isOpen(g);
-  d.innerHTML=`<summary><h3>${g.t}</h3><span class=meta></span><span class=kv></span></summary><div class=body></div>`;
-  // the first toggle event is the page setting the default: only a change is remembered
-  d.addEventListener('toggle',()=>{if(d.open!==isOpen(g)){SG[g.id]=d.open?1:0;localStorage.setItem('statgroups',JSON.stringify(SG))}allLabel();if(d.open)stats()});
-  host.appendChild(d)}
- $('#sall').onclick=()=>{const ds=[...document.querySelectorAll('details.sgrp')],o=ds.some(d=>!d.open);ds.forEach(d=>{d.open=o})};
-}
-function allLabel(){$('#sall').textContent=[...document.querySelectorAll('details.sgrp')].some(d=>!d.open)?'open all':'close all'}
-// the latest value of a stat, ours / theirs, for a chart's title line and a closed group's line
-function now(c,P){const l=P[P.length-1];if(!l)return '';const a=val(l,'us',c.k),b=val(l,'them',c.k);if(a==null&&b==null)return '';
- const f=v=>v!=null&&Math.abs(v)>=1e4?kf(v)+c.u:fmt(v,c.u); // 4.7M, not 4,711,701: the title keeps its room
- return `<b class=u>${f(a)}</b> / <b class=t>${f(b)}</b>`}
-function stats(){if(!LAST)return;statSkeleton();const {P,AP,D}=LAST;
- const has=c=>AP.some(p=>c.s.some(s=>val(p,s,c.k)!=null));
- for(const g of GROUPS){const d=$('#g-'+g.id),cs=g.ks.map(k=>ST[k]),on=cs.filter(has),off=cs.filter(c=>!has(c));
-  d.querySelector('.meta').textContent=on.length?`${on.length} chart${on.length===1?'':'s'}${off.length?` · ${off.length} not recorded`:''}`:'not recorded in this game';
-  d.querySelector('.kv').innerHTML=has(ST[g.key])?`${ST[g.key].t} ${now(ST[g.key],P)}`:'';
-  const body=d.querySelector('.body');if(!d.open){body.innerHTML='';continue}
-  const why=c=>((D.statsrc||{})[c.k]||'').startsWith('none:')?` (${D.statsrc[c.k].slice(5).trim()})`:'';
-  body.innerHTML=`${on.length?'<div class=sm></div>':''}${off.length?`<p class=nrec>not recorded in this game: ${off.map(c=>c.t+why(c)).join(', ')}</p>`:''}`;
-  if(on.length)charts(body.querySelector('.sm'),on,P)}
- allLabel();totals(D)}
-// a total for one team: its last line, with the ratios worked out as the charts do
-function tval(t,k){if(k==='mbank')return t.msto?100*t.m/t.msto:undefined;if(k==='ebank')return t.esto?100*t.e/t.esto:undefined;
- if(k==='bpu')return t.bp_used;if(k==='bpshare')return t.bp_used!=null&&t.bp?100*t.bp_used/t.bp:undefined;
- if(k==='eratio')return t.einc!=null&&t.minc?t.einc/t.minc:undefined;return t[k]}
-// transposed: a row per stat, grouped as the charts are, a column per team (its side's color under the header)
-function totals(D){const T=D.totals,d=$('#g-tot'),body=d.querySelector('.body');
- const at=T&&T.length?mm(Math.max(...T.map(t=>t.t))):'';
- d.querySelector('.meta').textContent=at?`each team's last line, at ${at}: cumulative at the end (or now, while live)`:'';
- if(!d.open){body.innerHTML='';return}
- if(!T||!T.length){body.innerHTML=`<p class=nrec>${RP&&FULL.totals&&FULL.totals.length?'shown when the replay reaches the end':'–'}</p>`;return}
- const missing=[];let rows='';
- for(const g of GROUPS){const ks=g.ks.filter(k=>{const any=T.some(t=>tval(t,k)!=null);if(!any)missing.push(ST[k].t);return any});
-  if(!ks.length)continue;
-  rows+=`<tr class=g><td colspan=${T.length+1}>${g.t}</td></tr>`+ks.map(k=>`<tr><td class=k title="${esc(ST[k].p)}">${ST[k].t}</td>${T.map(t=>`<td>${fmt(tval(t,k),ST[k].u)}</td>`).join('')}</tr>`).join('')}
- body.innerHTML=`<div class="card tot"><table><thead><tr><th></th>${T.map(t=>`<th class=${t.side}>${t.team} · ${esc(t.ai)}<small>${esc(NM[t.side]||t.side)}${t.faction?' · '+esc(t.faction):''}</small></th>`).join('')}</tr></thead><tbody>${rows}</tbody></table>`+
-  `${missing.length?`<p class=nrec style="margin:8px 0 2px">not recorded in this game: ${missing.join(', ')}</p>`:''}</div>`;
- body.style.paddingBottom='12px'}
-function charts(host,list,P){host.innerHTML='';
- for(const c of list){const card=document.createElement('div');card.className='card';
-  const r=chart(c,P);
-  card.innerHTML=`<div class=hd><h2 title="${esc(c.p)}">${c.t}</h2><span class=now>${now(c,P)}</span></div>${r.svg}<div class=tip></div>`;host.appendChild(card);
-  const svg=card.querySelector('svg'),tip=card.querySelector('.tip'),xh=svg.querySelector('.xh'),hit=svg.querySelector('.hit');
-  hit.addEventListener('mousemove',e=>{if(!P.length)return;const b=svg.getBoundingClientRect(),sx=(e.clientX-b.left)*r.W/b.width,t=(sx-r.L)/r.w*r.tmax;
-   const p=P.reduce((a,q)=>Math.abs(q.t-t)<Math.abs(a.t-t)?q:a,P[0]);
-   xh.setAttribute('x1',r.x(p.t));xh.setAttribute('x2',r.x(p.t));xh.setAttribute('visibility','visible');
-   tip.innerHTML=`<b>${mm(p.t)}</b> <span class=mut>${c.t}</span>`+c.s.filter(s=>val(p,s,c.k)!=null).map(s=>`<div class=r><i style="background:${col(s)}"></i>${NM[s]} ${fmt(val(p,s,c.k),c.u)}</div>`).join('');
-   tip.style.display='block';const px=e.clientX-card.getBoundingClientRect().left;tip.style.left=Math.max(4,Math.min(px+12,card.clientWidth-tip.offsetWidth-6))+'px';tip.style.top='30px'});
-  hit.addEventListener('mouseleave',()=>{tip.style.display='none';xh.setAttribute('visibility','hidden')});
- }
-}
-
-let mapRun=null,MAP=null;
-const isDark=()=>{const t=document.documentElement.dataset.theme;return t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches)};
-// a theme change repaints what is drawn from colors rather than CSS variables: the ground (canvas)
-function themeChanged(){themeLabel();mapRun=null;paint()}
-$('#theme').onclick=e=>{if(e.altKey){localStorage.removeItem('theme');themeSet(THQ)}
- else{const t=isDark()?'light':'dark';localStorage.setItem('theme',t);themeSet(t)}themeChanged()};
-matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{if(!document.documentElement.dataset.theme)themeChanged()});
-themeLabel();
-async function drawGround(D){
- if(!D.hasmap){ // no ground recorded (games before rs107): a plain field the size of everything we know of
-  const xs=[...(D.plan&&D.plan.box?[D.plan.box[2]]:[]),...(D.plan&&D.plan.theirs?[D.plan.theirs[0]]:[]),...(D.armyd||[]).map(a=>a[2]),...(D.scouts||[]).map(a=>a[1])];
-  const zs=[...(D.plan&&D.plan.box?[D.plan.box[3]]:[]),...(D.armyd||[]).map(a=>a[3]),...(D.scouts||[]).map(a=>a[2])];
-  const X=Math.ceil(Math.max(1024,...xs)/1024)*1024,Z=Math.ceil(Math.max(1024,...zs)/1024)*1024;
-  $('#mapbox').style.display='';MAP={x:X,z:Z,name:(D.map||'map unknown')+' (ground not recorded)'};mapRun=null;const cv=$('#ground');cv.width=X/64;cv.height=Z/64;
-  const cx=cv.getContext('2d');cx.fillStyle=getComputedStyle(document.body).getPropertyValue('--grid');cx.fillRect(0,0,cv.width,cv.height);return}
- $('#mapbox').style.display='';
- if(mapRun===D.run&&MAP)return;
- const r=await fetch('map.json?run='+encodeURIComponent(D.run));const M=await r.json();if(M.error||!M.h)return;MAP=M;mapRun=D.run;
- const Hh=M.h,nz=Hh.length,nx=Hh[0].length,cv=$('#ground');cv.width=nx;cv.height=nz;
- const cx=cv.getContext('2d'),img=cx.createImageData(nx,nz);let lo=1e9,hi=-1e9;
- for(const row of Hh)for(const v of row){lo=Math.min(lo,v);hi=Math.max(hi,v)}
- const dk=isDark(),a=dk?[38,42,36]:[188,195,176],b=dk?[104,100,88]:[244,240,226],wa=dk?[30,46,66]:[160,190,214];
- for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){
-  const v=Hh[j][i],t=Math.max(0,v-Math.max(lo,0))/Math.max(1,hi-Math.max(lo,0));
-  const dx=Hh[j][Math.min(nx-1,i+1)]-Hh[j][Math.max(0,i-1)],dz=Hh[Math.min(nz-1,j+1)][i]-Hh[Math.max(0,j-1)][i];
-  const k=1+Math.max(-1,Math.min(1,-(dx+dz)/(3*M.step)))*0.45,c=v<0?wa:[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t],o=4*(j*nx+i);
-  img.data[o]=c[0]*k;img.data[o+1]=c[1]*k;img.data[o+2]=c[2]*k;img.data[o+3]=255}
- cx.putImageData(img,0,0);
-}
-// Every kind of unit its own mark (owner, 2026-12-01: "every unit should have its own icon or color or both so we can
-// actually know what is going on"): the shape says what it is (commander, fighter, constructor, lab, tower, building), the
-// fill which kind, the ring whose. A kind keeps its color for the whole game: colors go out in the order kinds are first
-// seen, within their shape, never by rank.
-const UPAL=['#00b894','#f2a600','#ec4647','#6a4ce2','#ee7fac','#0a8f1f','#13a8c2','#9b6b4f','#97c23a','#6b7685','#c0398f','#3f4fbf'];
-const ROLES=[['com','commander'],['arm','fighter'],['con','constructor'],['fac','lab'],['def','tower'],['eco','building']];
-let KEY={run:null,of:{},n:{}};
-let HL=null; // the kind hovered in the legend: {k: name, s: side}
-const roleOf=(fl,name)=>/Commander/.test(name)?'com':fl&4?'fac':fl&8?'con':fl&1?(fl&2?'arm':'con'):fl&2?'def':'eco';
-function keyOf(run,name,fl){
- if(KEY.run!==run)KEY={run,of:{},n:{}};
- let k=KEY.of[name];if(k)return k;
- const r=roleOf(fl,name),i=KEY.n[r]=(KEY.n[r]||0)+1;
- return KEY.of[name]={r,c:UPAL[(i-1)%UPAL.length],dot:i>UPAL.length};
-}
-function shape(r,x,y,q){const p=pts=>'M'+pts.map(([a,b])=>`${(x+a*q).toFixed(1)},${(y+b*q).toFixed(1)}`).join('L')+'Z';
- if(r==='com')return star(x,y,q*1.25);
- if(r==='arm')return p([[0,-1.15],[1.05,.8],[-1.05,.8]]);
- if(r==='con')return p([[0,-1.15],[1.15,0],[0,1.15],[-1.15,0]]);
- if(r==='def'){const h=[];for(let i=0;i<6;i++){const a=Math.PI/3*i;h.push([Math.cos(a),Math.sin(a)])}return p(h)}
- return p([[-1,-1],[1,-1],[1,1],[-1,1]])}
-const SIZE={com:1.15,arm:.6,con:.6,fac:1.25,def:.6,eco:.5};
-function mark(k,x,y,q,ring,sw,bld,extra){
- return `<path d="${shape(k.r,x,y,q)}" fill="${k.c}" fill-opacity="${bld?.3:1}" stroke="${ring}" stroke-width=${sw} stroke-linejoin=round ${bld?`stroke-dasharray="${sw*1.6} ${sw}"`:''} ${extra||''}/>`+
-  (k.dot?`<circle cx=${x} cy=${y} r=${q*.32} fill="var(--card)" pointer-events=none />`:'')}
-function swatch(k,ring){return `<svg viewBox="-9 -9 18 18" aria-hidden="true">${mark(k,0,0,6,ring,1.8,false)}</svg>`}
-function drawUnits(D){
- const tip=$('#utip');
- $('#shapes').innerHTML=ROLES.map(([r,n])=>`<span><svg viewBox="-9 -9 18 18">${mark({r,c:'var(--faint)'},0,0,6,'var(--fg)',1.2,false)}</svg> ${n}</span>`).join(' ')+
-  ` · <i class="ms us"></i>${esc(NM.us)} ring <i class="ms them"></i>${esc(NM.them)} ring · dashed: being built · dashed circle: start`;
- if(!MAP){$('#counts').innerHTML='';return}
- $('#mapnote').textContent=D.unote||`${MAP.name} · units at ${mm((D.uframe||0)/30)}`;
- const sv=$('#units');sv.setAttribute('viewBox',`0 0 ${MAP.x} ${MAP.z}`);sv.setAttribute('preserveAspectRatio','none');
- const s=MAP.x/110;let g='';
- // first sight decides a kind's color: the most numerous kinds of a first snapshot get the first colors
- const tally={};for(const u of D.units||[])tally[u[2]]=(tally[u[2]]||0)+1;
- for(const u of [...(D.units||[])].sort((p,q)=>tally[q[2]]-tally[p[2]]||(p[2]<q[2]?-1:1)))keyOf(D.run,u[2],u[7]);
- for(const [t,[x,z]] of Object.entries(D.starts||{}))g+=`<circle cx=${x} cy=${z} r=${s*3} fill=none stroke="${col(sideOf(D,t))}" stroke-width=${s/5} stroke-dasharray="${s/1.5} ${s/2}" opacity=.7 />`;
- const order=['eco','def','fac','con','arm','com'];
- const U=[...(D.units||[])].sort((p,q)=>order.indexOf(keyOf(D.run,p[2],p[7]).r)-order.indexOf(keyOf(D.run,q[2],q[7]).r));
- for(const [t,code,name,x,z,hp,bp,fl] of U){
-  const k=keyOf(D.run,name,fl),bld=bp<100,ring=col(sideOf(D,t));
-  const d=`data-u="${esc(name)} · ${esc(NM[sideOf(D,t)])} (team ${t})${bld?` · being built ${bp}%`:''} · health ${hp}%"`;
-  g+=`<g data-k="${esc(name)}" data-s="${sideOf(D,t)}">`+mark(k,x,z,s*SIZE[k.r],ring,s/4.5,bld,d)+'</g>'}
- sv.innerHTML=mapPlan(D,s)+g;
- sv.onmousemove=e=>{const el=e.target.closest('[data-u]'),bx=$('#mapbox').getBoundingClientRect();if(!el){tip.style.display='none';return}
-  tip.textContent=el.dataset.u;tip.style.display='block';tip.style.left=Math.max(4,Math.min(e.clientX-bx.left+12,bx.width-tip.offsetWidth-6))+'px';tip.style.top=(e.clientY-bx.top+14)+'px'};
- sv.onmouseleave=()=>tip.style.display='none';
- const cnt=sd=>{const m={};for(const u of D.units||[])if(sideOf(D,u[0])===sd&&u[6]>=100)m[u[2]]=(m[u[2]]||0)+1;
-  const ring=col(sd);let h='';
-  for(const [r,n] of ROLES){const e=Object.entries(m).filter(([nm])=>KEY.of[nm]&&KEY.of[nm].r===r).sort((p,q)=>q[1]-p[1]);
-   if(e.length)h+=`<h4>${n}s</h4>`+e.map(([nm,c])=>`<div class=k data-k="${esc(nm)}" data-s="${sd}">${swatch(KEY.of[nm],ring)}<b>${c}</b> ${esc(nm)}</div>`).join('')}
-  return h||'–'};
- $('#counts').innerHTML=`<div><h3><i class="ms us"></i>${esc(NM.us)}</h3>${cnt('us')}</div><div><h3><i class="ms them"></i>${esc(NM.them)}</h3>${cnt('them')}</div>`;
- // hover a kind: light up its marks (kept across the page's refreshes while the pointer stays on it)
- const lit=()=>{const h=HL&&[...sv.querySelectorAll('g[data-k]')].filter(el=>el.dataset.k===HL.k&&el.dataset.s===HL.s);
-  sv.classList.toggle('hl',!!HL);for(const el of sv.querySelectorAll('g.on'))el.classList.remove('on');if(h)for(const el of h)el.classList.add('on');
-  for(const el of $('#counts').querySelectorAll('.k[data-k]'))el.classList.toggle('on',!!HL&&el.dataset.k===HL.k&&el.dataset.s===HL.s)};
- const C0=$('#counts');
- C0.onmouseover=e=>{const el=e.target.closest('.k[data-k]');const n=el?{k:el.dataset.k,s:el.dataset.s}:null;if((n&&n.k)!==(HL&&HL.k)||(n&&n.s)!==(HL&&HL.s)){HL=n;lit()}};
- C0.onmouseleave=()=>{HL=null;lit()};
- lit();
-}
-
-// ---------- decisions ----------
-const C=i=>`var(--c${i+1})`;
-const nameOf=(D,c)=>(D.names&&D.names[c])||c;
-function cats(list){const n={};for(const x of list)n[x]=(n[x]||0)+1;return Object.keys(n).sort((a,b)=>n[b]-n[a]).slice(0,8)}
-function legend(ks,lab){return `<div class=lg>${ks.map((k,i)=>`<span><i style="background:${C(i)}"></i>${esc(lab?lab(k):k)}</span>`).join('')}</div>`}
-function hoverTip(host,tip){host.onmousemove=e=>{const el=e.target.closest('[data-u]'),b=host.getBoundingClientRect();if(!el){tip.style.display='none';return}
- tip.innerHTML=el.dataset.u;tip.style.display='block';tip.style.left=Math.max(4,Math.min(e.clientX-b.left+12,b.width-tip.offsetWidth-6))+'px';tip.style.top=(e.clientY-b.top+16)+'px'};
- host.onmouseleave=()=>tip.style.display='none'}
-
-function timeline(D){
- const tmax=RP?RP.end:Math.max(60,...(D.pts||[]).map(p=>p.t),...(D.picks||[]).map(p=>p[0]));
- const W=1200,L=110,R=10,lanes=['Lab made','Built','Builders chose','Army did','Scouts sent','Units fled'],LH=30,T=6,H=T+LH*lanes.length+22;
- const x=t=>L+(W-L-R)*t/tmax,y=i=>T+LH*i;let g='';
- lanes.forEach((n,i)=>{g+=`<rect x=${L} y=${y(i)+3} width=${W-L-R} height=${LH-6} rx=4 fill="var(--grid)" /><text class=ax x=${L-8} y=${y(i)+LH/2+4} text-anchor=end style="font-size:11.5px;fill:var(--mut)">${n}</text>`});
- const step=nice(tmax/60/8)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
- const roles=cats((D.fac||[]).map(f=>f[2]));
- for(const [t,u,r] of D.fac||[])g+=`<circle cx=${x(t)} cy=${y(0)+LH/2} r=5 fill="${C(roles.indexOf(r))}" stroke="var(--card)" stroke-width=1.5 data-u="<b>${mm(t)}</b> lab made ${esc(nameOf(D,u))} · ${r}" />`;
- for(const [t,u] of D.built||[])g+=`<rect x=${x(t)-1.5} y=${y(1)+6} width=3 height=${LH-12} rx=1 fill="var(--fg)" opacity=.55 data-u="<b>${mm(t)}</b> built ${esc(nameOf(D,u))}" />`;
- const kinds=cats((D.picks||[]).map(p=>p[1]));
- for(const [t,k,u,v,n] of D.picks||[])g+=`<rect x=${x(t)-1} y=${y(2)+5} width=2 height=${LH-10} fill="${C(kinds.indexOf(k))}" data-u="<b>${mm(t)}</b> builder chose ${k}: ${esc(nameOf(D,u))} · value ${Math.round(v)} of ${n} options" />`;
- const st=cats((D.armyd||[]).map(a=>a[1]));const A=D.armyd||[];
- for(let i=0;i<A.length;i++){const a=A[i],t2=i+1<A.length?A[i+1][0]:a[0]+1;
-  g+=`<rect x=${x(a[0])} y=${y(3)+5} width=${Math.max(1.5,x(t2)-x(a[0]))} height=${LH-10} fill="${C(st.indexOf(a[1]))}" data-u="<b>${mm(a[0])}</b> army: ${a[1]} at (${a[2]}, ${a[3]}) with ${a[4]} units<br>ours ${Math.round(a[5])} · thought they had ${Math.round(a[6])} · budget ${Math.round(a[7])}" />`}
- for(const [t,sx,sz] of D.scouts||[])g+=`<circle cx=${x(t)} cy=${y(4)+LH/2} r=4.5 fill="var(--c3)" stroke="var(--card)" stroke-width=1.5 data-u="<b>${mm(t)}</b> scout sent to (${sx}, ${sz})" />`;
- const F={};for(const [t,u] of D.flee||[]){const b=Math.floor(t/10);F[b]=(F[b]||0)+1}
- const fm=Math.max(1,...Object.values(F));for(const [b,c] of Object.entries(F))g+=`<rect x=${x(b*10)} y=${y(5)+5+(LH-10)*(1-c/fm)} width=${Math.max(1.5,x(10)-x(0)-1)} height=${(LH-10)*c/fm} fill="var(--c8)" data-u="<b>${mm(b*10)}</b> ${c} retreat orders in these 10 s" />`;
- $('#tl').innerHTML=`<div style="display:flex;flex-wrap:wrap;gap:0 28px">${legend(roles,r=>'lab: '+r)}${legend(kinds,k=>'builders: '+k)}${legend(st,s=>'army: '+s)}</div><svg viewBox="0 0 ${W} ${H}">${g}</svg>`;
- hoverTip($('#tl').parentElement,$('#ttip'));
-}
-
-function lineChart(title,sub,series,unit){ // series: [{n,c,pts:[[t,v]],dash,lab}] (lab: a name per point, in the hover)
- const W=420,H=170,L=44,R=8,T=8,B=22,w=W-L-R,h=H-T-B;const all=series.flatMap(s=>s.pts);
- const tmax=RP?RP.end:Math.max(60,...all.map(p=>p[0])),ymax=unit==='%'?Math.min(100,nice(Math.max(1,...all.map(p=>p[1]))*1.05)):nice(Math.max(1,...all.map(p=>p[1]))*1.05);
- if(RP)series=series.map(s=>({...s,pts:s.pts.filter(p=>p[0]<=RP.t)}));
- const x=t=>L+w*t/tmax,y=v=>T+h-h*Math.min(v,ymax)/ymax;let g='';
- for(let i=0,k=TK(ymax);i<=k;i++){const v=ymax*i/k;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${TL(v)}</text>`}
- const step=nice(tmax/60/5)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
- for(const s of series){if(!s.pts.length)continue;g+=`<path d="${s.pts.map((p,i)=>`${i?'L':'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('')}" fill=none stroke="${s.c}" stroke-width=2 stroke-linejoin=round ${s.dash?'stroke-dasharray="5 4"':''} />`;
-  for(const p of s.pts.filter((_,i,a)=>a.length<40||i%Math.ceil(a.length/40)==0||i==a.length-1))g+=`<circle cx=${x(p[0])} cy=${y(p[1])} r=6 fill=transparent data-u="<b>${mm(p[0])}</b> ${s.n}${s.lab?' '+s.lab[s.pts.indexOf(p)]:''} ${fmt(p[1],unit)}" />`}
- return `<div class=card><h2>${title}</h2><p>${sub}</p><div class=lg>${series.length<2?'':series.filter(s=>s.pts.length).map(s=>`<span><i style="background:${s.c}"></i>${s.n}</span>`).join('')}</div><svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
-
-function barChart(title,sub,rows,keys,lab){ // rows: [{t, counts:{k:n}}]
- const all=rows;if(RP)rows=rows.map(r=>r.t*60<RP.t?r:{t:r.t,c:{}});
- const W=420,H=170,L=36,R=8,T=8,B=22,w=W-L-R,h=H-T-B;const tot=r=>keys.reduce((a,k)=>a+(r.c[k]||0),0);
- const ymax=nice(Math.max(1,...all.map(r=>Math.max(tot(r),r.m||0)))),n=Math.max(1,rows.length),bw=w/n;let g='';
- const y=v=>T+h-h*v/ymax;for(let i=0,k=TK(ymax);i<=k;i++){const v=ymax*i/k;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${TL(v)}</text>`}
- rows.forEach((r,i)=>{let acc=0;keys.forEach((k,j)=>{const v=r.c[k]||0;if(!v)return;
-  g+=`<rect x=${L+i*bw+1} y=${y(acc+v)} width=${Math.max(1,bw-2)} height=${Math.max(0,y(acc)-y(acc+v)-1)} rx=1.5 fill="${C(j)}" data-u="<b>minute ${r.t+1}</b> ${esc(lab?lab(k):k)}: ${fmt(v,'')}" />`;acc+=v});
-  if(r.m!=null&&(!RP||r.t*60<RP.t))g+=`<rect x=${L+i*bw} y=${y(Math.min(r.m,ymax))-1} width=${bw} height=2 fill="var(--fg)" data-u="<b>minute ${r.t+1}</b> ${esc(r.mn||'measured')}: ${fmt(r.m,'')}" />`;
-  if(n<=20||i%Math.ceil(n/10)==0)g+=`<text class=ax x=${L+i*bw+bw/2} y=${H-6} text-anchor=middle>${r.t}</text>`});
- return `<div class=card><h2>${title}</h2><p>${sub}</p>${legend(keys,lab)}<svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
-
-function perMinute(list,key){const m={};for(const it of list){const t=Math.floor(it[0]/60),k=key(it);(m[t]=m[t]||{t,c:{}}).c[k]=(m[t].c[k]||0)+1}
- const last=Math.max(-1,...Object.keys(m).map(Number));return Array.from({length:last+1},(_,t)=>m[t]||{t,c:{}})}
-
-// queries, events, energy by origin and the wind (owner, 2026-12-08: "the most important chart should be queries per
-// minute" / "another chart: events per minute" / "an energy draw chart on the web interface split by origin" / "the wind
-// blow chart should probably also be there")
 const EVN={created:'our unit begun',finished:'our unit finished',idle:'our unit idle',move_failed:'our move failed',damaged:'our unit hit',
  destroyed:'our unit lost',given:'unit given',captured:'unit captured',enter_los:'enemy seen',leave_los:'enemy out of sight',
  enter_radar:'enemy on radar',leave_radar:'enemy off radar',enemy_damaged:'enemy hit',enemy_destroyed:'enemy killed',fired:'our weapon fired',
  seismic:'seismic ping',cmd_done:'order done',enemy_created:'enemy unit begun',enemy_finished:'enemy unit finished',other:'other'};
 const JOBN={mex:'extractor',energy:'energy',lab:'lab',convert:'converter',nano:'turret',radar:'radar',raise:'resurrect',reclaim:'reclaim',
  assist:'assist',defence:'tower',defense:'tower',storage:'storage',repair:'repair'};
-function rateCharts(D){
- const R=D.rate||[];let h='';
- if(R.length)h+=lineChart('Queries a minute','questions the AI put to the engine each game minute · the work the event model still does; fewer is leaner',
-  [{n:'questions',c:'var(--us)',pts:R.map(r=>[r[0],r[1]])}],'');
- const kt={};for(const r of R)for(const [k,v] of Object.entries(r[3]))if(k!=='update')kt[k]=(kt[k]||0)+v;
- const ek=Object.keys(kt).sort((a,b)=>kt[b]-kt[a]),top=ek.slice(0,ek.length>8?7:8),keys=ek.length>8?top.concat(['other']):top;
- if(ek.length)h+=barChart('Events a minute','what woke the AI each game minute (x: game minute), by kind · the 30 game ticks a second are not counted',
-  R.map(r=>{const c={};for(const [k,v] of Object.entries(r[3]))if(k!=='update'){const q=top.includes(k)?k:'other';c[q]=(c[q]||0)+v}
-   return {t:Math.round(r[0]/60)-1,c}}),keys,k=>EVN[k]||k);
- const O=R.filter(r=>r[4]!=null);
- if(O.length)h+=lineChart('Decisions a minute',"orders given to units each game minute, against what was seen: the engine's events (a minute with more orders than events fails the gate; fewer than 50 events an order is a warning)",
-  [{n:'orders',c:'var(--us)',pts:O.map(r=>[r[0],r[4]])},{n:'events ÷ 50 (warning above)',c:'var(--c3)',pts:O.map(r=>[r[0],r[5]/50])},
-   {n:'events (error above)',c:'var(--them)',pts:O.map(r=>[r[0],r[5]])}],'');
- const E=D.euse||[],org=['com','con','nano','lab','raise','upkeep','conv','unaccounted'];
- const lab={com:'commander',con:'constructors',nano:'turrets',lab:'labs',raise:'resurrection',upkeep:'standing upkeep (radar…)',conv:'converters',unaccounted:'measured, not in the model (shots…)'};
- if(E.length){const m={};for(const e of E){const t=Math.max(0,Math.floor((e[0]-1e-6)/60));(m[t]=m[t]||[]).push(e)}
-  const rows=Object.keys(m).map(Number).sort((a,b)=>a-b).map(t=>{const L=m[t],av=i=>L.reduce((a,e)=>a+e[i],0)/L.length,c={};
-   org.forEach((k,j)=>c[k]=j<7?av(j+2):Math.max(0,av(9)));return {t,c,m:av(1),mn:'energy in use, measured'}});
-  h+=barChart('Energy draw by origin',"energy used a second, the mean of each game minute (x: game minute) · coloured bar: who draws it, as our model counts it · thin line across it: what the engine measured (bar above the line: the model counts more than was drawn; line above the bar: draw the model doesn't know)",
-   rows,org,k=>lab[k])}
- const Wd=D.wind||[];
- if(Wd.length)h+=lineChart('Wind',D.turbines==='blocked'?'wind speed the engine reports · the game blocks wind turbines on this map, so the wind gives us no energy':'wind speed the engine reports · each wind turbine makes this much energy a second',
-  [{n:'wind',c:'var(--c3)',pts:Wd}],'');
- return h}
 
-// tier advancement (owner, 2026-12-08: "make a chart on tier advancement (t2, t3) and first unit popped of that type
-// (same chart)"): a lane per side and per same-map 1v1 winner; square: first lab of that tech finished, circle: first unit
-// of that tech finished; a winner's lane ends where its game ended
-function tapeChart(D){
- const T=D.tape;if(!T||!T.rows||!T.rows.length)return `<div class=card style="grid-column:1/-1"><h2>Decision tape</h2><p>no tape_0.txt for this run</p></div>`;
- const R=T.rows,cut=t=>!RP||t<=RP.t,tmax=RP?RP.end:Math.max(60,...R.map(r=>r[0]+T.bin));
- const W=1200,L=150,Rr=10,x=t=>L+(W-L-Rr)*t/tmax,bw=Math.max(1,x(T.bin)-x(0)-1);let g='',top=6;
- const keep=(list,n)=>list.slice(0,n),G=keep(T.groups,top),E=keep(T.events,top);
- const panel=(y0,h,label,vals,keys,col,tip)=>{ // stacked bars per bin, keys in fixed order, the rest as "other"
-  // the scale is the game's after its first bin: the init reads every def once and would flatten the rest (clipped, marked ▲)
-  const tot=vals.map(v=>Object.values(v).reduce((a,b)=>a+b,0)),rest=tot.slice(1),hi=Math.max(1,...(rest.length?rest:tot)),st=nice(hi/3),ym=st*Math.ceil(hi/st),y=v=>Math.max(y0,y0+h-h*v/ym);
-  for(let v=0;v<=ym+st/2;v+=st)g+=`<line x1=${L} x2=${W-Rr} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${TL(v)}</text>`;
-  g+=`<text class=ax x=${L-60} y=${y0+h/2+4} text-anchor=end style="fill:var(--mut);font-size:11.5px">${label}</text>`;
-  R.forEach((r,i)=>{if(cut(r[0])&&tot[i]>ym)g+=`<text class=ax x=${x(r[0])+bw/2} y=${y0-3} text-anchor=middle>▲</text>`});
-  R.forEach((r,i)=>{if(!cut(r[0]))return;let acc=0;const v=vals[i],parts=[...keys.map((k,j)=>[k,v[k]||0,col(j)]),['other',tot[i]-keys.reduce((a,k)=>a+(v[k]||0),0),'var(--mut)']];
-   const t=`<b>${mm(r[0])}</b>–${mm(r[0]+T.bin)} · ${tip(r,tot[i])}<br>`+parts.filter(p=>p[1]>0).map(p=>`${esc(p[0])} ${Math.round(p[1])}`).join(' · ');
-   for(const [k,n,c] of parts){if(n<=0||acc>=ym)continue;const y1=y(acc+n),hh=Math.max(0.5,y(acc)-y1-(acc?1:0));g+=`<rect x=${x(r[0])} y=${y1} width=${bw} height=${hh} fill="${c}" data-u="${t}" />`;acc+=n}
-   g+=`<rect x=${x(r[0])} y=${y0} width=${bw} height=${h} fill=transparent data-u="${t}" />`});
-  return y0+h};
- let yb=panel(18,110,'engine calls',R.map(r=>r[5]),G,C,(r,n)=>`${n} engine calls, ${r[2]} ms answering them · ${r[3]} answers changed, ${r[4]} questions new`);
- yb=panel(yb+28,70,'engine ms',R.map(r=>({ms:r[2]})),['ms'],()=>C(6),(r)=>`the engine spent ${r[2]} ms answering ${r[1]} calls`);
- yb=panel(yb+28,90,'events',R.map(r=>r[6]),E,j=>C(j),(r,n)=>`${n} engine events (updates not counted)`);
- const step=nice(tmax/60/10)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${yb+16} text-anchor=middle>${t/60}:00</text>`;
- if(RP)g+=`<line x1=${x(RP.t)} x2=${x(RP.t)} y1=10 y2=${yb} stroke="var(--fg)" stroke-dasharray="3 3" />`;
- const lgG=G.map((k,j)=>`<span><i style="background:${C(j)}"></i>${esc(k)}</span>`).join('')+`<span><i style="background:var(--mut)"></i>other</span>`;
- const lgE=E.map((k,j)=>`<span><i style="background:${C(j)}"></i>${esc(k)}</span>`).join('');
- const tb=`<table><tr><th>callback</th><th>calls</th><th>ms</th><th>µs a call</th></tr>`+T.top.slice(0,12).map(r=>`<tr><td>${esc(r[0])}</td><td>${r[1]}</td><td>${r[2]}</td><td>${(1000*r[2]/Math.max(1,r[1])).toFixed(1)}</td></tr>`).join('')+`</table>`;
- return `<div class=card style="grid-column:1/-1"><h2>Decision tape</h2><p>what the AI asked of the engine and what the engine told it, per ${T.bin} s, from <code>tape_0.txt</code> (${T.updates} updates, ${(T.size/1e6).toFixed(1)} MB; core-rs/src/tape.rs, replayed by <code>decide</code>)</p><div class=lg>calls by callback group: ${lgG}</div><div class=lg>events: ${lgE}</div><svg viewBox="0 0 ${W} ${yb+22}">${g}</svg><div class=tip></div><p>the callbacks that cost the engine most time, whole game</p>${tb}</div>`}
+// ---------- charts ----------
+// Every chart over time is drawn once for the whole game; a cursor and a veil over what is still to come move with the
+// time shown (`cursor`), so going through the game redraws nothing. A click on one goes to that time, the pointer reads
+// its values. CH holds the series of the charts by a fixed key, so it can't grow.
+const CH=new Map();
+const inTime=(W,H,L,w,tmax,T0,h,g,name,key)=>`<svg class=tc viewBox="0 0 ${W} ${H}" role=img aria-label="${esc(name)}" data-l=${L} data-w=${w} data-m=${tmax} data-vw=${W} ${key?`data-c="${esc(key)}"`:''}>${g}<rect class=veil x=${L} y=${T0} width=0 height=${h} /><line class=cl y1=${T0-3} y2=${T0+h} visibility=hidden /></svg>`;
+const last=(pts,t)=>{let lo=0,hi=pts.length-1;if(hi<0||pts[0][0]>t)return null;while(lo<hi){const m=(lo+hi+1)>>1;if(pts[m][0]<=t)lo=m;else hi=m-1}return pts[lo]};
+function cursor(){const t=at();for(const s of document.querySelectorAll('svg.tc')){const {l,w,m}=s.dataset,x=+l+w*Math.min(1,t/m),v=s.querySelector('.veil'),c=s.querySelector('.cl');
+  v.setAttribute('x',x);v.setAttribute('width',T==null?0:Math.max(0,+l+ +w-x));c.setAttribute('x1',x);c.setAttribute('x2',x);c.setAttribute('visibility',T==null?'hidden':'visible')}
+ for(const r of document.querySelectorAll('.rd[data-r]')){const c=CH.get(r.dataset.r);if(c)put(r,readout(c,t))}}
+const readout=(c,t)=>c.series.filter(s=>s.side).map(s=>{const p=last(s.pts,t);return p?`<i class="sw ${s.side}"></i>${p[1]>=1e4?kf(p[1]):fmt(p[1])}${c.unit}`:''}).join('');
+const timeTicks=(x,tmax,y,n,line)=>{let g='';const step=Math.max(60,nice(tmax/60/n)*60);for(let t=0;t<=tmax+1;t+=step)g+=(line?line(x(t)):'')+`<text class=ax x=${x(t)} y=${y} text-anchor=middle>${mm(t)}</text>`;return g};
+const path=(pts,x,y,c,extra='')=>pts.length?`<path d="${pts.map((p,i)=>`${i?'L':'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('')}" fill=none stroke="${c}" stroke-width=2 stroke-linejoin=round stroke-linecap=round ${extra} />`:'';
+const grid=(ymax,y,x0,x1,k=TK(ymax))=>{let g='';for(let i=0;i<=k;i++){const v=ymax*i/k;g+=`<line x1=${x0} x2=${x1} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${x0-6} y=${y(v)+4} text-anchor=end>${TL(v)}</text>`}return g};
+// series: {n: name, c: color, pts: [[t, v]], side: us|them (named in the title line), dash, thin, lab: a name per point}
+function line(title,sub,series,unit='',o={}){
+ const W=o.small?300:420,Hh=o.small?128:172,L=o.small?36:42,R=10,T0=8,B=20,w=W-L-R,h=Hh-T0-B,key=o.key||title,tmax=o.tmax||END;
+ series=series.filter(s=>s.pts.length).map(s=>({...s,pts:s.pts.filter(p=>p[0]<=tmax+.5)}));
+ // the axis follows the truth; a wild guess is clipped at the top, not allowed to flatten both sides (rs226 19:46: 88424448000)
+ let top=1;for(const s of series)if(!s.wild)for(const p of s.pts)if(p[1]>top)top=p[1];
+ const ymax=o.max||(unit==='%'?Math.min(100,nice(top*1.05)):nice(top*1.05)),x=t=>L+w*t/tmax,y=v=>T0+h-h*Math.max(0,Math.min(v,ymax))/ymax;
+ let g=grid(ymax,y,L,W-R,o.small?2:TK(ymax)>4?ymax/10**Math.floor(Math.log10(ymax))===2?4:5:TK(ymax))+timeTicks(x,tmax,Hh-4,o.small?4:5);
+ // the first named lies on top
+ for(const s of [...series].reverse())g+=path(s.pts,x,y,s.c,(s.dash?'stroke-dasharray="5 4" ':'')+(s.thin?'stroke-opacity=.75 style="stroke-width:1.3"':''));
+ const c={series,unit};CH.set(key,c);
+ const lg=o.nokey||series.length<2?'':`<div class=lg>${series.filter((s,i,a)=>a.findIndex(q=>(q.group||q.n)===(s.group||s.n))===i).map(s=>sw(s.c,s.group||s.n)).join('')}</div>`;
+ return `<div class=card><div class=ct><h3>${esc(title)}</h3><span class=rd data-r="${esc(key)}">${readout(c,at())}</span></div>${sub?`<p>${sub}</p>`:''}${lg}${inTime(W,Hh,L,w,tmax,T0,h,g,title,key)}</div>`}
+function bars(title,sub,rows,keys,lab,o={}){ // rows: [{t: minute, c: {k: n}, m: a measured value, mn: its name}]
+ const W=420,Hh=172,L=42,R=10,T0=8,B=20,w=W-L-R,h=Hh-T0-B,tot=r=>keys.reduce((a,k)=>a+(r.c[k]||0),0);
+ const tmax=Math.max(END,...rows.map(r=>r.t*60+60)),ymax=nice(Math.max(1,...rows.map(r=>Math.max(tot(r),r.m||0)))),x=t=>L+w*t/tmax,y=v=>T0+h-h*v/ymax,bw=x(60)-x(0);let g=grid(ymax,y,L,W-R)+timeTicks(x,tmax,Hh-4,5);
+ for(const r of rows){let acc=0;keys.forEach((k,j)=>{const v=r.c[k]||0;if(!v)return;
+   g+=`<rect x=${x(r.t*60)+.5} y=${y(acc+v)} width=${Math.max(1,bw-1.5)} height=${Math.max(.3,y(acc)-y(acc+v)-.8)} fill="${C(j)}" />`;acc+=v});
+  if(r.m!=null)g+=`<rect x=${x(r.t*60)} y=${y(Math.min(r.m,ymax))-1} width=${bw} height=2 fill="var(--fg)" />`;
+  g+=`<rect x=${x(r.t*60)} y=${T0} width=${bw} height=${h} fill=transparent ${U(`<b>${mm(r.t*60)} to ${mm(r.t*60+60)}</b>`+keys.map((k,j)=>r.c[k]?`<div class=r><i style="background:${C(j)}"></i>${esc(lab?lab(k):k)} ${fmt(r.c[k])}</div>`:'').join('')+(r.m!=null?`<div>${esc(r.mn)} ${fmt(r.m)}</div>`:''))} />`}
+ return `<div class=card><div class=ct><h3>${esc(title)}</h3></div><p>${sub}</p><div class=lg>${keys.map((k,i)=>sw(C(i),lab?lab(k):k)).join('')}</div>${inTime(W,Hh,L,w,tmax,T0,h,g,title)}</div>`}
+const wide=(title,sub,lg,svg,extra='')=>`<div class="card wide"><div class=ct><h3>${esc(title)}</h3></div><p>${sub}</p>${lg?`<div class=lg>${lg}</div>`:''}<div class=scroll data-s="${esc(title)}">${svg}</div>${extra}</div>`;
+const lane=(n,x0,x1,y,h)=>`<rect x=${x0} y=${y+3} width=${x1-x0} height=${h-6} rx=2 fill="var(--grid)" /><text class=ax x=${x0-8} y=${y+h/2+4} text-anchor=end style="font-size:12px;fill:var(--mut)">${esc(n)}</text>`;
+function perMinute(list,key){const m={};for(const it of list){const t=Math.floor(it[0]/60),k=key(it);(m[t]=m[t]||{t,c:{}}).c[k]=(m[t].c[k]||0)+1}
+ return Object.values(m)}
+function cats(list){const n={};for(const x of list)n[x]=(n[x]||0)+1;return Object.keys(n).sort((a,b)=>n[b]-n[a]).slice(0,8)}
 
-// damage dealt by each unit type (owner, 2026-12-09: "add a new chart: total damage per unit type" / "barchart"): one
-// panel a side on one shared scale, its types ranked, the tail past the rows that fit folded into "other"; up to the
-// replay cursor (each type's last running total at or before it). Metal-weighted, as the damage stats: hp taken off x the
-// hit unit's metal per hp, so a Tick's 100 hp on a lab counts as the lab's metal, not as a scout's
-function dmgChart(D){
- const R=D.dmg||[];if(!R.length)return `<div class=card style="grid-column:1/-1"><h2>Damage by unit type</h2><p>no live_dmg_hist.txt for this run (written by the harness widget and the memory world from 2026-12-09 on)</p></div>`;
- const tc=RP?RP.t:Infinity,last={};
- for(const r of R){if(r[0]>tc)break;last[r[1]+'	'+r[2]]=r}
- const by={us:{},them:{}};
- for(const r of Object.values(last)){const sd=(D.of||{})[r[1]];if(!by[sd])continue;
-  const k=r[2],o=by[sd][k]||(by[sd][k]={name:k,hum:r[3],hp:0,m:0});o.hp+=r[4];o.m+=r[5]}
- const N=12,cols={};let xmax=1;
- for(const sd of ['us','them']){const L=Object.values(by[sd]).sort((a,b)=>b.m-a.m),tot=L.reduce((a,o)=>a+o.m,0);
-  const top=L.slice(0,N),rest=L.slice(N);
-  if(rest.length)top.push({name:'',hum:`other (${rest.length} types)`,hp:rest.reduce((a,o)=>a+o.hp,0),m:rest.reduce((a,o)=>a+o.m,0),other:1});
-  cols[sd]={L:top,tot,hpt:L.reduce((a,o)=>a+o.hp,0)};xmax=Math.max(xmax,...top.map(o=>o.m))}
- const xs=nice(xmax/5);xmax=Math.ceil(xmax/xs)*xs;const kt=Math.round(xmax/xs);
- const W=1200,PW=590,LB=150,VR=64,BH=14,GAP=8,TOP=24,rows=Math.max(1,...Object.values(cols).map(c=>c.L.length)),H=TOP+rows*(BH+GAP)+24;
- let g='';
- ['us','them'].forEach((sd,j)=>{const x0=j*(PW+20),c=cols[sd],bw=PW-LB-VR,x=v=>x0+LB+bw*v/xmax;
-  g+=`<text class=ax x=${x0} y=14 style="font-size:12px;fill:var(--fg);font-weight:600">${esc(NM[sd]||sd)}</text><text class=ax x=${x0+PW} y=14 text-anchor=end>${TL(c.tot)} metal · ${TL(c.hpt)} hp</text>`;
-  for(let i=0,k=kt;i<=k;i++){const v=xmax*i/k;g+=`<line x1=${x(v)} x2=${x(v)} y1=${TOP-4} y2=${H-20} stroke="var(--grid)" /><text class=ax x=${x(v)} y=${H-6} text-anchor=middle>${TL(v)}</text>`}
-  if(!c.L.length)g+=`<text class=ax x=${x0+LB} y=${TOP+BH-2}>no damage dealt${RP?' by '+mm(tc):''}</text>`;
-  c.L.forEach((o,i)=>{const y=TOP+i*(BH+GAP),w=Math.max(1,x(o.m)-x(0)),nm=o.other?o.hum:(o.name==='-'?'unnamed shooter':(o.hum&&o.hum!==o.name?o.hum:nameOf(D,o.name)));
-   const tip=`data-u="<b>${esc(nm)}</b> (${esc(NM[sd]||sd)})<br>${TL(o.m)} metal of damage · ${TL(o.hp)} hp · ${c.tot?Math.round(100*o.m/c.tot):0}% of the side's${RP?' · by '+mm(tc):''}"`;
-   g+=`<text class=ax x=${x0+LB-8} y=${y+BH-3} text-anchor=end style="font-size:11.5px;fill:var(--fg)">${esc(nm.length>22?nm.slice(0,21)+'…':nm)}</text>`;
-   g+=`<path d="M${x(0)},${y}h${Math.max(0,w-4)}a4,4 0 0 1 4,4v${BH-8}a4,4 0 0 1 -4,4h${-Math.max(0,w-4)}z" fill="var(--${sd})" ${o.other?'opacity=.45':''} ${tip} />`;
-   g+=`<text class=ax x=${x(o.m)+6} y=${y+BH-3} style="font-size:11px">${TL(o.m)}</text>`;
-   g+=`<rect x=${x0} y=${y-GAP/2} width=${PW} height=${BH+GAP} fill=transparent ${tip} />`})});
- return `<div class=card style="grid-column:1/-1"><h2>Damage by unit type</h2><p>damage each side's unit types dealt${RP?' up to '+mm(tc):' over the game'}, in the metal of what they hit (hp taken off × its metal per hp; no overkill) · both sides on one scale · hover a bar for its hp · <a href="/api/view/dmg?run=${encodeURIComponent(D.run)}">/api/view/dmg</a></p><svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
+// one tooltip for the page: a mark's own words, or a chart's values where the pointer is
+const tip=$('#tip');
+function showTip(h,e){tip.innerHTML=h;tip.hidden=false;const w=tip.offsetWidth,hh=tip.offsetHeight;tip.style.left=Math.max(4,Math.min(e.clientX+14,innerWidth-w-6))+'px';tip.style.top=(e.clientY+16+hh>innerHeight?Math.max(4,e.clientY-hh-10):e.clientY+16)+'px'}
+function svgTime(s,e){const b=s.getBoundingClientRect(),d=s.dataset,x=(e.clientX-b.left)*d.vw/b.width;return x<d.l-4||x>+d.l+ +d.w+4?null:Math.max(0,Math.min(+d.m,(x-d.l)/d.w*d.m))}
+document.addEventListener('pointermove',e=>{const el=e.target.closest&&e.target.closest('[data-u]');if(el)return showTip(el.dataset.u,e);if(e.target.id==='field')return;
+ const s=e.target.closest&&e.target.closest('svg.tc[data-c]'),c=s&&CH.get(s.dataset.c),t=c&&svgTime(s,e);if(t==null||!c){tip.hidden=true;return}
+ showTip(`<b>${mm(t)}</b>`+c.series.map(q=>{const p=last(q.pts,t);return !p||(q.end!=null&&t>q.end)?'':`<div class=r><i style="background:${q.c}"></i>${esc(q.n)} ${fmt(p[1],c.unit)}${q.lab?' '+esc(q.lab[q.pts.indexOf(p)]):''}</div>`}).join(''),e)});
+document.addEventListener('pointerleave',()=>tip.hidden=true);addEventListener('scroll',()=>tip.hidden=true,{passive:true});
+document.addEventListener('click',e=>{const b=e.target.closest('[data-t]');if(b)return go(+b.dataset.t);const r=e.target.closest('[data-run]');if(r)return open_(r.dataset.run);
+ const s=e.target.closest('svg.tc');if(s){const t=svgTime(s,e);if(t!=null)go(t)}});
 
-function tierChart(D){
- const T=D.tiers||{},[WT,which]=D.wtiers||[[],''];
- const lanes=[['us',NM.us,T.us||[],null,'var(--us)'],['them',NM.them,T.them||[],null,'var(--them)']].concat(
-  WT.map(w=>['w',w[1]+' · '+w[0].slice(0,8),w[3],w[2],'var(--mut)']));
- const tmax=Math.max(60,RP?RP.end:Math.max(0,...(D.pts||[]).map(p=>p.t)),...WT.map(w=>w[2]));
- const W=1200,L=200,R=14,LH=28,Tp=6,H=Tp+LH*lanes.length+22,x=t=>L+(W-L-R)*t/tmax,y=i=>Tp+LH*i+LH/2;let g='';
- const step=nice(tmax/60/10)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<line x1=${x(t)} x2=${x(t)} y1=${Tp} y2=${H-20} stroke="var(--grid)" /><text class=ax x=${x(t)} y=${H-6} text-anchor=middle>${t/60}:00</text>`;
- const tc=tl=>tl>=3?'var(--c7)':'var(--c4)';
- lanes.forEach(([k,n,steps,end,col],i)=>{
-  g+=`<text class=ax x=${L-8} y=${y(i)+4} text-anchor=end style="font-size:11.5px;fill:${col}">${esc(n)}</text>`;
-  const stop=end!=null?end:(RP?RP.t:tmax);g+=`<line x1=${L} x2=${x(Math.min(stop,tmax))} y1=${y(i)} y2=${y(i)} stroke="var(--grid)" stroke-width=3 />`;
-  if(end!=null)g+=`<line x1=${x(end)} x2=${x(end)} y1=${y(i)-8} y2=${y(i)+8} stroke="var(--fg)" stroke-width=2 data-u="<b>${mm(end)}</b> ${esc(n)} won${steps.length?'':' without leaving tech 1'}" />`;
-  if(!steps.length){const ex=x(Math.min(stop,tmax)),lft=ex>W-R-70;g+=`<text class=ax x=${lft?ex-8:ex+8} y=${y(i)+4} text-anchor=${lft?'end':'start'} style="font-size:11px">${end!=null?'won at T1':'T1 only'}</text>`}
-  for(const [tl,st,t,u] of steps){if(RP&&k!=='w'&&t>RP.t)continue;
-   const tip=`data-u="<b>${mm(t)}</b> ${esc(n)}: first T${tl} ${st==='lab'?'lab':'unit'} finished · ${esc(nameOf(D,u))}"`;
-   g+=st==='lab'?`<rect x=${x(t)-6} y=${y(i)-6} width=12 height=12 rx=2 fill="${tc(tl)}" stroke="var(--card)" stroke-width=2 ${tip} />`
-    :`<circle cx=${x(t)} cy=${y(i)} r=6 fill="${tc(tl)}" stroke="var(--card)" stroke-width=2 ${tip} />`}});
- return `<div class=card style="grid-column:1/-1"><h2>Tier advancement</h2><p>when each side finished its first lab of tech 2 and 3 (square) and its first unit of that tech (circle), from the unit history every 5 s · grey lanes: ${esc(which)}, each to the end of the game it won</p>`+
-  `<div class=lg><span><i style="background:var(--c4)"></i>T2</span><span><i style="background:var(--c7)"></i>T3</span></div><svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`}
+// ---------- the first screen ----------
+const winners=()=>(D.winners&&D.winners.players)||[];
+const ourWinners=(i)=>winners().map((p,j)=>({n:p.player+' (won '+mm(p.seconds)+')',group:'same-map winners',c:'var(--mut)',dash:1,thin:1,end:p.seconds,pts:p.rows.map(r=>[r[0],r[i]]).filter(q=>q[1]!=null)}));
+const series=k=>(D.pts||[]).reduce((a,p)=>{for(const s of ['us','them','guess']){const v=val(p,s,k);if(v!=null)a[s].push([p.t,v])}return a},{us:[],them:[],guess:[]});
+const spots=()=>(D.topics&&D.topics.spots)||0;
+const extractors=s=>((D.topics&&D.topics[s]&&D.topics[s].mex_held)||[]).map(p=>[p[0],spots()?Math.round(p[1]*spots()/100):p[1]]);
+function renderHead(){
+ const R=(D.result||'').split(' '),live=D.status==='live',S=D.sides,st=D.story||{};
+ NM={us:(S&&S.us.short)||'Anarva',them:(S&&S.them.short)||'enemy',guess:'our guess'};if(NM.us===NM.them){NM.us+=' (ours)';NM.them+=' (theirs)'}
+ const h=R[0]==='WIN'?'Won at '+R[1]:R[0]==='LOSS'?'Lost at '+R[1]:live?'Playing now, '+mm(END):!(D.pts||[]).length?'Nothing recorded yet':D.status==='silent'?'No news since '+mm(END):'Ended at '+mm(END)+' without a result';
+ put($('#h1'),(live?'<span id=livedot class=good aria-hidden=true>&#9679;</span> ':'')+esc(h));document.title=`${h}, ${D.run}`;
+ put($('#who'),(S?`<span><i class="sw us"></i>${esc(label(S.us))}</span><span><i class="sw them"></i>${esc(label(S.them))}</span>`:'')+`<span class=mut>${esc(D.map||'map unknown')}${(D.run||'').startsWith('sim/')?', played in memory':''}</span>`);
+ put($('#lead'),esc((st.head&&st.head.text)||''));
+ const other=(D.live||[]).filter(r=>r!==D.run)[0],n=$('#livenote');n.hidden=!other;if(other){n.textContent=`${other} is being played now. Watch it`;n.href='/?run='+encodeURIComponent(other)}
+ const list=D.runs.filter(r=>r.startsWith('sim/')===(D.run||'').startsWith('sim/')),i=list.indexOf(D.run);
+ $('#pick').textContent=D.run+(D.map?', '+D.map:'');$('#older').disabled=i<0||i>=list.length-1;$('#newer').disabled=i<=0;
+ $('#older').onclick=()=>open_(list[i+1]);$('#newer').onclick=()=>open_(list[i-1]);
+ put($('#mainkey'),`<span><i class="sw us"></i>${esc(NM.us)}</span><span><i class="sw them"></i>${esc(NM.them)}</span>`+(winners().length?`<span><i class="sw win"></i>${esc(D.winners.which)}, each until it won</span>`:`<span>${esc((D.winners||{}).which||'')}</span>`)+(D.anarvas>1?'':'<span><i class="sw guess"></i>our guess of their army</span>'))}
+// ours and theirs at the time shown, and where the players who won 1v1 on this map stood at that minute
+function renderFigs(){
+ const t=at(),P=D.pts||[],i=P.length?Math.max(0,P.findIndex((p,i)=>i+1>=P.length||P[i+1].t>t)):-1,p=P[i];
+ $('#nowt').textContent=`At ${mm(t)}`;if(!p||p.t>t+10){put($('#figs'),'<p class=mut>No figures recorded at this time.</p>');return}
+ const W=winners().filter(w=>w.seconds>=t),mex=s=>{const q=last(extractors(s),t);return q?q[1]:null};
+ const rng=k=>{const v=W.map(w=>last(w.rows,t)).filter(Boolean).map(r=>r[k]).filter(v=>v!=null);return v.length?[Math.min(...v),Math.max(...v)]:null};
+ const rows=[['Metal income',p.us.minc,p.them.minc,1],['Energy income',p.us.einc,p.them.einc,2],['Army',p.us.army,p.them.army,3],['Buildings',p.us.static,p.them.static],['Extractors',mex('us'),mex('them'),5],['Metal killed',p.us.killed,p.them.killed]];
+ const any=winners().length;
+ put($('#nowwho'),any?W.length?`against ${W.length===any?'the '+plural(any,'winner'):`${W.length} of ${any} winners`} on this map`+(W.length<any?'; the others had won':''):`every winner on this map had won by ${mm(Math.max(...winners().map(w=>w.seconds)))}`:esc((D.winners||{}).which||''));
+ put($('#figs'),`<table class=fig><thead><tr><th></th><th><i class="sw us"></i>${esc(NM.us)}</th><th class=bar></th><th><i class="sw them"></i>${esc(NM.them)}</th>${W.length?'<th>Players who won here</th>':''}</tr></thead><tbody>`+rows.map(([n,a,b,k])=>{
+  const r=k&&W.length?rng(k):null,low=r&&a!=null&&a<r[0],s=a+b>0?100*a/(a+b):50;
+  return `<tr><th scope=row>${n}</th><td>${fmt(a)}${low?`<span class=under>under ${D.winners.players.length>1?'them all':'the winner'}</span>`:''}</td><td class=bar><i aria-hidden=true ${U(`${n}: ours is ${Math.round(s)}% of both`)}><b style="width:${s}%"></b><b></b></i></td><td>${fmt(b)}</td>${W.length?`<td class=w>${r?(fmt(r[0])===fmt(r[1])?fmt(r[0]):`${fmt(r[0])} to ${fmt(r[1])}`):''}</td>`:''}</tr>`}).join('')+'</tbody></table>')}
+let ALLP=false;
+function renderProblems(){const L=(D.story&&D.story.problems)||[],mx=Math.max(1,...L.map(p=>p.metal||0)),S=ALLP?L:L.slice(0,5);
+ put($('#problist'),L.length?`<ol class=prob>${S.map(p=>`<li><div class=l>${tb(p.t)}<b>${esc(p.what)}</b><span class=m>${p.metal?fmt(p.metal):''}</span></div>${p.metal?`<div class=b style="width:${100*p.metal/mx}%"></div>`:''}<div class=y>${esc(p.why)}</div></li>`).join('')}</ol>${L.length>5?`<button class=more id=allp>${ALLP?'Show the five largest':`Show all ${L.length}`}</button>`:''}`:`<p class=mut>None found${D.status==='live'?' so far':''}.</p>`);
+ const b=$('#allp');if(b)b.onclick=()=>{ALLP=!ALLP;renderProblems()}}
+const moments=()=>(D.story&&D.story.moments)||[];
+let MOM=null; // the moment gone to: its place is ringed on the map
+function renderMoments(){const M=moments();
+ put($('#momlist'),M.map((m,i)=>`<li class="${MOM===i?'on':''}">${tb(m.t)}<b><i class="sw ${m.side||''}"></i>${esc(m.title)}</b><span class=x>${esc(m.text)}</span></li>`).join('')||`<li class=mut>Nothing yet: fights, changes of lead and new tech appear here.</li>`);
+ $('#momnote').textContent=M.length?'the color is the side it helped; choose a time to go there':''}
+function renderCharts(){const c=(t,k,i,extra=[])=>{const s=k==='mex'?{us:extractors('us'),them:extractors('them'),guess:[]}:series(k);
+  return line(t,'',[{n:NM.us,c:'var(--us)',side:'us',pts:s.us},{n:NM.them,c:'var(--them)',side:'them',pts:s.them}].concat(k==='army'&&D.anarvas<=1&&s.guess.length?[{n:'our guess of theirs',c:'var(--guess)',dash:1,wild:1,pts:s.guess}]:[],i?ourWinners(i):[]),'',{key:'main '+k,nokey:1})};
+ put($('#maincharts'),c('Metal income','minc',1)+c('Army, in metal','army',3)+c('Metal killed','killed')+c('Energy income','einc',2)+c('Extractors','mex',5)+c('Buildings, in metal','static'))}
 
-// what each part of the AI was set to do, over the game (owner, 2026-12-08: "ALSO VISUALISE THE DEFENSE/OFFENSE STANCE
-// YOU DO FOR THE ARMY AND EVERYTHING ELSE"): the army's strength against what it thought the enemy had, under a band of
-// its stance; then one lane per part on the same clock. Colours in a fixed order per lane; every mark has a tooltip.
-const STANCE=['defend','intercept','raid','attack','retreat','hold'];
-const stC=(list,k)=>{const i=list.indexOf(k);return i<0?'var(--faint)':C(2+i%6)};
-let stKey='';
-// every gate on this game and across every finished game (owner, 2026-12-11: "the gates are not represented well on"
-// the page): this game's verdict per gate (a stop gate ends the game), when and why it failed, and how many real and
-// in-memory games fail it (tools/gates_back.py); the same as /api/view/gates
-// the version this game belongs to and its games: no version is judged on fewer than 4 (owner, 2026-12-17: "yes you
-// should play one version at least 4 times, set it in stone"); the same as /api/view/version
-function versionCard(D){const V=D.version;if(!V||!V.version)return '';
- const dot=r=>`<span style="color:${r==='win'?'var(--good)':r==='loss'?'var(--bad)':'var(--fg)'}">${r==='win'?'●':r==='loss'?'●':'○'}</span>`;
- const games=V.games.map(g=>`<a href="/?run=${encodeURIComponent(g.run)}">${dot(g.result)} ${g.seed!=null?'seed '+g.seed:esc(g.run)}</a>`).join(' · ');
- const cmp=(V.compared||[]).slice(0,6).map(c=>`<span style="color:${c.ok?'var(--good)':'var(--bad)'}">${esc(c.version)} over ${c.n} shared seed${c.n===1?'':'s'}</span>`).join(', ');
- return `<div class=card style="grid-column:1/-1"><h2>Version ${esc(V.version)} <span style="color:${V.ok?'var(--good)':'var(--bad)'}">${V.n} of ${V.need} games${V.ok?'':': no verdict yet'}</span> · ${V.wins} won, ${V.losses} lost${V.playing?`, ${V.playing} with no result yet (playing, or ended undecided)`:''}</h2>`+
-  `<p>every version is played at least ${V.need} times before it is kept, taken out or compared; compared versions play the same seeds (CLAUDE.md) · ${V.kind==='memory'?'in memory':'real games, by commit'} · <a href="/api/view/version?run=${encodeURIComponent(D.run)}">/api/view/version</a></p>`+
-  `<p>${games}</p>${cmp?`<p>shares seeds with: ${cmp}${V.compared.length>6?` and ${V.compared.length-6} more`:''}</p>`:''}</div>`}
+// ---------- the battlefield ----------
+// Every kind of unit its own mark (owner, 2026-12-01: "every unit should have its own icon or color or both so we can
+// actually know what is going on"): the shape says what it is, the fill which kind, the ring whose. A kind keeps its color
+// for the whole game: colors go out in the order kinds are first seen, within their shape, never by rank.
+const UPAL=['#00b894','#f2a600','#ec4647','#6a4ce2','#ee7fac','#0a8f1f','#13a8c2','#9b6b4f','#97c23a','#6b7685','#c0398f','#3f4fbf'];
+const ROLES=[['com','commander'],['arm','fighter'],['con','constructor'],['fac','lab'],['def','tower'],['eco','building']];
+const SIZE={com:1.15,arm:.6,con:.6,fac:1.15,def:.6,eco:.5};
+let KEY={of:{},n:{}},HL=null;  // the marks by kind; the kind pointed at in the unit list: {k: name, s: side}
+const roleOf=(fl,name)=>/Commander/.test(name)?'com':fl&4?'fac':fl&8?'con':fl&1?(fl&2?'arm':'con'):fl&2?'def':'eco';
+function keyOf(name,fl){let k=KEY.of[name];if(k)return k;const r=roleOf(fl,name),i=KEY.n[r]=(KEY.n[r]||0)+1;return KEY.of[name]={r,c:UPAL[(i-1)%UPAL.length],dot:i>UPAL.length}}
+const POINTS={arm:[[0,-1.15],[1.05,.8],[-1.05,.8]],con:[[0,-1.15],[1.15,0],[0,1.15],[-1.15,0]],def:[0,1,2,3,4,5].map(i=>[Math.cos(Math.PI/3*i),Math.sin(Math.PI/3*i)]),fac:[[-1,-1],[1,-1],[1,1],[-1,1]],eco:[[-1,-1],[1,-1],[1,1],[-1,1]],
+ com:Array.from({length:10},(_,i)=>{const a=Math.PI*i/5-Math.PI/2,q=i%2?.56:1.25;return [q*Math.cos(a),q*Math.sin(a)]})};
+const swatch=(k,ring)=>`<svg viewBox="-9 -9 18 18" aria-hidden=true><path d="M${POINTS[k.r].map(([a,b])=>`${(a*6).toFixed(1)},${(b*6).toFixed(1)}`).join('L')}Z" fill="${k.c}" stroke="${ring}" stroke-width=1.8 stroke-linejoin=round />${k.dot?'<circle r=2 fill="var(--card)" />':''}</svg>`;
+// what stood on the field at the time shown: the last snapshot at or before it; at the end, the page's own
+const snapAt=t=>{const F=H&&H.frames;if(!F||!F.length||t*30<F[0])return -1;let lo=0,hi=F.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(F[m]<=t*30)lo=m;else hi=m-1}return lo};
+function units(){if(T==null&&(D.units||[]).length)return [D.units,(D.uframe||0)/30];const i=snapAt(at());if(i<0)return [[],null];
+ return [H.snaps[i].map(([k,x,z,hp,bp])=>{const q=H.kinds[k];return [q[0],q[1],q[2],x,z,hp,bp,q[3]]}),H.frames[i]/30]}
+const GROUND={key:'',cv:document.createElement('canvas')};let INK=null;
+const ink=()=>INK||(INK=Object.fromEntries(['us','them','guess','fg','card','mut','grid','c3','c4','c8'].map(k=>[k,getComputedStyle(document.documentElement).getPropertyValue('--'+k).trim()])));
+function ground(){const k=run+isDark();if(!MAP||GROUND.key===k)return;GROUND.key=k;const Z=MAP.h,cv=GROUND.cv;if(!Z){cv.width=cv.height=1;return}
+ const nz=Z.length,nx=Z[0].length,cx=cv.getContext('2d');cv.width=nx;cv.height=nz;const img=cx.createImageData(nx,nz);let lo=1e9,hi=-1e9;for(const r of Z)for(const v of r){if(v<lo)lo=v;if(v>hi)hi=v}
+ const dk=isDark(),a=dk?[44,50,44]:[190,198,180],b=dk?[108,105,94]:[244,241,229],wa=dk?[31,50,70]:[163,192,214],l0=Math.max(lo,0);
+ for(let j=0;j<nz;j++)for(let i=0;i<nx;i++){const v=Z[j][i],t=Math.max(0,v-l0)/Math.max(1,hi-l0),dx=Z[j][Math.min(nx-1,i+1)]-Z[j][Math.max(0,i-1)],dz=Z[Math.min(nz-1,j+1)][i]-Z[Math.max(0,j-1)][i];
+  const s=1+Math.max(-1,Math.min(1,-(dx+dz)/(3*MAP.step)))*.45,c=v<0?wa:a.map((p,q)=>p+(b[q]-p)*t),o=4*(j*nx+i);for(let q=0;q<3;q++)img.data[o+q]=c[q]*s;img.data[o+3]=255}
+ cx.putImageData(img,0,0)}
+// a game without its ground (before rs107, or played in memory): a plain field the size of everything known of
+function plain(){const xs=[1024],zs=[1024];const add=(x,z)=>{if(x!=null){xs.push(x);zs.push(z)}};for(const u of D.units||[])add(u[3],u[4]);for(const a of D.armyd||[])add(a[2],a[3]);for(const s of D.scouts||[])add(s[1],s[2]);
+ const up=v=>Math.ceil(Math.max(...v)/1024)*1024;return {x:up(xs),z:up(zs),step:1}}
+const field=$('#field');let VIEW={k:1,x:.5,z:.5},HITS=[];
+const LAY=[['loss','Losses',1,'units killed in the last 30 seconds'],['orders','Our orders',0,'where the army was sent, where scouts went and where builders fled, in the last two minutes'],['start','Starts',1,'the start boxes and places']];
+const layerOn=k=>{const s=store.get('layers',{});return k in s?s[k]:LAY.find(l=>l[0]===k)[2]};
+function layers(){put($('#layers'),LAY.map(([k,n,,w])=>`<button data-lay=${k} aria-pressed=${!!layerOn(k)} title="${w}">${n}</button>`).join(''))}
+$('#layers').onclick=e=>{const b=e.target.closest('[data-lay]');if(!b)return;const s=store.get('layers',{});s[b.dataset.lay]=layerOn(b.dataset.lay)?0:1;store.set('layers',s);layers();drawMap()};
+function drawMap(){if(!D||!MAP)return;ground();const I=ink(),dpr=Math.min(3,devicePixelRatio||1),bw=$('#mapbox').clientWidth,bh=Math.min(bw*MAP.z/MAP.x,Math.max(300,innerHeight-300));
+ if(field.width!==Math.round(bw*dpr)||field.height!==Math.round(bh*dpr)){field.width=Math.round(bw*dpr);field.height=Math.round(bh*dpr);field.style.height=bh+'px'}
+ field.classList.toggle('zoomed',VIEW.k>1);$('#zout').disabled=VIEW.k<=1;
+ const c=field.getContext('2d'),fit=Math.min(bw/MAP.x,bh/MAP.z),s=fit*VIEW.k;
+ const half=[bw/2/s/MAP.x,bh/2/s/MAP.z];VIEW.x=half[0]>=.5?.5:Math.max(half[0],Math.min(1-half[0],VIEW.x));VIEW.z=half[1]>=.5?.5:Math.max(half[1],Math.min(1-half[1],VIEW.z));
+ const X=x=>bw/2+(x-VIEW.x*MAP.x)*s,Z=z=>bh/2+(z-VIEW.z*MAP.z)*s;VIEW.s=s;HITS=[];
+ c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle=I.grid;c.fillRect(0,0,bw,bh);if(MAP.h){c.imageSmoothingQuality='high';c.drawImage(GROUND.cv,X(0),Z(0),MAP.x*s,MAP.z*s)}
+ const q=Math.max(5.5,Math.min(8,bw/110))*Math.sqrt(VIEW.k),t=at(),hit=(x,z,r,h)=>HITS.push([x,z,r,h]);
+ const poly=(r,x,z,k)=>{c.beginPath();POINTS[r].forEach(([a,b],i)=>c[i?'lineTo':'moveTo'](x+a*k,z+b*k));c.closePath()};
+ const cross=(x,z,k)=>{c.beginPath();c.moveTo(x-k,z-k);c.lineTo(x+k,z+k);c.moveTo(x-k,z+k);c.lineTo(x+k,z-k);c.stroke()};
+ if(layerOn('start')){const P=D.plan||{};c.setLineDash([6,4]);c.lineWidth=1.3;if(P.box){const [a,b,d,e]=P.box;c.strokeStyle=I.us;c.globalAlpha=.6;c.strokeRect(X(a),Z(b),(d-a)*s,(e-b)*s)}
+  for(const [tm,[x,z]] of Object.entries(D.starts||{})){c.globalAlpha=.8;c.strokeStyle=I[sideOf(tm)];c.beginPath();c.arc(X(x),Z(z),q*2.6,0,7);c.stroke();hit(X(x),Z(z),5,`${esc(NM[sideOf(tm)])} started here`)}c.setLineDash([]);c.globalAlpha=1}
+ const [L,ut]=units(),ord=['eco','def','fac','con','arm','com'];
+ // the most numerous kinds of the first snapshot seen get the first colors
+ const tally={};for(const u of L)tally[u[2]]=(tally[u[2]]||0)+1;
+ for(const u of [...L].sort((p,r)=>tally[r[2]]-tally[p[2]]||(p[2]<r[2]?-1:1)))keyOf(u[2],u[7]);
+ const by={};for(const u of L)(by[KEY.of[u[2]].r]=by[KEY.of[u[2]].r]||[]).push(u);
+ c.lineJoin='round';
+ for(const r of ord)for(const [tm,code,name,x,z,hp,bp,fl] of by[r]||[]){const k=KEY.of[name],sd=sideOf(tm),px=X(x),pz=Z(z);if(px<-20||pz<-20||px>bw+20||pz>bh+20)continue;
+  const on=!HL||(HL.k===name&&HL.s===sd),z2=q*SIZE[r]*(HL&&on?1.5:1);c.globalAlpha=on?1:.15;poly(r,px,pz,z2);c.fillStyle=k.c;if(bp<100){c.globalAlpha*=.35;c.fill();c.globalAlpha=on?1:.15;c.setLineDash([2,2])}else c.fill();
+  c.strokeStyle=I[sd];c.lineWidth=1.8;c.stroke();c.setLineDash([]);if(k.dot){c.fillStyle=I.card;c.beginPath();c.arc(px,pz,z2*.32,0,7);c.fill()}
+  hit(px,pz,z2+3,`<b>${esc(name)}</b><br>${esc(NM[sd])}${bp<100?`, being built (${bp}%)`:''}, health ${hp}%`)}
+ c.globalAlpha=1;
+ if(layerOn('loss')){for(const [dt,sd,,name,x,z,m] of D.deaths||[]){if(dt>t||dt<t-30)continue;const a=1-(t-dt)/38;c.globalAlpha=a;c.lineWidth=5;c.strokeStyle=I.card;cross(X(x),Z(z),q*.75);c.lineWidth=2.4;c.strokeStyle=I[sd];cross(X(x),Z(z),q*.75);hit(X(x),Z(z),q,`<b>${esc(name)}</b> of ${esc(NM[sd])} died at ${mm(dt)}<br>${fmt(m)} metal`)}c.globalAlpha=1}
+ if(layerOn('orders')){const rec=l=>(l||[]).filter(a=>a[0]<=t&&a[0]>t-120);c.lineWidth=2;
+  for(const [ft,u,x,z] of rec(D.flee)){c.fillStyle=I.c8;c.globalAlpha=.6;c.beginPath();c.arc(X(x),Z(z),3,0,7);c.fill();hit(X(x),Z(z),4,`${esc(nameOf(u))} fled from here at ${mm(ft)}`)}c.globalAlpha=1;
+  for(const [st,x,z] of rec(D.scouts)){c.strokeStyle=I.fg;c.beginPath();c.arc(X(x),Z(z),q*.8,0,7);c.moveTo(X(x),Z(z)-q*.8);c.lineTo(X(x),Z(z)+q*.8);c.stroke();hit(X(x),Z(z),q,`Scout sent here at ${mm(st)}`)}
+  const a=rec(D.armyd).pop();if(a){c.strokeStyle=I.us;c.lineWidth=3;c.beginPath();c.arc(X(a[2]),Z(a[3]),q*2.4,0,7);c.stroke();hit(X(a[2]),Z(a[3]),q*2,`Our army: ${esc(a[1])} here since ${mm(a[0])}, ${plural(a[4],'unit')}`)}}
+ const M=MOM!=null&&moments()[MOM];if(M&&M.x!=null&&t>=M.t-15&&t<=(M.t1||M.t)+60){c.strokeStyle=I.fg;c.lineWidth=2;c.setLineDash([3,3]);c.beginPath();c.arc(X(M.x),Z(M.z),q*5,0,7);c.stroke();c.setLineDash([])}
+ const none=!L.length;$('#mapnote').textContent=none?(H?'no units recorded'+(H.frames&&H.frames.length?' yet at this time':' for this game'):'reading the units'):`units as they stood at ${mm(ut)}`;
+ field.setAttribute('aria-label',`Map with ${L.length} units at ${mm(at())}; the list Units on the field says the same in words`)}
+function renderUnits(){const [L]=units(),n={us:{},them:{}};for(const u of L)if(u[6]>=100){const s=n[sideOf(u[0])];if(s)s[u[2]]=(s[u[2]]||0)+1}
+ for(const u of L)keyOf(u[2],u[7]);
+ const one=sd=>{let h='';for(const [r,nm] of ROLES){const e=Object.entries(n[sd]).filter(([k])=>KEY.of[k].r===r).sort((a,b)=>b[1]-a[1]);
+   if(e.length)h+=`<h4>${nm[0].toUpperCase()+nm.slice(1)}s, ${e.reduce((a,q)=>a+q[1],0)}</h4>`+e.map(([k,c])=>`<button class="k${HL&&HL.k===k&&HL.s===sd?' on':''}" data-k="${esc(k)}" data-sd=${sd}>${swatch(KEY.of[k],`var(--${sd})`)}<b>${c}</b> ${esc(k)}</button>`).join('')}return h||'<p class=mut>None</p>'};
+ put($('#counts'),`<div><h3><i class="sw us"></i>${esc(NM.us)}</h3>${one('us')}</div><div><h3><i class="sw them"></i>${esc(NM.them)}</h3>${one('them')}</div>`);
+ put($('#mapkey'),ROLES.map(([r,nm])=>`<span>${swatch({r,c:'var(--faint)'},'var(--fg)')}${nm}</span>`).join('')+'<span>the outline is the side, the fill the kind</span>')}
+const light=e=>{const b=e.target.closest&&e.target.closest('.k[data-k]'),n=b?{k:b.dataset.k,s:b.dataset.sd}:null;if((n&&n.k+n.s)!==(HL&&HL.k+HL.s)){HL=n;for(const k of $('#counts').querySelectorAll('.k'))k.classList.toggle('on',!!n&&k.dataset.k===n.k&&k.dataset.sd===n.s);drawMap()}};
+$('#counts').addEventListener('pointerover',light);$('#counts').addEventListener('focusin',light);$('#counts').addEventListener('pointerleave',()=>light({target:document}));$('#counts').addEventListener('focusout',()=>light({target:document}));
+function zoom(f,e){const b=field.getBoundingClientRect(),k=Math.max(1,Math.min(12,VIEW.k*f));if(e){const dx=e.clientX-b.left-b.width/2,dz=e.clientY-b.top-b.height/2,s=VIEW.s,s2=s*k/VIEW.k;VIEW.x+=dx*(1/s-1/s2)/MAP.x;VIEW.z+=dz*(1/s-1/s2)/MAP.z}VIEW.k=k;drawMap()}
+$('#zin').onclick=()=>zoom(1.6);$('#zout').onclick=()=>zoom(1/1.6);field.ondblclick=e=>zoom(1.8,e);
+field.addEventListener('wheel',e=>{if(!e.ctrlKey)return;e.preventDefault();zoom(e.deltaY<0?1.25:.8,e)},{passive:false});
+let DRAG=null;field.onpointerdown=e=>{if(VIEW.k>1){DRAG=[e.clientX,e.clientY];field.setPointerCapture(e.pointerId)}};field.onpointerup=field.onpointercancel=()=>DRAG=null;field.onpointerleave=()=>tip.hidden=true;
+field.onpointermove=e=>{if(DRAG){VIEW.x-=(e.clientX-DRAG[0])/VIEW.s/MAP.x;VIEW.z-=(e.clientY-DRAG[1])/VIEW.s/MAP.z;DRAG=[e.clientX,e.clientY];tip.hidden=true;return drawMap()}
+ const b=field.getBoundingClientRect(),x=e.clientX-b.left,z=e.clientY-b.top;let best=null,bd=1e9;for(const h of HITS){const d=Math.hypot(h[0]-x,h[1]-z)-h[2];if(d<4&&d<=bd){bd=d;best=h}}best?showTip(best[3],e):tip.hidden=true};
+addEventListener('resize',()=>{drawMap();renderTide()});
 
-function gateCard(D){const G=D.gates;if(G&&G.judging&&!(G.rows||[]).length)return `<div class=card style="grid-column:1/-1"><h2>Gates</h2><p class=mut>judging this game's gates now; the charts and views below are current</p></div>`;if(!G||!(G.rows||[]).length)return '';
- const R=G.rows,nf=R.filter(r=>r.result==='fail'),nb=R.filter(r=>r.result==='blind'),np=R.filter(r=>r.result==='pass');
- const hard=nf.filter(r=>r.kind==='ends the game');
- const col={fail:'var(--bad)',blind:'var(--mut)',pass:'var(--good)'};
- const bar=(n,N)=>{const w=N?Math.round(60*n/N):0;return `<span style="display:inline-block;width:60px;height:7px;background:var(--grid);border-radius:3px;vertical-align:middle"><span style="display:block;width:${w}px;height:7px;background:var(--bad);border-radius:3px"></span></span> ${n}/${N}`};
- const row=r=>`<tr style="border-top:1px solid var(--line)"><td style="padding:4px 8px;white-space:nowrap"><b style="color:${col[r.result]}">${r.result.toUpperCase()}</b></td>`+
-  `<td style="padding:4px 8px;white-space:nowrap;font-weight:600">${esc(r.gate)}</td><td style="padding:4px 8px;color:var(--mut);white-space:nowrap">${esc(r.tool)} · ${esc(r.kind)}</td>`+
-  `<td style="padding:4px 8px;white-space:nowrap">${esc(r.when||'')}</td><td style="padding:4px 8px">${esc(r.what||'')}${r.times>1?` <span class=mut>(${r.times}×)</span>`:''}${r.evidence?`<div class=mut style="font-size:11.5px">${esc(r.evidence)}</div>`:''}</td>`+
-  `<td style="padding:4px 8px;white-space:nowrap;font-size:11.5px">${bar(r.real,G.n_real)}</td><td style="padding:4px 8px;white-space:nowrap;font-size:11.5px">${bar(r.sim,G.n_sim)}</td>`+
-  `<td style="padding:4px 8px;color:var(--mut);font-size:11.5px">${esc(r.latest||'')}</td></tr>`;
- const head=`<tr><th style="text-align:left;padding:4px 8px">this game</th><th style="text-align:left;padding:4px 8px">gate</th><th style="text-align:left;padding:4px 8px">kind</th><th style="text-align:left;padding:4px 8px">at</th><th style="text-align:left;padding:4px 8px">what failed</th><th style="text-align:left;padding:4px 8px">real games failing</th><th style="text-align:left;padding:4px 8px">in memory failing</th><th style="text-align:left;padding:4px 8px">latest failing game</th></tr>`;
- const tbl=rs=>`<table style="width:100%;border-collapse:collapse;font-size:12.5px">${head}${rs.map(row).join('')}</table>`;
- return `<div class=card style="grid-column:1/-1"><h2>Gates${G.judging?' <span class=mut style="font-size:12px">(as last judged; judging again now)</span>':''} <span style="color:${nf.length?'var(--bad)':col.pass}">${nf.length?`${nf.length} failed`:'all pass'}</span>${hard.length?` <span style="color:var(--bad)">· ${hard.length} that end the game: ${hard.map(r=>esc(r.gate)+' '+esc(r.when)).join(', ')}</span>`:''}</h2>`+
-  `<p>every gate judged on this game, the same as <code>python -I tools/gates_back.py --run ${esc(D.run)}</code> and <a href="/api/view/gates?run=${encodeURIComponent(D.run)}">/api/view/gates</a> · a stop gate ends the game and refuses an install; <i>held at 0</i> refuses an install; <i>ratchet</i> may not grow · across ${G.n_real} real and ${G.n_sim} in-memory finished games${G.across_at?` (judged ${new Date(G.across_at*1000).toLocaleString()})`:''}</p>`+
-  tbl(nf.filter(r=>r.kind!=='ratchet'&&r.kind!=='issue'))+(()=>{const soft=nf.filter(r=>r.kind==='ratchet'||r.kind==='issue');return soft.length?`<details><summary>${soft.length} more failed: ratchet and issue gates (may not grow)</summary>${tbl(soft)}</details>`:''})()+(nb.length?`<details><summary>${nb.length} blind: the record can't judge them, never a pass</summary>${tbl(nb)}</details>`:'')+
-  `<details><summary>${np.length} passed</summary>${tbl(np)}</details></div>`}
-// what is wrong in this game, read off the views below (the same as /api/flags): against the truth or the same-map winners
-function flagCard(D){const F=D.flags||[];if(!F.length)return '';
- return `<div class=card style="grid-column:1/-1"><h2>What is wrong</h2><p>read off the views below · against the truth and the same-map 1v1 winners · the same as <a href="/api/flags?run=${encodeURIComponent(D.run)}">/api/flags</a>; every view: <a href="/api?run=${encodeURIComponent(D.run)}">/api</a></p><table style="width:100%;border-collapse:collapse;font-size:12.5px">`+
-  F.map(f=>`<tr style="border-top:1px solid var(--line)"><td style="padding:5px 8px;color:var(--mut);white-space:nowrap">${esc(f.when)}</td><td style="padding:5px 8px;color:var(--mut);white-space:nowrap">${esc(f.part)}</td><td style="padding:5px 8px;font-weight:600">${esc(f.what)}</td><td style="padding:5px 8px;color:var(--mut)">${esc(f.evidence)}</td></tr>`).join('')+'</table></div>'}
-function stanceChart(D){
- const S=D.stances;if(!S||!S.army)return '';
- const P=D.pts||[],tmax=RP?RP.end:Math.max(60,...P.map(p=>p.t),...S.army.map(a=>a[0]));
- const cut=t=>!RP||t<=RP.t;
- const W=1200,L=150,R=10,x=t=>L+(W-L-R)*t/tmax;let g='';
- // panel 1: army metal, ours against the estimate and the truth
- const PH=150,PT=8,truth=P.filter(p=>p.them&&p.them.army!=null).map(p=>[p.t,p.them.army]);
- const mine=P.filter(p=>p.us&&p.us.army!=null).map(p=>[p.t,p.us.army]);
- const A=S.army.filter(a=>cut(a[0])),ymax=nice(Math.max(1,...S.army.map(a=>a[8]||0),...truth.map(p=>p[1]),...mine.map(p=>p[1]))*1.05);
- const y=v=>PT+PH-PH*Math.min(v,ymax)/ymax;
- for(let i=0,k=TK(ymax);i<=k;i++){const v=ymax*i/k;g+=`<line x1=${L} x2=${W-R} y1=${y(v)} y2=${y(v)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(v)+3} text-anchor=end>${TL(v)}</text>`}
- 
- const path=(pts,c,extra)=>pts.length?`<path d="${pts.map((p,i)=>`${i?'L':'M'}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join('')}" fill=none stroke="${c}" stroke-width=2 stroke-linejoin=round ${extra||''} />`:'';
- g+=path(truth.filter(p=>cut(p[0])),'var(--them)');
- g+=path(A.filter(a=>a[8]!=null).map(a=>[a[0],a[8]]),'var(--them)','stroke-dasharray="5 4"');
- g+=path(A.filter(a=>a[9]!=null).map(a=>[a[0],a[9]]),'var(--mut)','stroke-dasharray="2 3"');
- g+=path(mine.filter(p=>cut(p[0])),'var(--us)');
- for(const a of A.filter((_,i,l)=>l.length<120||i%Math.ceil(l.length/120)==0))
-  g+=`<rect x=${x(a[0])-3} y=${PT} width=6 height=${PH} fill=transparent data-u="<b>${mm(a[0])}</b> army ${esc(a[1])} with ${a[2]} units at (${a[6]}, ${a[7]})<br>reckoned their army ${Math.round(a[8]||0)} metal (out of sight ${Math.round(a[9]||0)}) · strength ours ${Math.round(a[3])}, theirs ${Math.round(a[4])}" />`;
- // the stance band right under it
- const BY=PT+PH+6,BH=14;
- for(let i=0;i<A.length;i++){const a=A[i],t2=i+1<A.length?A[i+1][0]:a[0]+5;
-  g+=`<rect x=${x(a[0])} y=${BY} width=${Math.max(1,x(t2)-x(a[0]))} height=${BH} fill="${stC(STANCE,a[1])}" data-u="<b>${mm(a[0])}</b> army ${esc(a[1])} · ${a[2]} units · reckoned theirs ${Math.round(a[8]||0)} metal" />`}
- g+=`<text class=ax x=${L-6} y=${BY+11} text-anchor=end style="fill:var(--mut);font-size:11.5px">army stance</text>`;
- // the lanes
- const lanes=['Raid party','Hunts','Commander','Builders fled','Guard posts','Lab made','Economy short'],LT=BY+BH+10,LH=26;
- const ly=i=>LT+LH*i;
- lanes.forEach((n,i)=>{g+=`<rect x=${L} y=${ly(i)+3} width=${W-L-R} height=${LH-6} rx=4 fill="var(--grid)" /><text class=ax x=${L-6} y=${ly(i)+LH/2+4} text-anchor=end style="font-size:11.5px;fill:var(--mut)">${n}</text>`});
- for(const r of S.raids.filter(r=>cut(r[0]))){const t2=r[1]==null?tmax:r[1];
-  g+=`<rect x=${x(r[0])} y=${ly(0)+6} width=${Math.max(3,x(t2)-x(r[0]))} height=${LH-12} rx=3 fill="${C(6)}" data-u="<b>${mm(r[0])}</b>–${r[1]==null?'':mm(r[1])} raid: ${r[2]} of ${r[3]} sent at ${esc(nameOf(D,r[6]))} (${r[4]}, ${r[5]})<br>ended: ${esc(r[7])}" />`}
- for(const h of S.hunts.filter(h=>cut(h[0])))g+=`<circle cx=${x(h[0])} cy=${ly(1)+LH/2} r=4.5 fill="${C(4)}" stroke="var(--card)" stroke-width=1.5 data-u="<b>${mm(h[0])}</b> hunt ${esc(nameOf(D,h[1]))} with ${h[2]}" />`;
- const CW=['fight','hold','leave','rescue','cloak on','cloak off'];
- for(const c of S.com.filter(c=>cut(c[0])))g+=`<rect x=${x(c[0])-1.5} y=${ly(2)+5} width=3 height=${LH-10} rx=1 fill="${stC(CW,c[1])}" data-u="<b>${mm(c[0])}</b> commander: ${esc(c[1])} ${esc(c[2])}" />`;
- const bin=(list,w)=>{const m={};for(const it of list)if(cut(it[0])){const b=Math.floor(it[0]/w);m[b]=(m[b]||0)+1}return m};
- const F=bin(S.flee,10),fm=Math.max(1,...Object.values(F));
- for(const [b,c] of Object.entries(F))g+=`<rect x=${x(b*10)} y=${ly(3)+5+(LH-10)*(1-c/fm)} width=${Math.max(1.5,x(10)-x(0)-1)} height=${(LH-10)*c/fm} fill="${C(7)}" data-u="<b>${mm(b*10)}</b> ${c} builder retreat orders in these 10 s" />`;
- const PG=bin(S.posts.filter(p=>p[1]==='guard'),60),PHt=bin(S.posts.filter(p=>p[1]!=='guard'),60),pm=Math.max(1,...Object.values(PG),...Object.values(PHt));
- for(const b of new Set([...Object.keys(PG),...Object.keys(PHt)])){const gd=PG[b]||0,ht=PHt[b]||0,w=Math.max(2,Math.min(x(b*60+60),W-R)-x(b*60)-2),h1=(LH-10)*gd/pm,h2=(LH-10)*ht/pm;
-  g+=`<rect x=${x(b*60)} y=${ly(4)+LH-5-h1} width=${w} height=${h1} fill="${C(2)}" data-u="<b>minute ${+b+1}</b> guard posts: ${gd} on guard, ${ht} on a hit" /><rect x=${x(b*60)} y=${ly(4)+LH-5-h1-h2} width=${w} height=${h2} fill="${C(7)}" data-u="<b>minute ${+b+1}</b> guard posts: ${gd} on guard, ${ht} on a hit" />`}
- const FR=['fighter','constructor','scout'];
- for(const [t,u,r] of (D.fac||[]).filter(f=>cut(f[0])))g+=`<circle cx=${x(t)} cy=${ly(5)+LH/2} r=4 fill="${stC(FR,r)}" stroke="var(--card)" stroke-width=1.5 data-u="<b>${mm(t)}</b> lab made ${esc(nameOf(D,u))} · ${esc(r)}" />`;
- const EC=['nothing','energy','metal','energy and metal'],E=S.econ.filter(e=>cut(e[0]));
- for(let i=0;i<E.length;i++){const e=E[i],t2=i+1<E.length?E[i+1][0]:(RP?RP.t:tmax);
-  g+=`<rect x=${x(e[0])} y=${ly(6)+6} width=${Math.max(1,x(t2)-x(e[0]))} height=${LH-12} fill="${stC(EC,e[1])}" data-u="<b>${mm(e[0])}</b>–${mm(t2)} ${esc(e[1])} short" />`}
- const H=ly(lanes.length)+20,step=nice(tmax/60/10)*60;for(let t=0;t<=tmax+1;t+=step)g+=`<text class=ax x=${x(t)} y=${H-4} text-anchor=middle>${t/60}:00</text>`;
- const key=(list,lab)=>list.map(k=>`<span><i style="background:${stC(list,k)}"></i>${esc(lab?lab(k):k)}</span>`).join('');
- const used=l=>STANCE.filter(s=>S.army.some(a=>a[1]===s));
- return `<div class=card style="grid-column:1/-1"><h2>Stances</h2><p>what each part of the AI was set to do · top: army metal, <b style="color:var(--us)">ours</b>, <b style="color:var(--them)">theirs (truth)</b>, theirs as we reckoned it (dashed), of which out of sight (dotted grey) · hover anything</p>`+
-  `<div class=lg>army: ${key(used())} · commander: ${key(CW.filter(c=>S.com.some(x=>x[1]===c)))}</div><div class=lg>lab: ${key(FR)} · economy short: ${key(EC)} · raids <span><i style="background:${C(6)}"></i>out</span> · posts <span><i style="background:${C(2)}"></i>on guard</span><span><i style="background:${C(7)}"></i>on a hit</span></div>`+
-  `<svg viewBox="0 0 ${W} ${H}">${g}</svg><div class=tip></div></div>`;
-}
+// ---------- behind the game: each part is drawn only while it is open ----------
+const J=p=>`/api/view/${p}?run=${encodeURIComponent(run)}`;
+const apiLink=(p,t)=>`<a href="${esc(p)}">${esc(t||p.split('?')[0])}</a>`;
+let ALLF=false;
+function wrongView(){const F=D.flags||[],S=ALLF?F:F.slice(0,25);if(!F.length)return `<p class=mut>${D.status==='live'?'Nothing flagged so far.':'Nothing flagged.'}</p>`;
+ return (D.swing?`<p>${esc(named(D.swing))}</p>`:'')+`<div class=scroll data-s=flags><table class=grid><tr><th>When</th><th>Part</th><th>What is wrong</th></tr>${S.map(f=>`<tr><td>${stamps(f.when)}</td><td class=mut>${esc(f.part)}</td><td><b>${esc(named(f.what))}</b><small>${esc(named(f.evidence||''))}</small></td></tr>`).join('')}</table></div>`+
+  (F.length>25?`<button class=more data-act=allf>${ALLF?'Show the first 25':`Show all ${F.length}`}</button>`:'')+`<p class=nrec>The same list for tools: ${apiLink('/api/flags?run='+encodeURIComponent(run))}</p>`}
+const stamps=w=>{const m=String(w??'').match(/^(\d+:\d\d)$/);return m?tb(secs(m[1])):esc(w??'')};
+// the version this game belongs to: no version is judged on fewer than 4 (owner, 2026-12-17: "yes you should play one
+// version at least 4 times, set it in stone"); then every gate on this game and across every finished game (owner,
+// 2026-12-11: "the gates are not represented well on the page"). A failed stop gate refuses an install, it ends no game
+// (owner, 2026-12-17: "make all the gates non game ending")
+const vgames=V=>V.n<V.need?`${V.n} of ${V.need} games`:plural(V.n,'game');
+function gatesView(){const V=D.version,G=D.gates||{},R=G.rows||[];let h='';
+ if(V&&V.version){const word={win:'won',loss:'lost'};h+=`<p><b>Version ${esc(V.version)}: ${vgames(V)} played${V.ok?'':', so no verdict yet'}.</b> ${V.wins} won, ${V.losses} lost${V.playing?`, ${V.playing} without a result yet`:''}. No version is judged on fewer than ${V.need} games.</p>`+
+  `<p class=key style="gap:6px;margin:6px 0 14px">${V.games.map(g=>`<button class=t data-run="${esc(g.run)}">${esc(g.run)}${g.seed!=null?', seed '+g.seed:''} ${word[g.result]||'no result'}</button>`).join('')}</p>`+
+  ((V.compared||[]).length?`<p class=nrec>Shares seeds with ${V.compared.slice(0,6).map(c=>`${esc(c.version)} (${c.n}${c.ok?'':', too few to compare'})`).join(', ')}${V.compared.length>6?` and ${V.compared.length-6} more`:''}.</p>`:'')}
+ if(!R.length)return h+`<p class=mut>${G.judging?'The gates are judging this game now.':'The gates have not judged this game.'}</p>`;
+ const by=k=>R.filter(r=>r.result===k),soft=r=>r.kind==='ratchet'||r.kind==='issue',bar=(n,N)=>N?`${n} of ${N}`:'–';
+ const tbl=rs=>`<div class=scroll><table class=grid><tr><th>When</th><th>Gate</th><th>What failed</th><th class=n>Real games failing</th><th class=n>In memory failing</th></tr>${rs.map(r=>`<tr><td>${stamps(r.when)}</td><td><b>${esc(r.gate)}</b><small>${esc(r.kind)}</small></td><td>${esc(named(r.what||''))}${r.times>1?` (${r.times} times)`:''}${r.evidence?`<small>${esc(named(r.evidence))}</small>`:''}</td><td class=n>${bar(r.real,G.n_real)}</td><td class=n>${bar(r.sim,G.n_sim)}</td></tr>`).join('')}</table></div>`;
+ const f=by('fail'),hard=f.filter(r=>!soft(r)),more=f.filter(soft);
+ return h+`<p>${G.judging?'As last judged; the gates are judging this game again now. ':''}<b class=${f.length?'bad':'good'}>${f.length?plural(f.length,'gate')+' failed':'Every gate passed'}</b></p>`+(hard.length?tbl(hard):'')+
+  (more.length?part('g-soft',`<b>${more.length} more failed: faults that may not grow, and gates of open issues</b>`,()=>tbl(more),0,'sg'):'')+
+  (by('blind').length?part('g-blind',`<b>${by('blind').length} could not be judged from this record</b>`,()=>tbl(by('blind')),0,'sg'):'')+part('g-pass',`<b>${by('pass').length} passed</b>`,()=>tbl(by('pass')),0,'sg')}
+// every recorded stat in groups, one small chart each, then the totals; a stat this game lacks is named, never drawn at 0
+function statsView(){const P=D.pts||[],src=D.statsrc||{},has=c=>P.some(p=>c.s.some(s=>val(p,s,c.k)!=null)),why=c=>(src[c.k]||'').startsWith('none:')?` (${src[c.k].slice(5).trim()})`:'';let h='';
+ for(const g of GROUPS){const cs=g.ks.map(k=>ST[k]),on=cs.filter(has),off=cs.filter(c=>!has(c));if(!on.length){h+=`<p class=nrec>${g.t}: not recorded in this game</p>`;continue}
+  h+=part('s-'+g.id,`<h3>${g.t}</h3><span class=mut>${plural(on.length,'chart')}</span>`,()=>`<div class="charts small">${on.map(c=>{const s=series(c.k);return line(c.t,esc(c.p),[{n:NM.us,c:'var(--us)',side:'us',pts:s.us},{n:NM.them,c:'var(--them)',side:'them',pts:s.them}].concat(c.k==='army'&&s.guess.length?[{n:'our guess',c:'var(--guess)',dash:1,wild:1,pts:s.guess}]:[]),c.u,{small:1,max:c.max,key:'st '+c.k,nokey:1})}).join('')}</div>${off.length?`<p class=nrec>Not recorded in this game: ${esc(off.map(c=>c.t+why(c)).join(', '))}</p>`:''}`,g.open,'sg')}
+ return h+part('s-tot','<h3>Totals by team</h3>',totals,0,'sg')}
+function tval(t,k){if(k==='mbank')return t.msto?100*t.m/t.msto:undefined;if(k==='ebank')return t.esto?100*t.e/t.esto:undefined;
+ if(k==='bpu')return t.bp_used;if(k==='bpshare')return t.bp_used!=null&&t.bp?100*t.bp_used/t.bp:undefined;if(k==='eratio')return t.einc!=null&&t.minc?t.einc/t.minc:undefined;return t[k]}
+function totals(){const X=D.totals||[];if(!X.length)return '<p class=mut>No totals yet.</p>';
+ return `<p class=mut>Each team's last figures, at ${mm(Math.max(...X.map(t=>t.t)))}.</p><div class=scroll data-s=tot><table class=grid><tr><th></th>${X.map(t=>`<th class=n><i class="sw ${t.side}"></i>${esc(t.ai)}${X.length>2?' '+t.team:''}<small>${esc(t.faction||'')}</small></th>`).join('')}</tr>${GROUPS.map(g=>g.ks.filter(k=>X.some(t=>tval(t,k)!=null)).map(k=>`<tr><td title="${esc(ST[k].p)}">${ST[k].t}</td>${X.map(t=>`<td class=n>${fmt(tval(t,k),ST[k].u)}</td>`).join('')}</tr>`).join('')).join('')}</table></div>`}
 
+// what each part of the AI was set to do (owner, 2026-12-08: "ALSO VISUALISE THE DEFENSE/OFFENSE STANCE YOU DO FOR THE
+// ARMY AND EVERYTHING ELSE"): the army against what it reckoned of theirs, a band of its stance, a lane per part
+const STANCE=['defend','intercept','raid','attack','retreat','hold'],stC=(l,k)=>{const i=l.indexOf(k);return i<0?'var(--faint)':C(2+i%6)};
+function stanceChart(){const S=D.stances;if(!S||!S.army||!S.army.length)return '';const P=D.pts||[],W=1200,L=150,R=10,x=t=>L+(W-L-R)*t/END,PH=150,PT=8,A=S.army;
+ const truth=P.filter(p=>p.them&&p.them.army!=null).map(p=>[p.t,p.them.army]),mine=P.filter(p=>p.us&&p.us.army!=null).map(p=>[p.t,p.us.army]);
+ const ymax=nice(Math.max(1,...truth.map(p=>p[1]),...mine.map(p=>p[1]))*1.05),y=v=>PT+PH-PH*Math.min(v,ymax)/ymax;let g=grid(ymax,y,L,W-R);
+ g+=path(A.filter(a=>a[9]!=null).map(a=>[a[0],a[9]]),x,y,'var(--mut)','stroke-dasharray="2 4"')+path(A.filter(a=>a[8]!=null).map(a=>[a[0],a[8]]),x,y,'var(--guess)','stroke-dasharray="5 4"')+path(truth,x,y,'var(--them)')+path(mine,x,y,'var(--us)');
+ const step=Math.ceil(A.length/150)||1;A.forEach((a,i)=>{if(i%step==0)g+=`<rect x=${x(a[0])-3} y=${PT} width=6 height=${PH} fill=transparent ${U(`<b>${mm(a[0])}</b> army set to ${esc(a[1])}, ${plural(a[2],'unit')}<br>reckoned their army at ${fmt(a[8]||0)} metal, ${fmt(a[9]||0)} of it out of sight<br>strength: ours ${fmt(a[3])}, theirs ${fmt(a[4])}`)} />`});
+ const BY=PT+PH+6,BH=14;A.forEach((a,i)=>{const t2=i+1<A.length?A[i+1][0]:a[0]+5;g+=`<rect x=${x(a[0])} y=${BY} width=${Math.max(1,x(t2)-x(a[0]))} height=${BH} fill="${stC(STANCE,a[1])}" ${U(`<b>${mm(a[0])}</b> army set to ${esc(a[1])}, ${plural(a[2],'unit')}`)} />`});
+ g+=`<text class=ax x=${L-8} y=${BY+11} text-anchor=end style="font-size:12px;fill:var(--mut)">Army set to</text>`;
+ const lanes=['Raids out','Hunts','Commander','Builders fled','Guard posts','Economy short of'],LT=BY+BH+8,LH=26,ly=i=>LT+LH*i;lanes.forEach((n,i)=>g+=lane(n,L,W-R,ly(i),LH));
+ for(const r of S.raids){const t2=r[1]==null?END:r[1];g+=`<rect x=${x(r[0])} y=${ly(0)+6} width=${Math.max(3,x(t2)-x(r[0]))} height=${LH-12} rx=2 fill="${C(6)}" ${U(`<b>${mm(r[0])}</b> to ${mm(t2)}: raid by ${r[2]} of ${r[3]} at ${esc(nameOf(r[6]))}<br>ended: ${esc(named(r[7]||'still out'))}`)} />`}
+ for(const h of S.hunts)g+=`<circle cx=${x(h[0])} cy=${ly(1)+LH/2} r=4.5 fill="${C(4)}" stroke="var(--card)" stroke-width=1.5 ${U(`<b>${mm(h[0])}</b> hunt for ${esc(nameOf(h[1]))} with ${esc(h[2])}`)} />`;
+ const CW=['fight','hold','leave','rescue','cloak on','cloak off'];for(const c of S.com)g+=`<rect x=${x(c[0])-1.5} y=${ly(2)+5} width=3 height=${LH-10} fill="${stC(CW,c[1])}" ${U(`<b>${mm(c[0])}</b> commander: ${esc(c[1])} ${esc(named(c[2]||''))}`)} />`;
+ const bin=(l,w)=>{const m={};for(const i of l){const b=Math.floor(i[0]/w);m[b]=(m[b]||0)+1}return m},F=bin(S.flee,10),fm=Math.max(1,...Object.values(F));
+ for(const [b,c] of Object.entries(F))g+=`<rect x=${x(b*10)} y=${ly(3)+5+(LH-10)*(1-c/fm)} width=${Math.max(1.5,x(10)-x(0)-1)} height=${(LH-10)*c/fm} fill="${C(7)}" ${U(`<b>${mm(b*10)}</b> ${plural(c,'builder retreat order')} in these 10 s`)} />`;
+ const PG=bin(S.posts.filter(p=>p[1]==='guard'),60),PT2=bin(S.posts.filter(p=>p[1]!=='guard'),60),pm=Math.max(1,...Object.keys({...PG,...PT2}).map(b=>(PG[b]||0)+(PT2[b]||0)));
+ for(const b of Object.keys({...PG,...PT2})){const a=PG[b]||0,h=PT2[b]||0,w=Math.max(2,x(60)-x(0)-2),h1=(LH-10)*a/pm,h2=(LH-10)*h/pm,u=U(`<b>from ${mm(b*60)}</b> guard posts: ${a} on guard, ${h} answering a hit`);g+=`<rect x=${x(b*60)} y=${ly(4)+LH-5-h1} width=${w} height=${h1} fill="${C(2)}" ${u} /><rect x=${x(b*60)} y=${ly(4)+LH-5-h1-h2} width=${w} height=${h2} fill="${C(7)}" ${u} />`}
+ const EC=['nothing','energy','metal','energy and metal'],E=S.econ;E.forEach((e,i)=>{const t2=i+1<E.length?E[i+1][0]:END;if(e[1]!=='nothing')g+=`<rect x=${x(e[0])} y=${ly(5)+6} width=${Math.max(1,x(t2)-x(e[0]))} height=${LH-12} fill="${stC(EC,e[1])}" ${U(`<b>${mm(e[0])} to ${mm(t2)}</b> short of ${esc(e[1])}`)} />`});
+ const Hh=ly(lanes.length)+22;g+=timeTicks(x,END,Hh-5,10);const key=(l,t)=>l.map(k=>sw(stC(l,k),(t||'')+k)).join('');
+ return wide('What each part was set to do','The lines on top are army metal: ours, theirs as it was, and theirs as we reckoned it (dashed; dotted is what we counted out of sight).',sw('var(--us)','ours')+sw('var(--them)','theirs')+sw('var(--guess)','reckoned')+STANCE.filter(s=>A.some(a=>a[1]===s)).map(s=>sw(stC(STANCE,s),'army: '+s)).join('')+key(CW.filter(c=>S.com.some(q=>q[1]===c)),'commander: ')+sw(C(2),'post on guard')+sw(C(7),'post answering a hit'),inTime(W,Hh,L,W-L-R,END,PT,Hh-28-PT,g,'What each part was set to do'))}
+function timeline(){const W=1200,L=150,R=10,LH=30,T0=6,lanes=['Labs made','Built','Builders chose','Army did','Scouts sent'],Hh=T0+LH*lanes.length+22,x=t=>L+(W-L-R)*t/END,y=i=>T0+LH*i;let g='';lanes.forEach((n,i)=>g+=lane(n,L,W-R,y(i),LH));
+ const roles=cats((D.fac||[]).map(f=>f[2])),kinds=cats((D.picks||[]).map(p=>p[1])),A=D.armyd||[],st=cats(A.map(a=>a[1])),rest=(l,k)=>{const i=l.indexOf(k);return i<0?'var(--faint)':C(i)};
+ for(const [t,u,r] of D.fac||[])g+=`<circle cx=${x(t)} cy=${y(0)+LH/2} r=5 fill="${rest(roles,r)}" stroke="var(--card)" stroke-width=1.5 ${U(`<b>${mm(t)}</b> lab made ${esc(nameOf(u))} (${esc(r)})`)} />`;
+ for(const [t,u] of D.built||[])g+=`<rect x=${x(t)-1.5} y=${y(1)+6} width=3 height=${LH-12} fill="var(--mut)" opacity=.6 ${U(`<b>${mm(t)}</b> built ${esc(nameOf(u))}`)} />`;
+ for(const [t,k,u,v,n] of D.picks||[])g+=`<rect x=${x(t)-1} y=${y(2)+5} width=2 height=${LH-10} fill="${rest(kinds,k)}" ${U(`<b>${mm(t)}</b> builder chose ${esc(JOBN[k]||k)}: ${esc(nameOf(u))}<br>value ${fmt(v)}, the best of ${plural(n,'option')}`)} />`;
+ A.forEach((a,i)=>{const t2=i+1<A.length?A[i+1][0]:a[0]+1;g+=`<rect x=${x(a[0])} y=${y(3)+5} width=${Math.max(1.5,x(t2)-x(a[0]))} height=${LH-10} fill="${rest(st,a[1])}" ${U(`<b>${mm(a[0])}</b> army: ${esc(a[1])}, ${plural(a[4],'unit')}<br>strength ours ${fmt(a[5])}, theirs as we thought ${fmt(a[6])}`)} />`});
+ for(const [t] of D.scouts||[])g+=`<circle cx=${x(t)} cy=${y(4)+LH/2} r=4.5 fill="var(--c3)" stroke="var(--card)" stroke-width=1.5 ${U(`<b>${mm(t)}</b> scout sent`)} />`;
+ g+=timeTicks(x,END,Hh-5,10);const lg=(l,t,f)=>l.map((k,i)=>sw(C(i),t+(f?f(k):k))).join('');
+ return wide('Every decision',D.anarvas>1?`Logged by the ${D.anarvas} Anarva AIs together; the log doesn't tell them apart.`:'Point at a mark for what was decided.',lg(roles,'lab: ')+lg(kinds,'builders: ',k=>JOBN[k]||k)+lg(st,'army: '),inTime(W,Hh,L,W-L-R,END,T0,Hh-28,g,'Every decision'))}
+// tier advancement (owner, 2026-12-08: "make a chart on tier advancement (t2, t3) and first unit popped of that type (same
+// chart)"): a lane a side and a same-map 1v1 winner; square the first lab of that tech, circle its first unit
+function tierChart(){const X=D.tiers||{},[WT,which]=D.wtiers||[[],''],lanes=[['us',NM.us,X.us||[],null],['them',NM.them,X.them||[],null]].concat(WT.map(w=>['w',w[1],w[3],w[2]])),tmax=Math.max(END,...WT.map(w=>w[2]));
+ const W=1200,L=150,R=14,LH=28,T0=6,Hh=T0+LH*lanes.length+22,x=t=>L+(W-L-R)*t/tmax,y=i=>T0+LH*i+LH/2,tc=l=>l>=3?C(6):C(3);let g=timeTicks(x,tmax,Hh-5,10,v=>`<line x1=${v} x2=${v} y1=${T0} y2=${Hh-20} stroke="var(--grid)" />`);
+ lanes.forEach(([k,n,steps,end],i)=>{const stop=Math.min(end??END,tmax);g+=(k==='w'?'':`<rect x=${L-16} y=${y(i)-5} width=9 height=9 rx=2 fill="var(--${k})" />`)+`<text class=ax x=${L-(k==='w'?8:22)} y=${y(i)+4} text-anchor=end style="font-size:12px;fill:var(--mut)">${esc(n)}</text><line x1=${L} x2=${x(stop)} y1=${y(i)} y2=${y(i)} stroke="var(--line)" stroke-width=3 />`;
+  if(end!=null)g+=`<line x1=${x(end)} x2=${x(end)} y1=${y(i)-8} y2=${y(i)+8} stroke="var(--fg)" stroke-width=2 ${U(`<b>${mm(end)}</b> ${esc(n)} won`)} />`;
+  if(!steps.length){const ex=x(stop),lf=ex>W-110;g+=`<text class=ax x=${lf?ex-8:ex+8} y=${y(i)+(lf?-4:4)} text-anchor=${lf?'end':'start'}>${end!=null?'won with tech 1':'tech 1 only'}</text>`}
+  for(const [l,s,t,u] of steps){const w=U(`<b>${mm(t)}</b> ${esc(n)}: first tech ${l} ${s==='lab'?'lab':'unit'}, ${esc(nameOf(u))}`);g+=s==='lab'?`<rect x=${x(t)-6} y=${y(i)-6} width=12 height=12 rx=2 fill="${tc(l)}" stroke="var(--card)" stroke-width=2 ${w} />`:`<circle cx=${x(t)} cy=${y(i)} r=6 fill="${tc(l)}" stroke="var(--card)" stroke-width=2 ${w} />`}});
+ return wide('Tech levels',`Square: first lab of that tech finished. Circle: its first unit. ${WT.length?`Below ours and theirs, ${esc(which)}, each to the end of the game it won.`:esc(which||'')}`,sw(C(3),'tech 2')+sw(C(6),'tech 3'),inTime(W,Hh,L,W-L-R,tmax,T0,Hh-28,g,'Tech levels'))}
+// damage by unit type (owner, 2026-12-09: "add a new chart: total damage per unit type" / "barchart"), up to the time shown;
+// in the metal of what was hit, so a Tick's 100 hp on a lab counts as the lab's metal, not as a scout's
+function dmgChart(){const R=D.dmg||[];if(!R.length)return '';const t1=at(),seen={};for(const r of R){if(r[0]>t1+.5)break;seen[r[1]+' '+r[2]]=r}
+ const by={us:{},them:{}};for(const r of Object.values(seen)){const s=by[(D.of||{})[r[1]]];if(!s)continue;const n=r[2]==='-'?'unnamed shooter':r[3]&&r[3]!==r[2]?r[3]:nameOf(r[2]),o=s[n]||(s[n]={n,hp:0,m:0});o.hp+=r[4];o.m+=r[5]}
+ const top={},tot={};let mx=1;for(const s of ['us','them']){const l=Object.values(by[s]).sort((a,b)=>b.m-a.m),r=l.slice(10);tot[s]=l.reduce((a,o)=>a+o.m,0);top[s]=l.slice(0,10);if(r.length)top[s].push({n:plural(r.length,'other kind'),m:r.reduce((a,o)=>a+o.m,0),hp:r.reduce((a,o)=>a+o.hp,0)});mx=Math.max(mx,...top[s].map(o=>o.m))}
+ const col=s=>`<div><h3 style="margin-bottom:4px"><i class="sw ${s}"></i>${esc(NM[s])}, ${kf(tot[s])} metal</h3>${top[s].map(o=>`<div style="display:grid;grid-template-columns:minmax(0,150px) 1fr 52px;gap:8px;align-items:center;padding:2px 0" ${U(`<b>${esc(o.n)}</b><br>${fmt(o.m)} metal of damage, ${fmt(o.hp)} health<br>${Math.round(100*o.m/Math.max(1,tot[s]))}% of the side's`)}><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(o.n)}</span><i style="height:11px;border-radius:0 3px 3px 0;background:var(--${s});width:${Math.max(.5,100*o.m/mx)}%"></i><span class="num mut" style="text-align:right">${kf(o.m)}</span></div>`).join('')||'<p class=mut>No damage yet</p>'}</div>`;
+ return `<div class="card wide"><div class=ct><h3>Damage by unit type, up to ${mm(t1)}</h3></div><p>In the metal of what was hit: health taken off, at the hit unit's metal per health. Both sides on one scale.</p><div class=two>${col('us')}${col('them')}</div>${R.every(r=>r[2]==='-')?'<p class=nrec>The log of this game names no shooter, so the damage is only known by side.</p>':''}</div>`}
 // the decision tree as it was taken (owner, 2026-12-08: "VISUALISE DECISIONS TOO AND THE DECISION TREE CIRCUIT"): each part
-// of the AI -> the branch it took -> the outcome, every link as wide as the times it was taken up to the cursor. A part's
-// block is as tall as the square root of its decisions (guard posts decide thousands of times, the lab a hundred), its
-// links share it linearly; what was decided in the last 30 s before the cursor is drawn solid, the rest faded.
-function circuit(D){
- const S=D.stances;if(!S||!S.tree||!S.tree.length)return '';
- const N=S.names,now=RP?RP.t:Infinity,E=S.tree.filter(e=>e[0]<=now),recent=now===Infinity?Math.max(...S.tree.map(e=>e[0]))-30:now-30;
- const parts=[];const P={};
- for(const [t,a,b,l] of E){let p=P[a];if(!p){p=P[a]={n:N[a],c:0,r:0,br:{}};parts.push(p)}p.c++;const rec=t>=recent;if(rec)p.r++;
-  let q=p.br[b];if(!q)q=p.br[b]={n:N[b],c:0,r:0,lf:{}};q.c++;if(rec)q.r++;let z=q.lf[l];if(!z)z=q.lf[l]={n:N[l],c:0,r:0};z.c++;if(rec)z.r++}
- const ORDER=['Army','Raid planner','Lab','Builders',"Builders' plan",'Economy','Commander','Guard posts'];
- parts.sort((a,b)=>(ORDER.indexOf(a.n)+99*(ORDER.indexOf(a.n)<0))-(ORDER.indexOf(b.n)+99*(ORDER.indexOf(b.n)<0)));
- const W=1200,X0=150,X1=470,X2=800,NW=10,GAP=14,LG=3,MAXL=6;
- const tot=parts.reduce((s,p)=>s+Math.sqrt(p.c),0),avail=900;let y=10,g='';
- const band=(x1,y1,h1,x2,y2,h2,c,op,tip)=>{const m=(x1+x2)/2;
-  return `<path d="M${x1},${y1}C${m},${y1} ${m},${y2} ${x2},${y2}L${x2},${y2+h2}C${m},${y2+h2} ${m},${y1+h1} ${x1},${y1+h1}Z" fill="${c}" fill-opacity=${op} data-u="${tip}" />`};
- parts.forEach((p,pi)=>{
-  const c=C(1+pi%8),H=Math.max(28,avail*Math.sqrt(p.c)/tot),k=H/p.c;
-  const brs=Object.values(p.br).sort((a,b)=>b.c-a.c);
-  // leaves: the largest per branch, the rest folded into "other"
-  let leaves=[];for(const b of brs){const l=Object.values(b.lf).sort((a,c)=>c.c-a.c);
-   const keep=l.slice(0,MAXL),rest=l.slice(MAXL);if(rest.length)keep.push({n:`${rest.length} others`,c:rest.reduce((s,z)=>s+z.c,0),r:rest.reduce((s,z)=>s+z.r,0)});
-   b.leaves=keep.filter(z=>!(z.n===b.n&&keep.length===1));leaves.push(...b.leaves.map(z=>[b,z]))}
-  const bh=brs.length,lh=leaves.length;
-  const bk=(H-GAP*0)/p.c;let by=y,ly=y,py=y;
-  // the part
-  g+=`<rect x=${X0-NW} y=${y} width=${NW} height=${H} rx=3 fill="${c}" data-u="<b>${esc(p.n)}</b>: ${p.c.toLocaleString()} decisions, ${p.r} in the last 30 s" />`;
-  g+=`<text x=${X0-NW-8} y=${y+H/2+4} text-anchor=end style="font-size:12.5px;font-weight:600;fill:var(--fg)">${esc(p.n)}</text><text class=ax x=${X0-NW-8} y=${y+H/2+17} text-anchor=end>${p.c.toLocaleString()}${p.r?` · ${p.r} now`:''}</text>`;
-  const bpos=new Map();
-  brs.forEach((b,i)=>{const h=Math.max(1.5,b.c*k),yy=by+i*LG;b.y=yy;
-   g+=band(X0,py,b.c*k,X1,yy,b.c*k,c,b.r?0.55:0.2,`<b>${esc(p.n)} → ${esc(b.n)}</b>: ${b.c.toLocaleString()} (${(100*b.c/p.c).toFixed(0)}%), ${b.r} in the last 30 s`);
-   g+=`<rect x=${X1} y=${yy} width=${NW} height=${h} rx=2 fill="${c}" />`;
-   g+=`<text x=${X1+NW+5} y=${yy+Math.min(h,24)/2+4} style="font-size:11.5px;fill:var(--fg)">${esc(b.n)} <tspan class=ax>${b.c.toLocaleString()}</tspan></text>`;
-   bpos.set(b,[yy,0]);py+=b.c*k;by+=Math.max(h,13)});
-  const LH=Math.max(H,lh*13),lk=LH/p.c;
-  for(const [b,z] of leaves){const bp=bpos.get(b),h=z.c*k,lhh=Math.max(1.5,z.c*lk),yy=ly;
-   g+=band(X1+NW,bp[0]+bp[1],h,X2,yy,lhh,c,z.r?0.6:0.16,`<b>${esc(p.n)} → ${esc(b.n)} → ${esc(nameOf(D,z.n))}</b>: ${z.c.toLocaleString()} (${(100*z.c/p.c).toFixed(1)}% of ${esc(p.n)}), ${z.r} in the last 30 s`);
-   bp[1]+=h;
-   g+=`<rect x=${X2} y=${yy} width=${NW} height=${lhh} rx=2 fill="${c}" fill-opacity=${z.r?1:.45} />`;
-   g+=`<text x=${X2+NW+6} y=${yy+Math.max(lhh,9)/2+4} style="font-size:11px;fill:${z.r?'var(--fg)':'var(--mut)'};font-weight:${z.r?600:400}">${esc(nameOf(D,z.n))} <tspan class=ax>${z.c.toLocaleString()}</tspan></text>`;
-   ly+=Math.max(lhh,13)}
-  y=Math.max(y+H,ly,by+brs.length*LG)+GAP+6});
- return `<div class=card style="grid-column:1/-1"><h2>The decision tree as taken</h2><p>each part of the AI → the branch it took → the outcome, up to ${RP?mm(RP.t):'the end'} · links as wide as the times taken (a part's height ∝ √ its decisions) · solid: taken in the last 30 s · hover a link</p><svg viewBox="0 0 ${W} ${y}">${g}</svg><div class=tip></div></div>`;
-}
+// of the AI, the branch it took, the outcome; every link as wide as the times it was taken up to the time shown. A part's
+// block is as tall as the square root of its decisions (guard posts decide thousands of times, the lab a hundred); what was
+// decided in the last 30 s is solid, the rest faded.
+const leaf=n=>{const s=named(JOBN[n]||nameOf(n)).replace(/ here=\[.*?\]/,'');return s.length>64?s.slice(0,62)+'…':s};
+function circuit(){const S=D.stances;if(!S||!S.tree||!S.tree.length)return '';const N=S.names,t1=at(),rec=t1-30,P={},parts=[];
+ for(const [t,a,b,l] of S.tree){if(t>t1+.5)continue;const p=P[a]||(parts.push(P[a]={n:N[a],c:0,r:0,br:{}}),P[a]),q=p.br[b]||(p.br[b]={n:N[b],c:0,r:0,lf:{}}),z=q.lf[l]||(q.lf[l]={n:N[l],c:0,r:0}),k=t>=rec?1:0;for(const o of [p,q,z]){o.c++;o.r+=k}}
+ if(!parts.length)return '';const O=['Army','Raid planner','Lab','Builders',"Builders' plan",'Economy','Commander','Guard posts'],rk=n=>{const i=O.indexOf(n);return i<0?99:i};parts.sort((a,b)=>rk(a.n)-rk(b.n));
+ const W=1200,X0=150,X1=470,X2=800,NW=10,tot=parts.reduce((s,p)=>s+Math.sqrt(p.c),0);let y=10,g='';
+ const band=(x1,y1,h1,x2,y2,h2,c,op,u)=>{const m=(x1+x2)/2;return `<path d="M${x1},${y1}C${m},${y1} ${m},${y2} ${x2},${y2}L${x2},${y2+h2}C${m},${y2+h2} ${m},${y1+h1} ${x1},${y1+h1}Z" fill="${c}" fill-opacity=${op} ${U(u)} />`};
+ parts.forEach((p,pi)=>{const c=C(pi%8),Hp=Math.max(28,700*Math.sqrt(p.c)/tot),k=Hp/p.c,brs=Object.values(p.br).sort((a,b)=>b.c-a.c),leaves=[];
+  for(const b of brs){const l=Object.values(b.lf).sort((a,d)=>d.c-a.c),keep=l.slice(0,5),r=l.slice(5);if(r.length)keep.push({n:`${r.length} others`,c:r.reduce((s,z)=>s+z.c,0),r:r.reduce((s,z)=>s+z.r,0)});if(!(keep.length===1&&keep[0].n===b.n))leaves.push(...keep.map(z=>[b,z]))}
+  let by=y,ly=y,py=y;const pos=new Map();g+=`<rect x=${X0-NW} y=${y} width=${NW} height=${Hp} rx=2 fill="${c}" /><text x=${X0-NW-8} y=${y+Hp/2} text-anchor=end style="font-size:12.5px;font-weight:600;fill:var(--fg)">${esc(p.n)}</text><text class=ax x=${X0-NW-8} y=${y+Hp/2+14} text-anchor=end>${p.c.toLocaleString('en')}</text>`;
+  brs.forEach((b,i)=>{const h=Math.max(1.5,b.c*k),yy=by+i*3;g+=band(X0,py,b.c*k,X1,yy,b.c*k,c,b.r?.55:.2,`<b>${esc(p.n)}: ${esc(b.n)}</b><br>${plural(b.c,'time')} (${(100*b.c/p.c).toFixed(0)}%), ${b.r} in the last 30 s`)+`<rect x=${X1} y=${yy} width=${NW} height=${h} fill="${c}" /><text x=${X1+NW+5} y=${yy+Math.min(h,24)/2+4} style="font-size:12px;fill:var(--fg)">${esc(b.n)} <tspan class=ax>${b.c.toLocaleString('en')}</tspan></text>`;pos.set(b,[yy,0]);py+=b.c*k;by+=Math.max(h,13)});
+  const lk=Math.max(Hp,leaves.length*13)/p.c;for(const [b,z] of leaves){const q=pos.get(b),h=z.c*k,lh=Math.max(1.5,z.c*lk);g+=band(X1+NW,q[0]+q[1],h,X2,ly,lh,c,z.r?.6:.16,`<b>${esc(p.n)}: ${esc(b.n)}, ${esc(named(JOBN[z.n]||nameOf(z.n)))}</b><br>${plural(z.c,'time')} (${(100*z.c/p.c).toFixed(1)}%), ${z.r} in the last 30 s`);q[1]+=h;
+   g+=`<rect x=${X2} y=${ly} width=${NW} height=${lh} fill="${c}" fill-opacity=${z.r?1:.45} /><text x=${X2+NW+6} y=${ly+Math.max(lh,9)/2+4} style="font-size:11.5px;fill:${z.r?'var(--fg)':'var(--mut)'}">${esc(leaf(z.n))} <tspan class=ax>${z.c.toLocaleString('en')}</tspan></text>`;ly+=Math.max(lh,13)}
+  y=Math.max(y+Hp,ly,by+brs.length*3)+18});
+ return wide(`The decision tree as taken, up to ${mm(t1)}`,'From each part of the AI to the branch it took to the outcome. A link is as wide as the times it was taken; solid ones were taken in the last 30 seconds.','',`<svg viewBox="0 0 ${W} ${y}" role=img aria-label="Decision tree">${g}</svg>`)}
+function decisionsView(){const A=(D.armyd||[]).filter((_,i,a)=>a.length<300||i%Math.ceil(a.length/300)==0),kinds=cats((D.picks||[]).map(p=>p[1])),mk=cats((D.fac||[]).map(f=>f[1]));
+ return `<div class=charts>${stanceChart()}${timeline()}${tierChart()}${dmgChart()}${circuit()}${line('Army strength weighed','Fire power times health, square-rooted, at each army decision.',[{n:'ours',c:'var(--us)',pts:A.map(a=>[a[0],a[5]])},{n:NM.them+', as we thought',c:'var(--them)',pts:A.map(a=>[a[0],a[6]])}])}${bars("Builders' choices",'The job each builder decision valued best, by minute.',perMinute(D.picks||[],p=>p[1]),kinds,k=>JOBN[k]||k)}${bars('Units ordered from the labs','By minute.',perMinute(D.fac||[],f=>mk.includes(f[1])?f[1]:'other'),mk.length<8?mk.concat((D.fac||[]).some(f=>!mk.includes(f[1]))?['other']:[]):mk,nameOf)}</div>`}
+// what the issues opened by hand ask for (#145 extractor upgrades and tech 2, #125 spots, turrets, defences, #48 scouting,
+// radar, sight): whether this game did it, then each over the game for both sides and the same-map 1v1 winners
+function wavg(W,key){const out=[],end=Math.min(END,Math.max(0,...W.map(w=>w[1])));for(let t=0;t<=end;t+=10){const v=W.filter(w=>w[1]>=t).map(w=>last(w[2][key]||[],t)).filter(Boolean).map(p=>p[1]);if(v.length)out.push([t,+(v.reduce((a,b)=>a+b,0)/v.length).toFixed(1)])}return out}
+function issuesView(){const X=D.topics,I=D.issues||[];let h=I.map(i=>part('i-'+i.n,`<h3>#${i.n} ${esc(i.title)}</h3><span class=mut>${Object.entries((i.asks||[]).reduce((a,q)=>(a[q.status]=(a[q.status]||0)+1,a),{})).map(([k,v])=>`${v} ${esc(k)}`).join(', ')}</span>`,()=>`<table class=grid>${(i.asks||[]).map(a=>`<tr><td class="st ${esc(a.status)}">${esc(a.status)}</td><td>${esc(named(a.ask))}<small>${esc(named(a.note||a.measure||''))}</small></td></tr>`).join('')}</table>`,0,'sg')).join('');
+ if(!X)return h;const cov=s=>(D.pts||[]).filter(p=>p[s]&&p[s].cov_sight!=null).map(p=>[p.t,p[s].cov_sight]),us={...X.us,sight:cov('us')},them={...X.them,sight:cov('them')};
+ return h+`<p class=nrec>${X.winners.length?`Dashed: ${esc(X.which)}, each to the end of the game it won.`:esc(X.which)}</p><div class=charts>${X.defs.map(([k,iss,t,sub,u])=>line(t,esc(sub)+' ('+esc(iss)+')',[{n:NM.us,c:'var(--us)',side:'us',pts:us[k]||[]},{n:NM.them,c:'var(--them)',side:'them',pts:them[k]||[]}].concat(X.winners.length>1?[{n:"winners' average",c:'var(--fg)',pts:wavg(X.winners,k)}]:[],X.winners.map(([n,e,s])=>({n:'winner '+n,group:'same-map winners',c:'var(--mut)',dash:1,thin:1,end:e,pts:s[k]||[]}))),u,{key:'topic '+k})).join('')}</div>`}
+const notesView=()=>{const N=D.notes||{};return `<div class=two><div><h3>From the spectator</h3><div class=md data-s=ns>${N.spectator?md(N.spectator):'<p class=mut>None yet. The spectator writes while the game is played.</p>'}</div></div><div><h3>Ours</h3><div class=md data-s=no>${N.ours?md(N.ours):'<p class=mut>None yet.</p>'}</div></div></div>`};
+// queries, events, energy by origin and the wind (owner, 2026-12-08: "the most important chart should be queries per
+// minute" / "another chart: events per minute" / "an energy draw chart on the web interface split by origin" / "the wind
+// blow chart should probably also be there"). The limits are perf_check's PART_MAX and ALL_MAX
+function engineView(){const R=D.rate||[],B=D.busy||[],one=(n,pts,c='var(--us)')=>({n,c,pts});let h='';
+ if(R.length)h+=line('Questions to the engine','Asked each game minute. Fewer is leaner.',[one('questions',R.map(r=>[r[0],r[1]]))]);
+ const kt={};for(const r of R)for(const [k,v] of Object.entries(r[3]))if(k!=='update')kt[k]=(kt[k]||0)+v;const ek=Object.keys(kt).sort((a,b)=>kt[b]-kt[a]),top=ek.slice(0,ek.length>8?7:8),keys=ek.length>8?top.concat('other'):top;
+ if(ek.length)h+=bars('Events','What woke the AI, by minute; the 30 game ticks a second are not counted.',R.map(r=>{const c={};for(const [k,v] of Object.entries(r[3]))if(k!=='update'){const q=top.includes(k)?k:'other';c[q]=(c[q]||0)+v}return {t:Math.round(r[0]/60)-1,c}}),keys,k=>EVN[k]||k);
+ const O=R.filter(r=>r[4]!=null);if(O.length)h+=line('Orders against events','Orders given each game minute. More orders than events fails a gate; fewer than 50 events an order is a warning.',[one('orders',O.map(r=>[r[0],r[4]])),one('events / 50 (warning above)',O.map(r=>[r[0],r[5]/50]),'var(--c3)'),one('events (failure above)',O.map(r=>[r[0],r[5]]),'var(--them)')]);
+ if(B.length)h+=line('Busiest part','Calls a game minute of the busiest part of our work. The limit is 390.',[{...one('busiest part',B.map(b=>[b[0]-60,b[2]])),lab:B.map(b=>b[1])},{...one('limit',B.map(b=>[b[0]-60,390]),'var(--them)'),dash:1}]);
+ const B4=B.filter(b=>b.length>4);if(B4.length)h+=line('All parts together','Calls a game minute. The limit is 35,000.',[one('all parts',B4.map(b=>[b[0]-60,b[4]])),{...one('limit',B4.map(b=>[b[0]-60,35000]),'var(--them)'),dash:1}]);
+ const Pn=['world','safety','builders','factories','army'],Tk=D.think||[];if(Tk.length)h+=bars('Thinking time','Seconds of computer time per game minute, by part. Above 60 the game waits on us.',Tk.map(r=>({t:Math.round(r[0]/60)-1,c:Object.fromEntries(Pn.map((p,i)=>[p,r[i+1]/1000]))})),Pn);
+ const E=D.euse||[],org=['com','con','nano','lab','raise','upkeep','conv','unaccounted'],lab={com:'commander',con:'constructors',nano:'turrets',lab:'labs',raise:'resurrection',upkeep:'standing upkeep',conv:'converters',unaccounted:'measured, not in the model'};
+ if(E.length){const m={};for(const e of E){const t=Math.max(0,Math.floor((e[0]-1e-6)/60));(m[t]=m[t]||[]).push(e)}h+=bars('Energy use by origin','Energy a second, the mean of each minute. The bar is who draws it as our model counts it, the line across it what the engine measured.',Object.keys(m).map(Number).map(t=>{const l=m[t],av=i=>l.reduce((a,e)=>a+e[i],0)/l.length,c={};org.forEach((k,j)=>c[k]=j<7?av(j+2):Math.max(0,av(9)));return {t,c,m:av(1),mn:'measured'}}),org,k=>lab[k])}
+ if((D.wind||[]).length)h+=line('Wind',D.turbines==='blocked'?'The game blocks wind turbines on this map, so the wind gives no energy.':'Each wind turbine makes this much energy a second.',[one('wind',D.wind,'var(--c3)')]);
+ return `<div class=charts>${tapeChart()}${h}</div>`}
+function tapeChart(){const X=D.tape;if(!X||!X.rows||!X.rows.length)return '';const R=X.rows,tmax=Math.max(END,...R.map(r=>r[0]+X.bin)),W=1200,L=150,Rr=10,x=t=>L+(W-L-Rr)*t/tmax,bw=Math.max(1,x(X.bin)-x(0)-1),G=X.groups.slice(0,6),E=X.events.slice(0,6);let g='';
+ // the scale is the game's after its first bin: the start reads every unit's facts once and would flatten the rest (clipped)
+ const panel=(y0,h,name,vals,keys,head)=>{const tot=vals.map(v=>Object.values(v).reduce((a,b)=>a+b,0)),rest=tot.slice(1),hi=Math.max(1,...(rest.length?rest:tot)),st=nice(hi/3),ym=st*Math.ceil(hi/st),y=v=>Math.max(y0,y0+h-h*v/ym);
+  g+=grid(ym,y,L,W-Rr,Math.round(ym/st))+`<text class=ax x=${L-60} y=${y0+h/2+4} text-anchor=end style="fill:var(--mut);font-size:12px">${name}</text>`;
+  R.forEach((r,i)=>{let acc=0;const v=vals[i],ps=[...keys.map((k,j)=>[k,v[k]||0,C(j)]),['other',tot[i]-keys.reduce((a,k)=>a+(v[k]||0),0),'var(--mut)']];for(const [,n,c] of ps){if(n<=0||acc>=ym)continue;const y1=y(acc+n);g+=`<rect x=${x(r[0])} y=${y1} width=${bw} height=${Math.max(.5,y(acc)-y1-(acc?1:0))} fill="${c}" />`;acc+=n}
+   g+=`<rect x=${x(r[0])} y=${y0} width=${bw} height=${h} fill=transparent ${U(`<b>${mm(r[0])} to ${mm(r[0]+X.bin)}</b><br>${head(r,tot[i])}`+(keys.length>1?ps.filter(p=>p[1]>0).map(p=>`<div class=r><i style="background:${p[2]}"></i>${esc(EVN[p[0]]||p[0])} ${fmt(p[1])}</div>`).join(''):''))} />`});return y0+h};
+ let y=panel(10,110,'calls',R.map(r=>r[5]),G,(r,n)=>`${fmt(n)} calls, ${fmt(r[2])} ms to answer`);y=panel(y+22,60,'ms',R.map(r=>({ms:r[2]})),['ms'],r=>`${fmt(r[2])} ms for ${fmt(r[1])} calls`);y=panel(y+22,80,'events',R.map(r=>r[6]),E,(r,n)=>`${fmt(n)} events`);g+=timeTicks(x,tmax,y+16,10);
+ return wide('What we asked the engine and what it told us',`Every ${X.bin} seconds, from the decision tape (${(X.size/1e6).toFixed(1)} MB).`,G.map((k,j)=>sw(C(j),k)).join('')+sw('var(--mut)','other')+E.map((k,j)=>sw(C(j),'event: '+(EVN[k]||k))).join(''),inTime(W,y+22,L,W-L-Rr,tmax,10,y-10,g,'Engine calls'),
+  part('tape-top','<b>The calls that cost the most time</b>',()=>`<table class=grid style="max-width:560px"><tr><th>Call</th><th class=n>Times</th><th class=n>ms</th><th class=n>µs each</th></tr>${X.top.slice(0,12).map(r=>`<tr><td><code>${esc(r[0])}</code></td><td class=n>${fmt(r[1])}</td><td class=n>${fmt(r[2])}</td><td class=n>${(1000*r[2]/Math.max(1,r[1])).toFixed(1)}</td></tr>`).join('')}</table>`,0,'sg'))}
+function checksView(){const R=D.checkrows||[];if(!R.length)return '<p class=mut>No checks yet.</p>';const pct=a=>a&&a[1]?Math.round(100*a[0]/a[1])+'%':'–',of=a=>a?`${a[0]}/${a[1]}`:'–',ok=v=>[v==='ok'?'g':'b',v==='ok'?'ok':String(v).toLowerCase()];
+ const rows=[['Metal',r=>ok(r.metal)],['Energy',r=>ok(r.energy)],['Metal stored',r=>['',pct(r.banked)]],['Metal income',r=>['',fmt(r.mInc)]],['Energy income',r=>['',fmt(r.eInc)]],['Extractors',r=>['',fmt(r.mex)]],['Our army per known enemy army',r=>[r.enemyArmyKnown?(r.ratio>=1?'g':'b'):'',r.enemyArmyKnown?(+r.ratio).toFixed(2):'–']],['Army moving',r=>['',of(r.moving)]],
+  ['Attack, raid, defend orders',r=>['',`${r.attack|0}, ${r.raid|0}, ${r.defend|0}`]],['Metal killed / lost',r=>[(r.killed||r.lost)?(r.killed>=r.lost?'g':'b'):'',`${kf(r.killed||0)} / ${kf(r.lost||0)}`]],['Idle builders',r=>[r.idleBuilders&&r.idleBuilders[0]>0?'b':'g',of(r.idleBuilders)]],['Idle labs',r=>[r.idleFactories&&r.idleFactories[0]>0?'b':'g',of(r.idleFactories)]],['Idle with an enemy in reach',r=>[r.microIdleInRange>0?'b':'g',fmt(r.microIdleInRange||0)]],['Shots fired',r=>['',fmt(r.microFired||0)]]];
+ return `<div class=chk data-s=chk><table><thead><tr><th></th>${R.map(r=>`<th>${tb(r.t*60)}</th>`).join('')}</tr></thead><tbody>${rows.map(([n,f])=>`<tr><th scope=row>${n}</th>${R.map(r=>{const [c,v]=f(r);return `<td class="${c}">${v}</td>`}).join('')}</tr>`).join('')}</tbody></table></div>`}
+let OV=null,LOG=null; // the logs and tool output of the run shown, read when their part is opened
+async function loadLogs(){const r=run;try{const o=await (await fetch('overview.json?run='+encodeURIComponent(r))).json();if(r===run){OV={run:r,...o};renderFolds()}}catch(e){console.error(e)}}
+function logsView(){if(!OV||OV.run!==run){loadLogs();return '<p class=mut>Reading the logs.</p>'}if(OV.error)return `<p>${esc(OV.error)}</p>`;const S=OV.subsystems||[],lm=Math.max(0,...S.flatMap(s=>Object.keys(s.per_min).map(Number)));
+ return `<div class=subs data-s=subs><table class=grid><tr><th>Log</th><th>Written by</th><th class=n>Lines</th><th>By minute, 0 to ${lm}</th></tr>${S.map(s=>`<tr><td>${s.n?`<button data-tag="${esc(s.tag)}"><code>${esc(s.tag)}</code></button>`:`<code>${esc(s.tag)}</code>`}</td><td class=mut>${esc(s.src.join(', ')||'the test harness')}</td><td class=n>${fmt(s.n)}</td><td>${s.n?spark(s.per_min,lm):'<span class=mut>silent in this game</span>'}</td></tr>`).join('')}</table></div>`+
+  (LOG?`<h3 style="margin-top:12px">${esc(LOG.tag)}</h3><pre class=log data-s=log>${esc(LOG.text)}</pre>`:'')+
+  `<h3 style="margin:16px 0 4px">What the tools say</h3>`+((OV.tools||[]).map(t=>part('t-'+t.name,`<b>${esc(t.name)}</b><span class=mut>${esc(t.what)}</span>${t.rc?` <span class=bad>failed (${t.rc})</span>`:''}`,()=>`<p class=nrec><code>${esc(t.cmd)}</code> ${esc(t.at||'')}${t.secs!=null?`, ${t.secs} s`:''}</p><pre class=log data-s="${esc(t.name)}">${esc(named(t.text||''))}</pre>`,0,'sg')).join('')||`<p class=mut>None yet. Run <code>python tools/overview.py ${esc(run)}</code>.</p>`)+
+  part('l-army','<b>Army decisions, as logged</b>',()=>`<pre class=log data-s=la>${esc(named((D.army||[]).join('\n')))}</pre>`,0,'sg')+part('l-checks','<b>Checks, as logged</b>',()=>`<pre class=log data-s=lc>${esc(named((D.checks||[]).join('\n')))}</pre>`,0,'sg')+`<p class=nrec>Everything on this page as data: ${apiLink('/api?run='+encodeURIComponent(run))}</p>`}
+async function openLog(tag){if(LOG&&LOG.tag===tag){LOG=null;return renderFolds()}const r=run;LOG={tag,text:'Reading.'};renderFolds();
+ try{const l=await (await fetch(`log.json?run=${encodeURIComponent(r)}&tag=${encodeURIComponent(tag)}`)).json();if(r===run&&LOG&&LOG.tag===tag){LOG.text=named((l.lines||[]).join('\n'))||'No lines in this game.';renderFolds()}}catch(e){LOG.text='Could not be read: '+e.message;renderFolds()}}
 
-function dcharts(D){
- const real=(D.pts||[]).map(p=>[p.t,p.them.army]);
- const A=(D.armyd||[]).filter((_,i,a)=>a.length<300||i%Math.ceil(a.length/300)==0);
- // metal and square-law strength are different units: one chart each, never on one axis
- let h=lineChart(D.anarvas>1?'Army: both sides':"Their army: estimate vs truth",'metal in fighting units · the estimate each army decision used',[
-  {n:NM.us+', real',c:'var(--us)',pts:(D.pts||[]).map(p=>[p.t,p.us.army])},
-  {n:NM.them+', real',c:'var(--them)',pts:real}].concat(D.anarvas>1?[]:[
-  {n:NM.them+', estimated',c:'var(--guess)',pts:A.map(a=>[a[0],a[7]]),dash:1}]),'');
- h+=lineChart('Army: strength weighed','square-law strength (√(dps·hp)) of each side at each army decision',[
-  {n:'ours',c:'var(--us)',pts:A.map(a=>[a[0],a[5]])},
-  {n:NM.them+', as we thought',c:'var(--them)',pts:A.map(a=>[a[0],a[6]])}],'');
- const kinds=cats((D.picks||[]).map(p=>p[1]));
- h+=barChart("Builders' choices",'the job valued best at each builder decision, counted per game minute (x: game minute)',perMinute(D.picks||[],p=>p[1]),kinds,k=>JOBN[k]||k);
- const units=cats((D.fac||[]).map(f=>f[1]));
- h+=barChart('Lab output','units ordered from the labs, per minute',perMinute(D.fac||[],f=>units.includes(f[1])?f[1]:'other'),units,u=>nameOf(D,u));
- const parts=['world','safety','builders','factories','army'],T=D.think||[];
- h+=barChart('Thinking time','seconds of computer time per game minute, by part · above 60 the game waits on us',
-  T.map(r=>({t:Math.round(r[0]/60)-1,c:Object.fromEntries(parts.map((p,i)=>[p,r[i+1]/1000]))})),parts);
- const B=D.busy||[];
- if(B.length)h+=lineChart('Busiest part','calls a game minute of the busiest part of our work, the engine\'s questions too (hover: which) · the limit is once a frame, 1,800 (CLAUDE.md, lean and event-based)',[
-  {n:'busiest part',c:'var(--us)',pts:B.map(b=>[b[0]-60,b[2]]),lab:B.map(b=>b[1])},
-  {n:'limit',c:'var(--them)',pts:B.map(b=>[b[0]-60,1800]),dash:1}],'');
- if(B.some(b=>b.length>4))h+=lineChart('All parts','calls a game minute of all parts of our work together, a nested part under each name · the limit is 250 a second, 15,000 (CLAUDE.md, lean and event-based)',[
-  {n:'all parts',c:'var(--us)',pts:B.filter(b=>b.length>4).map(b=>[b[0]-60,b[4]])},
-  {n:'limit',c:'var(--them)',pts:B.filter(b=>b.length>4).map(b=>[b[0]-60,15000]),dash:1}],'');
- h=flagCard(D)+stanceChart(D)+circuit(D)+tapeChart(D)+tierChart(D)+dmgChart(D)+rateCharts(D)+h;
- $('#dcharts').innerHTML=h;
- for(const c of $('#dcharts').children)hoverTip(c,c.querySelector('.tip'));
-}
+const failed=()=>((D.gates||{}).rows||[]).filter(r=>r.result==='fail').length;
+// [id, name, what it says while closed, its view, whether the view depends on the time shown]
+const FOLDS=[['wrong','What is wrong',()=>(D.flags||[]).length?plural(D.flags.length,'thing')+' flagged against the truth or the winners on this map':'nothing flagged',wrongView],
+ ['gates','Gates and version',()=>[(D.version||{}).version?`version ${D.version.version}, ${vgames(D.version)}`:'',((D.gates||{}).rows||[]).length?plural(failed(),'gate')+' failed':(D.gates||{}).judging?'judging now':''].filter(Boolean).join('; '),gatesView],
+ ['stats','More figures',()=>'stores, build power, damage by weapon, area covered, sight, totals',statsView],
+ ['dec','What Anarva decided',()=>'stances, every decision, tech, damage by unit type, the decision tree',decisionsView,1],
+ ['iss','What the issues ask for',()=>plural((D.issues||[]).length,'issue')+' measured on this game',issuesView],
+ ['notes','Notes on this game',()=>{const N=D.notes||{};return [N.spectator&&"the spectator's",N.ours&&'ours'].filter(Boolean).join(' and ')||'none yet'},notesView],
+ ['eng','Work for the engine',()=>'questions, events, thinking time, energy use, wind',engineView],
+ ['chk','Checks minute by minute',()=>plural((D.checkrows||[]).length,'minute'),checksView],
+ ['logs','Logs and tools',()=>'every part\'s log lines and every tool\'s output',logsView]];
+$('#folds').innerHTML=FOLDS.map(([id,n])=>`<details class=fold id="f-${id}" data-d="f-${id}" ${isOpen('f-'+id)?'open':''}><summary><h2>${n}</h2><p></p></summary><div class=body></div></details>`).join('');
+function renderFolds(timeOnly){if(!D)return;for(const [id,,sum,view,timed] of FOLDS){const d=$('#f-'+id),b=d.querySelector('.body');if(!timeOnly)put(d.querySelector('p'),esc(sum()));if(!d.open){put(b,'');continue}if(timeOnly&&!timed)continue;
+  try{put(b,view())}catch(e){console.error(e);put(b,`<p class=bad>This part could not be drawn: ${esc(e.message)}</p>`)}}cursor()}
+$('#folds').addEventListener('click',e=>{const g=e.target.closest('[data-tag]'),a=e.target.closest('[data-act]');if(g)openLog(g.dataset.tag);else if(a){ALLF=!ALLF;renderFolds()}});
 
-function checkGrid(D){
- const R=D.checkrows||[];if(!R.length){$('#chk').innerHTML='<p>no checks yet</p>';return}
- const pct=a=>a&&a[1]?Math.round(100*a[0]/a[1])+'%':'–';
- const rows=[
-  ['Metal',r=>[r.metal==='ok'?'g':'b',r.metal==='ok'?'ok':r.metal.toLowerCase()]],
-  ['Energy',r=>[r.energy==='ok'?'g':'b',r.energy==='ok'?'ok':r.energy.toLowerCase()]],
-  ['Metal stored',r=>['n',pct(r.banked)]],
-  ['Metal income',r=>['n',fmt(r.mInc,'')]],
-  ['Energy income',r=>['n',fmt(r.eInc,'')]],
-  ['Extractors',r=>['n',fmt(r.mex,'')]],
-  ['Army / known enemy',r=>[r.enemyArmyKnown?(r.ratio>=1?'g':'b'):'n',r.enemyArmyKnown?(+r.ratio).toFixed(2):'–']],
-  ['Army moving',r=>['n',r.moving?`${r.moving[0]}/${r.moving[1]}`:'–']],
-  ['Attack · raid · defend',r=>['n',`${r.attack|0}·${r.raid|0}·${r.defend|0}`]],
-  ['Killed / lost metal',r=>[(r.killed||r.lost)?(r.killed>=r.lost?'g':'b'):'n',`${fmt(r.killed,'')}/${fmt(r.lost,'')}`]],
-  ['Idle builders',r=>[r.idleBuilders&&r.idleBuilders[0]>0?'b':'g',r.idleBuilders?`${r.idleBuilders[0]}/${r.idleBuilders[1]}`:'–']],
-  ['Idle labs',r=>[r.idleFactories&&r.idleFactories[0]>0?'b':'g',r.idleFactories?`${r.idleFactories[0]}/${r.idleFactories[1]}`:'–']],
-  ['Idle with enemy in reach',r=>[r.microIdleInRange>0?'b':'g',fmt(r.microIdleInRange||0,'')]],
-  ['Shots fired',r=>['n',fmt(r.microFired||0,'')]],
- ];
- $('#chk').innerHTML=`<table><thead><tr><th></th>${R.map(r=>`<th>${r.t}:00</th>`).join('')}</tr></thead><tbody>${rows.map(([n,f])=>`<tr><th>${n}</th>${R.map(r=>{const [c,v]=f(r);return `<td class=${c}>${v}</td>`}).join('')}</tr>`).join('')}</tbody></table>`;
-}
+// ---------- the player ----------
+// The tide of the game is its time line: our share of both sides' metal income and army, so the whole game's lead is seen
+// where the reader chooses a time, with the moments that decided it above. Owner, 2026-12-02: "add a replay option ... to
+// replay all values in time".
+function renderTide(){const P=D.pts||[],pt=[];for(const p of P){const f=k=>{const a=p.us[k]||0,b=p.them[k]||0;return a+b>0?a/(a+b):.5};pt.push([p.t,50*(f('minc')+f('army'))])}
+ const x=t=>1000*t/END,d=pt.length?`M0,${100-pt[0][1]}`+pt.map(p=>`L${x(p[0]).toFixed(1)},${(100-p[1]).toFixed(1)}`).join(''):'';
+ put($('#tide'),pt.length?`<svg viewBox="0 0 1000 100" preserveAspectRatio=none aria-hidden=true><path d="${d}L${x(pt[pt.length-1][0])},0L0,0Z" fill="var(--them)" /><path d="${d}L${x(pt[pt.length-1][0])},100L0,100Z" fill="var(--us)" /><line x1=0 x2=1000 y1=50 y2=50 stroke="var(--card)" stroke-width=1.5 stroke-dasharray="6 5" vector-effect=non-scaling-stroke /></svg>`:'');
+ $('#range').title=`Blue is our share of the metal income and army on both sides, orange theirs`;
+ put($('#marks'),moments().map((m,i)=>`<button class="${m.kind} ${m.side||''}" data-m=${i} style="left:${100*Math.min(1,m.t/END)}%" aria-label="${esc(mm(m.t)+' '+m.title)}" ${U(`<b>${mm(m.t)} ${esc(m.title)}</b><br>${esc(m.text)}`)}></button>`).join(''));
+ const n=$('#tide').clientWidth<500?4:8,step=Math.max(60,nice(END/60/n)*60);let h='';for(let t=0;t<=END-step*.35;t+=step)h+=`<span style="left:${100*t/END}%">${mm(t)}</span>`;put($('#ticks'),h);$('#range').max=Math.ceil(END)}
+$('#marks').onclick=e=>{const b=e.target.closest('[data-m]');if(b){e.stopPropagation();go(moments()[+b.dataset.m].t,+b.dataset.m)}};
+let PLAY=null,foldAt=0,URLT=0;
+const ICON={play:'<svg viewBox="0 0 14 14"><path d="M3 1v12l10-6z"/></svg>',pause:'<svg viewBox="0 0 14 14"><path d="M2 1h4v12H2zM8 1h4v12H8z"/></svg>'};
+// everything that follows the time shown; what is drawn over the whole game only has its cursor moved
+function renderTime(){const t=at(),live=D.status==='live';put($('#clock'),`${mm(t)} <small>of ${mm(END)}</small>`);const r=$('#range');r.value=Math.round(t);r.setAttribute('aria-valuetext',mm(t));$('#ph').style.left=100*Math.min(1,t/END)+'%';
+ put($('#play'),PLAY?ICON.pause:ICON.play);$('#play').setAttribute('aria-label',PLAY?'Pause':'Play');const b=$('#golive');b.hidden=T==null;b.textContent=live?'Live':'End';b.title=live?'Follow the game live':'Go to the end';
+ const M=moments();$('#prevm').disabled=!M.some(m=>m.t<t-2);$('#nextm').disabled=!M.some(m=>m.t>t+2);
+ renderFigs();drawMap();renderUnits();cursor();
+ if(!PLAY||Date.now()-foldAt>1000){foldAt=Date.now();renderFolds(true)}
+ clearTimeout(URLT);URLT=setTimeout(()=>{const u=new URLSearchParams({run});if(T!=null)u.set('t',mm(T));if(Q.get('theme'))u.set('theme',Q.get('theme'));history.replaceState(null,'','?'+u)},300)}
+// go to a time (null: the end, where a live game keeps moving); a moment gone to is ringed on the map
+function go(t,m){if(!D)return;stop(true);T=t==null||t>=END-.5?null:Math.max(0,t);const M=moments();MOM=m??(t==null?null:M.findIndex(q=>Math.round(q.t)===Math.round(t)));if(MOM<0)MOM=null;tip.hidden=true;renderMoments();renderTime()}
+function stop(quiet){if(PLAY){clearInterval(PLAY);PLAY=null;if(!quiet)renderTime()}}
+function play(){if(PLAY)return stop();if(T==null)T=0;let was=performance.now();PLAY=setInterval(()=>{const n=performance.now();if(document.hidden){was=n;return}T+=+$('#speed').value*(n-was)/1000;was=n;if(T>=END){T=null;stop(true)}renderTime()},100);renderTime()}
+const step=d=>{const t=at(),M=moments(),l=M.map((m,i)=>[m.t,i]).filter(m=>d>0?m[0]>t+2:m[0]<t-2),m=d>0?l[0]:l[l.length-1];if(m)go(...m)};
+$('#play').onclick=play;$('#prevm').onclick=()=>step(-1);$('#nextm').onclick=()=>step(1);$('#golive').onclick=()=>go(null);
+$('#speed').value=store.get('speed','60');if(!$('#speed').value)$('#speed').value='60';$('#speed').onchange=e=>store.set('speed',e.target.value);
+$('#range').oninput=e=>go(+e.target.value);
+$('#range').onpointermove=e=>{const b=e.target.getBoundingClientRect(),t=Math.max(0,Math.min(END,(e.clientX-b.left)/b.width*END)),p=last((D.pts||[]).map(p=>[p.t,p]),t);if(p&&e.pointerType==='mouse')showTip(`<b>${mm(t)}</b><div class=r><i style="background:var(--us)"></i>${esc(NM.us)} army ${kf(p[1].us.army)}, metal ${fmt(p[1].us.minc)}</div><div class=r><i style="background:var(--them)"></i>${esc(NM.them)} army ${kf(p[1].them.army)}, metal ${fmt(p[1].them.minc)}</div>`,e);e.stopPropagation()};
+$('#range').onpointerleave=()=>tip.hidden=true;
+document.addEventListener('keydown',e=>{if(!D||e.ctrlKey||e.metaKey||e.altKey||$('#picker').open)return;const a=e.target.tagName,typing=a==='SELECT'||(a==='INPUT'&&e.target.type!=='range'),k=e.key.toLowerCase();if(typing)return;
+ if(k===' '&&a!=='BUTTON'&&a!=='SUMMARY'&&a!=='A'){e.preventDefault();play()}else if(k==='arrowleft'||k==='arrowright'){e.preventDefault();go(at()+(k==='arrowright'?10:-10))}else if(k==='n')step(1);else if(k==='p')step(-1);else if(k==='g'){e.preventDefault();$('#pick').click()}});
 
-function mapPlan(D,s){ // the start choice, where scouts went, where units fled, where the army stood
- const P=D.plan||{};let g='';
- if(P.box){const [x0,z0,x1,z1]=P.box;g+=`<rect x=${x0} y=${z0} width=${x1-x0} height=${z1-z0} fill="var(--us)" fill-opacity=.06 stroke="var(--us)" stroke-opacity=.5 stroke-width=${s/6} stroke-dasharray="${s} ${s/2}" data-u="our start box · ${P.cands} places weighed" />`}
- for(const [t,u,x,z] of (D.flee||[]).slice(-400))g+=`<circle cx=${x} cy=${z} r=${s*.28} fill="var(--c8)" opacity=.35 data-u="${mm(t)} ${esc(nameOf(D,u))} fled from here" />`;
- for(const [t,u,x,z,hp] of (D.stand||[]).slice(-400))g+=`<circle cx=${x} cy=${z} r=${s*.28} fill="none" stroke="var(--c8)" stroke-width=${s*.08} opacity=.6 data-u="${mm(t)} ${esc(nameOf(D,u))} fought here, hp ${hp}" />`;
- for(const [t,x,z] of D.scouts||[])g+=`<path d="M${x-s*.7},${z-s*.7}L${x+s*.7},${z+s*.7}M${x-s*.7},${z+s*.7}L${x+s*.7},${z-s*.7}" stroke="var(--c3)" stroke-width=${s/4} data-u="${mm(t)} scout sent here" />`;
- const last={};for(const a of D.armyd||[])last[a[1]]=a;
- for(const a of Object.values(last))g+=`<circle cx=${a[2]} cy=${a[3]} r=${s*1.6} fill=none stroke="var(--c4)" stroke-width=${s/4} data-u="army's last ${a[1]} point · ${mm(a[0])} · ${a[4]} units" />`;
- if(P.best)g+=`<path d="${star(P.best[0],P.best[1],s*1.6)}" fill="var(--us)" stroke="var(--card)" stroke-width=${s/6} data-u="start we chose" />`;
- if(P.theirs)g+=`<path d="${star(P.theirs[0],P.theirs[1],s*1.6)}" fill="none" stroke="var(--them)" stroke-width=${s/4} data-u="where we expected ${esc(NM.them)} to start" />`;
- return g}
-function star(x,y,r){let d='';for(let i=0;i<10;i++){const a=Math.PI*i/5-Math.PI/2,q=i%2?r*.45:r;d+=(i?'L':'M')+(x+q*Math.cos(a)).toFixed(0)+','+(y+q*Math.sin(a)).toFixed(0)}return d+'Z'}
+// ---------- choosing a game ----------
+let SIM=null;
+function renderGames(){const f=$('#find').value.trim().toLowerCase(),o=D.outcomes||{},m=D.maps||{},lv=new Set(D.live||[]);if(SIM==null)SIM=(D.run||'').startsWith('sim/');$('#tabreal').setAttribute('aria-pressed',!SIM);$('#tabsim').setAttribute('aria-pressed',!!SIM);
+ const L=D.runs.filter(r=>r.startsWith('sim/')===SIM&&(r+' '+(m[r]||'')).toLowerCase().includes(f)),w={win:'<span class=good>&#9650; won</span>',loss:'<span class=bad>&#9660; lost</span>'};
+ put($('#games'),L.map(r=>`<button data-run="${esc(r)}" ${r===D.run?'aria-current=true':''}><span>${lv.has(r)?'<b class=good>&#9679; live</b>':w[o[r]]||'<span class=mut>no result</span>'}</span><b>${esc(r.replace(/^sim\//,''))}</b><span>${esc(m[r]||'')}</span></button>`).join('')||'<p class=mut style="padding:14px">No game matches.</p>')}
+$('#pick').onclick=()=>{if(!D)return;SIM=null;$('#find').value='';renderGames();$('#picker').showModal();$('#find').focus()};
+$('#find').oninput=()=>renderGames();$('#tabreal').onclick=()=>{SIM=false;renderGames()};$('#tabsim').onclick=()=>{SIM=true;renderGames()};
+$('#find').onkeydown=e=>{if(e.key==='Enter'){const b=$('#games button');if(b)b.click()}};
+$('#picker').onclick=e=>{if(e.target===$('#picker'))$('#picker').close()};
+function open_(r){if($('#picker').open)$('#picker').close();if(!r)return;stop(true);run=r;T=null;H=null;MAP=null;MOM=null;OV=null;LOG=null;ETAG='';ALLP=ALLF=false;KEY={of:{},n:{}};VIEW={k:1,x:.5,z:.5};CH.clear();GROUND.key='';
+ history.pushState(null,'','?run='+encodeURIComponent(r));scrollTo(0,0);$('#h1').textContent='Opening '+r;$('#all').style.opacity=.45;poll(true)}
+addEventListener('popstate',()=>{const r=new URLSearchParams(location.search).get('run')||'';if(r&&r!==run){open_(r)}});
 
-// ---------- replay ----------
-// owner, 2026-12-02: "add a replay option ... to replay all values in time". The page keeps the whole game (FULL) and
-// cuts every value at the cursor: tiles, charts, units (the snapshot at or before it), decisions, checks
-function snapAt(f){const F=HISTD&&HISTD.frames;if(!F||!F.length||f<F[0])return null;let lo=0,hi=F.length-1;
- while(lo<hi){const m=(lo+hi+1)>>1;if(F[m]<=f)lo=m;else hi=m-1}return lo}
-function clip(F,t){
- const D={...F},at=x=>x[0]<=t;
- D.pts=(F.pts||[]).filter(p=>p.t<=t);
- for(const k of ['built','fac','armyd','picks','scouts','flee','stand','think','busy','rate','euse','wind'])D[k]=(F[k]||[]).filter(at);
- D.checkrows=(F.checkrows||[]).filter(r=>r.t*60<=t);
- D.checks=(F.checks||[]).filter(c=>+(c.match(/^t=(\d+)m/)||[0,0])[1]*60<=t);
- D.army=(F.army||[]).filter(a=>+(a.match(/^f=(\d+)/)||[0,0])[1]<=t*30);
- const i=snapAt(t*30);
- if(i!=null){D.units=HISTD.snaps[i].map(([k,x,z,hp,bp])=>{const q=HISTD.kinds[k];return [q[0],q[1],q[2],x,z,hp,bp,q[3]]});D.uframe=HISTD.frames[i]}
- else{D.units=[];D.unote=HISTD&&HISTD.src?null:`${MAP?MAP.name+' · ':''}no unit history for this game (older games: python tools/game_view.py capture ${F.run})`}
- const done=t>=RP.end-1e-6;
- D.totals=done?F.totals:null;D.result=done?F.result:null;D.status=done?F.status:'replay '+mm(t)+' / '+mm(RP.end);D.swing=done?F.swing:'';
- return D}
-function endOf(F){return Math.max(60,...(F.pts||[]).map(p=>p.t),...(HISTD&&HISTD.frames.length?[HISTD.frames[HISTD.frames.length-1]/30]:[]))}
-async function paint(){if(!FULL)return;const D=RP?clip(FULL,RP.t):FULL;
- render(D);await drawGround(D);drawUnits(D);timeline(D);dcharts(RP?FULL:D);checkGrid(D);
- if(RP){$('#rpt').max=Math.ceil(RP.end);$('#rpt').value=Math.round(RP.t);$('#rptm').textContent=mm(RP.t)+' / '+mm(RP.end);
-  $('#rpplay').innerHTML=RP.playing?'&#10074;&#10074;':'&#9654;'}}
-let busy=false;
-async function tick(){if(busy)return;busy=true;
- try{const r=await fetch('data.json?run='+encodeURIComponent(run));const D=await r.json();
-  if(!D.error){FULL=D;if(RP)RP.end=endOf(FULL);if(!RP||!RP.playing)await paint()}
-  else if(!FULL||FULL.run!==run)$('#stt').textContent=D.error}catch(e){console.error(e)}
- busy=false}
-// play: the cursor moves speed x real time; a step waits for the last paint, so a slow machine plays slower, never piles up
-let RPT=null,painting=false;
-function loop(){clearInterval(RPT);RPT=setInterval(async()=>{if(!RP||!RP.playing||painting)return;
- RP.t=Math.min(RP.end,RP.t+(+$('#rpsp').value)*0.4);if(RP.t>=RP.end)RP.playing=false;painting=true;try{await paint()}finally{painting=false}},400)}
-async function startReplay(){
- if(!FULL)return;
- if(!HISTD||HISTD.run!==run){$('#rpsrc').textContent='loading the units…';
-  try{HISTD=await (await fetch('history.json?run='+encodeURIComponent(run))).json();HISTD.run=run}catch(e){HISTD={run,src:null,frames:[],snaps:[],kinds:[]}}}
- $('#rpsrc').textContent=HISTD.src?`units from the ${HISTD.src}, every 5 s · space: play/pause · ←/→: 10 s`:'no unit history: charts and decisions only';
- RP={t:0,end:endOf(FULL),playing:true};$('#rp').hidden=false;$('#rpgo').hidden=true;loop();paint()}
-function stopReplay(){RP=null;clearInterval(RPT);$('#rp').hidden=true;$('#rpgo').hidden=false;paint()}
-$('#rpgo').onclick=startReplay;
-$('#rplive').onclick=stopReplay;
-$('#rpplay').onclick=()=>{if(!RP)return;if(RP.t>=RP.end)RP.t=0;RP.playing=!RP.playing;paint()};
-$('#rpt').oninput=e=>{if(!RP)return;RP.t=+e.target.value;RP.playing=false;paint()};
-document.addEventListener('keydown',e=>{if(!RP||e.target.tagName==='SELECT'||(e.target.tagName==='INPUT'&&e.target.type!=='range'))return;
- if(e.key===' '){e.preventDefault();$('#rpplay').click()}
- else if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();RP.playing=false;RP.t=Math.max(0,Math.min(RP.end,RP.t+(e.key==='ArrowRight'?10:-10)));paint()}});
-let TAB=null;
-for(const [id,sim] of [['#tabreal',false],['#tabsim',true]])$(id).onclick=()=>{if(TAB===sim)return;TAB=sim;
- const first=(FULL&&FULL.runs||[]).find(r=>r.startsWith('sim/')===sim);if(first){run=first;history.replaceState(null,'','?run='+encodeURIComponent(run));if(RP)stopReplay();tick()}};
-$('#run').onchange=e=>{run=e.target.value;TAB=run.startsWith('sim/');history.replaceState(null,'','?run='+encodeURIComponent(run));if(RP)stopReplay();tick()};
-if(new URLSearchParams(location.search).has('replay'))tick().then(startReplay);else tick();
-setInterval(()=>{if(![...document.querySelectorAll('.tip')].some(t=>t.style.display==='block'))tick()},5000);
+// ---------- reading the game ----------
+// A live game is asked for every 5 s, a finished one every 20 (its notes and gates can still come); an unchanged answer is
+// a 304 without a body, and the unit history is read on from the last snapshot held. The time shown is never moved by it.
+let ETAG='',TIMER=0,ASK=0;
+const say=t=>{const s=$('#say');s.hidden=!t;if(t)s.textContent=t};
+async function loadHistory(){const r=run,since=H&&H.frames.length?H.frames[H.frames.length-1]:null;const q=await (await fetch(`history.json?run=${encodeURIComponent(r)}${since!=null?'&since='+since:''}`)).json();if(r!==run)return;
+ if(since!=null&&q.frames.length){const f=H.frames.findIndex(v=>v>=q.frames[0]);if(f>=0){H.frames.length=f;H.snaps.length=f}H={...q,frames:H.frames.concat(q.frames),snaps:H.snaps.concat(q.snaps)}}else if(since==null)H=q;
+ const n=H.frames.length;if(D&&D.run===r&&n&&H.frames[n-1]/30>END)END=H.frames[n-1]/30}
+async function loadMap(){const r=run;if(!D.hasmap){MAP=plain();return}const m=await (await fetch('map.json?run='+encodeURIComponent(r))).json();if(r===run)MAP=m.error||!m.h?plain():m}
+function render(){END=Math.max(60,...(D.pts||[]).map(p=>p.t),...(H&&H.frames.length?[H.frames[H.frames.length-1]/30]:[]),(D.uframe||0)/30);if(T!=null&&T>=END&&D.status!=='live')T=null;
+ $('#all').hidden=$('#player').hidden=false;$('#all').style.opacity='';renderHead();renderProblems();renderMoments();renderCharts();renderTide();renderFolds();renderTime();if($('#picker').open)renderGames()}
+async function poll(first){clearTimeout(TIMER);const me=++ASK,r=run;let wait=20000;
+ try{const a=await fetch('data.json?run='+encodeURIComponent(r),{cache:'no-store',headers:ETAG?{'If-None-Match':ETAG}:{}});if(me!==ASK)return;
+  if(a.status!==304){const n=await a.json();if(me!==ASK)return;
+   if(n.error){if(n.building){if(!D||D.run!==r)$('#h1').textContent='Opening '+(r||'the newest game');else say(n.error);if(!D)$('#lead').textContent=n.error;else if(D.run!==r)say(n.error);wait=1000}else{$('#h1').textContent='Nothing to show';$('#lead').textContent=n.error;say('');wait=5000}}
+   else{ETAG=a.headers.get('ETag')||'';const fresh=!D||D.run!==n.run;D=n;if(!run)run=D.run;setNames(D.names);say('');if(fresh||!MAP){H=fresh?null:H;await loadMap()}if(me!==ASK)return;if(OV&&D.status==='live')loadLogs();
+    render();await loadHistory();if(me!==ASK)return;render();if(first&&Q.has('replay')&&reqRun===r){Q.delete('replay');T=null;play()}}}
+  else say('');
+  if(D&&D.run===run&&wait>1000)wait=D.status==='live'?5000:20000}
+ catch(e){if(me!==ASK)return;console.error(e);say(`The page can't reach the server (${e.message}). Trying again.`);wait=5000}
+ if(me===ASK)TIMER=setTimeout(poll,wait)}
+theme(Q.get('theme')||stored());layers();poll(true);
 </script>
 </html>

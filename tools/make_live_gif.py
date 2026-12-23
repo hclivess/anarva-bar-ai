@@ -2,8 +2,8 @@
 """
 Animated GIF of the live page (tools/live.py) for the README: one full-page screenshot taken by a headless Chromium
 (Edge or Chrome, in a throwaway profile so the owner's browser is untouched), then a camera that pans down through the
-page and rests on each section: the score, the battlefield and the economy charts, the decision timeline, the
-decision charts and the minute-by-minute checks.
+page and rests on each section: who is ahead, the battlefield, the largest problems, what decided the game and the game
+over time, then the titles of the sections behind it.
 
     python tools/live.py &                       # the page must be served
     python tools/make_live_gif.py [--run rs107] [--out docs/live_page.gif] [--theme dark] [--width 1400] [--gif-width 960]
@@ -60,7 +60,7 @@ def main():
     ap.add_argument("--theme", default="dark")
     ap.add_argument("--port", type=int, default=8790)
     ap.add_argument("--width", type=int, default=1400)
-    ap.add_argument("--height", type=int, default=5200)
+    ap.add_argument("--height", type=int, default=2560, help="the page with its sections closed; the time bar stands at its end")
     ap.add_argument("--view", type=int, default=860, help="viewport height of the camera, page pixels")
     ap.add_argument("--gif-width", type=int, default=960)
     a = ap.parse_args()
