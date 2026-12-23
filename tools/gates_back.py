@@ -67,20 +67,12 @@ def finished(log):
     return bool(re.search(r"\[HARNESS\] STOP|game over|GameOver|Game Over", tail))
 
 
-def mapname(g00):
-    try:
-        m = re.search(r"mapname=([^;]+);", open(os.path.join(g00, "script.txt"), encoding="utf-8", errors="replace").read())
-    except OSError:
-        return stop_gates.MAP
-    return m.group(1).strip() if m else stop_gates.MAP
-
-
 def judge(log):
     """every gate on one finished game: [(tool, gate, when, what, evidence)]"""
     import decision_gate
     import issue_gates
     g00 = os.path.dirname(log)
-    mp = mapname(g00)
+    mp = stop_gates.map_of(g00)
     out = []
     for tool, run in (("stop", lambda: stop_gates.check(log, mp, back=True)),
                       ("decision", lambda: decision_gate.faults(log)),

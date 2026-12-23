@@ -3,32 +3,32 @@
 Owner, 2026-12-09: "any other gates you would recommend? it is the only thing that keeps you grounded, instructions
 generally dont help, only retroactive gates" / "add them".
 
-    python -I tools/gate.py            # build, play 36 minutes in memory, the decision gate's ratchet, perf_check
+    python -I tools/gate.py            # build, play 36 minutes in memory, the every gate, perf_check
     python -I tools/gate.py --set      # the same, and on a PASS the in-memory game's counts become the new bar
 
-Steps, each stopping the run on a failure:
+Steps, every failure told in one run (a step is skipped only when the build or the game it reads failed):
   0. `comment_gate.py` (every part of the decision tree commented) and `line_gate.py` and `decider_gate.py` (each decision weighed in its one decider; no trip in the Brain timed along
      the straight line: the owner, 2026-12-15, "a new hard gate against walking in straight lines")
   0b. `cargo test --release --lib` in core-rs: every failure fixed has a test that fails when it comes back (owner,
      2026-12-22: "can you add a test so this failure doesnt creep back in? you should add a rule to alway sdo that").
      Until then the 42 tests there were run by hand or not at all. Beside it `tools/tool_tests.py`: the same for the tools
   1. `cargo build --release` in core-rs (the library that is installed) and the in-memory game (`examples/play`)
-  2. a 30-minute in-memory game on the tape of TAPE -> runs/sim/gate: we play team 0, and team 1 is BARb itself, hosted
+  2. a 36-minute in-memory game on the tape of TAPE -> runs/sim/gate: we play team 0, and team 1 is BARb itself, hosted
      from the engine's own library (BARB) on the side the tape's start script gives it, as in every real game
   2b. that game ends in our win before MINUTES. Until 2026-12-11 the gate's game was played against our own Brain, and
      the hosted BARb's lab was held by its own builders (sim vb42e: army 480 metal at 12:00 against the real BARb's
      4,565 in v1a42), so every in-memory "win" was against an opponent that does not exist (owner, 2026-12-11: "you
      have a vast discrepancy between how you play in memory and in normal games, you are missing something big")
-  3. `stop_gates.py runs/sim/gate`: each of the owner's stop gates alone refuses, every failure set against the same-map
-     1v1 winners' games up to the same moment (the economy, the army and both build orders; `compare` fails without them)
-  3b. `decision_gate.py runs/sim/gate --ratchet`: no dropped decision, no conflict, no flip and no reverse (they refuse); the other gates above their bar are printed as work
+  3. `gates.py runs/sim/gate`: every gate on that game, each fault told once. A stop gate, or a decision gate held at 0,
+     alone refuses, set against the same-map 1v1 winners' games up to the same moment (the economy, the army and both
+     build orders; `compare` fails without them); the other gates are work, the furthest above their bar first
   3c. memory against the real game (owner, 2026-12-18: "memory divergence doesnt have any gates? add gates on both
      metal, energy and any other divergence"): the newest real games, all of one code, against at least 4 memory games
      of that code in today's world on their map (`mem_of.py`, made here when missing): any quantity of `diverge.py`
      (metal, energy, army, buildings, units, extractors, constructors, labs, kills, losses, stalls, the army's modes,
      every [ANV-*] tag's rate) outside every memory game refuses. A divergence is answered in the world model, which
      makes a new memory set; the Brain is judged in memory only while memory plays the real game
-  4. `perf_check.py` on the gate tape and on the 8v8 tape (CLAUDE.md: no frame over 33 ms, no part 13,000 times a
+  4. `perf_check.py` on the gate tape and on the 8v8 tape (CLAUDE.md: no frame over 33 ms, no part 390 times a
      minute)
 On a PASS it writes runs/gate_stamp.json. `tools/install.ps1` refuses to install unless that stamp says pass and is
 newer than every source file of core-rs: a change made after the gates ran has not passed them.
@@ -201,10 +201,11 @@ def main():
         # the owner's stop gates on the in-memory game, each alone refusing (CLAUDE.md: "Each alone refuses the install"),
         # every failure printed against the real players' games up to the same moment (owner, 2026-12-10: "EACH TIME YOU
         # FAIL ANY OF THE GATES AND DO NOT COMPARE THE REPLAY UP TO THAT POINT TO A REAL PLAYER, YOU ARE FIRED")
-        ("stop gates", ("game",), lambda: step("stop gates (each alone stops; compared with the players)",
-                                               py + ["tools/stop_gates.py", "runs/sim/gate"], show=200)),
-        ("decision", ("game",), lambda: step("decision gate (ratchet)", py + ["tools/decision_gate.py", "runs/sim/gate", "--ratchet"]
-                                             + (["--set"] if "--set" in sys.argv else []), show=8)),
+        # One report since 2026-12-23 (owner: "consolidate the gates, tests and claude.md"): two steps judged the game
+        # twice and told every stop-gate fault twice; what refuses is the same
+        ("gates", ("game",), lambda: step("every gate on that game (compared with the players)",
+                                          py + ["tools/gates.py", "runs/sim/gate"]
+                                          + (["--set"] if "--set" in sys.argv else []), show=200)),
         ("diverge", (), lambda: diverge_step(py)),
         ("perf", (), lambda: step("perf_check", py + ["tools/perf_check.py"] + PERF, show=6)),
         ("perf 8v8", (), lambda: step("perf_check (8v8)", py + ["tools/perf_check.py"] + PERF_TEAM, show=6)),

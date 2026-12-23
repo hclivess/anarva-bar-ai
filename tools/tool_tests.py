@@ -14,7 +14,9 @@ import army_close  # noqa: E402
 import com_close  # noqa: E402
 import expand_close  # noqa: E402
 import attack  # noqa: E402
+import decision_gate  # noqa: E402
 import fight_close  # noqa: E402
+import gates  # noqa: E402
 import hold_check  # noqa: E402
 import stop_gates  # noqa: E402
 
@@ -471,9 +473,17 @@ class LivePage(unittest.TestCase):
 
     # what tools and agents read: these paths and fields stay
 
-    FIELDS = ("anarvas army armyd built busy checkrows checks dmg euse fac flags flee gates hasmap issues live map maps names notes of "
+    FIELDS = ("anarvas army armyd asks built busy checkrows checks dmg euse fac flags flee gates hasmap issues live map maps names notes of "
               "outcomes picks plan pts rate result run runs scouts sides stances stand starts statsrc status story swing tape think "
               "tiers topics totals turbines uframe units version wind winners wtiers deaths").split()
+
+    def test_questions_a_minute_are_counted_once(self):
+        """The owner's chart (2026-12-23): `ask.walk@X` is `ask.walk` split by asker, so adding it would count each walk
+        twice; our other work (`army`) is no question."""
+        self.play("v3")
+        self.put(self.path("v3", "infolog.txt"), "[ANV-TIME] f=3600 jobs ms/calls: army=9/50 ask.walk=4/300 "
+                 "ask.walk@econ.rs:1=3/200 ask.walk@army.rs:2=1/100 ask.def=0/40\n", "a")
+        self.assertEqual(self.seen("v3")["asks"], [[60.0, 340, 300, [["econ.rs:1", 200], ["army.rs:2", 100]]]])
 
     def test_the_api_keeps_its_paths_and_fields(self):
         run = self.play("g1")
@@ -594,6 +604,56 @@ class LivePage(unittest.TestCase):
     def test_the_page_needs_nothing_from_outside(self):
         page = self.live.PAGE() if callable(self.live.PAGE) else self.live.PAGE
         self.assertEqual(re.findall(r"""(?:src|href)=["']?(?:https?:)?//[^"' >]+|url\(["']?https?:[^)]+|@import[^;]+""", page), [])
+
+
+class GatesToldOnce(unittest.TestCase):
+    """One report of every gate (owner, 2026-12-23: "consolidate the gates, tests and claude.md"): two tools told every
+    stop-gate fault twice, and the decision gate judged every map's games by Comet Catcher's winners."""
+
+    def test_what_refuses_and_what_is_work(self):
+        f = lambda gate, secs, **k: dict(gate=gate, secs=secs, when=stop_gates.clock(secs), what=gate, evidence="e", **k)  # noqa: E731
+        early, late = (["to 0:05", "a"], True), (["to 9:00", "b"], True)
+        faults = [f("spill", 5, tool="stop", compare=early), f("idle", 540, tool="stop", compare=late), f("idle", 60),
+                  f("site", 60), f("site", 70), f("flip", 80), f("blind", 0), f("blind", 0)]
+        lines, no = gates.report(faults, {"site": 2})
+        self.assertTrue(no)
+        gate = lambda word: [ln.split("]")[0].split("[")[1] for ln in lines if ln.startswith(word)]  # noqa: E731
+        self.assertEqual(sorted(gate("REFUSES")), ["flip", "idle", "spill"])   # the decision gate's own `idle` is work
+        self.assertEqual(gate("work"), ["idle", "site"])                       # the furthest above its bar first
+        self.assertEqual([ln for ln in lines if ln.startswith("to ")], ["to 9:00"])   # one table, the last failure's
+        self.assertIn("not judged, no input in the record: 2", lines)
+        # and the opposite: work alone refuses nothing, a stop gate that could not judge is no pass
+        self.assertFalse(gates.report([f("site", 60), f("blind", 0)], {})[1])
+        self.assertTrue(gates.report([f("blind", 0, tool="stop")], {})[1])
+
+    def test_a_game_is_judged_by_its_own_maps_winners(self):
+        asked = []
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "infolog.txt")
+            open(log, "w").close()
+            with open(os.path.join(d, "script.txt"), "w") as fh:
+                fh.write("[GAME]\n{\nMapName=Mariposa Island v2.4.1;\n}\n")
+            was = stop_gates.check
+            stop_gates.check = lambda path, mapname=stop_gates.MAP, back=False: asked.append(mapname) or []
+            try:
+                decision_gate.faults(log)
+            finally:
+                stop_gates.check = was
+            self.assertEqual(asked, ["Mariposa Island v2.4.1"])
+            os.remove(os.path.join(d, "script.txt"))
+            self.assertEqual(stop_gates.map_of(d), stop_gates.MAP)   # a memory game has no start script
+
+    def test_every_gate_is_in_the_readme(self):
+        """owner: "LIST ALL THE GATES IN THE FUCKING README"; one list, in *Every gate*"""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        read = lambda *p: open(os.path.join(root, *p), encoding="utf-8").read()  # noqa: E731
+        table = read("README.md").split("### Every gate")[1].split("\n### ")[0]
+        listed = {g for ln in table.splitlines() if ln.startswith("|") for g in re.findall(r"`([a-z0-9-]+)`", ln.split("|")[1])}
+        code = set(stop_gates.GATES) | set(decision_gate.ZERO)
+        for t in ("decision_gate.py", "issue_gates.py"):
+            code |= set(re.findall(r"""\badd\(\s*["']([a-z0-9-]+)["']""", read("tools", t)))
+        code -= {"orders", "army"}   # families inside the tool, each fault renamed to its gate (`re-order`, `flip`, ...)
+        self.assertEqual(sorted(code - listed), [])
 
 
 if __name__ == "__main__":

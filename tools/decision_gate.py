@@ -74,8 +74,8 @@ limit it to labs"). They name no kind, no tag and no subsystem, so a fault nobod
   blind      a gate whose input this record does not hold. Never a pass: a real game that lacks it has lost a log
              line, an in-memory game that lacks it is a gap of the world model
 
-    python -I tools/decision_gate.py runs/sim/gate --ratchet        # no gate worse than at the last install
-    python -I tools/decision_gate.py runs/sim/gate --ratchet --set  # after a PASS: the new counts are the bar
+    python -I tools/gates.py runs/sim/gate        # the same with the stop gates' winners beside them, one line a gate
+    python -I tools/gates.py runs/sim/gate --set  # after a PASS: the new counts are the bar
     python -I tools/decision_gate.py runs/<real> --model runs/sim/gate   # what the real game shows and memory does not
 
   extractors, passive, repair, idle, wrecks, stall
@@ -540,11 +540,14 @@ def _faults(path):
     swing(add, swings)
     # the owner's stop gates (tools/stop_gates.py): each alone refuses, as it stops a live game alone
     import stop_gates
-    for x in stop_gates.check(path):
+    # the winners of the game's own map: without it every game was set against Comet Catcher's (v1a83, Mariposa Island)
+    played = stop_gates.map_of(os.path.dirname(path))
+    for x in stop_gates.check(path, played):
         add(x["gate"], x["what"], x["evidence"], x["secs"] * FPS)
+        out[-1].update(tool="stop", secs=x["secs"], compare=x["compare"])
     # a gate for every GitHub issue (tools/issue_gates.py): work, and `blind` for an issue whose input no line holds
     import issue_gates
-    for x in issue_gates.faults(path):
+    for x in issue_gates.faults(path, played):
         add(x["gate"], x["what"], x["evidence"], x["secs"] * FPS)
     rate(add, path)
     end = max([f for f in stats] + [0])
@@ -1262,16 +1265,33 @@ def counts(fs):
     return dict(sorted(c.items()))
 
 
+def longest(fs):
+    """the line naming the faults that stood in the most games before this one (none when no fault repeats)"""
+    old = {}
+    for f in fs:
+        if f.get("standing", 0) >= REPEAT:
+            old[sign(f)] = max(f["standing"], old.get(sign(f), 0))
+    top = sorted(old.items(), key=lambda kv: -kv[1])[:SHOWN]
+    return ["standing longest (games in a row before this one): " + "; ".join(f"{n}: {w}" for w, n in top)] if top else []
+
+
+def set_bar(c, bar):
+    """the counts of a passing game become the bar of the gates that are work, none ever above the bar before"""
+    import json
+    new = {g: min(n, bar.get(g, n)) if bar else n for g, n in c.items() if g not in ZERO}
+    json.dump(new, open(BASE, "w"), indent=1, sort_keys=True)
+    print(f"the bar is now {new}")
+
+
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
-    import json
     global OBS_PER_ORDER
     if "--obs" in sys.argv:
         OBS_PER_ORDER = int(sys.argv[sys.argv.index("--obs") + 1])
         sys.argv[sys.argv.index("--obs"):sys.argv.index("--obs") + 2] = []
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    ratchet, setit, model = "--ratchet" in sys.argv, "--set" in sys.argv, "--model" in sys.argv
+    model = "--model" in sys.argv
     fail = False
     got = {}
     for run in args:
@@ -1280,11 +1300,7 @@ def main():
         print(f"{run}: decision gate, {len(fs)} faults  {got[run]}")
         for f in fs:
             print(f"  [{f['gate']:8}] {f['when']:>6}  {f['what']}: {f['evidence']}")
-        old = sorted(((f.get("standing", 0), sign(f)) for f in fs if f.get("standing", 0) >= REPEAT), reverse=True)
-        if old:
-            print("  standing longest (games in a row before this one): "
-                  + "; ".join(f"{n}: {w}" for w, n in
-                              sorted({w: n for n, w in old}.items(), key=lambda kv: -kv[1])[:SHOWN]))
+        print("\n".join("  " + ln for ln in longest(fs)))
         feed(log_of(run))
         fail |= bool(fs)
     if model and len(args) == 2:
@@ -1293,25 +1309,6 @@ def main():
         print(f"model: gates failing in {args[0]} and not in {args[1]}: {', '.join(gap) or 'none'}"
               + (f"; blind in memory: {sim['blind']} gates" if sim.get("blind") else ""))
         sys.exit(1 if gap else 0)
-    if ratchet:
-        c = got[args[0]]
-        bar = json.load(open(BASE)) if os.path.isfile(BASE) else None
-        # only the gates that are 0 by construction refuse (owner, 2026-12-09: "follow your recommendations"): one
-        # in-memory game moves the other counts by itself (the same code: site 14 and 17, reverse 3 and 6, re-order 4
-        # and 1), so above their bar they are printed as work, the largest excess first, and do not refuse
-        worse = [f"{g}: {n} (0 allowed)" for g, n in c.items() if g in ZERO and n]
-        for w in worse:
-            print("  refused: " + w)
-        over = sorted(((n - (bar or {}).get(g, 0), g, n) for g, n in c.items()
-                       if g not in ZERO and n > (bar or {}).get(g, 0)), reverse=True)
-        for d, g, n in over:
-            print(f"  work, above the bar: {g}: {n} (the bar is {(bar or {}).get(g, 0)})")
-        if not worse and (setit or bar is None):
-            new = {g: min(n, bar.get(g, n)) if bar else n for g, n in c.items() if g not in ZERO}
-            json.dump(new, open(BASE, "w"), indent=1, sort_keys=True)
-            print(f"the bar is now {new}")
-        print("RATCHET FAIL" if worse else "RATCHET PASS")
-        sys.exit(1 if worse else 0)
     print("FAIL" if fail else "PASS")
     sys.exit(1 if fail else 0)
 

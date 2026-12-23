@@ -700,8 +700,9 @@ const notesView=()=>{const N=D.notes||{};return `<div class=two><div><h3>From th
 // queries, events, energy by origin and the wind (owner, 2026-12-08: "the most important chart should be queries per
 // minute" / "another chart: events per minute" / "an energy draw chart on the web interface split by origin" / "the wind
 // blow chart should probably also be there"). The limits are perf_check's PART_MAX and ALL_MAX
-function engineView(){const R=D.rate||[],B=D.busy||[],one=(n,pts,c='var(--us)')=>({n,c,pts});let h='';
- if(R.length)h+=line('Questions to the engine','Asked each game minute. Fewer is leaner.',[one('questions',R.map(r=>[r[0],r[1]]))]);
+function engineView(){const R=D.rate||[],B=D.busy||[],one=(n,pts,c='var(--us)')=>({n,c,pts}),A=D.asks||[],pf=n=>fmt(Math.round(n/1800))+' a frame';let h='';
+ if(A.length)h+=line('Questions per minute','Every question Anarva asked in a game minute, of the engine or of its own code. Fewer is leaner.',[{...one('all questions',A.map(a=>[a[0],a[1]])),lab:A.map(a=>pf(a[1]))},{...one('walking distances',A.map(a=>[a[0],a[2]]),'var(--c3)'),lab:A.map(a=>pf(a[2]))}],'',{key:'asks'});
+ if(R.length)h+=line('Questions to the engine','Only those that reached the engine, each game minute.',[one('questions',R.map(r=>[r[0],r[1]]))]);
  const kt={};for(const r of R)for(const [k,v] of Object.entries(r[3]))if(k!=='update')kt[k]=(kt[k]||0)+v;const ek=Object.keys(kt).sort((a,b)=>kt[b]-kt[a]),top=ek.slice(0,ek.length>8?7:8),keys=ek.length>8?top.concat('other'):top;
  if(ek.length)h+=bars('Events','What woke the AI, by minute; the 30 game ticks a second are not counted.',R.map(r=>{const c={};for(const [k,v] of Object.entries(r[3]))if(k!=='update'){const q=top.includes(k)?k:'other';c[q]=(c[q]||0)+v}return {t:Math.round(r[0]/60)-1,c}}),keys,k=>EVN[k]||k);
  const O=R.filter(r=>r[4]!=null);if(O.length)h+=line('Orders against events','Orders given each game minute. More orders than events fails a gate; fewer than 50 events an order is a warning.',[one('orders',O.map(r=>[r[0],r[4]])),one('events / 50 (warning above)',O.map(r=>[r[0],r[5]/50]),'var(--c3)'),one('events (failure above)',O.map(r=>[r[0],r[5]]),'var(--them)')]);
@@ -743,7 +744,7 @@ const FOLDS=[['wrong','What is wrong',()=>(D.flags||[]).length?plural(D.flags.le
  ['dec','What Anarva decided',()=>'stances, every decision, tech, damage by unit type, the decision tree',decisionsView,1],
  ['iss','What the issues ask for',()=>plural((D.issues||[]).length,'issue')+' measured on this game',issuesView],
  ['notes','Notes on this game',()=>{const N=D.notes||{};return [N.spectator&&"the spectator's",N.ours&&'ours'].filter(Boolean).join(' and ')||'none yet'},notesView],
- ['eng','Work for the engine',()=>'questions, events, thinking time, energy use, wind',engineView],
+ ['eng','Work for the engine',()=>{const A=D.asks||[];return (A.length?fmt(Math.round(A.reduce((s,a)=>s+a[1],0)/A.length))+' questions a minute on average, '+fmt(Math.max(...A.map(a=>a[1])))+' in the worst; ':'')+'events, thinking time, energy use, wind'},engineView],
  ['chk','Checks minute by minute',()=>plural((D.checkrows||[]).length,'minute'),checksView],
  ['logs','Logs and tools',()=>'every part\'s log lines and every tool\'s output',logsView]];
 $('#folds').innerHTML=FOLDS.map(([id,n])=>`<details class=fold id="f-${id}" data-d="f-${id}" ${isOpen('f-'+id)?'open':''}><summary><h2>${n}</h2><p></p></summary><div class=body></div></details>`).join('');

@@ -2274,6 +2274,16 @@ def decisions(text, cfg):
         if ps:
             c, k, ms = max(ps)
             busy.append([int(g[0]) / 30, k, c, ms, sum(x[0] for x in ps)])
+    # every question asked in a game minute, of the engine or of our own code (owner, 2026-12-23: "add the display of
+    # questions per minute to the live website too, so I can track it on the replays"): the minute's start, all of them,
+    # those about walking distance, then who asked most walks. `ask.walk@X` is `ask.walk` split by asker, never added to it
+    asks = []
+    for g in L.all(r"\[ANV-TIME\] f=(\d+) jobs ms/calls: ([^\n]*)", "ANV-TIME"):
+        ps = [(k, int(c)) for k, c in re.findall(r"(\S+?)=\d+/(\d+)", g[1]) if k.startswith("ask.")]
+        if ps:
+            who = sorted(((c, k.split("@", 1)[1]) for k, c in ps if k.startswith("ask.walk@")), reverse=True)[:3]
+            asks.append([int(g[0]) / 30 - 60, sum(c for k, c in ps if "@" not in k), dict(ps).get("ask.walk", 0),
+                         [[k, c] for c, k in who]])
     # queries and events a game minute (owner, 2026-12-08: "the most important chart should be queries per minute" /
     # "another chart: events per minute"): `[ANV-RATE]`; before it was logged, the offline `[ANV-ASK]` count of a sim
     rate = []
@@ -2314,7 +2324,7 @@ def decisions(text, cfg):
         plan["ms"] = {k: int(v.split("/")[0]) for k, v in re.findall(r"(start_\w+)=(\d+/\d+)", sm[0])}
     return {"names": names, "built": built, "fac": fac, "armyd": army, "picks": picks, "scouts": scouts,
             "flee": flee, "stand": stand, "think": think, "busy": busy, "checkrows": checks, "plan": plan,
-            "rate": rate, "euse": euse, "wind": wind, "turbines": tb[0] if tb else None}
+            "rate": rate, "asks": asks, "euse": euse, "wind": wind, "turbines": tb[0] if tb else None}
 
 
 def ground(run):

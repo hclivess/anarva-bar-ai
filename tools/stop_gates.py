@@ -180,7 +180,17 @@ import raid_stop  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB = os.path.join(ROOT, "runs", "replays.db")
-MAP = "Comet Catcher Remake 1.8"
+MAP = "Comet Catcher Remake 1.8"   # the gate tape's map, for a memory game (it has no start script)
+
+
+def map_of(g00):
+    """the map a game was played on, from its start script, else the gate tape's: whose winners every gate compares with"""
+    try:
+        text = open(os.path.join(g00, "script.txt"), encoding="utf-8", errors="replace").read()
+    except OSError:
+        return MAP
+    m = re.search(r"mapname\s*=\s*([^;]+);", text, re.I)
+    return m.group(1).strip() if m else MAP
 BUILT = re.compile(r"\[ANV\] built (\w+) t=(\d+)s")
 LOST = re.compile(r"\[ANV\] lost (\w+) t=(\d+)s")   # a finished unit of ours lost (`Brain::on_destroyed`)
 LOST_FRAME = re.compile(r"\[ANV\] lost frame (\w+) t=(\d+)s")   # a frame of ours lost unfinished (`Brain::on_destroyed`)
@@ -1763,9 +1773,9 @@ def clock_secs(evidence):
 def main():
     if len(sys.argv) < 2:
         raise SystemExit(__doc__)
-    mapname = sys.argv[sys.argv.index("--map") + 1] if "--map" in sys.argv else MAP
     run = sys.argv[1]
     path = run if os.path.isfile(run) else os.path.join(run, "g00", "infolog.txt")
+    mapname = sys.argv[sys.argv.index("--map") + 1] if "--map" in sys.argv else map_of(os.path.dirname(path))
     fs = check(path, mapname)
     for x in fs:
         print(f"  STOP [{x['gate']:7}] {x['when']:>6}  {x['what']}: {x['evidence']}")

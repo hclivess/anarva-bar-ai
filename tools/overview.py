@@ -56,17 +56,15 @@ def steps(run):
     cargo = ["cargo", "run", "-q", "--release", "--example"]
     return [
         # (name, what it answers, command, working dir, env)
-        ("decision_gate", "the decision gate: decisions made and dropped or outbid, orders given again, decisions that undo "
-         "each other, kinds made while they die, no scouting, no radar cover, waste, tiers, the same-map winners",
+        ("gates", "every gate on this game, each fault told once: what refuses (the owner's stop gates, the decision gates held "
+         "at 0) set against the same-map winners' games up to the same moment, then the work, the furthest above its bar first",
+         PY + [t("gates.py"), g], ROOT, None),
+        ("decision_gate", "every fault of every gate in full, one line each: for the evidence behind a line of `gates`",
          PY + [t("decision_gate.py"), g], ROOT, None),
         ("diverge", "memory against this real game: its code's Brain played at least 4 times in memory in today's world on "
          "this map (mem_of.py, made when missing); every quantity (metal, energy, army, buildings, extractors, constructors, "
          "labs, kills, losses, stalls, the army's modes, every [ANV-*] tag's rate) the real game had outside every memory game",
          PY + [t("diverge.py"), "--of", os.path.join("runs", run)], ROOT, None),
-        ("stop_gates", "the owner's stop gates, each alone stopping the game, every failure set against the same-map "
-         "winners' games up to the same moment (economy, army, both build orders)",
-         PY + [t("stop_gates.py"), os.path.join(g, "infolog.txt")] + (["--map", mapname(g)] if mapname(g) else []),
-         ROOT, None),
         ("check_game", "the checklist: waste, stalls, army use, micro, the winners' curves, where it went wrong",
          PY + [t("check_game.py"), g], ROOT, None),
         ("vs_winners", "ours against the 1v1 winners on this game's map (players, not BARb), minute by minute to 15:00 "
