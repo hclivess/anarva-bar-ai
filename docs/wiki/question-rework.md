@@ -90,10 +90,87 @@ Every candidate start measured every place again for each walker and each step. 
 limit. The same start is chosen, at the same value, on all five recorded games replayed. On Mariposa Island and Shore to
 Shore other candidates' values moved slightly; the cause was not found when this was written, so it is not committed.
 
+### After the gate: rounds, the asking frame, records laid out by place
+
+Still the branch, not installed. "Told" is what the owner was told at the time.
+
+| Step (commit) | What it does |
+|---|---|
+| 70cc4b4 | builders are decided in rounds, the start is measured once, the gate on asking frames |
+| 925c30c | all asking in one shared frame of 30 (`cause::ASK_FRAMES`); events that come between are held until it |
+| 4376fd8 near1 | clumps and packs are looked up by place (`Near`), not gone through |
+| 9d7da93 | tracing (below), and the advanced lab as a held aim (`[ANV-LABAIM]`) |
+| 3aa7a83 near2, near3, crew3 | more lists by place. near2 alone made the total go **up**; crew3, who can help with a job, brought it down |
+| 097e57c near4 | hunts and towers search outward from the nearest and stop when nothing further can win |
+| be2b8f6 near5, near6 | one record per place (`est/place.rs`): who defends it, what threatens it, how far. Every distance is counted from here on |
+| near7 | a raid finds its next building from the nearest (`Left`), instead of measuring all that are left at each step |
+| sight1 | what ours see is kept as a grid of 64-elmo squares (`sight.rs`), changed only where a unit crosses a square, instead of every unit against every place |
+
+**The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
+measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
+not requests to the engine, and they are work all the same.
+
+Two recorded real games replayed to the end of what is given: v1a80 (Comet Catcher Remake, to 31:11) and v1a94 (Pinewood
+Derby, to 41:55). "Again" is a question whose answer was asked for before.
+
+| Version | v1a80: distances | its worst minute | v1a94: distances | its worst minute |
+|---|---|---|---|---|
+| near6 | 327,550,875 | 39,895,840 | 150,808,516 | 7,728,570 |
+| near7 | 231,381,378 | 25,518,362 | 114,020,599 | 5,546,933 |
+| sight1 | 155,930,246 | 17,388,547 | 51,575,685 | 2,805,161 |
+
+| Version | v1a80: named questions | again | v1a94: named questions | again |
+|---|---|---|---|---|
+| first trace | 5,099,568 | 3,398,198 | 4,099,079 | 2,638,938 |
+| near2 | 5,483,802 | | 3,016,066 | |
+| near3, crew3 | 4,183,210 | | 2,532,854 | |
+| near4 | 2,613,549 | | 2,024,125 | |
+| near6 | 2,324,637 | | 1,881,843 | |
+| near7 | 2,322,714 | | 1,924,494 | |
+| sight1 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
+
+The limit is 35,000 a minute. Every minute of both games is still over it.
+
+The largest askers of distances after sight1, in millions (lines of that version):
+
+- v1a80: posts guarding (army.rs:2758) 11.5, nearest metal spot (command.rs:554) 9.4, a building touching others
+  (site.rs:639) 9.3, spots' metal (econ.rs:3126) 5.7, nearest spot (econ.rs:2218) 5.3, does a place stand
+  (econ.rs:14636) 5.1, raids' prey (est/prey.rs:60) 5.0, raid ground (army.rs:2980) 4.9, parked enemies (world.rs:734) 4.8.
+- v1a94: scouts' spots against every start (army.rs:5939) 5.2, touching 3.4, raid ground 2.9, parked enemies 2.5, warning
+  of a raid (est/raid.rs:1147) 2.2.
+
+What a count is: going through a record that was fetched once is one question; each entry measured anew is one more.
+
+**Not measured:** how these versions play. No game has been played on near1 or anything after it. The last practice games
+were on 70cc4b4 (Pinewood Derby, 1v1 as Legion), all four lost: 40:46, 24:55, 21:41, 39:19. Three of the four ended sooner
+than 308a0de on the same seeds. Why isn't known; builders and labs waiting for a round is the first thing to check.
+
+### Tracing (9d7da93)
+
+`core-rs/src/trace.rs`, on in replays (`examples/decide`):
+
+- `[TRACE] n= again= worst=<n>@<minute> <question> <file>:<line> in=<part>part> for=<event>`: each named question by the line
+  that asked, the parts it was asked in and the event it was for. `[TRACE] all` is the total.
+- `[DISTANCE] n= worst=<n>@<minute> <file>:<line> in=<part>`: every distance, named or not.
+- A helper is never named in place of its caller (`#[track_caller]`; test `no_helper_stands_for_its_callers`).
+
+Gaps: 786,552 questions of v1a80 had no part named (near5). Distances worked out by hand, not through `Vec3::d2`, aren't
+counted: places in ground.rs, army.rs, econ.rs, mod.rs, site.rs, eyes.rs and start.rs. The installed version has none of it.
+
+### What the big deciders do again
+
+- A builder's weighing goes through every job for every builder: 1,548 weighings in 31 minutes of v1a80, 25 builders about
+  5 times a minute each. The job's site, value and danger are the side's; only the walk is the builder's. Next: one job
+  list for the side, each job renewed when something happens there, and each builder measuring its way to the best few.
+- Tower sites depend on the builder only by the walk too, and are laid out again for each.
+
 ## Disproved, not to be tried again
 
 - One danger map for the side read by every asker, a walk's answer kept by the walker's kind, and the economy forecast
   shared by frame: none brought the totals down.
+- Simulating only the builder in question when no builder is without a plan: other builders' help changes with it.
+- Lists by place with a fixed small square: one far point leaves thousands of empty squares to look in. The square is sized
+  by how thickly the points lie.
 - Moving a count behind a cache. The number falls and the work stays: hiding, and not allowed.
 - Requiring every order to stay identical after a cut. It ruled out the cuts that matter ("dont be so obsessed with equal
   results").
@@ -108,10 +185,11 @@ Shore other candidates' values moved slightly; the cause was not found when this
 
 ## What is left
 
-1. The start's first minute under 35,000.
-2. The largest askers after it: hunts (up to 58,600 a minute), towers (up to 55,982), builders' picks (21-28,000), reclaim,
-   the raid's defence, the posts. Each gets a record turned by events, as above.
-3. An event for each of the three questions that have none, or they go.
-4. A walk round a cliff, if a decision is named that goes wrong without it: distances between map areas, made once at start.
-5. The dead code the strip left, and the comments above it.
-6. Main, the install, then the real games on Angel Crossing, Salt Reef and Pinewood Derby. No game before that.
+1. The distances: spots, extractors, guards, jammers, parked enemies and raid warnings from lists by place (near8, written,
+   not applied), then `touching`, raids' prey, raid ground, scouts' spots.
+2. One job list for the side; tower sites, cover distances and planned walks kept until something changes them.
+3. The start's first minute (145,433 named questions in v1a94).
+4. An event for `ask.field`, `ask.land` and `sum.line`, or they go.
+5. The gaps in the tracing; a gate on every distance, not only on the named questions.
+6. A walk round a cliff, if a decision is named that goes wrong without it.
+7. Main, the install, then real games on Angel Crossing, Salt Reef and Pinewood Derby. No game before that.

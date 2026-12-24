@@ -96,6 +96,48 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
   extractor at 69 s and it stood at 255 s. Paying for metal and energy together moved Hooked and Comet Catcher away from
   where players stand and lost more: not kept (`runs/kept/start_wip/payment.patch`). Open.
 
+## 2026-12-24, evening: every distance counted, two thirds of them cut
+
+- **The counts told until now were wrong.** Only named questions were counted. With every distance counted, two real games
+  replayed (v1a80 on Comet Catcher Remake, v1a94 on Pinewood Derby) measured 327.6 and 150.8 million, up to 39.9 million in
+  a minute. Now 155.9 and 51.6 million, the worst minute 17.4 million. The limit is 35,000. On a branch, not installed, not
+  played. All steps, tables and gaps: [question-rework.md](docs/wiki/question-rework.md).
+- **A test that proved nothing, found by breaking the code on purpose.** `a_step_touches_only_the_edge` compared the sight
+  before and after a step, which is the same however much is rewritten. It now counts the squares written.
+- **An advanced lab as a held aim** (`[ANV-LABAIM]`, same branch): set, kept until it stands or an event ends it. In replays
+  it acts: v1a80 set 9:16, stood 13:08; v1a94 set 8:06, lost its site 9:10, stood only 26:24. Open: the site is still lost
+  to other buildings, the old lab rules it replaces are still in, and it has no gate. Why it was needed: on Angel Crossing
+  one of ours wanted the lab from 5:05 and finished it at 20:25, because two prices contradicted each other, 1-3% margins were
+  decided again and again, and kept sites were dropped.
+- **Dead code**: 291 lines out, 14 in (owner: "you wrote a bit too much code for playing ass"). A new decision replaces the
+  rules it makes unnecessary; lines out are told against lines in.
+
+### 72 Pounders on Angel Crossing (owner's game, deep capture `ours-owner_angelcrossing_2026-12-24`)
+
+Owner: "building 60 motherfucking pounders on angels crossing and then getting crushed by t3 IS NOT A STRATEGY".
+
+- Our three teams built 72 Pounders from 6:36 to 24:11. All died; they killed 17 units. 27 died to Recluses (18:57 to
+  26:08) and 18 to Razorbacks (24:15 to 27:36).
+- Their four had advanced labs at 7:17, 8:23, 9:32 and 11:08, and T3 factories at 20:18, 20:33 and 26:22. Ours had advanced
+  plants at 9:06, 20:25, 21:53 and 24:02, and never began a T3 factory.
+- Not fixed. Needed: see ahead what they will field, stop buying a kind that dies without killing, and pay for the answer in
+  time. The gate "no kind paid for many times with none of it killed" did not catch it: 17 kills are not none.
+
+### The price of ground (owner: "also space!!!")
+
+A site is only asked for after the job is chosen: is there one or not. Ground has no price. Energy made per square covered:
+Advanced Solar 5, Fusion Reactor 34, Advanced Fusion Reactor 83. Build power per square: Construction Turret 22, Gantry
+12.5, advanced labs 7.4, Vehicle Plant 4. Squares covered by minute, PRO_Hayaji (replay e6a9f96a, Canis River, won) against
+ours (v1a94, Pinewood Derby, lost); two maps, so a hint and not a measure:
+
+| | 5 | 10 | 15 | 20 | 25 | 30 | 35 |
+|---|---|---|---|---|---|---|---|
+| PRO_Hayaji | 364 | 925 | 1816 | 2610 | 3259 | 4034 | 4594 |
+| ours | 267 | 496 | 592 | 784 | 1175 | 1457 | 1559 |
+
+Next: free ground near the base as a stock like metal and energy, each building charged for what it keeps out, next to
+nothing while there is plenty. Not coded.
+
 ## 2026-12-24: chat in a player's words
 
 - Owner, of our lines in the game: "what are those comments? how much metal was traded? you are a fucking nerd, fix it".

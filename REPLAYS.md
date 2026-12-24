@@ -180,6 +180,48 @@ Most 1v1 games are decided at T1 (only 41 of 107 winners build a T2 factory): ex
 turret by ~5 minutes and the T1 army decide them. Query: first `built` frame per (replay, team) for the unit names
 of each milestone, 1v1 winners only.
 
+## A winner's build into the late game (2026-12-24)
+
+Owner: "i bet you didnt even watch a real player build order into the late game even once". Reasons to weigh, never an order
+to copy ("no static build"). `built.frame` is when a building was **finished**.
+
+PRO_Hayaji (skill 50.96, Cortex), won, Canis River v1.4, replay `e6a9f96ad9cf95314782fe39a7dbdea8`, team 1, 36.8 minutes.
+First Vehicle Plant 1.3 min, Bot Lab 12.6, Advanced Vehicle Plant 20.1; Construction Turrets at 5.5, 7.3, 11.8, 14.8, 19.2,
+19.4, 19.4, 19.6, 19.6.
+
+| Minute | Metal | Energy | Army metal | Constructors |
+|---|---|---|---|---|
+| 3 | 14 | 160 | 354 | 4 |
+| 6 | 24 | 282 | 1314 | 6 |
+| 9 | 22 | 318 | 2332 | 8 |
+| 12 | 29 | 549 | 3360 | 8 |
+| 15 | 52 | 604 | 6166 | 26 |
+| 18 | 46 | 850 | 12495 | 27 |
+| 21 | 58 | 1381 | 19089 | 38 |
+| 24 | 110 | 2343 | 19282 | 33 |
+| 27 | 378 | 3390 | 15722 | 40 |
+| 30 | 206 | 4613 | 29026 | 56 |
+| 33 | 233 | 5761 | 31531 | 53 |
+| 36 | 252 | 5363 | 28509 | 59 |
+
+Extractors without a pause to 18:00 and cheap fighters from one factory; then turrets, one advanced plant, and at once 9
+Advanced Metal Extractors by 24:00 and 11 more by 27:00; then fusion and Scorpions, then T3.
+
+Other long 1v1 winners: extractors and constructors by 5/10/15/20 minutes, first advanced lab, Advanced Metal Extractors
+within 4 minutes of it.
+
+| Replay, team | Extractors | Constructors | Advanced lab | Upgraded in 4 min |
+|---|---|---|---|---|
+| 56acec6a, 1 | 14/28/30/31 | 5/7/11/13 | 11.0 | 8 |
+| af90f76a, 1 | 17/32/38/38 | 7/11/32/41 | 14.3 | 11 |
+| e6a9f96a, 1 | 9/29/56/66 | 6/10/30/46 | 20.1 | 9 |
+| 89b3016b, 1 | 12/27/32/38 | 7/12/28/53 | 19.5 | 6 |
+| 3f78046b, 0 | 15/35/54/83 | 5/7/12/32 | 20.8 | 0 |
+
+Ours, v1a94 (Legion, Pinewood Derby, 18 spots, lost 42:07): extractors 6/9/10/12, constructors 4/7/10/16; an Advanced Bot Lab
+begun 8:29 and never finished, the first advanced plant done 23:24, the first Advanced Metal Extractor 28:02. Another map:
+Pinewood Derby has only two 1v1 replays, 8.6 and 9.7 minutes long. 7c57046b is a modded game and is left out.
+
 ## Squad formation in contact (#116, 2026-11-26)
 
 `[REPLAY] FORM` (analyzer widget): per type in a team's biggest squad, its count, weapon range and mean distance to the

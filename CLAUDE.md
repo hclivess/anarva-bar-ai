@@ -185,6 +185,23 @@ tracing significantly").
 - New or changed code that asks something is traced in the same step. A cut never lowers a count by hiding what is asked.
 - What the tracing can't see yet is said wherever its numbers are given.
 
+## Document everything
+
+Owner, 2026-12-24: "document everything and note down in claude.md to document everything" (after "DOCUMENT ALL").
+
+- Everything found, tried, decided, measured or disproved is written down in the same step, in the repo, not only in chat
+  or in a commit message:
+  - what was done and why, with its numbers before and after;
+  - what failed and what was disproved, so it isn't tried again;
+  - what is known to be missing or not measured yet;
+  - the owner's words behind it.
+- Where: results in [PROGRESS.md](PROGRESS.md); how a part works in its wiki page (`docs/wiki/`); tools, gates and log
+  lines in the README and [logs.md](docs/wiki/logs.md); what players do in [REPLAYS.md](REPLAYS.md); gameplay remarks in
+  issue 156.
+- Work on a branch is documented too, before the next step begins, and says that it is not installed.
+- A step without its documentation is not finished. A page that describes what no longer exists is fixed or deleted on
+  sight.
+
 ## Every part of the decision tree has a comment
 
 Owner, 2026-12-10: "EVERY PART OF THE DECISION TREE MUST HAVE A COMMENT OTHERWISE YOU WILL RUN IN CIRCLES" / "FIX ANY
