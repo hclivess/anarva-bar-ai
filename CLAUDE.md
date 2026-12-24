@@ -173,6 +173,18 @@ any change.
   A repeat without a reason is a bug. A new reason is measured first.
 - Before any game: `decide <game> --check` (`[ANV-ASK]`, `[ANV-ASK-AGAIN]`) and `perf_check`.
 
+## Tracing is kept detailed and thorough, without gaps
+
+Owner, 2026-12-24: "mark in claude.md that tracing must be kept detailed and thorough without gaps" (after "improve
+tracing significantly").
+
+- Every question is traced, our own look-ups and the engine's alike: how many times, how many were repeats, its worst
+  minute, the line that asked, the chain of parts it was asked in and the event it was asked for.
+- A gap is a bug, fixed when it is found: a question not counted, an asker shown as nobody (`@-`), a helper named in
+  place of its caller, a distance measured by hand past the count.
+- New or changed code that asks something is traced in the same step. A cut never lowers a count by hiding what is asked.
+- What the tracing can't see yet is said wherever its numbers are given.
+
 ## Every part of the decision tree has a comment
 
 Owner, 2026-12-10: "EVERY PART OF THE DECISION TREE MUST HAVE A COMMENT OTHERWISE YOU WILL RUN IN CIRCLES" / "FIX ANY
