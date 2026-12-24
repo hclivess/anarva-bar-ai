@@ -7,6 +7,84 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-24: the question rework, and where the lost games stand
+
+- **Every question out, then back one by one.** On a branch, not installed. What was tried, the numbers, what was disproved
+  and what is left: [question-rework.md](docs/wiki/question-rework.md). Main and the installed version (4149e4e) still fail
+  the calls limit in every late game.
+- **A gate around questions** (owner: "ADD GATES AROUND QUESTIONS"), on the same branch: a question needs the decision that
+  goes wrong without it and the event that makes it ask again. It fails on three that have no event.
+- **My strip took a builder's reach off twice** at three doors, so builders read as nearer than they were. Fixed in 666e955,
+  with tests that fail on the old code.
+- **The practice games are still not the real ones.** With the BARb fault below fixed, they still kill about twice what the
+  real games do from 11:00 on. No practice result says how a version does against a real opponent.
+
+### The owner's three lost games against players
+
+Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Salt Reef (30:59).
+
+| Fault | State |
+|---|---|
+| Lab doors blocked by allies' buildings | fixed (4489f8d), installed; the way out beyond one lab's depth is still not priced |
+| Builders shut in or caught on a building | fixed (96427ec, 70cba3a), installed. Open: builders standing still with an open way, builders wedged by our own units |
+| Buildings far apart, no room left | closer since 49f289d, installed; no room for labs on Salt Reef is open |
+| Lone artillery sent to scout | fixed (5ed76f7), installed; whether dear units still go alone has not been read from a game |
+| No anti-air | written, not finished and not on main |
+| A T2 lab each instead of one for the team | not started: the engine's gifts between AIs are not used |
+| High ground, slopes | not started |
+| T1 units fed into Razorbacks | not started |
+
+### Found and not fixed
+
+- **A Construction Turret was given the same fight order 145 times and more** (#31889, `turret_stands` in `econ.rs`).
+- **An attack is valued up by wrecks it will not hold.** `army.rs` adds the wrecks on the field by how likely we are to stand
+  there, so attacks that killed nothing were sent.
+- **Fighters shuttled between posts.** In a practice game with the hunt fixes 24 fighters went between posts three times
+  while 9 Blitzes razed the base: a post is judged against one raider at a time, not against the pack that comes.
+- **A lab fed frames under fire** in the same game: Construction Bots begun one after another and shot in the lab.
+- **What a hunt saves is forecast 60 to 160 times too high** (`saved`).
+- **v1a92's faults** (1v2, Comet Catcher Remake, Armada, lost 19:12): the fight at the base at 16:40 lost 5,080 metal and
+  killed 756; BARb raised 43 of our dead; the Commander stayed in a fight it was forecast to lose; the Advanced Bot Lab made
+  nothing. [Spectator](docs/spectator/v1a92.md).
+- **v1a93** (Pinewood Derby, Cortex) was stopped at 28:15 and is no result. [Spectator](docs/spectator/v1a93.md).
+
+### Ten points of issue 156, read from v1a92
+
+| Point | What the game showed |
+|---|---|
+| Opening extractors sooner | no |
+| No army that can't reach the enemy | none seen |
+| Which unit can attack which | 2 orders at something the unit can't hit |
+| Lost extractors rebuilt | yes, until 11:12 |
+| D-Gun off our own units | none lost, but 7 of 9 shots were accepted though they would hit ours |
+| Solars closed when hit | not checked |
+| No two Fusions, Solars or advanced labs at once | not on main; two Solars twice |
+| No needless constructors | no: 16 bought, 16 lost |
+| Chat with unit names | yes |
+
+### Measured on the way
+
+- **2026-12-24, the questions, cut by cut.** `ask.walk`, worst game minute / whole game, team 0 of the recorded real games
+  replayed: at 3e61df6 v1a94 93,287 / 1,461,417 and v1a80 191,437 / 2,216,675; with the builder split, labs, raider's way and
+  tower sites cut 91,905 / 1,441,951 and 179,670 / 2,071,939; with 4149e4e 86,193 / 1,547,095 and 171,312 / 2,155,969 (it
+  changes orders, so the games' later minutes differ). The limits, 35,000 all together and 390 for any one part, still fail.
+- **2026-12-24, a walk's length hung on what was asked before (4149e4e).** The search ran from whichever end had a field
+  kept, so the same walk read two lengths. Now the ground alone says which end. Both `root_tests` fail on the old rule.
+  Four practice games on Pinewood Derby (1v1, Legion v BARb hard_aggressive): all lost, 27:36, 30:09, 43:05, 24:06.
+- **2026-12-24, eight practice games void.** `pine_q3e61_1..4` and `pine_split1_1..4` ran without the units' scripts; a build
+  without them is refused since. The valid games of 3e61df6: lost 24:20, 49:55, 52:12, 16:18.
+- **2026-12-24, too few sent on hunts (07668d4, not on main).** A raider was judged at the fewest that win, who win by a hair and lose
+  nearly all of themselves: 2,169 of v1a94's 2,210 such refusals were even fights. Now more are weighed where the fewest
+  are not worth it. Four practice games on Pinewood Derby: lost 54:11, 44:32, won 19:07, lost 37:28.
+- **2026-12-24, hunts sent to the wrong place.** Closed on 800 hunts of real games (`hunt_close.py`, not on main yet): the raider came
+  within 400 elmos of the place sent to in 30%, of where it stood in 70%. A raider with something of ours in reach is still
+  near 20 s on in 55% (moving, 22 cases) and 75% (standing, only 4); a moving one with nothing in reach in 21% (252 cases).
+  So units slower than the raider go only while it has something of ours in reach, and to where it stands.
+- **2026-12-24, the start on Pinewood Derby.** We start beside two extractor spots; all four player-games of its two 1v1s
+  stand beside the cluster of three in the north-west. Closed over 268 real games, the start's forecast has the third
+  extractor at 69 s and it stood at 255 s. Paying for metal and energy together moved Hooked and Comet Catcher away from
+  where players stand and lost more: not kept (`runs/kept/start_wip/payment.patch`). Open.
+
 ## 2026-12-24: chat in a player's words
 
 - Owner, of our lines in the game: "what are those comments? how much metal was traded? you are a fucking nerd, fix it".

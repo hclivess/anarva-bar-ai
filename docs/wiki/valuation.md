@@ -164,3 +164,7 @@ at the largest seen (`[ANV-WRECK]`). In an attack's value (army.rs:4261-4270), t
 `wreck_share x (loss + killed)` metal on the field. Whoever holds it reclaims it: we hold it for the share of H our
 survivors outlast their new units (`t_hold / H`). So a won fight we walk away from feeds them (rs208: 7052 metal of
 wrecks on their side, 3692 of it ours).
+
+**Known wrong (2026-12-24, not fixed).** An attack's value adds the wrecks on its field by the chance that we hold the ground
+after it (`army.rs`, `field`). Deep in their land nobody of ours comes to collect them, so attacks that killed nothing were
+valued up: v1a94 sent strikes at an own gain of -450 and -715.

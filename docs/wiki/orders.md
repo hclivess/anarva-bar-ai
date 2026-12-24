@@ -57,8 +57,15 @@ cleared and its claim removed: `[ANV-DROP] f= u= <name> at (x,z) after N frames,
 
 ## Stuck
 
-A builder whose walk to its site stops shortening is stopped and the site marked out of reach: `[ANV-STUCK]`
-(econ.rs:4570, [builders.md](builders.md)).
+A builder whose walk to its site stops shortening is late, and why decides what follows (`late_walk`, econ.rs;
+[builders.md](builders.md)):
+
+| Read as | Then |
+|---|---|
+| caught on a building, a way there | the same order once more: the engine looks for the way anew from where it stands |
+| **wedged**: ordered anew, a way there, still no gain | `[ANV-STUCK] ... wedged`: the site is barred from the square it stands on alone, not to its whole kind (v1a94) |
+| **shut in**: buildings close the ground about it | `[ANV-PEN]`: the builder is at fault, not the site. The one building that lets it out is taken away; other builders keep their sites (Angel Crossing) |
+| **no way** to the site from open ground | `[ANV-STUCK]`: the site is barred from anywhere |
 
 ## Idle
 

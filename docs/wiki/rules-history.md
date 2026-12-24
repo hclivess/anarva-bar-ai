@@ -629,3 +629,32 @@ owner asked to "consolidate the gates, tests and claude.md"; no gate and no limi
 - Vritrasura108 contributes through GitHub issues: check them after every test batch, answer on the
   issue, turn ideas into reasoned changes and report the results back there.
 - Collaborators work on branches and open pull requests; main is the measured baseline.
+
+### The owner's remarks of 2026-12-23 and 2026-12-24
+
+Those that set how the work is done. Remarks on the play itself stand in issue 156, each in the owner's words.
+
+**Questions**
+- "you will simply not be sending 400k questions period" / "can you just fucking completely rework the question system so it
+  doesnt fuck everything up?"
+- "it looks like you either dont know how to ask or dont know how to process the answer"
+- "WHY ARE YOU APPLYING FIXES THAT YOU DONT KNOW WHAT THEY DO" / "YOU ACT AS IF THIS CODE OF YOURS IS A BLACK BOX...": what a
+  change does is read from the code and said before it is written.
+- "JUST REMOVE ALL QUESTIONS FIRST AND THEN READD THEM ONE BY ONE" / "ADD GATES AROUND QUESTIONS"
+  ([question-rework.md](question-rework.md)).
+
+**Games**
+- "WHY ARE YOU RINNING A FUCKING GAME IF IT IS NOT THE LATEST VERSION": no real game on a version that lacks the finished
+  fixes.
+- "just play on those fucking maps where you failed vs real players please": Pinewood Derby, Angel Crossing, Salt Reef; also
+  "play barb on various tiny maps with a lot of encapsulation".
+- "GO PLAY REAL GAMES FFS" / "IN MEMORY IS USELESS ON ITS OWN": a practice game finds faults, a real one says how we play.
+- "you win every game in memory and lose every game in real" / "find out whats wrong, focus on it".
+- "play various maps including sea maps and the toxic map" / "you should start playing cortex and legion too".
+
+**Work**
+- "you stopped commiting to github and failed the main-only rule" / "always install the latest version for fucks sake".
+- "optimize gates and rework tools and gates whenever needed".
+- "stop lying stop making shit up and stop implementing hasty bullshit thanks".
+- "we can only get so far with averages": a map like Isthmus gives each player a role; the average player is not one of them.
+- "DOCUMENT ALL" (2026-12-24): what was found, tried and disproved is written down in the same step, not owed for later.

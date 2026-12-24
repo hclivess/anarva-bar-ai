@@ -25,6 +25,7 @@ lines). The work is spread over frames by count, never by the clock, for the sam
 | [start.md](start.md) | Choosing the start position in the start box |
 | [vritrasura-opening.md](vritrasura-opening.md) | Vritrasura's opening script against ours: what we do already, what we lack |
 | [engine-questions.md](engine-questions.md) | What the AI asks the engine and when: the rule table, the walk rule, the offline checks (`decide --check`, `perf_check`), the builder's plan, the frame budget |
+| [question-rework.md](question-rework.md) | The rework of 2026-12-24: every question out and back one by one, the results, what was disproved, what is left |
 | [frame-budget.md](frame-budget.md) | How the work is spread over frames by count: the slow pass, the army tick's frame, one builder pick a frame, cut picks and army runs, the `perf_check` gate |
 | [sight.md](sight.md) | What we know of the enemy: memory, sight and radar, hearing unseen shots, ghosts, their income, where their base is |
 | [valuation.md](valuation.md) | Horizon H, prices of metal and energy (`eco`), energy shortage, build and travel time |

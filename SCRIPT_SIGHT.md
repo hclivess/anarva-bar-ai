@@ -512,3 +512,19 @@ getter away. What the first games needed:
   hosted BARb had no enemy team: our guns' reach at 0.4 for it, and the second of two gave its fighters away.
 - Still unmodelled: units and resources given from one AI to another (`COMMAND_SEND_UNITS`, `COMMAND_SEND_RESOURCES`).
   `misses` counts only the questions left unanswered; one answered wrongly, as this was, shows nowhere.
+
+## Known 2026-12-24, and what we do with it
+
+From the three games lost to players that night and the work after them. "Blind" is not in the AI interface; "unused" is
+there and no decision reads it.
+
+| Fact | State | What it cost |
+|---|---|---|
+| Allies' buildings | read for a lab's site, facing and doorway, and in the walling test; a walk forgets nothing when an ally builds (`forget_ground` hears of ours only) | our T2 lab's doorway was built on (Angel Crossing) |
+| Giving resources and units to an ally (`COMMAND_SEND_RESOURCES`, `COMMAND_SEND_UNITS`) | unused; the practice world doesn't carry them out | a T2 lab each where one would do for the team |
+| Height: a gun's reach at a height (`Weapon::reach_at`), whether the ground is in its way (`path_clear`) | read in unit micro alone; no fight forecast, army position, tower or radar counts it | "YOU SEEM TO HAVE SERIOUS ISSUES WITH ELEVATION" |
+| Cancelling what a lab builds | possible, unused | a lab can't turn to a sudden raid until its unit is done |
+| Which layer a unit can hit (land, water, air) | read for our own choices; v1a92 still sent 2 orders at what the unit could not hit | shots never fired |
+| Cameras (Beholder, Argus: cheap hidden eyes) | no decision weighs one for its sight | "radar coverage is the second best after real vision (cameras exist too)" |
+| A frame nobody builds loses its progress: after 9 s, a step every 15 frames (Recoil `Unit.cpp`) | not in the economy forecast | v1a94's first Advanced Bot Lab decayed from 81% to 2% |
+| Engine calls made in a real game | not counted; our own sums are (`[ANV-TIME]`) | a game's real cost is read from memory games only |

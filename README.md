@@ -1116,7 +1116,8 @@ as wide as our widest born by then (`w=` on each line; the commander's 6 squares
 off from open ground. A look that finds a new
 pocket names the buildings put up since. Reads an in-memory game's `truth.txt`, or a real game's deep capture. Terrain
 is not stamped: a pocket is one our buildings made alone. vs96: pockets about the base from 8:00, the commander stood
-there from 11:08 to 15:12. The AI's own test is `walls_in` in `site.rs` (*labs* in the wiki); a building that went up
+there from 11:08 to 15:12. The AI's own test (`walls_read` in `site.rs`, *labs*
+in the wiki) also takes cliffs, water, the map's edge and allies' buildings as walls; a building that went up
 walling ground in anyway is logged `[ANV-WALL]` with its builder and job.
 `python -I tools/walled.py runs/vs96/g00 [--team 0] [--step 60]`
 
