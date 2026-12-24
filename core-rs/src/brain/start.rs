@@ -1648,20 +1648,35 @@ fn gets_at(b: &Brain, pt: i32, from: Vec3, to: Vec3, reach: f32) -> bool {
 
 /// The walk's length for move type `pt` between `from` and `to` along the ground read once (no game at hand, no engine
 /// question), never shorter than the straight line: `None` where the ground is not read yet or doesn't know the move
-/// type, `Some(None)` where it has no way. The field is rooted at whichever end's is kept (the pieces' steps go both
-/// ways), so a walk to or from a spot, the home or a place weighed before is a read of a field already made
+/// type, `Some(None)` where it has no way. Its field is rooted by the ground alone (`rooted_at_start`)
 pub(super) fn walk_len_now(b: &Brain, pt: i32, from: Vec3, to: Vec3) -> Option<Option<f32>> {
     let ground = b.ground.get()?;
     if !ground.knows(pt) {
         return None;
     }
-    let (root, other) = if !walk_kept(b, pt, to) && walk_kept(b, pt, from) { (from, to) } else { (to, from) };
+    let (root, other) = if rooted_at_start(b, pt, from, to) { (from, to) } else { (to, from) };
     walk_len_to(b, pt, other, root)
+}
+
+/// Which end a walk's field is made at, for its length and its course alike: the start where only the start lies in one
+/// piece (that field is known for good, one by the end's square is let go: `for_good`), else the end. By the ground alone,
+/// never by which field happens to be kept: the two ends don't measure a walk quite alike, so rooted at the kept one a walk
+/// was 39 s or 42 s by what had been asked before it, and a change that only dropped questions played another game from 38:48
+/// (raider #2058 at f=22147, practice game on Pinewood Derby, seed 2)
+pub(super) fn rooted_at_start(b: &Brain, pt: i32, from: Vec3, to: Vec3) -> bool {
+    let Some(co) = pieces_now(b, pt) else { return false };
+    let Some(gr) = b.ground.get() else { return false };
+    start_is_root(&co, gr.w, gr.h, from, to)
+}
+
+/// `rooted_at_start` on the pieces `co`
+fn start_is_root(co: &super::ground::Coarse, w: usize, h: usize, from: Vec3, to: Vec3) -> bool {
+    co.field_piece(w, h, to).is_none() && co.field_piece(w, h, from).is_some()
 }
 
 /// `walk_len_now` with the field always made at `to`: the two ends' fields don't measure a walk quite alike
 /// (`Coarse::length` enters at the nearest piece at one end and ends in a piece at the other), so an answer that is kept
-/// (`HomeWalks`) must not depend on which end's field happened to be kept when it was asked
+/// (`HomeWalks`) is always the one from `to`
 pub(super) fn walk_len_to(b: &Brain, pt: i32, from: Vec3, to: Vec3) -> Option<Option<f32>> {
     let ground = b.ground.get()?;
     if !ground.knows(pt) {
@@ -1704,6 +1719,48 @@ pub(super) fn walk_kept(b: &Brain, pt: i32, to: Vec3) -> bool {
 /// the square, for an end between pieces, is one of far more and still goes when unused
 fn for_good(key: u32) -> bool {
     key & 1 << 31 != 0
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::super::ground::{Ground, Mover, BLOCK, SQ};
+    use super::*;
+
+    /// A walk between a place in one piece and one on a cliff, ended in the pieces round it, is measured from the same end
+    /// whichever way it is asked; between two places in pieces it is measured from its end
+    #[test]
+    fn the_ground_alone_says_which_end_a_walk_is_measured_from() {
+        const W: usize = 192;
+        let slope = (0..W * W).map(|i| if (90..102).contains(&(i % W)) && i / W < 150 { 1.0 } else { 0.0 }).collect();
+        let m = Mover { max_slope: 0.5, max_depth: 20.0, min_water: f32::NEG_INFINITY, slope_mod: 4.0, class: 1, ..Default::default() };
+        let g = Ground::new(slope, W, &[], [(1, m)].into_iter().collect());
+        let co = g.coarse(1, 2 * BLOCK).expect("the bot's pieces");
+        let at = |x: usize, z: usize| Vec3 { x: (x as f32 + 0.5) * SQ, y: 0.0, z: (z as f32 + 0.5) * SQ };
+        let (land, far) = (at(20, 20), at(170, 60));
+        let cliff = (0..W * W)
+            .map(|i| at(i % W, i / W))
+            .find(|&p| co.field_piece(g.w, g.h, p).is_none())
+            .expect("a square between pieces");
+        assert!(co.field_piece(g.w, g.h, land).is_some() && co.field_piece(g.w, g.h, far).is_some());
+        assert!(start_is_root(&co, g.w, g.h, land, cliff), "to the cliff: from the land");
+        assert!(!start_is_root(&co, g.w, g.h, cliff, land), "from the cliff: from the land too");
+        assert!(!start_is_root(&co, g.w, g.h, land, far) && !start_is_root(&co, g.w, g.h, far, land));
+    }
+
+    /// The length and the course ask the rule and never which field is kept (what let an earlier question change an answer)
+    #[test]
+    fn no_kept_field_chooses_the_end() {
+        // from the function's name to the brace that closes it, `end` as deep as it stands in its file
+        let body = |src: &str, name: &str, end: &str| {
+            let src = src.replace('\r', "");
+            let s = src.find(name).expect("the function");
+            src[s..].split(end).next().unwrap_or("").to_string()
+        };
+        let len = body(include_str!("start.rs"), "pub(super) fn walk_len_now(", "\n}\n");
+        assert!(len.contains("rooted_at_start") && !len.contains("walk_kept"));
+        let way = body(include_str!("est/walk.rs"), "pub fn walk_route(", "\n    }\n");
+        assert!(way.contains("rooted_at_start") && !way.contains("walk_kept(self, pt, from)"));
+    }
 }
 
 #[cfg(test)]

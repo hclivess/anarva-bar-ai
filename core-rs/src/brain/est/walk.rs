@@ -590,14 +590,15 @@ impl Brain {
         // the course over the ground read once, as its length (`start::walk_way`): no engine question; a field not kept is
         // the pick's work as for a length (`FIELD`)
         if crate::brain::start::ground_of(self, g).knows(pt) {
-            // no field at its end but one at its start (a pick walking from where it stands to many places): read back
-            // from that one, not a field made for each end
-            let r = if !crate::brain::start::walk_kept(self, pt, to) && crate::brain::start::walk_kept(self, pt, from) {
+            // from the end the ground says (`rooted_at_start`), as its length: a start in one piece is read back from,
+            // not a field made for each end on a ledge
+            let back = crate::brain::start::rooted_at_start(self, pt, from, to);
+            if !crate::brain::start::walk_kept(self, pt, if back { from } else { to }) && !self.may_miss(crate::brain::FIELD) {
+                return Vec::new();
+            }
+            let r = if back {
                 crate::brain::start::walk_way_back(self, g, pt, from, to, goal).unwrap_or_default()
             } else {
-                if !crate::brain::start::walk_kept(self, pt, to) && !self.may_miss(crate::brain::FIELD) {
-                    return Vec::new();
-                }
                 crate::brain::start::walk_way(self, g, pt, from, to, goal).unwrap_or_default()
             };
             self.walk_routes.put(key, r.clone());
