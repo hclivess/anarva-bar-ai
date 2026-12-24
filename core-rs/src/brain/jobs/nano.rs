@@ -108,23 +108,50 @@ fn crew_total(
     (sum, taker)
 }
 
-/// What the crew loses with builder `bid` away `secs` seconds from now: what it gets done with it, less without it
-fn absence(
+/// The side's jobs and builders as one weighing of builder `bid`'s helps finds them (`Brain::crew_with`), and what the
+/// crew gets done with it there. The helps of one weighing differ only in how long they keep it away (`CrewWith::away`).
+/// Worked out anew for each help, 397 different weighings were 1,574 in v1a80 replayed to 31:11, 521 in the worst
+/// minute: one builder asked the same of every lab and of every constructor in a yard
+struct CrewWith {
     jobs: Vec<Due>,
     crew: Vec<(i32, f32, Vec3)>,
-    free: &std::collections::BTreeSet<i32>,
+    /// the builders that may be given any job
+    free: std::collections::BTreeSet<i32>,
     h: f32,
     bid: i32,
-    secs: f32,
-    busy: &dyn Fn(i32, Vec3, &Due, bool) -> Option<f32>,
-) -> (f32, Option<(i32, f32)>) {
-    let mut away = crew.clone();
-    if let Some(me) = away.iter_mut().find(|w| w.0 == bid) {
-        me.1 += secs;
+    with: f32,
+}
+
+/// The ground's length between two places for each move type, as one weighing asked them (`Brain::crew_busy`)
+type Walks = std::cell::RefCell<crate::det::HashMap<(i32, [u32; 4]), f32>>;
+
+/// A builder's seconds from a place to a job and at it (`crew_total`)
+type Busy<'a> = &'a dyn Fn(i32, Vec3, &Due, bool) -> Option<f32>;
+
+impl CrewWith {
+    /// What the crew gets done with `bid` free now, once for all its helps
+    fn new(jobs: Vec<Due>, crew: Vec<(i32, f32, Vec3)>, free: std::collections::BTreeSet<i32>, h: f32, bid: i32, busy: Busy) -> Self {
+        let (with, _) = crew_total(jobs.clone(), crew.clone(), &free, h, busy);
+        CrewWith { jobs, crew, free, h, bid, with }
     }
-    let (with, _) = crew_total(jobs.clone(), crew, free, h, busy);
-    let (without, taker) = crew_total(jobs, away, free, h, busy);
-    ((with - without).max(0.0), taker)
+
+    /// What the crew loses with `bid` away `secs` seconds from now: what it gets done with it, less without it; and who
+    /// takes the lead then, and when
+    fn away(&self, secs: f32, busy: Busy) -> (f32, Option<(i32, f32)>) {
+        let mut crew = self.crew.clone();
+        if let Some(me) = crew.iter_mut().find(|w| w.0 == self.bid) {
+            me.1 += secs;
+        }
+        let (without, taker) = crew_total(self.jobs.clone(), crew, &self.free, self.h, busy);
+        ((self.with - without).max(0.0), taker)
+    }
+}
+
+/// Whether a help worth `v` can't be the one given beside the best so far (`best`: its energy short, what it is over): that
+/// one is paid by the store, and is over by as much as this could be if it put nothing off. What it puts off is never below
+/// 0, so it is not asked for. A best the store does not pay stands behind any help it does, whatever that is worth
+fn beaten(best: Option<(f32, f32)>, v: f32) -> bool {
+    best.is_some_and(|(short, over)| short <= 0.0 && over >= v)
 }
 
 impl Brain {
@@ -427,7 +454,32 @@ impl Brain {
     ///   where it went one frame later (sim nR_0 f=5747-5751)
     /// Read from the kept plans, the shares and the positions the world holds: no engine question. With the loss, the builder the
     /// lead goes to and when, with `bid` away (logged in the help's `side=` note, to see whom the help counts on)
-    pub(crate) fn side_loss(&self, g: &Game, bid: i32, lead: &Pick, mine: &[Pick], secs: f32) -> (f32, Option<(i32, f32)>) {
+    /// - `crew_with` is the part that is the same for every help of one weighing, `side_loss` the seconds of one of them
+    fn side_loss(&self, c: &CrewWith, walks: &Walks, secs: f32) -> (f32, Option<(i32, f32)>) {
+        self.tally("side_loss");
+        c.away(secs, &|u, at, j, walked| self.crew_busy(walks, u, at, j, walked))
+    }
+
+    /// The seconds builder `u` takes from `at` to job `j` and at it; none where it can't build it. `walked` false: the
+    /// least they can be, by the line. The ground is asked once for each move type (`walks`): the builders of one move
+    /// type walk one way, each at its own speed and reach
+    fn crew_busy(&self, walks: &Walks, u: i32, at: Vec3, j: &Due, walked: bool) -> Option<f32> {
+        let d = self.world.own.get(&u).and_then(|o| self.def(o.def)).filter(|d| d.options.contains(&j.def))?;
+        let walk = if walked {
+            self.work_secs_by(d, at, j.pos, || {
+                let path = if d.flies { -1 } else { d.path_type };
+                let key = (path, [at.x.to_bits(), at.z.to_bits(), j.pos.x.to_bits(), j.pos.z.to_bits()]);
+                *walks.borrow_mut().entry(key).or_insert_with(|| self.walk_len(d, at, j.pos))
+            })
+        } else {
+            self.line_own(d, at, j.pos, d.build_distance)
+        };
+        Some(walk + self.def(j.def)?.build_time / d.build_speed)
+    }
+
+    /// The jobs waiting and the builders there are for them, as every help of `bid` over `lead` and `mine` in one weighing
+    /// finds them, and what they get done with `bid` free (`side_loss` reads it for each help)
+    fn crew_with(&self, g: &Game, bid: i32, lead: &Pick, mine: &[Pick], walks: &Walks) -> CrewWith {
         let h = self.horizon(g).max(f32::EPSILON);
         let due = |j: &Pick, by: i32| (self.work(j), Due { def: j.def, pos: j.pos, v: j.value, by });
         // its own share, the best a second first: the first of each need is the one it is counted by (`waiting`)
@@ -505,19 +557,8 @@ impl Brain {
             crew.retain(|c| c.0 == bid);
             jobs.retain(|j| j.by == bid);
         }
-        // (a walk asked for the crew with `bid` is the same walk for the crew without it: kept for both runs)
-        let walks: std::cell::RefCell<crate::det::HashMap<(i32, [u32; 4]), f32>> = Default::default();
-        let busy = |u: i32, at: Vec3, j: &Due, walked: bool| {
-            let d = self.world.own.get(&u).and_then(|o| self.def(o.def)).filter(|d| d.options.contains(&j.def))?;
-            let walk = if walked {
-                let key = (d.id, [at.x.to_bits(), at.z.to_bits(), j.pos.x.to_bits(), j.pos.z.to_bits()]);
-                *walks.borrow_mut().entry(key).or_insert_with(|| self.travel_line_secs(d, at, j.pos))
-            } else {
-                self.line_own(d, at, j.pos, d.build_distance)
-            };
-            Some(walk + self.def(j.def)?.build_time / d.build_speed)
-        };
-        absence(jobs, crew, &planless, h, bid, secs, &busy)
+        // (a walk asked for the crew with `bid` is the same walk for the crew without it: `walks` holds one weighing's)
+        CrewWith::new(jobs, crew, planless, h, bid, &|u, at, j, walked| self.crew_busy(walks, u, at, j, walked))
     }
 
     /// A builder's build power at a lab of ours that is producing, over `window` seconds of its time: the units it adds,
@@ -570,6 +611,15 @@ impl Brain {
             })
             .sum();
         let mut best: Option<LabHelp> = None;
+        // what the side loses by a help of `secs`: its jobs and builders are worked out for the first help that asks, and
+        // are the same for the rest of this weighing (`crew_with`)
+        let walks = Walks::default();
+        let with = std::cell::OnceCell::new();
+        let puts_off_by = |secs: f32| {
+            lead.map_or((0.0, None), |l| {
+                self.side_loss(with.get_or_init(|| self.crew_with(g, bid, l, mine, &walks)), &walks, secs)
+            })
+        };
         let h = self.horizon(g).max(f32::EPSILON);
         for q in self.world.own.values().filter(|q| q.done && q.id != bid) {
             let Some(ldef) = self.def(q.def).filter(|qd| qd.factory && qd.build_speed > 0.0) else {
@@ -680,7 +730,7 @@ impl Brain {
                     let saved = ((alone - tt) - with).max(0.0);
                     let v = self.constructor_gain_own(g, eco, ldef, q.id, q.pos, ud) / h * saved
                         - self.help_risk(g, eco, bid, q.pos, with);
-                    if v <= 0.0 {
+                    if v <= 0.0 || beaten(best.as_ref().map(|x| (x.short, x.over)), v) {
                         return None;
                     }
                     // the store pays all of it or the help waits: shared out as the shortage would share it, the commander
@@ -692,7 +742,7 @@ impl Brain {
                     // up, a constructor out 6 s sooner was worth 18 against an extractor's 1,212 and the commander never
                     // boosted one while an extractor was open
                     // - and who the side counts on to take the lead meanwhile (`taker=`, as the lab help's note has it)
-                    let (side, taker) = lead.map_or((0.0, None), |l| self.side_loss(g, bid, l, mine, tt + with));
+                    let (side, taker) = puts_off_by(tt + with);
                     let puts_off = lead.map_or(0.0, |l| (l.value.max(0.0) / h * (tt + with)).min(side));
                     let counts_on = taker.map(|(u, _)| u).filter(|u| *u != bid);
                     let taker = taker.map_or("none".to_string(), |(u, t)| format!("#{u}@{t:.0}"));
@@ -751,7 +801,9 @@ impl Brain {
             });
             // the commander's stand at the lab is charged as its builds are (`help_risk`; sim vw2: the lab it was sent to
             // guard stood under siege, and its help carried no risk)
-            let more = more.map(|v| v - self.help_risk(g, eco, bid, q.pos, left)).filter(|v| *v >= 0.0).map(|v| {
+            // (one that can't be the best whatever it puts off is asked nothing further: `beaten`)
+            let more = more.map(|v| v - self.help_risk(g, eco, bid, q.pos, left)).filter(|v| *v >= 0.0);
+            let more = more.filter(|&v| !beaten(best.as_ref().map(|x| (x.short, x.over)), v)).map(|v| {
                 // its energy drawn as the engine draws it: at the builder's whole power while the metal store and income
                 // pay its metal, not at the share of it no other job spends (`flow`, which prices what the help adds).
                 // Asked at that share, the commander's help to the Vehicle Plant's Pincer read `short=0` on `eFree=90.1`
@@ -760,7 +812,7 @@ impl Brain {
                 let secs = crate::brain::army::REDECIDE_FRAMES as f32 / crate::brain::FPS;
                 let paid = (eco.m_cur - owed).max(0.0) / secs + (eco.m_inc - (eco.spend_m - o.spend)).max(0.0);
                 let short = self.help_short(g, eco, o, b, q.id, tt, de * (paid / dm.max(f32::EPSILON)).min(1.0));
-                let (side, taker) = lead.map_or((0.0, None), |l| self.side_loss(g, bid, l, mine, tt + left));
+                let (side, taker) = puts_off_by(tt + left);
                 let counts_on = taker.map(|(u, _)| u).filter(|u| *u != bid);
                 let taker = taker.map_or("none".to_string(), |(u, t)| format!("#{u}@{t:.0}"));
                 LabHelp {
@@ -791,7 +843,7 @@ impl Brain {
 
 #[cfg(test)]
 mod tests {
-    use super::{absence, waiting, Due};
+    use super::{beaten, crew_total, waiting, CrewWith, Due};
     use crate::brain::command::Work;
     use crate::game::Vec3;
     use std::collections::BTreeSet;
@@ -808,7 +860,44 @@ mod tests {
     /// every job 46 s, walk and build
     fn cost(lead: (Work, Due), mine: Vec<(Work, Due)>, held: Vec<(Work, Due)>, free: &[i32]) -> (f32, Option<(i32, f32)>) {
         let crew = vec![(ME, 0.0, Vec3::default()), (COM, 0.0, Vec3::default())];
-        absence(waiting(lead, mine, held), crew, &free.iter().copied().collect::<BTreeSet<_>>(), H, ME, 46.0, &|_, _, _, _| Some(46.0))
+        let busy = |_: i32, _: Vec3, _: &Due, _: bool| Some(46.0);
+        CrewWith::new(waiting(lead, mine, held), crew, free.iter().copied().collect::<BTreeSet<_>>(), H, ME, &busy).away(46.0, &busy)
+    }
+
+    /// What the crew does with the builder there is worked out once for all the helps of a weighing: five helps at five
+    /// labs asked it five times (v1a80 replayed, f=48015, builder #5886)
+    #[test]
+    fn the_helps_of_one_weighing_share_the_crew() {
+        let asked = std::cell::Cell::new(0usize);
+        let busy = |_: i32, at: Vec3, j: &Due, walked: bool| {
+            asked.set(asked.get() + usize::from(walked));
+            Some(at.d2(&j.pos) / 50.0 + 20.0)
+        };
+        let jobs = || (0..10).map(|n| job(n, 1000.0, ME).1).collect::<Vec<_>>();
+        let crew = vec![(ME, 0.0, Vec3::default()), (COM, 0.0, Vec3::default())];
+        // the run the crew makes with it gone for good, by itself
+        let without = vec![(ME, H, Vec3::default()), (COM, 0.0, Vec3::default())];
+        crew_total(jobs(), without, &BTreeSet::from([COM]), H, &busy);
+        let gone = asked.replace(0);
+        let c = CrewWith::new(jobs(), crew, BTreeSet::from([COM]), H, ME, &busy);
+        let once = asked.replace(0);
+        assert!(gone > 0 && once > 0);
+        let five: Vec<f32> = (0..5).map(|_| c.away(H, &busy).0).collect();
+        assert_eq!(asked.get(), 5 * gone, "the crew with the builder there ({once} walks) is worked out again");
+        assert!(five.iter().all(|x| *x > 0.0));
+        // the opposite: a longer help is not read as the shorter one, it puts off more
+        assert!(c.away(10.0, &busy).0 < c.away(200.0, &busy).0);
+    }
+
+    /// A help that can't be over the best so far is asked nothing further; the opposite: one worth more is, and so is any
+    /// while the store does not pay the best
+    #[test]
+    fn only_a_help_that_can_win_is_asked_what_it_puts_off() {
+        assert!(beaten(Some((0.0, 100.0)), 100.0));
+        assert!(beaten(Some((0.0, 100.0)), 40.0));
+        assert!(!beaten(Some((0.0, 100.0)), 101.0));
+        assert!(!beaten(Some((5.0, 100.0)), 40.0));
+        assert!(!beaten(None, 0.0));
     }
 
     /// 60 jobs along a line and 12 builders: the walks asked, and the sum, with `past` the walk to a job as a share of the line

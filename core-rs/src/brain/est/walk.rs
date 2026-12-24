@@ -1007,3 +1007,21 @@ mod nearest_tests {
         assert!(asked.get() < 8000 / 10, "{} walks of 8000", asked.get());
     }
 }
+
+impl Brain {
+    /// `travel_line_secs` with the ground's length given by `len`, asked only where the trip has one: for a caller that
+    /// weighs builders of several kinds over one way, asked once for each move type (`Brain::crew_busy`)
+    pub(crate) fn work_secs_by(&self, b: &Def, from: Vec3, to: Vec3, len: impl FnOnce() -> f32) -> f32 {
+        let straight = from.d2(&to);
+        if !self.can_work(b, from, to) {
+            return f32::INFINITY;
+        }
+        if straight <= b.build_distance {
+            return 0.0;
+        }
+        if b.speed <= 0.0 {
+            return f32::INFINITY;
+        }
+        secs_over(len(), straight, b.build_distance, b.speed)
+    }
+}
