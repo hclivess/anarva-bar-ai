@@ -9490,17 +9490,16 @@ impl Brain {
                     self.time_part("army.mode", &mut tp);
                     // each candidate with what can meet us there, for the log: a front that flips shows which input moved
                     // (all that can meet us at each front is worked out once, for the line and for the front's cost below)
-                    let meets: Vec<Force> = cand
-                        .iter()
-                        .map(|p| guard(*p, self.walk_group(body_defs.iter().copied(), self.home, *p, 0.0, speed)))
-                        .collect();
+                    // (the army's walk from home to each, read once for all that asks it below: three walks each before)
+                    let walks: Vec<f32> =
+                        cand.iter().map(|p| self.walk_group(body_defs.iter().copied(), self.home, *p, 0.0, speed)).collect();
+                    let meets: Vec<Force> = cand.iter().zip(&walks).map(|(p, &t)| guard(*p, t)).collect();
                     why = format!(
                         "[front ours={:.0} {}]",
                         ours.strength(),
                         cand.iter()
-                            .zip(&meets)
-                            .map(|(p, all)| {
-                                let t = self.walk_group(body_defs.iter().copied(), self.home, *p, 0.0, speed);
+                            .zip(meets.iter().zip(&walks))
+                            .map(|(p, (all, &t))| {
                                 let army = guard_kind(*p, t, None, true);
                                 let seen = guard_kind(*p, t, Some(self.enemy_home), true);
                                 // all = army + towers and commander; army = seen army + the unseen share that reaches p
@@ -9521,7 +9520,7 @@ impl Brain {
                     // one span for every front: the army's walk from home to the farthest of them. Each timed by its own
                     // walk, home read what reaches it in 0 s - nothing - and the base was never worth the army's presence
                     // (decide rs238 7:00: `2530,1374:w=1774/g=0.00` while their army of 2053 walked toward it)
-                    let span = fronts.iter().map(|q| self.walk_group(body_defs.iter().copied(), self.home, *q, 0.0, speed)).fold(0.0, f32::max);
+                    let span = walks.iter().copied().fold(0.0, f32::max);
                     let mut held_log: Vec<String> = Vec::new();
                     // the commander is not a front's worth: it walks, and its own retreat and rescue keep it (rs240 3:30: its
                     // stakes, 5569-9039, put on the middle front it stood nearest while building a Sentry 900 out, held the
@@ -9725,37 +9724,57 @@ impl Brain {
                             // 12,300 in the base read `w=1986` at (2464,2800), level with a corner extractor and its one
                             // raider (`2176,496:w=1338/g=1.00`), and the body walked between them: nine places in 40 looks,
                             // the labs' fronts `w=24119` and `w=28149` at `g=0.00` (v1a45 f=42007-43177)
-                            let onward: f32 = fronts
+                            // (the walks on are asked last, below, and only where they can change which front is taken)
+                            let killable = threat.dps * span * built.1 / built.0.max(f32::EPSILON);
+                            let line = |a: Vec3, b: Vec3, v: f32| (1.0 - a.d2(&b) / v.max(f32::EPSILON) / self.h.max(1.0 / FPS)).max(0.0);
+                            let mut on: Vec<(f32, usize)> = fronts
                                 .iter()
                                 .enumerate()
                                 .filter(|(i, _)| Some(*i) != fi)
-                                .map(|(i, q)| {
-                                    front_worth[i].0 * (1.0 - self.walk_group(body_defs.iter().copied(), p, *q, 0.0, pace) / self.h.max(f32::EPSILON)).max(0.0)
-                                })
-                                .sum();
-                            let killable = threat.dps * span * built.1 / built.0.max(f32::EPSILON);
-                            let stake = worth.max((worth + onward).min(killable));
+                                .map(|(i, q)| (front_worth[i].0 * line(p, *q, pace), i))
+                                .filter(|x| x.0 > 0.0)
+                                .collect();
+                            on.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
                             // and held only from when the body is there: the share of the horizon left after its walk from
                             // where it stands. A front as good as the one it stands at is not worth the walk, so the body
                             // stays until another is worth more by that much, and each step toward one chosen makes it
                             // worth more (what comes to a front is still timed from home, rs187)
-                            let stay = (1.0 - self.walk_group(body_defs.iter().copied(), c, p, 0.0, speed) / self.h.max(1.0 / FPS)).max(0.0);
+                            let stay_most = line(c, p, speed);
                             held_log.push(format!(
-                                "{:.0},{:.0}:w={worth:.0}({}={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/o={onward:.0}/k={killable:.0}/s={stay:.2}",
+                                "{:.0},{:.0}:w={worth:.0}({}={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/k={killable:.0}",
                                 p.x, p.z, top.1, top.0
                             ));
                             // a front where what meets us outweighs us is one the retreat leaves as soon as we stand there
                             // (`here > ours`): picked on its stake, the body walked to (5088,432) and (1952,816), read
                             // `here=3859` against `ours=442` and walked home, 16 times in a minute (the gate's game in memory,
                             // f=47017-47917, `defend` / `retreat`); that front is answered by the whole army or not at all
-                            let v = if met >= with.strength() { 0.0 } else { stake * gain * stay - cost };
-                            (p, v, stake, threat.strength(), st.dps, st.hp)
+                            // - the most it can be worth, on the line no walk is under: 0 where we lose, or save nothing
+                            let onward_most: f32 = on.iter().map(|x| x.0).sum();
+                            let stake_most = worth.max((worth + onward_most).min(killable));
+                            let most = if met >= with.strength() { 0.0 } else { stake_most * gain * stay_most - cost };
+                            (p, most, (worth, killable, gain, cost), on, threat.strength(), st.dps, st.hp)
                         })
-                        .collect::<Vec<_>>()
-                        .into_iter()
-                        .filter(|x| x.1 > 0.0)
-                        .max_by(|a, b| a.1.total_cmp(&b.1));
-                    self.army.front.set(front.map_or((0.0, 0.0, 0.0, 0.0), |x| (x.2, x.3, x.4, x.5)));
+                        .collect::<Vec<_>>();
+                    // The fronts from the most they can be worth down, each then walked, until none left can beat the best:
+                    // the same front as walking them all. The walks on from one front to the others, the largest worth first,
+                    // end once they reach what the force coming can kill (`killable`): more changes nothing. Every front was
+                    // walked to every other, those we lose too (v1a80 replayed to 31:11: 78,356 walks, 23,160 in one minute)
+                    let front = best_first(&front.iter().map(|x| x.1).collect::<Vec<_>>(), |k| {
+                        let (p, _, (worth, killable, gain, cost), on, threat, dps, hp) = &front[k];
+                        let mut onward = 0.0f32;
+                        for &(_, i) in on {
+                            if worth + onward >= *killable {
+                                break;
+                            }
+                            onward += front_worth[i].0
+                                * (1.0 - self.walk_group(body_defs.iter().copied(), *p, fronts[i], 0.0, pace) / self.h.max(f32::EPSILON)).max(0.0);
+                        }
+                        let stake = worth.max((worth + onward).min(*killable));
+                        let stay = (1.0 - self.walk_group(body_defs.iter().copied(), c, *p, 0.0, speed) / self.h.max(1.0 / FPS)).max(0.0);
+                        held_log[k].push_str(&format!("/o={onward:.0}/s={stay:.2}"));
+                        (stake * gain * stay - cost, (*p, stake, *threat, *dps, *hp))
+                    });
+                    self.army.front.set(front.map_or((0.0, 0.0, 0.0, 0.0), |x| (x.1, x.2, x.3, x.4)));
                     bare = front.is_none();
                     let front = front.map_or(self.home, |x| x.0);
                     self.time_part("mode.fronts", &mut tp);

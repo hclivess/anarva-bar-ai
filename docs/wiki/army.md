@@ -390,7 +390,7 @@ stands for the place), once a pass for every unit of theirs.
    gain   = share(our army + our towers there, threat) - share(our towers there, threat)
    front  = the largest worth x gain above 0, else home
    ```
-   Logs `[front ours= x,z:all(army= seen=) ...]` and `[held x,z:w=worth(top building=v)/g=gain/c=cost/m=met/o=onward/k=killable/s=stay ...]`.
+   Logs `[front ours= x,z:all(army= seen=) ...]` and `[held x,z:w=worth(top building=v)/g=gain/c=cost/m=met/k=killable[/o=onward/s=stay] ...]` (`o` and `s` where the front was walked to: one that could not be the best is not).
    The cost of a front is the share of the army lost against what meets it there (`m=`: the guard at that front by the
    time we walk to it, never less than the threat shared out to it), by the square law. Priced against its share of
    the threat alone, the army walked to a front and retreated from all that reached it, 11 times in a minute (the
