@@ -3655,9 +3655,9 @@ impl Brain {
         // What a raider does left alone (`stops`, `abroad`, `at_work`, its tour and when it gets to each of its legs) hangs
         // on the world and not on which of ours are free: worked out once a raider and round, the second pass reads the
         // first's. Each pass walked it all again (v1a80 replayed to 31:11: 206,764 walks for the stops, 70,050 for the legs)
-        type Stop = (f32, f32, f32, f32, Held);
         type Tour = (f32, Vec<i32>, Vec<(Vec3, f32, f32, f32)>);
-        type Alone = (Vec<Stop>, Vec<Vec3>, bool, Vec<(f32, f32)>, Option<Tour>, Vec<std::cell::OnceCell<f32>>);
+        // (its stops only when a count of ours wins and is priced: `stops`)
+        type Alone = (std::cell::OnceCell<Vec<(Stop, Vec3)>>, bool, Vec<(f32, f32)>, Option<Tour>, Vec<std::cell::OnceCell<f32>>);
         let mut looked: BTreeMap<i32, std::rc::Rc<Alone>> = BTreeMap::new();
         // The length of a hunter's walk to a place, asked of the ground once a round for all of one move type on one piece
         // of ground, each hunter timed by its own reach and speed: raiders' tours go to the same buildings of ours, and
@@ -3730,108 +3730,111 @@ impl Brain {
                 .map(|(o, od)| (o.id, o.pos.d2(&rpos), od, if o.hp > 0.0 { o.hp } else { od.health }))
                 .filter(|x| x.1 < blast)
                 .collect();
+            // the buildings it may kill while we close: its time to kill each, the value, where, its dark metal
+            let near_all = std::cell::OnceCell::new();
+            let near_all = || -> &Vec<(f32, f32, Vec3, f32)> {
+                near_all.get_or_init(|| self.world
+                .own
+                .values()
+                .filter_map(|o| self.def(o.def).filter(|od| !od.mobile || od.commander).map(|od| (o, od)))
+                .filter_map(|(o, od)| {
+                    let dps = self.defs.dps(rd, od);
+                    let hp = if o.hp > 0.0 { o.hp } else { od.health };
+                    // our commander among them, at its stake (`at_stake`: the game, where its death ends it): it stays at
+                    // its work under a raider, and what answers the raider is the army. Counted for its buildings alone,
+                    // six Levelers firing on it at (3900,1100) were each left `not worth it: saved=1026 loss=1691` and the
+                    // commander died there 28 s later, the game lost at 11:01 (sim gl3 f=19267-19822)
+                    // - at the share of the commander the raider takes before the commander kills it (its D-gun counted,
+                    // `dps_reach`), as safety prices the commander's own fight (`chose=`): it fires back. At the whole game,
+                    // one Reaper read `parts=[862,0,48,406613,..]` and a Leveler `[265,0,6664,672871,..]`, the hunt went at
+                    // `us=12422 them=12407` on `saved=139497 loss=8636` (sims shot12 f=27907, shot13 f=25717), and Goliaths
+                    // were hunted near even and killed 9,000 metal of ours (sim shot10 f=36817 `saved=19068056`, lost at 22:29)
+                    let v = if od.commander {
+                        let r_hp = self.world.enemies.get(&rid).map_or(rd.health, |e| self.world.enemy_hp(e, rd));
+                        let mine = self.defs.dps_reach(od, rd, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0);
+                        let taken = dps * r_hp / mine.max(f32::EPSILON);
+                        self.at_stake(g, &stake_eco, od) * (taken / hp.max(f32::EPSILON)).min(1.0)
+                    } else {
+                        od.value(ev)
+                    };
+                    // a finished Solar closes under the fire: it lasts longer (`Def::kill_secs`), and makes nothing from the
+                    // first hit (metal a second, for `tour_takes`)
+                    let shuts = o.done && od.shut.is_some();
+                    let dark = if shuts { (-od.upkeep_e).max(0.0) / ev } else { 0.0 };
+                    let kill = if o.done { od.kill_secs(hp, dps) } else { hp / dps };
+                    (dps > 0.0).then_some((kill, v, o.pos, dark))
+                })
+                .collect())
+            };
+            // which of them it gets to, left alone: a building in the reach of armed ones of ours that beat it and what goes
+            // with it is not taken, hunted or not, as in the lab's forecast raid (`raid_takes`); they fire on what comes
+            // into their reach without an order. Read as a tour nothing of ours shoots at, the largest single raider of
+            // each two minutes before 8:00 was to take 5,336 of buildings, where all we lost to anyone was 85 in the next
+            // two minutes and 926 in the next ten; 8 of ours went to lose 766 for 447 on `saved=695` (sims n27-n33; n27_0
+            // f=24967)
+            // Asked only where the answer is read: its whole way when a count of ours wins and is priced (`price`), up to the
+            // first it takes when no count wins and allies are told where it goes. Walked for every raider looked at, some 50
+            // walks each, 74,683 in the worst minute, while of 7,000 raiders 3,800 were `not met`, `no win` or had none of ours
+            // free (played: sim pine_q3e61_4)
+            let left_alone = |first: bool| -> Vec<(Stop, Vec3)> {
+                let _hr = super::econ::TimeOnDrop::new(self, "hunt.raider");
+                let near = near_all();
+                let guards: Vec<(Vec3, &Def)> = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|o| o.done)
+                    .filter_map(|o| self.def(o.def).filter(|d| d.is_armed()).map(|d| (o.pos, d)))
+                    .collect();
+                let pack: Vec<(i32, f32)> = super::econ::merge_kinds(
+                    &armed
+                        .iter()
+                        .filter(|a| a.5 == rid || a.1.d2(&rpos) + a.4 <= a.2)
+                        .map(|a| (a.0, 1.0))
+                        .collect::<Vec<_>>(),
+                );
+                raid_stops(
+                    near,
+                    h,
+                    first,
+                    |p| self.line_own(rd, p, rpos, rd.range_ground),
+                    |p| self.walk_own(rd, p, rpos, rd.range_ground),
+                    |p| {
+                        let there: Vec<&(Vec3, &Def)> = guards.iter().filter(|g| g.0.d2(&p) <= g.1.range_ground).collect();
+                        let kinds = super::econ::merge_kinds(&there.iter().map(|g| (g.1.id, 1.0)).collect::<Vec<_>>());
+                        let beaten = !there.is_empty()
+                            && self.force_of(&kinds, &pack).strength() >= self.force_of(&pack, &kinds).strength();
+                        match beaten {
+                            false => Held::Open,
+                            true if there.iter().any(|g| g.1.speed >= rd.speed) => Held::Ends,
+                            true => Held::Round,
+                        }
+                    },
+                )
+            };
             let alone = match looked.get(&rid) {
                 Some(a) => {
                     drop(_hr);
                     a.clone()
                 }
                 None => {
-                    // the buildings it may kill while we close: its time to kill each, the value, where, its dark metal
-                    let near_all: Vec<(f32, f32, Vec3, f32)> = self
-                        .world
-                        .own
-                        .values()
-                        .filter_map(|o| self.def(o.def).filter(|od| !od.mobile || od.commander).map(|od| (o, od)))
-                        .filter_map(|(o, od)| {
-                            let dps = self.defs.dps(rd, od);
-                            let hp = if o.hp > 0.0 { o.hp } else { od.health };
-                            // our commander among them, at its stake (`at_stake`: the game, where its death ends it): it stays at
-                            // its work under a raider, and what answers the raider is the army. Counted for its buildings alone,
-                            // six Levelers firing on it at (3900,1100) were each left `not worth it: saved=1026 loss=1691` and the
-                            // commander died there 28 s later, the game lost at 11:01 (sim gl3 f=19267-19822)
-                            // - at the share of the commander the raider takes before the commander kills it (its D-gun counted,
-                            // `dps_reach`), as safety prices the commander's own fight (`chose=`): it fires back. At the whole game,
-                            // one Reaper read `parts=[862,0,48,406613,..]` and a Leveler `[265,0,6664,672871,..]`, the hunt went at
-                            // `us=12422 them=12407` on `saved=139497 loss=8636` (sims shot12 f=27907, shot13 f=25717), and Goliaths
-                            // were hunted near even and killed 9,000 metal of ours (sim shot10 f=36817 `saved=19068056`, lost at 22:29)
-                            let v = if od.commander {
-                                let r_hp = self.world.enemies.get(&rid).map_or(rd.health, |e| self.world.enemy_hp(e, rd));
-                                let mine = self.defs.dps_reach(od, rd, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0);
-                                let taken = dps * r_hp / mine.max(f32::EPSILON);
-                                self.at_stake(g, &stake_eco, od) * (taken / hp.max(f32::EPSILON)).min(1.0)
-                            } else {
-                                od.value(ev)
-                            };
-                            // a finished Solar closes under the fire: it lasts longer (`Def::kill_secs`), and makes nothing from the
-                            // first hit (metal a second, for `tour_takes`)
-                            let shuts = o.done && od.shut.is_some();
-                            let dark = if shuts { (-od.upkeep_e).max(0.0) / ev } else { 0.0 };
-                            let kill = if o.done { od.kill_secs(hp, dps) } else { hp / dps };
-                            (dps > 0.0).then_some((kill, v, o.pos, dark))
-                        })
-                        .collect();
-                    // Its runs to them, nearest first (`by_walk`), only as far as the horizon lets it kill: the rest are never read.
-                    // Every raider walked to every building of ours (v1a80 replayed to 31:11: 29,255 walks in the minute to 14:00)
-                    let mut runs: Vec<(f32, usize)> = Vec::new();
-                    let mut nearest = None;
-                    let mut when = 0.0;
-                    by_walk(
-                        near_all.len(),
-                        |i| self.line_own(rd, near_all[i].2, rpos, rd.range_ground),
-                        |i| self.walk_own(rd, near_all[i].2, rpos, rd.range_ground),
-                        |run, i| {
-                            nearest.get_or_insert(run);
-                            when += run + near_all[i].0;
-                            if when <= h {
-                                runs.push((run, i));
-                            }
-                            when <= h
-                        },
-                    );
-                    drop(_hr);
                     // prey on their half runs for their base, not for the middle - unless it stands nearer a building of ours than
                     // its home: then it is touring ours, met at its next stop as on our half. Read by the half alone, the Incisor
                     // #3437 among our far extractors (4452,5824), nearer their start than ours, was left `not met, runs home
                     // first` and killed eight extractors, a Light Laser Tower frame and a radar there in 80 s (sim gh3
                     // f=33708-35349)
-                    // which of them it gets to, left alone: a building in the reach of armed ones of ours that beat it and what goes
-                    // with it is not taken, hunted or not, as in the lab's forecast raid (`raid_takes`); they fire on what comes
-                    // into their reach without an order. Read as a tour nothing of ours shoots at, the largest single raider of
-                    // each two minutes before 8:00 was to take 5,336 of buildings, where all we lost to anyone was 85 in the next
-                    // two minutes and 926 in the next ten; 8 of ours went to lose 766 for 447 on `saved=695` (sims n27-n33; n27_0
-                    // f=24967)
-                    let stops: Vec<Stop> = {
-                        let guards: Vec<(Vec3, &Def)> = self
-                            .world
-                            .own
-                            .values()
-                            .filter(|o| o.done)
-                            .filter_map(|o| self.def(o.def).filter(|d| d.is_armed()).map(|d| (o.pos, d)))
-                            .collect();
-                        let pack: Vec<(i32, f32)> = super::econ::merge_kinds(
-                            &armed
-                                .iter()
-                                .filter(|a| a.5 == rid || a.1.d2(&rpos) + a.4 <= a.2)
-                                .map(|a| (a.0, 1.0))
-                                .collect::<Vec<_>>(),
-                        );
-                        runs.iter()
-                            .map(|&(run, i)| {
-                                let (kill, v, p, dark) = near_all[i];
-                                let there: Vec<&(Vec3, &Def)> = guards.iter().filter(|g| g.0.d2(&p) <= g.1.range_ground).collect();
-                                let kinds = super::econ::merge_kinds(&there.iter().map(|g| (g.1.id, 1.0)).collect::<Vec<_>>());
-                                let beaten = !there.is_empty()
-                                    && self.force_of(&kinds, &pack).strength() >= self.force_of(&pack, &kinds).strength();
-                                let held = match beaten {
-                                    false => Held::Open,
-                                    true if there.iter().any(|g| g.1.speed >= rd.speed) => Held::Ends,
-                                    true => Held::Round,
-                                };
-                                (run, kill, v, dark, held)
-                            })
-                            .collect()
+                    // Only whether any is nearer is read: those the line alone puts farther than its home are not walked to, and
+                    // the first found nearer ends the asking (`none_nearer`)
+                    let abroad = !ours_side(rpos) && {
+                        let near = near_all();
+                        none_nearer(
+                            self.walk_own(rd, rpos, enemy_home, 0.0),
+                            near.len(),
+                            |i| self.line_own(rd, near[i].2, rpos, rd.range_ground),
+                            |i| self.walk_own(rd, near[i].2, rpos, rd.range_ground),
+                        )
                     };
-                    let abroad = !ours_side(rpos) && nearest.is_none_or(|x| x > self.walk_own(rd, rpos, enemy_home, 0.0));
+                    drop(_hr);
                     // A raider goes on through our buildings, the nearest next, and stands at each as long as it takes to kill it:
                     // the way the sites are priced by (`raid_tours`), so one forecast says where it goes. A player sends the
                     // fighters to where it will be, and it is met at the first stop they all have in reach before it leaves it.
@@ -3868,13 +3871,12 @@ impl Brain {
                         None
                     };
                     let gets = tour.as_ref().map_or_else(Vec::new, |t| vec![std::cell::OnceCell::new(); t.2.len()]);
-                    let stop_at = runs.iter().map(|&(_, i)| near_all[i].2).collect();
-                    let a: std::rc::Rc<Alone> = std::rc::Rc::new((stops, stop_at, abroad, at_work, tour, gets));
+                    let a: std::rc::Rc<Alone> = std::rc::Rc::new((Default::default(), abroad, at_work, tour, gets));
                     looked.insert(rid, a.clone());
                     a
                 }
             };
-            let (stops, stop_at, abroad, at_work, tour, gets) = (&alone.0, &alone.1, alone.2, &alone.3, &alone.4, &alone.5);
+            let (stops, abroad, at_work, tour, gets) = (&alone.0, alone.1, &alone.2, &alone.3, &alone.4);
             // the fewest nearest hunters that win, found by halving, as the raid party's (`raid_party`): weighed for every
             // count from one up, each raider every tick was two force values per hunter tried, and most raiders beat
             // every count (v1a12 17:00: `hunt.force` 14,239 calls a minute, an army of 38 at home against theirs). A count
@@ -4127,7 +4129,7 @@ impl Brain {
                     - rd.value(ev))
                 .max(0.0);
                 pt[2] = saved - pt[0] - pt[1];
-                let kept = tour_takes(stops, t, h);
+                let kept = tour_takes(stops.get_or_init(|| left_alone(false)), t, h);
                 saved += kept;
                 pt[3] = kept;
                 // and what it denies by standing there: the spots in its reach make nothing while it stays - our
@@ -4286,8 +4288,7 @@ impl Brain {
             } else {
                 let v = self.world.enemies.get(&rid).map_or(Vec3::default(), |e| e.vel);
                 if rd.is_armed() && (free.is_empty() || top > 0 && want == 0) && come(rpos, v, self.reach_of(rd.id)) {
-                    let open = stop_at.iter().zip(stops).find(|(_, s)| matches!(s.4, Held::Open));
-                    if let Some((&to, _)) = open {
+                    if let Some(to) = left_alone(true).last().filter(|s| s.0 .4 == Held::Open).map(|s| s.1) {
                         let who = super::remarks::Raider { id: rid, pos: rpos, reach: self.world.reach(rid, rd) + rd.speed * (2 * super::SLOW) as f32 / FPS, to };
                         beyond.push((who, rd.id));
                     }
@@ -11423,12 +11424,55 @@ enum Held {
     Ends,
 }
 
+/// One building on a raider's way: the seconds it runs there, those it takes to kill it, its value, the metal a second its
+/// energy is worth if a hit shuts it (a Solar, else 0), and what holds it
+type Stop = (f32, f32, f32, f32, Held);
+
+/// The buildings of ours a raider left alone gets to by `h`, nearest first, and what holds each. `near`: for each building
+/// the seconds to kill it, its value, where it stands, its dark metal; `least` is never over `walk`. The way ends where its
+/// runs and kills fill `h` and at guards that end its tour (`tour_takes` reads no further); with `first`, asked where it goes
+/// and not what it takes, at the first it takes. No building after the end is walked to
+fn raid_stops(
+    near: &[(f32, f32, Vec3, f32)],
+    h: f32,
+    first: bool,
+    least: impl Fn(Vec3) -> f32,
+    walk: impl Fn(Vec3) -> f32,
+    holds: impl Fn(Vec3) -> Held,
+) -> Vec<(Stop, Vec3)> {
+    let (mut stops, mut when) = (Vec::new(), 0.0);
+    by_walk(
+        near.len(),
+        |i| least(near[i].2),
+        |i| walk(near[i].2),
+        |run, i| {
+            let (kill, v, p, dark) = near[i];
+            when += run + kill;
+            if when > h {
+                return false;
+            }
+            let held = holds(p);
+            stops.push(((run, kill, v, dark, held), p));
+            held != if first { Held::Open } else { Held::Ends }
+        },
+    );
+    stops
+}
+
+/// Whether none of `n` places is as near as `than`, walked from the shortest line up: one the line alone puts farther is
+/// not walked to, and the first found as near ends the asking
+fn none_nearer(than: f32, n: usize, least: impl Fn(usize) -> f32, walk: impl Fn(usize) -> f32) -> bool {
+    let mut near: Vec<(f32, usize)> = (0..n).map(|i| (least(i), i)).filter(|x| x.0 <= than).collect();
+    near.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    !near.iter().any(|&(_, i)| walk(i) <= than)
+}
+
 /// What a raider left alone takes of ours from `t` on, when a hunt would have it, until `h`: its stops in order (the run
 /// there, the seconds to kill it, its value, the metal a second its energy is worth if a hit shuts it (a Solar, else 0),
 /// what holds it). What falls before `t` falls hunted or not, and a Solar's dark seconds before `t` are lost either way
-fn tour_takes(stops: &[(f32, f32, f32, f32, Held)], t: f32, h: f32) -> f32 {
+fn tour_takes(stops: &[(Stop, Vec3)], t: f32, h: f32) -> f32 {
     let (mut when, mut taken) = (0.0, 0.0);
-    for &(run, kill, v, dark, held) in stops {
+    for &((run, kill, v, dark, held), _) in stops {
         match held {
             Held::Ends => break,
             Held::Round => continue,
@@ -11447,8 +11491,6 @@ fn tour_takes(stops: &[(f32, f32, f32, f32, Held)], t: f32, h: f32) -> f32 {
 
 #[cfg(test)]
 mod hunt_tests {
-    use super::{best_first, by_walk, tour_takes, Held};
-
     // The failure it holds off (v1a80 replayed to 31:11): each front of ours walked to every other front, those that could
     // not be taken too. The same choice as weighing them all, and those that can't win not weighed
     #[test]
@@ -11489,10 +11531,65 @@ mod hunt_tests {
         assert_eq!(asked.get(), 200);
     }
 
+    /// The stops, each somewhere: `tour_takes` reads no place
+    fn at<const N: usize>(s: [Stop; N]) -> [(Stop, Vec3); N] {
+        s.map(|s| (s, Vec3::default()))
+    }
+
+    // The failure it holds off (played, sim pine_q3e61_4): every raider looked at walked to every building it had the time
+    // for, where only the first it takes, or what it takes before our guards end its tour, was read
+    #[test]
+    fn a_raider_is_walked_no_further_than_its_way_is_read() {
+        let place = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+        // twenty buildings on a line, 10 s apart, 5 s to kill each; the first two held by slow guns, the fifth by a fast one
+        let near: Vec<(f32, f32, Vec3, f32)> = (1..=20).map(|k| (5.0, 100.0, place(k as f32 * 10.0), 0.0)).collect();
+        let holds = |p: Vec3| if p.x <= 20.0 { Held::Round } else if p.x == 50.0 { Held::Ends } else { Held::Open };
+        let walks = std::cell::Cell::new(0);
+        let go = |h: f32, first: bool, holds: &dyn Fn(Vec3) -> Held| {
+            walks.set(0);
+            let s = raid_stops(&near, h, first, |p| p.x, |p| { walks.set(walks.get() + 1); p.x }, holds);
+            (s, walks.get())
+        };
+        // where it goes: the third, the first it takes
+        let (s, n) = go(10_000.0, true, &holds);
+        assert_eq!((s.last().map(|s| s.1.x), n), (Some(30.0), 3));
+        // what it takes: two before the guards that end its tour, the same as reading the whole list
+        let (s, n) = go(10_000.0, false, &holds);
+        assert_eq!((tour_takes(&s, 0.0, 10_000.0), n), (200.0, 5));
+        // the opposite: with none of ours there its way is read whole, and over a short horizon as far as it gets
+        let (s, n) = go(10_000.0, false, &|_| Held::Open);
+        assert_eq!((tour_takes(&s, 0.0, 10_000.0), n), (2_000.0, 20));
+        let (s, n) = go(80.0, false, &|_| Held::Open);
+        assert_eq!((tour_takes(&s, 0.0, 80.0), s.len(), n), (300.0, 3, 4));
+        // where it goes is read past guards that end its tour, as an ally was told it before, and by the way there, not the
+        // line: the second by the line is the first it walks to
+        let round = |p: Vec3| if p.x == 10.0 { 25.0 } else { p.x };
+        let past = raid_stops(&near, 10_000.0, true, |p| p.x, round, |p| if p.x == 20.0 { Held::Ends } else { Held::Open });
+        assert_eq!(past.last().map(|s| s.1.x), Some(10.0));
+    }
+
+    // The same failure for a raider on their half: its nearest building of ours is read against its walk home alone
+    #[test]
+    fn one_deep_on_their_half_is_walked_to_none_of_our_buildings() {
+        let walks = std::cell::Cell::new(0);
+        let line = [300.0, 90.0, 40.0, 200.0];
+        let ask = |home: f32, over: &[f32; 4]| {
+            walks.set(0);
+            let none = none_nearer(home, 4, |i| line[i], |i| { walks.set(walks.get() + 1); over[i] });
+            (none, walks.get())
+        };
+        assert_eq!(ask(30.0, &line), (true, 0));
+        // the opposite: one of ours nearer than its home is found, the nearest by the line first
+        assert_eq!(ask(100.0, &line), (false, 1));
+        // also behind a longer way round to the nearer one, and what is near by the line alone is not near
+        assert_eq!(ask(100.0, &[300.0, 95.0, 400.0, 200.0]), (false, 2));
+        assert_eq!(ask(100.0, &[300.0, 110.0, 400.0, 200.0]), (true, 2));
+    }
+
     /// A raider among our buildings with nothing of ours in reach takes them all, but what falls before we are on it
     #[test]
     fn an_unguarded_tour_is_counted_whole() {
-        let s = [(10.0, 5.0, 100.0, 0.0, Held::Open), (10.0, 5.0, 200.0, 0.0, Held::Open), (10.0, 5.0, 400.0, 0.0, Held::Open)];
+        let s = at([(10.0, 5.0, 100.0, 0.0, Held::Open), (10.0, 5.0, 200.0, 0.0, Held::Open), (10.0, 5.0, 400.0, 0.0, Held::Open)]);
         assert_eq!(tour_takes(&s, 0.0, 1000.0), 700.0);
         assert_eq!(tour_takes(&s, 20.0, 1000.0), 600.0);
         assert_eq!(tour_takes(&s, 0.0, 40.0), 300.0);
@@ -11501,7 +11598,7 @@ mod hunt_tests {
     /// What our own guards beat is not saved by a hunt: the tour ends at guards that catch it, and goes round slower ones
     #[test]
     fn guards_end_a_tour() {
-        let s = |h| [(10.0, 5.0, 100.0, 0.0, Held::Open), (10.0, 5.0, 200.0, 0.0, h), (10.0, 5.0, 400.0, 0.0, Held::Open)];
+        let s = |h| at([(10.0, 5.0, 100.0, 0.0, Held::Open), (10.0, 5.0, 200.0, 0.0, h), (10.0, 5.0, 400.0, 0.0, Held::Open)]);
         assert_eq!(tour_takes(&s(Held::Ends), 0.0, 1000.0), 100.0);
         assert_eq!(tour_takes(&s(Held::Round), 0.0, 1000.0), 500.0);
     }
@@ -11510,7 +11607,7 @@ mod hunt_tests {
     /// it; the opposite, one our guards hold takes nothing, its energy neither
     #[test]
     fn a_solar_on_the_tour_loses_its_energy_too() {
-        let s = |h| [(10.0, 6.0, 100.0, 0.5, h)];
+        let s = |h| at([(10.0, 6.0, 100.0, 0.5, h)]);
         assert_eq!(tour_takes(&s(Held::Open), 0.0, 1000.0), 103.0);
         assert_eq!(tour_takes(&s(Held::Open), 12.0, 1000.0), 102.0);
         assert_eq!(tour_takes(&s(Held::Ends), 0.0, 1000.0), 0.0);
