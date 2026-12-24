@@ -751,7 +751,7 @@ pub struct Brain {
     pub com_covers: std::cell::RefCell<Option<((u32, u32, i32), std::rc::Rc<Vec<(f32, est::walk::Places)>>)>>,
     /// when the first can be at a place, kept over one slow pass (`est::arrive`): their armed units, our guards, their
     /// builders
-    pub arrivals: std::cell::RefCell<[Option<(i32, std::rc::Rc<est::arrive::Arrivals>)>; 3]>,
+    pub arrivals: std::cell::RefCell<[Option<(i32, std::rc::Rc<est::arrive::Arrivals>)>; 4]>,
     /// the owner's hard rules broken (`cause`; 2026-12-12), the game ends on any: work done for no engine event
     /// (`[ANV-UNBOUND]`), an engine question outside the one world read (`[ANV-READER]`), an order outside the one
     /// decision round (`[ANV-DECIDER]`)

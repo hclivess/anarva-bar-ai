@@ -28,6 +28,22 @@ fn walk_left(bk: f32, warned: f32) -> f32 {
     ((bk - warned).max(0.0) / bk.max(f32::EPSILON)).min(1.0)
 }
 
+/// The first of `points` a foe is at within `t` seconds, and when: each comes with the least it can take, nearest first, and
+/// `asks` says what it takes. None past the best found, or past `t`, is asked (`Brain::reclaim_best`)
+fn first_met<P>(points: impl IntoIterator<Item = (f32, P)>, t: f32, mut asks: impl FnMut(&P) -> f32) -> Option<(f32, P)> {
+    let mut met: Option<(f32, P)> = None;
+    for (least, p) in points {
+        if least > t || met.as_ref().is_some_and(|m| least >= m.0) {
+            break;
+        }
+        let s = asks(&p);
+        if s <= t && met.as_ref().is_none_or(|m| s < m.0) {
+            met = Some((s, p));
+        }
+    }
+    met
+}
+
 /// The share of a raid that catches it, `warned` seconds after the raid showed: by the cover it is safest running to, of
 /// the nearest that holds at each share (the share, the seconds' walk there). A longer walk is never safer, so of those
 /// that hold alike only the nearest is asked (`Brain::com_cover`)
@@ -126,6 +142,24 @@ mod caught_tests {
         let near = worst_met(vec![(1.0, 1)], lost);
         assert!(worst_met(vec![(0.1, 2), (1.0, 1), (0.1, 3), (0.1, 4)], lost) >= near);
         assert_eq!(worst_met(vec![], lost), 0.0);
+    }
+
+    // The failure it holds off (Angel Crossing, 2026-12-24): each foe of an army walked to each builder's way. The opposite: a
+    // nearer one by the line whose road is long is passed over for the one that is there first
+    #[test]
+    fn the_first_met_ends_the_search() {
+        let asked = std::cell::Cell::new(0);
+        let met = |walks: &[(f32, f32)], t: f32| {
+            asked.set(0);
+            first_met(walks.iter().map(|&(l, w)| (l, w)), t, |&w| {
+                asked.set(asked.get() + 1);
+                w
+            })
+            .map(|m| m.0)
+        };
+        assert_eq!((met(&[(2.0, 3.0), (4.0, 5.0), (6.0, 6.0)], 30.0), asked.get()), (Some(3.0), 1));
+        assert_eq!((met(&[(2.0, 20.0), (4.0, 5.0), (6.0, 6.0)], 30.0), asked.get()), (Some(5.0), 2));
+        assert_eq!((met(&[(2.0, 40.0), (31.0, 31.0)], 30.0), asked.get()), (None, 1));
     }
 
     // The nearest cover is not the safest where it holds less; cover that can't be reached, or none, saves nobody
@@ -4444,31 +4478,6 @@ impl Brain {
             .collect()
     }
 
-    /// Seconds until a builder of theirs (a constructor or the commander) can reclaim at `p`: from where it stands if in
-    /// sight or on radar, else from their likeliest base (`their_starts`, best first) at their fastest builder's speed.
-    /// When their resurrectors can be at `p`: those seen walk from where they are, the rest of the kinds seen from their
-    /// start; none ever seen, never
-    fn their_rez_reach(&self, p: Vec3) -> f32 {
-        let mut fastest: Option<(f32, i32)> = None;
-        let mut t = f32::INFINITY;
-        for e in self.world.enemies.values() {
-            let Some(d) = self.def(e.def).filter(|d| d.can_resurrect && d.mobile) else { continue };
-            if e.los || e.radar {
-                t = t.min(self.walk_own(d, e.pos, p, d.build_distance));
-            }
-            if fastest.is_none_or(|x| d.speed > x.0) {
-                fastest = Some((d.speed, d.id));
-            }
-        }
-        let from_base = self
-            .their_starts
-            .first()
-            .zip(fastest)
-            .and_then(|(&(_, s), (_, k))| self.def(k).map(|d| self.walk_own(d, s, p, d.build_distance)))
-            .unwrap_or(f32::INFINITY);
-        t.min(from_base)
-    }
-
     /// Our first fighter, while we have none: the quickest ground fighter our lab makes, and the seconds until it can
     /// stand at `at` - the lab finished (a frame of it by the commander's build power, none by the commander building
     /// the quickest one now), the unit made, and its walk from the lab. The same clock that tells us when their first
@@ -8308,28 +8317,44 @@ impl Brain {
         // 457-555 off each time it came off)
         let look = (SLOW + self.order_delay) as f32 / FPS;
         // (the unit, the nearest of theirs that can: its name, how far, how far it reaches by then, the chance)
-        let reached = |o: &crate::world::Own| -> Option<(String, f32, f32, f32)> {
+        // the search from our cover, one for each move type
+        let mut covers: crate::det::HashMap<i32, super::est::walk::Places> = Default::default();
+        let mut reached = |o: &crate::world::Own| -> Option<(String, f32, f32, f32)> {
             let d = self.def(o.def)?;
-            // read from the cover to the unit, one field for all its cover points (`threat`)
-            let cover = army.iter().chain(std::iter::once(&self.home)).map(|p| self.walk_own(d, *p, o.pos, 0.0)).fold(f32::INFINITY, f32::min);
-            // (at least until the next look: a decision taken now stands that long. At cover the walk to it is 0 and only
-            // one of theirs in reach that instant kept the cloak: the commander at the army's point uncloaked with a
-            // Salamander 360 and a Gator 339 off, cloaked again for the next walk, 11 times in minute 18; the gate's game
-            // in memory, f=32775-33930, `on ... to (1232,2534)` / `off ... near=-`)
-            let t_safe = cover.max(look);
-            self.world
+            // theirs that fire on it, nearest first: the nearest that can is the one it hides from, and no other is asked about
+            let mut by: Vec<(f32, i32, &Def, Vec3)> = self
+                .world
                 .enemies
                 .values()
                 .filter(|e| e.los || e.radar)
                 .filter_map(|e| {
                     let ed = self.def(e.def).filter(|ed| ed.mobile && ed.is_armed() && !ed.flies)?;
-                    let (dd, reach) = (e.pos.d2(&o.pos), self.defs.range_vs(ed, d));
-                    (self.defs.dps(ed, d) > 0.0 && dd <= reach + ed.speed * t_safe).then(|| {
-                        let t = self.walk_own(ed, e.pos, o.pos, reach);
-                        (ed.name.clone(), dd, reach + ed.speed * t_safe, self.threat_came(t))
-                    })
+                    (self.defs.dps(ed, d) > 0.0).then(|| (e.pos.d2(&o.pos), e.id, ed, e.pos))
                 })
-                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .collect();
+            by.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            // (at least until the next look: a decision taken now stands that long. At cover the walk to it is 0 and only
+            // one of theirs in reach that instant kept the cloak: the commander at the army's point uncloaked with a
+            // Salamander 360 and a Gator 339 off, cloaked again for the next walk, 11 times in minute 18; the gate's game
+            // in memory, f=32775-33930, `on ... to (1232,2534)` / `off ... near=-`)
+            // How long the walk to cover is, is asked only where it decides: one search from all the cover points, read
+            // once. Each point of the army walked to each unit that can cloak, foe or none in sight, was 28,676 walks of one
+            // game minute (v1a80 replayed)
+            let mut safe: Option<f32> = None;
+            by.into_iter().find_map(|(dd, _, ed, at)| {
+                let reach = self.defs.range_vs(ed, d);
+                let mut t_safe = look;
+                if dd > reach + ed.speed * look {
+                    t_safe = *safe.get_or_insert_with(|| look.max(self.nearest_secs(d, covers.entry(d.path_type).or_insert_with(|| {
+                        self.nearest_to(d, army.iter().copied().chain(std::iter::once(self.home)).collect())
+                    }), o.pos)));
+                    if dd > reach + ed.speed * t_safe {
+                        return None;
+                    }
+                }
+                let t = self.walk_own(ed, at, o.pos, reach);
+                Some((ed.name.clone(), dd, reach + ed.speed * t_safe, self.threat_came(t)))
+            })
         };
         // A cloak held where it stands is paid for as long as the threat stands, which no look knows: it is held only on
         // energy the forecast can spare for good, the most more a second its store path carries without running dry
@@ -13003,14 +13028,15 @@ impl Brain {
                     return None;
                 }
                 worth += 1;
-                // the straight walk bounds the path from below: busy is at least this, and past the horizon it is
-                // never taken (below)
-                let tt0 = self.walk_own(b, at, p, b.build_distance);
+                // the line bounds the walk from below: busy is at least this, and past the horizon it is never taken. The
+                // walk itself, and when their builders and raisers are there, are asked below, of those whose bound still
+                // beats the best found; asked here, every wreck on the field was three questions at each pick
+                let tt0 = self.line_own(b, at, p, b.build_distance);
                 if tt0 > h {
                     return None;
                 }
                 let tfull = t1 / b.reclaim_speed;
-                let deny = self.their_builder_reach(p) <= h;
+                let deny = self.their_builder_line(p) <= h;
                 // the rate at a share l: what is kept (capped by the room) and denied over the walk and the reclaim. Over
                 // the shares it may hold now (0..the share kept, and busy within the horizon) it is highest at the share
                 // kept or where a cap starts to bind: its bound is the most of those
@@ -13030,7 +13056,7 @@ impl Brain {
                 }
                 // and the unit a resurrector of theirs raises from it if left, denied once it is all taken (below): what
                 // it raises into is fixed while the wreck lasts, read once
-                if self.their_rez_reach(p) <= h && lk > 0.0 && tt0 + tfull * lk <= h {
+                if self.their_rez_line(p) <= h && lk > 0.0 && tt0 + tfull * lk <= h {
                     let rez = self.def(g.feature_rez_def(f)).map_or(0.0, |d| d.value(self.defs.e_per_m));
                     if rez > 0.0 {
                         let kept_all = (m1 * lk).min(room_m) * eco.p_m + (e1 * lk).min(room_e) * eco.p_e;
@@ -13072,7 +13098,11 @@ impl Brain {
         let hold = if b.commander { self.com_hold() } else { 0.0 };
         drop(_tc);
         let stand = (b.build_distance * std::f32::consts::SQRT_2).max(1.0);
-        let mut risks: BTreeMap<(i32, i32), (f32, f32, f32)> = BTreeMap::new();
+        // (the risk, how far our army is, the stay it was priced for, whether the way was priced in: without it the risk is at
+        // least this)
+        let mut risks: BTreeMap<(i32, i32), (f32, f32, f32, bool)> = BTreeMap::new();
+        // when the first foe is at each stand's square a way of this pick goes through
+        let mut on_ways: BTreeMap<(i32, i32), f32> = BTreeMap::new();
         // when a foe is at a stand, and our guns: one answer a stand as the risk is, its wrecks reclaimed from one place.
         // Asked for every wreck, each went through every enemy known: 13,624 a game minute against 126 of theirs (v1a04
         // replayed, 32:00, `reclaim.foe`)
@@ -13189,7 +13219,7 @@ impl Brain {
             // than the stay's own: the risk only grows with the time out); a longer one is priced again
             let cell = ((p.x / stand).floor() as i32, (p.z / stand).floor() as i32);
             let (risk, army_d) = match risks.get(&cell) {
-                Some(&(r, a, long)) if busy <= long => (r, a),
+                Some(&(r, a, long, whole)) if busy <= long && (whole || (v0 - r) / busy.max(f32::EPSILON) <= best_rate) => (r, a),
                 _ => {
                     let army_d = self
                         .army
@@ -13198,6 +13228,7 @@ impl Brain {
                         .filter_map(|u| self.world.own.get(u))
                         .map(|q| q.pos.d2(&p))
                         .fold(f32::INFINITY, f32::min);
+                    let mut whole = true;
                     let r = if b.commander {
                         self.com_risk_rel(g, b, o.def, at, p, busy, stake, hold, (ready, raider)).0
                     } else {
@@ -13217,56 +13248,57 @@ impl Brain {
                             .raid_come(g, p, (ready, raider), spent + tt, Some(at))
                             .min(if fought { foe.max(spent) } else { f32::INFINITY });
                         let site = (1.0 - there).max(0.0) * exposure(come - spent, busy);
-                        // and on the way: where it passes nearest the foe that is first at its way, held as we hold
-                        // that ground, from when that foe turns to it. Constructors were killed on walks of 53-68 s far
-                        // from the wreck they went to (sim xd5 #1294: to (2480,881), dead at (4309,2826))
-                        let len = at.d2(&p);
-                        // the foe walks to that point over the ground its kind walks, the first of them found by search:
-                        // the straight line is a bound below each walk, so the foes are taken nearest by it first and
-                        // the search ends at the first whose bound is past the best walk found or past the trip. Every
-                        // foe walked at every stand was 2,066 ms of a game minute, 6 ms a stand (sim dxr_1, 33:00,
-                        // `reclaim.risk` 362 calls), the frames over 33 ms of the late game with it
-                        let mut by: Vec<(f32, usize, f32, Vec3)> = foes
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, x)| x.2 > 0.0 && len > 0.0)
-                            .map(|(i, &(q, r, s, _))| {
-                                let k = (((q.x - at.x) * (p.x - at.x) + (q.z - at.z) * (p.z - at.z)) / (len * len))
-                                    .clamp(0.0, 1.0);
-                                let x = Vec3::new(at.x + (p.x - at.x) * k, at.y, at.z + (p.z - at.z) * k);
-                                // along: a bound below the walk, to order the search; each one taken is walked
-                                ((q.d2(&x) - r).max(0.0) / s.max(f32::EPSILON), i, k, x)
-                            })
-                            .filter(|y| y.0 <= tt)
-                            .collect();
-                        by.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-                        let mut met: Option<(f32, f32, Vec3)> = None;
-                        for (bound, i, k, x) in by {
-                            if met.is_some_and(|m| bound >= m.0) {
-                                break;
-                            }
-                            let (q, r, s, kind) = foes[i];
-                            let t = self.def(kind).map_or(f32::INFINITY, |d| self.walk_secs(d, q, x, r, s));
-                            if t <= tt && met.is_none_or(|m| t < m.0) {
-                                met = Some((t, k, x));
-                            }
-                        }
-                        let way = met.map_or(0.0, |(_, k, x)| {
-                            let turn = self.raid_turn(g, x, spent + tt * k, Some(at));
-                            let out = exposure(turn - spent, busy);
-                            if out <= 0.0 {
-                                return 0.0;
-                            }
-                            let (raid, en, _) = self.raid_first_memo(g, x, ready, raider);
-                            (1.0 - self.spot_held_memo(x, b, &raid, en, 1.0, None)).max(0.0) * out
-                        });
                         // their towers along it, as a building job's way is priced (`jobs_of`)
                         let (_, dmg, _, over, _) = self.route_fire(g, b, at, p);
                         let fire = ((dmg + over * (busy - tt)) / b.health.max(f32::EPSILON)).min(1.0);
                         // it dies once, of whichever of them
-                        stake * (1.0 - (1.0 - site.max(way)) * (1.0 - fire))
+                        let dies = |way: f32| stake * (1.0 - (1.0 - site.max(way)) * (1.0 - fire));
+                        // a wreck that the place alone makes worth less than the best found is out, whatever meets it on the
+                        // way: the way is the dear part, and is looked at only for one that could still be the pick
+                        if (v0 - dies(0.0)) / busy.max(f32::EPSILON) <= best_rate {
+                            whole = false;
+                            dies(0.0)
+                        } else {
+                            // and on the way: where it passes nearest the foe that is first at its way, held as we hold
+                            // that ground, from when that foe turns to it. Constructors were killed on walks of 53-68 s far
+                            // from the wreck they went to (sim xd5 #1294: to (2480,881), dead at (4309,2826))
+                            let len = at.d2(&p);
+                            // each foe is nearest the way at one point of it. The points are taken by the line, the least a
+                            // walk can be, and the search ends at the first whose bound is past the best found or past the
+                            // trip. At each the first of all their units is read from the one search over them
+                            // (`foe_reach`), once a stand's square. Walked foe by foe to each one's own point, and on
+                            // through every foe whose road is longer than the trip, one pick of a five player game made
+                            // 412,080 walks in one minute (Angel Crossing, 2026-12-24)
+                            let mut by: Vec<(f32, usize, f32, Vec3)> = foes
+                                .iter()
+                                .enumerate()
+                                .filter(|(_, x)| x.2 > 0.0 && len > 0.0)
+                                .map(|(i, &(q, r, s, _))| {
+                                    let k = (((q.x - at.x) * (p.x - at.x) + (q.z - at.z) * (p.z - at.z)) / (len * len))
+                                        .clamp(0.0, 1.0);
+                                    let x = Vec3::new(at.x + (p.x - at.x) * k, at.y, at.z + (p.z - at.z) * k);
+                                    // along: a bound below the walk, to order the search; the point taken is asked over the ground
+                                    ((q.d2(&x) - r).max(0.0) / s.max(f32::EPSILON), i, k, x)
+                                })
+                                .collect();
+                            by.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+                            let met = first_met(by.into_iter().map(|(bound, _, k, x)| (bound, (k, x))), tt, |&(_, x)| {
+                                let cell = ((x.x / stand).floor() as i32, (x.z / stand).floor() as i32);
+                                *on_ways.entry(cell).or_insert_with(|| self.foe_reach(g, x))
+                            });
+                            let way = met.map_or(0.0, |(_, (k, x))| {
+                                let turn = self.raid_turn(g, x, spent + tt * k, Some(at));
+                                let out = exposure(turn - spent, busy);
+                                if out <= 0.0 {
+                                    return 0.0;
+                                }
+                                let (raid, en, _) = self.raid_first_memo(g, x, ready, raider);
+                                (1.0 - self.spot_held_memo(x, b, &raid, en, 1.0, None)).max(0.0) * out
+                            });
+                            dies(way)
+                        }
                     };
-                    risks.insert(cell, (r, army_d, busy));
+                    risks.insert(cell, (r, army_d, busy, whole));
                     (r, army_d)
                 }
             };

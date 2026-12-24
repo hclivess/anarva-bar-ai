@@ -224,15 +224,48 @@ impl Brain {
     /// kind known from their base
     pub(crate) fn their_builder_reach(&self, p: Vec3) -> f32 {
         self.tally("ask.reach");
-        let a = self.arrivals(2, || {
+        self.first_there(&self.builders_now(), p, false)
+    }
+
+    /// The least `their_builder_reach` can be at `p`, by the line
+    pub(crate) fn their_builder_line(&self, p: Vec3) -> f32 {
+        Self::line_there(&self.builders_now(), p)
+    }
+
+    /// Their builders as one arrival map (`their_builder_reach`)
+    fn builders_now(&self) -> Rc<Arrivals> {
+        self.arrivals(2, || {
             let known = || self.world.enemies.values().filter_map(|e| self.def(e.def).filter(|d| d.mobile && d.builder).map(|d| (e, d)));
             let fastest = known().map(|x| x.1).max_by(|a, b| a.speed.total_cmp(&b.speed).then(b.id.cmp(&a.id)));
             let base = self.their_starts.first().zip(fastest).map(|(s, d)| (s.1, d));
             Arrivals::new(
                 known().filter(|(e, _)| e.los || e.radar).map(|(e, d)| (e.pos, d)).chain(base).map(|(at, d)| (at, d.build_distance, d.speed, d)),
             )
-        });
-        self.first_there(&a, p, false)
+        })
+    }
+
+    /// Seconds until a resurrector of theirs is in build range of `p`: those seen walk from where they are, the fastest of
+    /// the kinds seen from their base (`their_starts`, best first); none ever seen, never
+    pub(crate) fn their_rez_reach(&self, p: Vec3) -> f32 {
+        self.tally("ask.reach");
+        self.first_there(&self.raisers_now(), p, false)
+    }
+
+    /// The least `their_rez_reach` can be at `p`, by the line
+    pub(crate) fn their_rez_line(&self, p: Vec3) -> f32 {
+        Self::line_there(&self.raisers_now(), p)
+    }
+
+    /// Their resurrectors as one arrival map (`their_rez_reach`): each walked to each wreck weighed until 2026-12-24
+    fn raisers_now(&self) -> Rc<Arrivals> {
+        self.arrivals(3, || {
+            let known = || self.world.enemies.values().filter_map(|e| self.def(e.def).filter(|d| d.can_resurrect && d.mobile).map(|d| (e, d)));
+            let fastest = known().map(|x| x.1).max_by(|a, b| a.speed.total_cmp(&b.speed).then(b.id.cmp(&a.id)));
+            let base = self.their_starts.first().zip(fastest).map(|(s, d)| (s.1, d));
+            Arrivals::new(
+                known().filter(|(e, _)| e.los || e.radar).map(|(e, d)| (e.pos, d)).chain(base).map(|(at, d)| (at, d.build_distance, d.speed, d)),
+            )
+        })
     }
 }
 
