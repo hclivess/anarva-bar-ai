@@ -42,6 +42,9 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   speed 0 from 11:08 to 15:12). A site is refused when it would leave ground any of our walkers can stand on but not
   leave, tested at every width they come in (`walker_widths`, `walls_any`: the labs' ground products and our builders;
   tested at the Fatboy's 7 squares alone, a Construction Turret shut 48 squares a 6-wide walker stood on, sim self143).
+  Cliffs, water a walker can't enter, the map's edge and allies' buildings close ground as our own buildings do
+  (`walls_read`; the owner's Pinewood Derby game, 2026-12-24: our buildings and a cliff shut constructors in from 11:14 to
+  the end, and 22 of the 24 sites given up as out of reach were).
   Only a building that touches two buildings of one joined group can close a ring (`wall_groups`/`may_wall`: bodies
   joined when, each grown by the walker, they overlap), and the test runs over that chain's window alone, so it costs
   what is near the site. One grid and one summed table serve every width; per width, the corners the new body takes are

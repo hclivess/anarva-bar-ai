@@ -6,6 +6,7 @@
 //! #28 pushed against the Solar's corner at (1567,3165); all three moved within 8 s of the Solar dying at 5:51, with the
 //! bank full (1249/1250) and our army at 0 at 6:00.
 
+use super::ground::Ground;
 use super::Brain;
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
@@ -148,12 +149,43 @@ pub fn chain_window(blocks: &[Block], new: Rect2, wf: f32) -> Rect2 {
     win
 }
 
+/// A walker as the pocket test takes it: the squares its footprint is wide and its move type (`Ground::canon`), whose slope
+/// and water limits say what ground is a wall to it
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Walker {
+    pub w: i32,
+    pub pt: i32,
+}
+
+/// How far beyond the chain's window the flood follows the ground where a cliff, water or the map's edge is part of the
+/// wall (heightmap squares): a cliff bulges out past the buildings that meet it, so ground shut between them can reach
+/// farther than they do. It bounds the work, 512 elmos each way: Pinewood Derby's pocket (2026-12-24, 11:14) was about
+/// 130 x 130
+const LAND_SQUARES: i32 = 64;
+
+/// Whether ground one of `walkers` can't stand on lies within a walker's width `w` (squares) of the footprint `new`: a cliff
+/// there can be the other side of a ring, so the full test is asked though the building joins no two of ours (`may_wall`)
+pub fn by_cliff(ground: &Ground, new: Rect2, walkers: &[Walker], w: i32) -> bool {
+    let m = w as f32 * 8.0;
+    let r = Rect2 { x0: new.x0 - m, x1: new.x1 + m, z0: new.z0 - m, z1: new.z1 + m };
+    cliff_in(ground, &r, walkers)
+}
+
+/// Whether any of `walkers` can't stand somewhere in `r` for the ground itself (the slope map's squares, 16 elmos)
+fn cliff_in(ground: &Ground, r: &Rect2, walkers: &[Walker]) -> bool {
+    let at = |v: f32| (v / 8.0).floor() as i32;
+    walkers.iter().filter_map(|k| ground.stander(k.pt)).any(|stands| {
+        (at(r.z0)..=at(r.z1)).step_by(2).any(|z| (at(r.x0)..=at(r.x1)).step_by(2).any(|x| !stands(x, z)))
+    })
+}
+
 /// `walls_in` for every walker width `ws`: shut to any of them is walled in. One window, grid and summed table serve every
 /// width (the blocked squares are the same for each; only the footprint tested differs), the window taken at the widest:
 /// its chain holds every narrower one's, and a wider window reads a pocket's edge as truly as a narrower one. Built per
 /// width, they were most of a 0.5-1 ms test in a packed base (vs99 replayed 16:00: `walls=22/23` of a 43 ms frame)
 pub fn walls_any(blocks: &[Block], new: Block, ws: &[i32]) -> bool {
-    walls_read(blocks, new, ws).0
+    let walkers: Vec<Walker> = ws.iter().map(|&w| Walker { w, pt: -1 }).collect();
+    walls_read(blocks, new, &walkers, None).0
 }
 
 /// What one `walls_any` answer read of the ground: the chain's window (before its margin) at the joining distance `wf`,
@@ -184,9 +216,12 @@ pub fn read_holds(rd: &WallRead, new: Rect2, blocks: &[Block], added: &[Block]) 
 }
 
 /// `walls_any`, and what it read (`WallRead`); none when no walker is wider than nothing (the answer is no wall, whatever
-/// the ground)
-pub fn walls_read(blocks: &[Block], new: Block, ws: &[i32]) -> (bool, Option<WallRead>) {
-    let Some(&wmax) = ws.iter().filter(|&&w| w > 0).max() else {
+/// the ground). With `ground`, what a walker can't stand on (a cliff, water, off the map) is a wall as a building is. Read
+/// among our buildings alone, five builders were shut between a cliff and our own Vehicle Plants from 11:14 to the end of
+/// the owner's Pinewood Derby game (2026-12-24, about (5300,2480)): the ground alone was open there, and so were the
+/// buildings alone
+pub fn walls_read(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>) -> (bool, Option<WallRead>) {
+    let Some(wmax) = walkers.iter().map(|k| k.w).filter(|&w| w > 0).max() else {
         return (false, None);
     };
     // the window: the chain of buildings joined to the new one, each within a walker's width of the next, whole, and a
@@ -204,12 +239,14 @@ pub fn walls_read(blocks: &[Block], new: Block, ws: &[i32]) -> (bool, Option<Wal
     let blocks: Vec<Block> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
     let blocks = &blocks[..];
     let chain = chain_window(blocks, new.rect, wf);
-    let m = wf + 8.0;
-    let win = Rect2 { x0: chain.x0 - m, x1: chain.x1 + m, z0: chain.z0 - m, z1: chain.z1 + m };
+    let about = |m: f32| Rect2 { x0: chain.x0 - m, x1: chain.x1 + m, z0: chain.z0 - m, z1: chain.z1 + m };
+    // the ground is part of the ring only where the chain meets a cliff: elsewhere the window is the buildings' alone
+    let ground = ground.filter(|gr| cliff_in(gr, &about(wf + 8.0), walkers));
+    let win = about(wf + 8.0 + if ground.is_some() { LAND_SQUARES as f32 * 8.0 } else { 0.0 });
     let (gx0, gz0) = ((win.x0 / 8.0).floor() as i32, (win.z0 / 8.0).floor() as i32);
     let (nx, nz) = (((win.x1 / 8.0).ceil() as i32 - gx0).max(1) as usize, ((win.z1 / 8.0).ceil() as i32 - gz0).max(1) as usize);
     let near: Vec<&Block> = blocks.iter().filter(|r| r.overlaps(&win)).collect();
-    if near.is_empty() {
+    if near.is_empty() && ground.is_none() {
         // read: the whole window, a building anywhere in it is one more near
         return (false, Some(WallRead { win: chain, wf, read: win }));
     }
@@ -258,10 +295,15 @@ pub fn walls_read(blocks: &[Block], new: Block, ws: &[i32]) -> (bool, Option<Wal
         summed(&grid)
     });
     let (si0, si1, sj0, sj1) = span(&new);
-    let mut ws: Vec<usize> = ws.iter().filter(|&&w| w > 0).map(|&w| w as usize).collect();
+    let mut ws: Vec<Walker> = walkers.iter().copied().filter(|k| k.w > 0).collect();
     ws.sort_unstable();
-    ws.dedup();
-    let walled = ws.into_iter().any(|w| {
+    // (without the ground, walkers of one width are one)
+    ws.dedup_by_key(|k| (k.w, if ground.is_some() { k.pt } else { -1 }));
+    let walled = ws.into_iter().any(|k| {
+        let w = k.w as usize;
+        // the ground under the walker's middle, as the engine tests a step (`Ground::open8`)
+        let stands = ground.and_then(|gr| gr.stander(k.pt));
+        let mid = |i: usize, g0: i32| g0 + (i + w / 2) as i32;
         if nx < w || nz < w {
             return false;
         }
@@ -274,7 +316,7 @@ pub fn walls_read(blocks: &[Block], new: Block, ws: &[i32]) -> (bool, Option<Wal
         let fit_b = |i: usize, j: usize| {
             let (a, b, c, d) = seen.get();
             seen.set((a.min(i), b.max(i + w), c.min(j), d.max(j + w)));
-            free(&sum, i, j)
+            free(&sum, i, j) && stands.as_ref().is_none_or(|s| s(mid(i, gx0), mid(j, gz0)))
         };
         let hit = |i: usize, j: usize| i < si1 && i + w > si0 && j < sj1 && j + w > sj0 && own.as_ref().is_none_or(|o| !free(o, i, j));
         let ok_a = |i: usize, j: usize| fit_b(i, j) && !hit(i, j);
@@ -287,6 +329,28 @@ pub fn walls_read(blocks: &[Block], new: Block, ws: &[i32]) -> (bool, Option<Wal
         let (rj0, rj1) = (sj0.saturating_sub(w - 1).min(je), sj1.saturating_sub(1).min(je));
         let r: Vec<(usize, usize)> = (rj0..=rj1).flat_map(|j| (ri0..=ri1).map(move |i| (i, j))).filter(|&(i, j)| hit(i, j) && fit_b(i, j)).collect();
         if r.is_empty() {
+            return false;
+        }
+        // the ground beside them that joins up right round the building is one region still: nothing is cut off, and no flood
+        // is needed. A building beside one other, or along a cliff, ends here
+        let (bi0, bi1) = (ri0.saturating_sub(1), (ri1 + 1).min(ie));
+        let (bj0, bj1) = (rj0.saturating_sub(1), (rj1 + 1).min(je));
+        let bw = bi1 - bi0 + 1;
+        let mut met = vec![false; bw * (bj1 - bj0 + 1)];
+        let starts: Vec<(usize, usize)> = r.iter().flat_map(|&(i, j)| next(i, j)).filter(|&(i, j)| ok_a(i, j)).collect();
+        let Some(&first) = starts.first() else { return false };
+        let mut todo = vec![first];
+        met[(first.1 - bj0) * bw + first.0 - bi0] = true;
+        while let Some((i, j)) = todo.pop() {
+            for (a, b) in next(i, j) {
+                if a < bi0 || a > bi1 || b < bj0 || b > bj1 || met[(b - bj0) * bw + a - bi0] || !ok_a(a, b) {
+                    continue;
+                }
+                met[(b - bj0) * bw + a - bi0] = true;
+                todo.push((a, b));
+            }
+        }
+        if starts.iter().all(|&(i, j)| met[(j - bj0) * bw + i - bi0]) {
             return false;
         }
         // the ground still fitting beside them, a region at a time, each searched toward the window's nearest edge
@@ -385,7 +449,7 @@ pub fn walls_read(blocks: &[Block], new: Block, ws: &[i32]) -> (bool, Option<Wal
 /// Whether a building at `new` cuts off ground a walker `w` squares wide could stand on, among our buildings `blocks`:
 /// in a window about it (its own half and two walker widths beyond), the squares a walker's footprint fits on that reach
 /// the window's edge without it and no longer do with it. Ground already cut off before is not this building's doing.
-/// Terrain is not read: a pocket a cliff closes is the walk check's (`no_reach`)
+/// The buildings alone, for the tests here: a site is asked with the ground too (`walls_read`)
 pub fn walls_in(blocks: &[Block], new: Block, w: i32) -> bool {
     walls_any(blocks, new, &[w])
 }
@@ -463,7 +527,7 @@ pub struct RingFrom {
     pub claims: Vec<(i32, Vec3)>,
     pub labs: Vec<(i32, Vec3)>,
     pub builders: Vec<(i32, i32, Vec3)>,
-    pub widths: Vec<i32>,
+    pub walkers: Vec<Walker>,
     /// the sites the walk refused for walls alone: a pocket opens only by ground freed, anywhere in its ring
     pub walled: Vec<(f32, f32)>,
     pub ring: i32,
@@ -476,7 +540,7 @@ pub struct SiteGround {
     pub groups: Vec<usize>,
     pub key: u64,
     pub blocks: Vec<Block>,
-    pub widths: Vec<i32>,
+    pub walkers: Vec<Walker>,
     pub walker: i32,
 }
 
@@ -743,7 +807,9 @@ impl Brain {
     /// The ground our standing buildings and frames cover, a factory turned as it stands, and the ground each lab's site
     /// holds for it (`lab_sites`): the lab goes up there later, and a building set beside it meanwhile closes a pocket with
     /// it (sim self130: the Advanced Bot Lab's site (1512,3800) held from 3:19, a Radar at (1360,3920) at 11:47 passed
-    /// against the buildings standing, and the lab at 13:09 shut 3 squares between them and the Solars)
+    /// against the buildings standing, and the lab at 13:09 shut 3 squares between them and the Solars). Our allies'
+    /// buildings too: a walker of ours is shut in by them as by ours (the owner's Angel Crossing game, 2026-12-24: builders
+    /// #18011 at 9:40 and #31657 at 12:54 had no way out past an ally's)
     pub fn own_bodies(&self, g: &Game) -> Vec<Block> {
         let mut v: Vec<Block> = self
             .world
@@ -755,6 +821,7 @@ impl Brain {
                     .map(|u| block(g, u, o.pos, if u.factory { g.unit_facing(o.id) } else { 0 }))
             })
             .collect();
+        v.extend(self.ally_bodies(g));
         v.extend(self.lab_sites.borrow().iter().filter_map(|e| self.def(e.0).map(|ld| block(g, ld, e.2, e.3))));
         // and the buildings other builders are on their way to put up (`claims`): each site tested against what stood
         // alone, two closed a ring between them (vs98 21:00: a Construction Turret at (1656,3912) and its neighbours,
@@ -787,6 +854,40 @@ impl Brain {
         })
     }
 
+    /// Our allies' buildings, as the wall tests take them (`own_bodies`)
+    pub fn ally_bodies<'a>(&'a self, g: &'a Game) -> impl Iterator<Item = Block> + 'a {
+        self.world.ally_bld.iter().filter_map(move |(id, &(def, at))| {
+            self.def(def).filter(|d| !d.mobile).map(|d| block(g, d, at, self.world.ally_face.get(id).copied().unwrap_or(0)))
+        })
+    }
+
+    /// Every kind of walker that has to get about our base, with those a lab `def` would make: the units our labs make and
+    /// our own builders (`walker_widths`), each by its width and what ground it can stand on
+    pub fn walkers(&self, def: Option<i32>) -> Vec<Walker> {
+        let own = || self.world.own.values().filter_map(|o| self.def(o.def));
+        let ground = self.ground.get();
+        let mut v: Vec<Walker> = own()
+            .filter(|d| d.factory)
+            .chain(def.and_then(|d| self.def(d)).filter(|d| d.factory))
+            .flat_map(|l| l.options.iter())
+            .filter_map(|&o| self.def(o))
+            .chain(own().filter(|d| d.builder))
+            .filter(|d| d.mobile && !d.flies)
+            .map(|d| Walker { w: d.xsize.max(d.zsize).max(d.move_xsize), pt: ground.map_or(-1, |gr| gr.canon(d.path_type)) })
+            .filter(|k| k.w > 0)
+            .collect();
+        v.sort_unstable();
+        v.dedup();
+        v
+    }
+
+    /// Whether the building `b` can shut ground in at all: it joins two buildings of one wall (`may_wall`), or stands by a
+    /// cliff that can be the ring's other side (`by_cliff`). The full test is asked only then
+    pub fn may_shut(&self, sg: &SiteGround, b: &Block) -> bool {
+        may_wall(&sg.blocks, &sg.groups, b.rect, sg.walker)
+            || self.ground.get().is_some_and(|gr| by_cliff(gr, b.rect, &sg.walkers, sg.walker))
+    }
+
     /// The key `walls_kept` keeps its answers under: our grounds as they stand (`own_bodies`)
     pub fn grounds_key(blocks: &[Block]) -> u64 {
         use std::hash::{Hash, Hasher};
@@ -803,10 +904,10 @@ impl Brain {
     /// in one pick, 22 ms of 43). A ground added is let go only where the flood's walk could differ (`WallRead`): on a
     /// square it read, or where it moves the chain's window. Let go for one anywhere in the reach, a packed base's every
     /// new building was in all of them: v1a77 to 42:00, 5,514 floods, 9,450 ms, 5,337 answers let go by ground added
-    pub fn walls_kept(&self, key: u64, blocks: &[Block], new: Block, widths: &[i32]) -> bool {
+    pub fn walls_kept(&self, key: u64, blocks: &[Block], new: Block, walkers: &[Walker]) -> bool {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        widths.hash(&mut h);
+        walkers.hash(&mut h);
         let k = (h.finish(), new.bits());
         {
             let mut seen = self.wall_seen.borrow_mut();
@@ -830,11 +931,17 @@ impl Brain {
             }
         }
         let _t = super::econ::TimeOnDrop::new(self, "walls");
-        let (w, read) = walls_read(blocks, new, widths);
+        let (w, read) = walls_read(blocks, new, walkers, self.ground.get());
         // the reach for a ground gone: the chain, its window's margin and the joining distance beyond it
         let reach = read.map_or(new.rect, |rd| {
+            // (and every square it read: by a cliff the flood goes on past the chain's window)
             let g = 2.0 * rd.wf + 8.0;
-            Rect2 { x0: rd.win.x0 - g, x1: rd.win.x1 + g, z0: rd.win.z0 - g, z1: rd.win.z1 + g }
+            Rect2 {
+                x0: (rd.win.x0 - g).min(rd.read.x0),
+                x1: (rd.win.x1 + g).max(rd.read.x1),
+                z0: (rd.win.z0 - g).min(rd.read.z0),
+                z1: (rd.win.z1 + g).max(rd.read.z1),
+            }
         });
         self.wall_seen.borrow_mut().2.insert(k, (w, reach, read));
         w
@@ -860,7 +967,7 @@ impl Brain {
     pub fn walls_at(&self, g: &Game, def: i32, p: Vec3) -> bool {
         self.def(def).is_some_and(|d| {
             let blocks = self.own_bodies(g);
-            !d.mobile && self.walls_kept(Self::grounds_key(&blocks), &blocks, block(g, d, p, self.facing_for(def, p)), &self.walker_widths_for(def))
+            !d.mobile && self.walls_kept(Self::grounds_key(&blocks), &blocks, block(g, d, p, self.facing_for(def, p)), &self.walkers(Some(def)))
         })
     }
 
@@ -1020,13 +1127,15 @@ impl Brain {
         // commander's reach at the start (sim self122: the third Solar had none, the plan fell and the Bot Lab went up
         // at 2:07 against 0:33, no army till 10:00). A player packs buildings close and never closes a ring
         // (`tools/walled.py` counts the pockets a game's buildings made)
-        let widths = self.walker_widths_for(def);
-        let walker = widths.last().copied().unwrap_or(0);
+        // the ground is read before the first site is asked: a cliff is a wall from the first building on
+        super::start::ground_of(self, g);
+        let walkers = self.walkers(Some(def));
+        let walker = walkers.last().map_or(0, |k| k.w);
         let blocks = self.own_bodies(g);
         // (joined at the widest width: a ring that shuts a narrower walker has gaps narrower than the widest too)
         let groups = wall_groups(&blocks, walker);
         let key = Self::grounds_key(&blocks);
-        SiteGround { lanes, groups, key, blocks, widths, walker }
+        SiteGround { lanes, groups, key, blocks, walkers, walker }
     }
 
     /// whether `p` still passes every test the search gave the site for `d` (`site_in`'s `fits`): off the lanes and
@@ -1035,7 +1144,7 @@ impl Brain {
         let b = block(g, d, p, 0);
         !sg.lanes.iter().any(|l| l.overlaps(&b))
             && g.can_build_at(def, p, 0)
-            && !(may_wall(&sg.blocks, &sg.groups, b.rect, sg.walker) && self.walls_kept(sg.key, &sg.blocks, b, &sg.widths))
+            && !(self.may_shut(sg, &b) && self.walls_kept(sg.key, &sg.blocks, b, &sg.walkers))
     }
 
     /// Searches a site for `def` about `at`: the nearest buildable spot if it is off the lanes and walls
@@ -1045,11 +1154,12 @@ impl Brain {
         let d = self.def(def)?;
         let gap = self.spacing() as f32 * 8.0;
         let t_g = super::econ::TimeOnDrop::new(self, "site.ground");
-        let SiteGround { lanes, groups, key, blocks, widths, walker } = self.site_ground(g, def, d);
+        let sg = self.site_ground(g, def, d);
+        let lanes = &sg.lanes;
         drop(t_g);
         let walls = |p: Vec3| {
             let b = block(g, d, p, 0);
-            may_wall(&blocks, &groups, b.rect, walker) && self.walls_kept(key, &blocks, b, &widths)
+            self.may_shut(&sg, &b) && self.walls_kept(sg.key, &sg.blocks, b, &sg.walkers)
         };
         let open = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0)));
         let clear = |p: Vec3| open(p) && !walls(p);
@@ -1179,7 +1289,7 @@ impl Brain {
             .ring_from
             .borrow()
             .get(&def)
-            .filter(|e| e.at.x == at.x && e.at.z == at.z && e.gap == gap && e.widths == widths && e.labs.iter().all(|c| has(&labs_now, c)))
+            .filter(|e| e.at.x == at.x && e.at.z == at.z && e.gap == gap && e.walkers == sg.walkers && e.labs.iter().all(|c| has(&labs_now, c)))
             .map(|e| {
                 // a claim dropped frees only its own body (a lab's lane too): re-tested as a builder's ground left
                 let dropped = e.claims.iter().filter(|c| !has(&claims_now, c)).filter_map(|c| {
@@ -1200,7 +1310,7 @@ impl Brain {
                     // ground freed since (a building or a blocking wreck gone), widened by the clear ground a site asks
                     // round it (2 squares) and the widest walker's way: a pocket it opened by its going lies about it
                     .chain(g.freed_since(e.freed).into_iter().map(|r| {
-                        let m = 16.0 + widths.last().copied().unwrap_or(0) as f32 * 8.0;
+                        let m = 16.0 + sg.walker as f32 * 8.0;
                         Rect2 { x0: r[0] - m, x1: r[1] + m, z0: r[2] - m, z1: r[3] + m }
                     }))
                     .collect();
@@ -1226,7 +1336,7 @@ impl Brain {
                     claims: claims_now.clone(),
                     labs: labs_now.clone(),
                     builders: builders_now.clone(),
-                    widths: widths.clone(),
+                    walkers: sg.walkers.clone(),
                     walled: {
                         let mut w = walled_now.borrow().clone();
                         w.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
@@ -1471,7 +1581,7 @@ impl Brain {
             .map(|u| u.range_ground)
             .reduce(f32::min)
             .unwrap_or(0.0);
-        let widths = self.walker_widths_for(def);
+        let walkers = self.walkers(Some(def));
         let mut note = String::new();
         let mut best: Option<((usize, f32), Vec3, i32)> = None;
         // a facing turns the footprint a quarter (its x and z sizes trade places); a square one covers the same squares
@@ -1518,7 +1628,7 @@ impl Brain {
         let spot_ground: Vec<Rect2> = spot_ground.into_iter().chain(self.lanes(g)).collect();
         cands.retain(|&(p, facing)| {
             let b = block(g, d, p, facing);
-            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &widths)
+            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &walkers)
         });
         if cands.is_empty() {
             if let Some(p) = self.site(g, def, at, radius) {
@@ -1527,7 +1637,7 @@ impl Brain {
                     (0..if air { 1 } else { 4 })
                         .filter(|&f| {
                             let b = block(g, d, p, f);
-                            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &widths)
+                            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &walkers)
                         })
                         .map(|f| (p, f)),
                 );
@@ -1959,7 +2069,7 @@ mod walls_tests {
             let n = 4 + (step() % 28) as usize;
             let mut blocks: Vec<Block> = (0..n).map(|_| rect(&mut step)).collect();
             let new = blocks.pop().unwrap();
-            let (w, read) = walls_read(&blocks, new, &ws);
+            let (w, read) = walls_read(&blocks, new, &ws.iter().map(|&w| Walker { w, pt: -1 }).collect::<Vec<_>>(), None);
             let Some(rd) = read else { continue };
             let added: Vec<Block> = (0..1 + step() % 4).map(|_| rect(&mut step)).collect();
             let after: Vec<Block> = blocks.iter().chain(added.iter()).copied().collect();
@@ -2006,5 +2116,151 @@ mod walls_tests {
         assert!(!may_wall(&ring, &wall_groups(&ring, 6), sq(1400.0, 2400.0, 40.0).rect, 6));
         assert!(!walls_in(&ring[..2], sq(1000.0, 1864.0, 40.0), 6));
         assert!(!walls_in(&ring, sq(1400.0, 2400.0, 40.0), 6));
+    }
+}
+
+#[cfg(test)]
+mod land_walls_tests {
+    use super::super::ground::{Ground, Mover};
+    use super::*;
+
+    /// The map's side in slope squares (16 elmos)
+    const W: usize = 128;
+
+    /// Flat land with a cliff on the slope squares `cliff` names, which move type 1 can't climb and move type 2 can
+    fn land(cliff: &dyn Fn(usize, usize) -> bool) -> Ground {
+        let slope = (0..W * W).map(|i| if cliff(i % W, i / W) { 0.6 } else { 0.0 }).collect();
+        let m = |max_slope| Mover { max_slope, max_depth: 20.0, min_water: f32::NEG_INFINITY, ..Default::default() };
+        Ground::new(slope, W, &[], [(1, m(0.5)), (2, m(0.9))].into_iter().collect())
+    }
+
+    /// A building's ground from its edges
+    fn b(x0: f32, x1: f32, z0: f32, z1: f32) -> Block {
+        Block::from(Rect2 { x0, x1, z0, z1 })
+    }
+
+    /// A vehicle 5 squares wide of move type 1
+    const CAR: [Walker; 1] = [Walker { w: 5, pt: 1 }];
+
+    /// The cliff west of Pinewood Derby's pocket, north to south at x 960-992
+    fn strip(x: usize, _: usize) -> bool {
+        (60..62).contains(&x)
+    }
+
+    /// The pocket's buildings: north and south of it, each up to the cliff; the one east of them closes it
+    fn pocket() -> ([Block; 2], Block) {
+        ([b(992.0, 1136.0, 896.0, 960.0), b(992.0, 1136.0, 1088.0, 1152.0)], b(1136.0, 1200.0, 896.0, 1152.0))
+    }
+
+    /// The owner's Pinewood Derby game (2026-12-24, 11:14): a cliff on one side and our buildings on the other three shut
+    /// builders in to the end. Neither the cliff nor the buildings close it alone
+    #[test]
+    fn a_cliff_closes_a_ring() {
+        let (two, last) = pocket();
+        assert!(walls_read(&two, last, &CAR, Some(&land(&strip))).0);
+        assert!(!walls_read(&two, last, &CAR, None).0, "the buildings alone are open: what the old test read");
+        assert!(!walls_read(&two, last, &CAR, Some(&land(&|_, _| false))).0);
+        // a kind that climbs the cliff walks out over it
+        assert!(!walls_read(&two, last, &[Walker { w: 5, pt: 2 }], Some(&land(&strip))).0);
+    }
+
+    /// The opposite: a way out as wide as the vehicle is left, or the building only stands along the cliff
+    #[test]
+    fn a_way_out_by_a_cliff_is_no_wall() {
+        let ([north, _], last) = pocket();
+        let g = land(&strip);
+        let south = b(1032.0, 1136.0, 1088.0, 1152.0);
+        assert!(!walls_read(&[north, south], last, &CAR, Some(&g)).0, "40 elmos between the cliff and the south building");
+        // (the engine asks the slope under its middle only, so its side may hang over the cliff: 24 elmos are enough)
+        let shut = b(1008.0, 1136.0, 1088.0, 1152.0);
+        assert!(walls_read(&[north, shut], last, &CAR, Some(&g)).0, "16 elmos: no way for 5 squares");
+        assert!(!walls_read(&[], b(992.0, 1056.0, 960.0, 1024.0), &CAR, Some(&g)).0, "a building at the cliff's foot");
+        assert!(!walls_read(&[north], b(992.0, 1136.0, 832.0, 896.0), &CAR, Some(&g)).0, "a row along the cliff");
+    }
+
+    /// The map's edge is a wall as a cliff is
+    #[test]
+    fn the_maps_edge_closes_a_ring() {
+        let two = [b(0.0, 144.0, 896.0, 960.0), b(0.0, 144.0, 1088.0, 1152.0)];
+        let g = land(&|_, _| false);
+        assert!(walls_read(&two, b(144.0, 208.0, 896.0, 1152.0), &CAR, Some(&g)).0);
+        assert!(!walls_read(&two, b(144.0, 208.0, 896.0, 1024.0), &CAR, Some(&g)).0);
+    }
+
+    /// A site by a cliff is asked in full, one in the open is not (`Brain::may_shut`)
+    #[test]
+    fn a_site_by_a_cliff_is_asked() {
+        let g = land(&strip);
+        assert!(by_cliff(&g, b(1008.0, 1072.0, 960.0, 1024.0).rect, &CAR, 5));
+        assert!(!by_cliff(&g, b(1200.0, 1264.0, 960.0, 1024.0).rect, &CAR, 5));
+    }
+
+    /// The plain answer over the whole map: some ground joined to the map's far corner before `new` is not after it
+    fn plain(blocks: &[Block], new: Block, k: Walker, g: &Ground) -> bool {
+        let n = 2 * W;
+        let w = k.w as usize;
+        let stands = g.stander(k.pt).expect("a known move type");
+        let reached = |all: &[Block]| {
+            let mut full = vec![false; n * n];
+            for r in all {
+                for j in (r.z0 / 8.0) as usize..(r.z1 / 8.0) as usize {
+                    for i in (r.x0 / 8.0) as usize..(r.x1 / 8.0) as usize {
+                        full[j * n + i] = true;
+                    }
+                }
+            }
+            let fits = |i: usize, j: usize| {
+                stands((i + w / 2) as i32, (j + w / 2) as i32) && (j..j + w).all(|v| (i..i + w).all(|u| !full[v * n + u]))
+            };
+            let fit: Vec<bool> = (0..n * n).map(|c| c % n + w <= n && c / n + w <= n && fits(c % n, c / n)).collect();
+            let mut met = vec![false; n * n];
+            met[0] = true;
+            let mut todo = vec![0usize];
+            while let Some(c) = todo.pop() {
+                let (i, j) = (c % n, c / n);
+                for (u, v) in [(i.wrapping_sub(1), j), (i + 1, j), (i, j.wrapping_sub(1)), (i, j + 1)] {
+                    if u < n && v < n && !met[v * n + u] && fit[v * n + u] {
+                        met[v * n + u] = true;
+                        todo.push(v * n + u);
+                    }
+                }
+            }
+            (fit, met)
+        };
+        let with: Vec<Block> = blocks.iter().copied().chain([new]).collect();
+        let (_, before) = reached(blocks);
+        let (fit, after) = reached(&with);
+        (0..n * n).any(|c| before[c] && fit[c] && !after[c])
+    }
+
+    /// The search agrees with the plain answer on 400 bases drawn by a fixed sequence among cliffs
+    #[test]
+    fn the_search_matches_the_plain_answer_among_cliffs() {
+        let mut s = 7u32;
+        let mut step = || {
+            s = s.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (s >> 16) as usize
+        };
+        let (mut shut, mut open) = (0, 0);
+        for _ in 0..400 {
+            let cliffs: Vec<(usize, usize, usize, usize)> =
+                (0..5).map(|_| (56 + step() % 14, 56 + step() % 14, 1 + step() % 8, 1 + step() % 8)).collect();
+            let g = land(&|x, z| cliffs.iter().any(|c| (c.0..c.0 + c.2).contains(&x) && (c.1..c.1 + c.3).contains(&z)));
+            let mut all: Vec<Block> = Vec::new();
+            for _ in 0..12 {
+                let (x, z) = ((112 + step() % 32) as f32 * 8.0, (112 + step() % 32) as f32 * 8.0);
+                let r = b(x, x + (2 + step() % 7) as f32 * 8.0, z, z + (2 + step() % 7) as f32 * 8.0);
+                // buildings never stand on one another
+                if all.iter().any(|o| o.overlaps(&r)) {
+                    continue;
+                }
+                let k = Walker { w: 2 + (step() % 4) as i32, pt: 1 };
+                let want = plain(&all, r, k, &g);
+                assert_eq!(walls_read(&all, r, &[k], Some(&g)).0, want, "new={r:?} walker={k:?} all={all:?} cliffs={cliffs:?}");
+                if want { shut += 1 } else { open += 1 }
+                all.push(r);
+            }
+        }
+        assert!(shut > 50 && open > 50, "shut {shut}, open {open}");
     }
 }

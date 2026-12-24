@@ -242,6 +242,21 @@ impl Ground {
         blocked[i] < 4 && self.slope[i] <= m.max_slope && d <= m.max_depth && d >= m.min_water
     }
 
+    /// Where the bare ground lets move type `pt` stand, by heightmap square (8 elmos): its slope and water, no building
+    /// read, off the map never. None when the type is not known. For the pocket test, which lays the buildings itself
+    /// (`site::walls_read`)
+    pub fn stander(&self, pt: i32) -> Option<impl Fn(i32, i32) -> bool + '_> {
+        let m = self.movers.get(&self.canon(pt))?;
+        let (w, h) = (2 * self.w as i32, 2 * self.h as i32);
+        Some(move |x: i32, z: i32| {
+            if x < 0 || z < 0 || x >= w || z >= h {
+                return false;
+            }
+            let i = (z as usize / 2) * self.w + x as usize / 2;
+            self.slope[i] <= m.max_slope && self.depth[i] <= m.max_depth && self.depth[i] >= m.min_water
+        })
+    }
+
     /// The slope of the square holding `p` (the slope map's scale; a tool's look at the ground)
     pub fn slope_at(&self, p: Vec3) -> f32 {
         self.slope[self.sq(p)]

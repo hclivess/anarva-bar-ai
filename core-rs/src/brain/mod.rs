@@ -4850,8 +4850,10 @@ impl Brain {
                         .filter(|d2| !d2.mobile)
                         .map(|d2| site::block(g, d2, o2.pos, if d2.factory { g.unit_facing(o2.id) } else { 0 }))
                 })
+                .chain(self.ally_bodies(g))
                 .collect();
-            if site::walls_any(&stand, me, &self.walker_widths()) {
+            // with the cliffs and the allies' buildings, as the site was asked (`walls_kept`)
+            if site::walls_read(&stand, me, &self.walkers(None), self.ground.get()).0 {
                 let job = self.world.own.get(&builder).map_or_else(|| "-".to_string(), |b| format!("{:?}", b.job));
                 g.log(&format!(
                     "[ANV-WALL] f={} u={u} {} at ({:.0},{:.0}) walls ground in: builder={builder} job={job} plan={}",
@@ -4876,7 +4878,7 @@ impl Brain {
                     self.def(ld).is_some_and(|ld| {
                         let me = site::block(g, ld, at, face);
                         let rest: Vec<site::Block> = all.iter().copied().filter(|b| !b.same(&me)).collect();
-                        site::walls_any(&rest, me, &self.walker_widths_for(ld.id))
+                        site::walls_read(&rest, me, &self.walkers(Some(ld.id)), self.ground.get()).0
                     })
                 })
                 .collect();

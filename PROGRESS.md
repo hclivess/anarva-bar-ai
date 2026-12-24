@@ -7,6 +7,16 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-24: cliffs and allies' buildings count when a building would shut ground in
+
+- Three games of the owner's against players were lost that night: Pinewood Derby (29:44), Angel Crossing (28:41), Salt
+  Reef (30:59). On Pinewood Derby our buildings and a cliff shut constructors in from 11:14 to the end; 22 of the 24 sites
+  our builders gave up on could not be reached. On Salt Reef 2 of 9 were closed by the ally's buildings alone.
+- The walling test saw our own buildings only. It now takes cliffs, water, the map's edge and allies' buildings as walls.
+  Tests in `land_walls_tests`, among them 400 random bases against a full flood of the ground.
+- Not yet seen in a real game. Not covered: buildings stand 2-4 squares apart where players' touch (share touching at
+  10-20 min: players 26-98%, ours 11-67%).
+
 ## 2026-12-24: an ally's buildings count in a lab's doorway (n68)
 
 - The owner's Angel Crossing game, three Anarvas against five players, lost at 28:41: "AGAIN YOUR T2 LAB IS BLOCKED". The

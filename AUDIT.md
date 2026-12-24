@@ -1101,6 +1101,8 @@ Not decisions: limits the owner set on how often the AI may decide or order, eac
   loop takes to order a unit; my reading of "idle", not the owner's number. A gate, not a decision.
 - Every gate number below stands 20% looser since 2026-12-14 ("you are allowed to losen all gates by 20%"): `CHURN_GATE =
   12`, `IDLE_FRAMES` 72, and those of `tools/`. The Brain's own pace keeps the first numbers.
+- `LAND_SQUARES = 64` (`core-rs/src/brain/site.rs`): how far the walling test follows the ground past the buildings where a
+  cliff is part of the wall (512 elmos). It bounds the work; the pocket it was built for was about 130 x 130 elmos.
 - `CHURN_N = 10`, `CHURN_FRAMES = 60 * 30` (`core-rs/src/game.rs`, `tools/stop_gates.py`): at most 10 orders to one
   unit a game minute ("add a gate that will slap you over fingers when you add more than 10 commands per minute").
 - `REDECIDE_FRAMES = 10 * 30` (`core-rs/src/brain/army.rs`): the army's own round still decides at most once in 10 s.
