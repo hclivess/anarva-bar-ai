@@ -310,6 +310,11 @@ pub struct World {
     /// leaves it: an ally's extractor on a patch was read as an open spot, and BAR's extractor gadget refused ours there
     /// (v2a01, the 2v1: u=16853's extractor at (1952,1760) beside its ally's at (1872,1776), `never held`)
     pub ally_bld: BTreeMap<i32, (i32, Vec3)>,
+    /// the facing of each allied lab in `ally_bld`, asked once as it appears (a building never turns): where its door is.
+    /// Unread, an ally's Guards were set in front of our T2 lab's door (the owner's Angel Crossing game, 2026-12-24)
+    pub ally_face: BTreeMap<i32, i32>,
+    /// allied buildings first read since the last look (def, where, facing): a lab site kept there is no site any more
+    pub ally_new: Vec<(i32, Vec3, i32)>,
     /// our allies' mobile units, by id: known, so their kind is not asked again
     pub ally_mob: std::collections::BTreeSet<i32>,
     /// each allied commander's place when first seen, its start: the spots nearer an ally's start than ours are its to
@@ -854,6 +859,7 @@ impl World {
                 }
                 stands
             });
+            self.ally_face.retain(|id, _| fr.contains(id));
             self.ally_mob.retain(|id| fr.contains(id));
             self.ally_home.retain(|id, _| fr.contains(id));
             for id in fr {
@@ -868,6 +874,11 @@ impl World {
                     let at = g.unit_pos(id);
                     g.lands(id, d, at);
                     self.ally_bld.insert(id, (d, at));
+                    let face = if defs.get(d).is_some_and(|x| x.factory) { g.unit_facing(id).max(0) } else { 0 };
+                    if defs.get(d).is_some_and(|x| x.factory) {
+                        self.ally_face.insert(id, face);
+                    }
+                    self.ally_new.push((d, at, face));
                 } else {
                     if defs.get(d).is_some_and(|x| x.commander) {
                         self.ally_home.insert(id, g.unit_pos(id));

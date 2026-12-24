@@ -23,6 +23,13 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   (`body` site.rs:327, `lane` site.rs:344); a square is blocked when steeper than the least `max_slope` among the lab's
   ground units (`steep`, site.rs:382, SQ=16 elmos; the slope map from [init.md](init.md)). The lexicographic minimum wins
   (fewest blocked squares, then the shortest path to them). rs098. **Note:** `face=F f0:b/path f1:... `.
+- **Allies count.** What stands is ours and our allies' (`standing`), so an ally's Guard in the lane is in the way, an
+  ally's lab keeps its own doorway free of our buildings (`door_lanes`), and a site held for a lab of ours is let go when
+  an ally begins a building on its body or lane (`drop_lab_sites`, `World::ally_new`). The owner's Angel Crossing game
+  (2026-12-24, three Anarvas, "AGAIN YOUR T2 LAB IS BLOCKED"): an Advanced Vehicle Plant finished at 9:06 with an ally's
+  Solar Collector ordered in its lane at 6:12, three Guards of another ally finished there after 10:28; its longest wait
+  between units went from under 3 s to 40 and 49 s. Told by the gate `door` (`[ANV-DOOR]`). Not covered: the way out
+  beyond that first lab depth, and the walling test (`walls_in`), which still sees only our own buildings.
 - **`site`/`site_in`** (site.rs) keep every other building off the ground that is spoken for: lab door lanes, the
   ground a lab's chosen site holds (`lab_sites`, body and lane), our mobile builders' bodies, and (for all but an
   extractor) the largest extractor's footprint at every metal spot. The engine's search (`ClosestBuildPos`) tests only the

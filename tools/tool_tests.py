@@ -741,6 +741,24 @@ class OneHeadlessGame(unittest.TestCase):
         self.assertTrue(e2e.engine_of_ours("\nspring.exe  10512 Console\nspring-headless.exe  4312 Console\n"))
 
 
+class ABlockedDoorIsTold(unittest.TestCase):
+    """A lab's way out built on refuses the version (the owner's Angel Crossing game, 2026-12-24: "AGAIN YOUR T2 LAB IS
+    BLOCKED"); a wall gone up elsewhere is not this fault."""
+
+    def fails(self, line):
+        """The gates that fail on this one log line, with their seconds."""
+        w = stop_gates.Watch()
+        w.against = lambda secs: ("-", True)
+        w.feed("[t=00:00:01.0][f=0018840] Skirmish AI <Anarva>: " + line + "\n")
+        return {k: v["secs"] for k, v in w.fails.items() if k == "door"}
+
+    def test_a_guard_in_a_labs_door_is_told(self):
+        self.assertEqual(self.fails("[ANV-DOOR] f=18840 u=9 corllt at (6016,6544) stands in a lab's door: builder=4"), {"door": 628})
+
+    def test_a_wall_elsewhere_is_not(self):
+        self.assertEqual(self.fails("[ANV-WALL] f=18840 u=9 corllt at (6016,6544) walls ground in"), {})
+
+
 class RaidsAreClosed(unittest.TestCase):
     """Every raid party's forecast is closed: the ones that died to the last unit never were (cor_n59_0-7, 51 of 178)."""
 

@@ -529,6 +529,43 @@ pub fn lane(d: &Def, pos: Vec3, facing: i32) -> Rect2 {
     }
 }
 
+/// Every building that stands on our side, ours and our allies', as (def, place, facing): what a lab's door has to reckon
+/// with. `face` gives the facing of a lab of ours; an ally's was read as it appeared (`World::ally_face`). A building that
+/// is no lab faces 0. Our own alone were counted, so in the owner's Angel Crossing game (2026-12-24) an Advanced Vehicle
+/// Plant was turned towards an ally's Solar Collector, and two allies' Guards then went up in its doorway (from 10:28)
+pub fn standing<'a>(
+    world: &crate::world::World,
+    def: impl Fn(i32) -> Option<&'a Def>,
+    face: impl Fn(i32) -> i32,
+) -> Vec<(&'a Def, Vec3, i32)> {
+    let ours = world
+        .own
+        .values()
+        .filter_map(|o| def(o.def).filter(|d| !d.mobile).map(|d| (d, o.pos, if d.factory { face(o.id) } else { 0 })));
+    let allies = world
+        .ally_bld
+        .iter()
+        .filter_map(|(id, &(k, at))| def(k).map(|d| (d, at, world.ally_face.get(id).copied().unwrap_or(0))));
+    ours.chain(allies).collect()
+}
+
+/// The door lanes of the labs among `stand` (`standing`): ground nothing is built on
+pub fn door_lanes(stand: &[(&Def, Vec3, i32)]) -> Vec<Rect2> {
+    stand.iter().filter(|(d, ..)| d.factory).map(|(d, at, f)| lane(d, *at, *f)).collect()
+}
+
+/// Whether what lab `d` makes leaves by its door: something it makes goes over the ground or the water. What an Aircraft
+/// Plant makes flies off, so a building before it is in nobody's way (practice game arm_n68_0, f=18690: an Aircraft Plant
+/// was told as blocked)
+pub fn has_door<'a>(d: &Def, def: impl Fn(i32) -> Option<&'a Def>) -> bool {
+    d.factory && d.options.iter().filter_map(|&o| def(o)).any(|u| u.mobile && !u.flies)
+}
+
+/// How many buildings of `stand` (`standing`) are in the way of a lab whose door opens on lane `l`
+pub fn in_door(stand: &[(&Def, Vec3, i32)], l: &Rect2) -> usize {
+    stand.iter().filter(|(d, at, f)| body(d, *at, *f).overlaps(l)).count()
+}
+
 impl Brain {
     /// The ground units a lab makes that climb the least: the slope they can take, and their move type.
     fn lab_ground(&self, lab: &Def) -> Option<(f32, i32)> {
@@ -562,17 +599,16 @@ impl Brain {
             .count()
     }
 
-    /// Our labs' door lanes, at the facing each was built with.
+    /// The door lanes of our labs and our allies', at the facing each was built with: nothing of ours is built there.
     fn lanes(&self, g: &Game) -> Vec<Rect2> {
-        self.world
-            .own
-            .values()
-            .filter_map(|o| {
-                self.def(o.def)
-                    .filter(|d| d.factory && !d.mobile)
-                    .map(|d| lane(d, o.pos, g.unit_facing(o.id)))
-            })
-            .collect()
+        door_lanes(&standing(&self.world, |k| self.def(k), |u| g.unit_facing(u)))
+    }
+
+    /// Lets go the kept lab sites a building on `on` takes the ground or the door lane of: they are no site any more
+    pub fn drop_lab_sites(&self, on: &Rect2) {
+        self.lab_sites.borrow_mut().retain(|e| {
+            self.def(e.0).is_none_or(|ld| !body(ld, e.2, e.3).overlaps(on) && !lane(ld, e.2, e.3).overlaps(on))
+        });
     }
 
     /// A site for a building that is not a lab: the nearest the ground takes, kept off every lab's door lane, every builder's
@@ -1421,16 +1457,8 @@ impl Brain {
             return (None, 0.0);
         }
         let (max, pt) = ground.unwrap_or((f32::MAX, -1));
-        let built: Vec<Rect2> = self
-            .world
-            .own
-            .values()
-            .filter_map(|o| {
-                self.def(o.def)
-                    .filter(|q| !q.mobile)
-                    .map(|q| body(q, o.pos, if q.factory { g.unit_facing(o.id) } else { 0 }))
-            })
-            .collect();
+        // what already stands in a door, our allies' buildings too (`standing`)
+        let built = standing(&self.world, |k| self.def(k), |u| g.unit_facing(u));
         // the lab's units walk to their base only until their guns reach it: the walk ends within the shortest ground
         // range among the lab's fighters. Asked to the point itself, a point their buildings stand on is never reached and
         // the engine searched all the ground around it before giving up: 5-6 ms a walk against 1 ms for a builder's walk
@@ -1523,8 +1551,7 @@ impl Brain {
                 }
                 continue;
             }
-            let blocked = self.steep(&l, max)
-                + built.iter().filter(|r| r.overlaps(&l)).count();
+            let blocked = self.steep(&l, max) + in_door(&built, &l);
             let (dx, dz) = dir(facing);
             let door = Vec3::new(
                 (l.x0 + l.x1) / 2.0 + dx * (l.x1 - l.x0) / 2.0,
@@ -1670,6 +1697,76 @@ impl Brain {
             .iter()
             .find(|(p, _)| p.d2(&pos) < 1.0)
             .map_or_else(|| self.facing_to(pos), |&(_, f)| f)
+    }
+}
+
+#[cfg(test)]
+mod door_tests {
+    use super::*;
+
+    const LAB: i32 = 1;
+    const SOLAR: i32 = 2;
+
+    /// An Advanced Vehicle Plant (9 squares of 16 a side) and a Solar Collector (5)
+    fn defs() -> [Def; 2] {
+        [
+            Def { id: LAB, factory: true, xsize: 18, zsize: 18, ..Default::default() },
+            Def { id: SOLAR, xsize: 10, zsize: 10, ..Default::default() },
+        ]
+    }
+
+    /// The buildings our allies have up: (unit id, def, x, z, facing)
+    fn world(allies: &[(i32, i32, f32, f32, i32)]) -> crate::world::World {
+        let mut w = crate::world::World::default();
+        for &(id, def, x, z, face) in allies {
+            w.ally_bld.insert(id, (def, Vec3::new(x, 0.0, z)));
+            if def == LAB {
+                w.ally_face.insert(id, face);
+            }
+        }
+        w
+    }
+
+    /// The owner's Angel Crossing game: an ally's Solar Collector at (5928,6568) is in the way of an Advanced Vehicle
+    /// Plant at (5960,6728) whose door faces north, and of no other door of it
+    #[test]
+    fn an_allys_building_is_in_the_way_of_a_door() {
+        let ds = defs();
+        let w = world(&[(7, SOLAR, 5928.0, 6568.0, 0)]);
+        let stand = standing(&w, |k| ds.iter().find(|d| d.id == k), |_| 0);
+        let at = Vec3::new(5960.0, 0.0, 6728.0);
+        assert_eq!(in_door(&stand, &lane(&ds[0], at, 2)), 1);
+        for other in [0, 1, 3] {
+            assert_eq!(in_door(&stand, &lane(&ds[0], at, other)), 0);
+        }
+    }
+
+    /// A plant whose units all fly has no door to keep free; one with a unit that drives has
+    #[test]
+    fn only_a_lab_whose_units_leave_over_the_ground_has_a_door() {
+        let units = [
+            Def { id: 3, mobile: true, flies: true, ..Default::default() },
+            Def { id: 4, mobile: true, ..Default::default() },
+        ];
+        let find = |k: i32| units.iter().find(|d| d.id == k);
+        let makes = |options: Vec<i32>| Def { factory: true, options, ..Default::default() };
+        assert!(!has_door(&makes(vec![3]), find));
+        assert!(has_door(&makes(vec![3, 4]), find));
+    }
+
+    /// The same lab as an ally's: its Guards' ground (6016,6544) and (5968,6608) is in its doorway, and the ground beside
+    /// and behind it stays free to build on
+    #[test]
+    fn an_allys_doorway_is_kept_free_and_the_ground_about_it_is_not() {
+        let ds = defs();
+        let w = world(&[(7, LAB, 5960.0, 6728.0, 2)]);
+        let doors = door_lanes(&standing(&w, |k| ds.iter().find(|d| d.id == k), |_| 0));
+        let taken = |x: f32, z: f32| {
+            let b = body(&ds[1], Vec3::new(x, 0.0, z), 0);
+            doors.iter().any(|l| l.overlaps(&b))
+        };
+        assert!(taken(6016.0, 6544.0) && taken(5968.0, 6608.0));
+        assert!(!taken(6080.0, 6728.0) && !taken(5960.0, 6848.0));
     }
 }
 

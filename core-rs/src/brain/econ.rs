@@ -12709,11 +12709,7 @@ impl Brain {
         // Vehicle Plant was claimed there, and the two builders were sent to one ground (the gate's game in memory,
         // 2026-12-11, f=19847 and f=19891)
         if let Some(on) = self.def(j.def).filter(|d| !d.mobile).map(|d| crate::brain::site::body(d, j.pos, 0)) {
-            self.lab_sites.borrow_mut().retain(|e| {
-                self.def(e.0).is_none_or(|ld| {
-                    !crate::brain::site::body(ld, e.2, e.3).overlaps(&on) && !crate::brain::site::lane(ld, e.2, e.3).overlaps(&on)
-                })
-            });
+            self.drop_lab_sites(&on);
         }
         self.leave_claim.remove(&bid);
         let cost = self.def(j.def).map(|d| d.cost_m).unwrap_or(0.0);

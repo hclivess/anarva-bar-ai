@@ -598,7 +598,15 @@ impl Brain {
 
     /// The enemy buildings seen for the first time since the last read change the ground under them: the build answers
     /// and the walks about them are let go
+    ///
+    /// An ally's building that came up lets go only the lab sites kept on its ground or with their door on it: kept, a lab
+    /// was built facing what an ally had put up since the site was chosen
     pub fn ground_seen(&mut self, g: &Game) {
+        for (def, at, face) in std::mem::take(&mut self.world.ally_new) {
+            if let Some(d) = self.def(def) {
+                self.drop_lab_sites(&crate::brain::site::body(d, at, face));
+            }
+        }
         for (id, def, at) in std::mem::take(&mut self.world.first_seen) {
             if let Some(d) = self.def(def).filter(|d| !d.mobile).cloned() {
                 self.their_built.insert(id, (at, d.cost_m, d.factory));

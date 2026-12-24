@@ -7,6 +7,20 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-24: an ally's buildings count in a lab's doorway (n68)
+
+- The owner's Angel Crossing game, three Anarvas against five players, lost at 28:41: "AGAIN YOUR T2 LAB IS BLOCKED". The
+  Advanced Vehicle Plant finished at 9:06 had an ally's Solar Collector and later three Guards in its lane; its longest
+  waits between units were 40 s and 49 s.
+- What stands is now ours and our allies' when a lab's site and facing are chosen, an ally's lab keeps its doorway free of
+  our buildings, and a site held for a lab of ours is let go when an ally builds on it. Three tests; two of them fail
+  without the allies counted.
+- New stop gate `door` (`[ANV-DOOR]`): a building in a lab's doorway. Its first practice games told an Aircraft Plant, whose
+  units fly out; only labs whose units leave over the ground count now.
+- Not covered: the way out beyond one lab's depth, and the walling test, which sees only our own buildings.
+- Not seen in a real team game yet.
+- The same game asked up to 1,109,797 questions a minute of one Anarva, 2,874,653 of all three (minute 21): open.
+
 ## 2026-12-24: the practice games' BARb was not the real one: it was told of no enemy team
 
 - The owner: "you win every game in memory and lose every game in real" / "find out whats wrong, focus on it". The

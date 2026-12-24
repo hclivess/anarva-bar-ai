@@ -70,6 +70,9 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              that leaves a unit out (`core-rs/src/brain/command.rs`); and any job, plant's unit or army goal given with
              no plan made yet (`[ANV-COMMAND]`), so a game is judged also where the core's own check is missing. The sim
              tells it and plays on (`[HARNESS] STOP apart`)
+    door     "AGAIN YOUR T2 LAB IS BLOCKED" (the owner, 2026-12-24, Angel Crossing, three Anarvas side by side): any
+             `[ANV-DOOR]` line, a building of ours put up in the doorway of a lab, ours or an ally's, or a lab of ours put
+             up with its own doorway built on
     line     "we are adding a new hard gate against walking in straight lines. a gate that terminates the game" (the owner,
              2026-12-15, after "i remember you running into cliffs"): any `[ANV-LINE]` line, a walk the Brain timed along
              the straight line because the ground did not know the unit's move type (`brain/est/walk.rs`). The sim ends
@@ -214,7 +217,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -227,6 +230,7 @@ DUPLAB_AT = 32 * 60   # the owner's clock: a second lab of one kind is allowed f
 INSUB = re.compile(r"\[ANV-INSUB\] f=(\d+) (.*)")
 APART = re.compile(r"\[ANV-APART\] f=(-?\d+) (.*)")
 LINE = re.compile(r"\[ANV-LINE\] f=(-?\d+) (.*)")
+DOOR = re.compile(r"\[ANV-DOOR\] f=(-?\d+) (.*)")
 DEAR = re.compile(r"\[ANV-DEAR\] f=(-?\d+) (.*)")
 COMMAND = re.compile(r"\[ANV-COMMAND\] f=-?\d+ round=")   # the side's one plan was made
 GIVEN = re.compile(r"\[ANV-(GO|ORDER|FAC|ARMY|HUNT|SCOUT)\] f=(\d+) (.*)")   # a unit was given something to do
@@ -527,6 +531,9 @@ class Watch:
             m = APART.search(line)
             if m:
                 self.fail("apart", max(int(m.group(1)), 0) // 30, "a unit decided apart from the side's one plan", m.group(2)[:200])
+            m = DOOR.search(line)
+            if m:
+                self.fail("door", max(int(m.group(1)), 0) // 30, "a lab's way out is built on", m.group(2)[:200])
             m = LINE.search(line)
             if m:
                 self.fail("line", max(int(m.group(1)), 0) // 30, "a walk timed along the straight line, not over the ground",

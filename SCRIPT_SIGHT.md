@@ -452,6 +452,9 @@ getter away. What the first games needed:
 - **The slope map** (`Brain::slope`, `[ANV-SLOPE]` at start): the engine's slope per 16-elmo square, on the same scale as
   a move type's max slope. A player sees a mound in front of a lab; the AI placed a Vehicle Plant facing one (rs098:
   heights 286-321 against the plateau's 237) and its units could not leave for three minutes.
+- **An ally's lab's facing** (`World::ally_face`, 2026-12-24): read once, when the ally's lab is first seen, so nothing of
+  ours goes up in its door and nothing of theirs is missed in ours. Still unread: allied buildings in the walling test and
+  in walks, and an ally's site before its frame stands.
 - **A building's facing** (`Game::unit_facing`): which way each of our labs opens, so no building goes in front of its
   door (`brain/site.rs`; the lab pick's note logs each facing as `fN:blocked/path`).
 - Still blind: a lab with a queue and nothing being built, and a unit holding an order without moving. Both showed only

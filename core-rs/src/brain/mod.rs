@@ -4828,6 +4828,18 @@ impl Brain {
         // finds the pockets from the truth; this names the building, its builder and the job it was on)
         if let (Some(d), Some(o)) = (self.def(def).filter(|d| !d.mobile), self.world.own.get(&u)) {
             let me = site::block(g, d, o.pos, if d.factory { g.unit_facing(u) } else { 0 });
+            // a building of ours in a lab's doorway, ours or an ally's, or a lab of ours whose own doorway is built on, is
+            // told for the gate `door`: every way a building is placed has to keep doors free, and this sees what stands
+            // (the owner's Angel Crossing game, 2026-12-24: "AGAIN YOUR T2 LAB IS BLOCKED"). An extractor is let be: it
+            // stands on its metal or nowhere. Nor does a plant whose units all fly count (`has_door`)
+            let up = site::standing(&self.world, |k| self.def(k), |x| g.unit_facing(x));
+            let doors: Vec<_> = up.iter().filter(|l| site::has_door(l.0, |k| self.def(k))).copied().collect();
+            let shut = if d.is_mex() { 0 } else { site::door_lanes(&doors).iter().filter(|l| l.overlaps(&me.rect)).count() };
+            let own = if site::has_door(d, |k| self.def(k)) { site::in_door(&up, &site::lane(d, o.pos, g.unit_facing(u))) } else { 0 };
+            if shut + own > 0 {
+                let what = if own > 0 { "is a lab with its door built on" } else { "stands in a lab's door" };
+                g.log(&format!("[ANV-DOOR] f={} u={u} {} at ({:.0},{:.0}) {what}: builder={builder}", g.frame, d.name, o.pos.x, o.pos.z));
+            }
             let stand: Vec<site::Block> = self
                 .world
                 .own
@@ -4913,11 +4925,7 @@ impl Brain {
                 }
             }
         }
-        self.lab_sites.borrow_mut().retain(|e| {
-            self.def(e.0).is_none_or(|ld| {
-                !site::body(ld, e.2, e.3).overlaps(&on) && !site::lane(ld, e.2, e.3).overlaps(&on)
-            })
-        });
+        self.drop_lab_sites(&on);
         // a path of length L from a that ends within its goal radius of b runs inside the ellipse |p-a| + |p-b| <= L +
         // goal: a building outside it, by more than its own half and the walker's, can't have turned it (one put up
         // can only lengthen a path through its ground; one taken down only shortens one, whose new course lies inside
