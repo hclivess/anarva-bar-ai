@@ -113,6 +113,11 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
 - **A test that proves less than its commit says.** `a_search_that_stops_early_answers_as_a_full_one` was seen failing with
   `past` and `reached` broken, not with `nearest_in` broken: measuring on past the first answer still passed. The message
   of ef1a539 claims all three. Tightened in e9df05f: each is counted by itself, and seen failing broken.
+- **Cover kept by the point that asks** (cov1, 786b3b8, branch `strip-questions`, not installed). Asked for the nearest
+  cover, 157,818 to 54,282 times in v1a80 and 237,961 to 45,503 in v1a94. All named questions: v1a94 1,603,191 to
+  1,416,496; **v1a80 rose**, 2,086,286 to 2,108,642, as orders differ from 14:10 on and builders are weighed 757 times,
+  not 689. 21 of 31 and 14 of 41 minutes are still over 35,000. 332 tests pass, two of them seen failing without the fix.
+  Not played. Tables: [question-rework.md](docs/wiki/question-rework.md).
 - **Walks measured once, plans keep theirs** (near12, 4f6c34c, branch `strip-questions`, not installed). Named questions
   2,302,419 to 2,086,286 in v1a80 and 1,895,163 to 1,603,191 in v1a94; they alone break the limit of 35,000
   in 21 of 31 and 18 of 41 minutes (near11: 22 and 26), the distances in 31 and 40. Distances did not fall: 80.8 to 81.7 million and 36.5 to 35.8 million. **It changed decisions**, which was not

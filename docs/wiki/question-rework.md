@@ -109,6 +109,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | e9df05f near10 | each fact measured once: a building's edges against its neighbours, lost extractors, starts that are one, an attack's cover, tour guards |
 | 52fb614 near11 | a raid's distances kept per pair of places (`Around`, est/prey.rs), shared by every kind and count of ours |
 | 4f6c34c near12 | a walk measured once in raids, hunts and scouting; a planned job's walk kept with its plan; a tower kind's sites kept until a building changes |
+| 786b3b8 cov1 | the nearest cover kept by the point that asks: only who came or left is measured |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -126,6 +127,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near10 | 92,990,439 | 10,741,047 | 37,448,017 | 2,288,279 |
 | near11 | 80,824,871 | 8,485,027 | 36,524,354 | 2,254,525 |
 | near12 | 81,654,260 | 8,396,410 | 35,843,574 | 2,274,461 |
+| cov1 | 85,922,757 | 8,652,516 | 36,237,549 | 2,021,525 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -140,10 +142,28 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near10 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
 | near11 | 2,302,419 | 998,784 | 1,895,163 | 808,220 |
 | near12 | 2,086,286 | 884,113 | 1,603,191 | 649,764 |
+| cov1 | 2,108,642 | 845,602 | 1,416,496 | 471,007 |
 
-The limit is 35,000 a minute. After near12 the distances break it in 31 of 31 minutes of
+The limit is 35,000 a minute. After cov1 the distances break it in 31 of 31 minutes of
 v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 21 and 18 (near11: 22 and 26).
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with near12's askers by line and by decision.
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with cov1's askers by line and by decision.
+
+**cov1: one kept answer in place of a layout per look** (`est/nearest.rs`). The Commander and the builders ask how far
+the nearest cover is (the army, home, our labs, our towers). The cover was laid out anew at each look at the world and
+every answer forgotten. Now each asking point keeps its nearest, and only cover that came or left is measured against it.
+Cover questions: v1a80 157,818 to 54,282, v1a94 237,961 to 45,503. Repeats among them: 104,684 to 7,729 and 190,964 to
+10,469.
+
+It changes decisions a little: a 256-elmo square is stood for by the first unit met there for as long as any stands
+there, where before each look took another of them. Orders differ from 14:10 in v1a80 and 10:46 in v1a94. In v1a80 the
+builders' jobs are then weighed 757 times, not 689, which eats the whole cut: the total rose from 2,086,286 to
+2,108,642. What a weighing costs is still the fault; a cheaper cover does not mend it.
+
+Named questions a game minute after cov1 (minute:thousands). Over 35,000: 21 of 31 minutes in v1a80, 14 of 41 in
+v1a94.
+
+- v1a80: 1:112 2:4 3:10 4:14 5:10 6:12 7:16 8:6 9:9 10:24 11:34 12:44 13:65 14:76 15:58 16:54 17:87 18:80 19:56 20:78 21:117 22:76 23:86 24:87 25:127 26:95 27:115 28:107 29:109 30:139 31:157
+- v1a94: 1:145 2:9 3:7 4:12 5:31 6:15 7:35 8:10 9:10 10:27 11:28 12:31 13:44 14:28 15:20 16:17 17:14 18:12 19:29 20:32 21:38 22:32 23:34 24:20 25:34 26:29 27:55 28:27 29:43 30:32 31:35 32:49 33:31 34:37 35:44 36:50 37:35 38:29 39:21 40:35 41:69
 
 **near12 changed decisions.** It was meant to save counting only. Fighters are now timed to a tower site from the middle of
 their 256-elmo square, not from the first fighter of each kind there, so some count at a different site. Found by
