@@ -114,8 +114,8 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
   `past` and `reached` broken, not with `nearest_in` broken: measuring on past the first answer still passed. The message
   of ef1a539 claims all three. Tightened in e9df05f: each is counted by itself, and seen failing broken.
 - **Walks measured once, plans keep theirs** (near12, 4f6c34c, branch `strip-questions`, not installed). Named questions
-  2,302,419 to 2,086,286 in v1a80 and 1,895,163 to 1,603,191 in v1a94; 21 of 31 and 18 of 41 minutes are still over
-  35,000. Distances did not fall: 80.8 to 81.7 million and 36.5 to 35.8 million. **It changed decisions**, which was not
+  2,302,419 to 2,086,286 in v1a80 and 1,895,163 to 1,603,191 in v1a94; they alone break the limit of 35,000
+  in 21 of 31 and 18 of 41 minutes (near11: 22 and 26), the distances in 31 and 40. Distances did not fall: 80.8 to 81.7 million and 36.5 to 35.8 million. **It changed decisions**, which was not
   intended: orders differ from 5:10 and 6:11 on, because fighters are timed to tower sites from the middle of their square.
   Not played, so whether it plays better or worse is not known. 330 tests pass; the question gate fails on the three
   questions with no event (ask.field, ask.land, sum.line). Tables: [question-rework.md](docs/wiki/question-rework.md).

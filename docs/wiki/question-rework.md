@@ -141,7 +141,8 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near11 | 2,302,419 | 998,784 | 1,895,163 | 808,220 |
 | near12 | 2,086,286 | 884,113 | 1,603,191 | 649,764 |
 
-The limit is 35,000 a minute. After near12 21 of 31 minutes of v1a80 and 18 of 41 of v1a94 are still over it.
+The limit is 35,000 a minute. After near12 the distances break it in 31 of 31 minutes of
+v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 21 and 18 (near11: 22 and 26).
 The live page shows all of this under *Churn* (`tools/question_counts.py`), with near12's askers by line and by decision.
 
 **near12 changed decisions.** It was meant to save counting only. Fighters are now timed to a tower site from the middle of
