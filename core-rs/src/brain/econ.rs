@@ -7,6 +7,17 @@ use crate::game::{Game, Vec3};
 use crate::world::Job;
 use std::collections::BTreeMap;
 
+/// Which of `n` units not made yet is the first there, and when: made at `out(i)`, then its walk. One is walked for only
+/// while its straight `line`, never over its `walk`, could still have it there first
+pub(crate) fn first_there(
+    n: usize,
+    out: impl Fn(usize) -> f32,
+    line: impl Fn(usize) -> f32,
+    walk: impl Fn(usize) -> f32,
+) -> Option<(f32, usize)> {
+    super::est::walk::nearest_of(n, |i| out(i) + line(i), |i| out(i) + walk(i))
+}
+
 /// The share of a job's time (`busy` seconds from now) after the enemy can first be there (`reach` seconds from now).
 pub(crate) fn exposure(reach: f32, busy: f32) -> f32 {
     ((busy - reach).max(0.0) / busy.max(f32::EPSILON)).min(1.0)
@@ -4960,7 +4971,9 @@ impl Brain {
                 had
             }
         };
-        labs.iter()
+        // every kind of every lab, with where it comes out and the seconds until it is made
+        let made: Vec<(&Def, Vec3, f32, f32)> = labs
+            .iter()
             .flat_map(|(l, p, t)| {
                 l.options
                     .iter()
@@ -4968,10 +4981,20 @@ impl Brain {
                     .filter(|u| want(u) && u.speed > 0.0)
                     .map(move |u| {
                         let each = u.build_time / l.build_speed.max(f32::EPSILON);
-                        (u.id, t + each + self.walk_own(u, *p, at, 0.0), each)
+                        (u, *p, t + each, each)
                     })
             })
-            .min_by(|x, y| x.1.total_cmp(&y.1))
+            .collect();
+        // the first there is found from the one whose line would have it there soonest, the rest walked only while their
+        // line could still beat it: every kind of every lab was walked for each place (v1a80 replayed: 3,297 walks
+        // in its worst minute, 30,119 to 31:11), and most are made too late to be first by any way
+        first_there(
+            made.len(),
+            |i| made[i].2,
+            |i| self.line_own(made[i].0, made[i].1, at, 0.0),
+            |i| self.walk_own(made[i].0, made[i].1, at, 0.0),
+        )
+        .map(|(t, i)| (made[i].0.id, t, made[i].3))
     }
 
     /// How long our constructor takes to build `d`: the quickest builder of what our labs (or the commander's labs) make
@@ -16463,5 +16486,40 @@ mod stand_tests {
         assert!(!back_pays(137.0 - 112.0, 29158.0, 18.0, 1641.0));
         assert!(!back_pays(0.0, 0.0, 18.0, 1086.0));
         assert!(!back_pays(305.0, 3372.0, f32::INFINITY, 1086.0));
+    }
+}
+
+#[cfg(test)]
+mod first_there_tests {
+    use super::first_there;
+    use std::cell::Cell;
+
+    /// The first of units made at `out`, each a line of 10 s from the place and `round` times that on foot, and how
+    /// many were walked for
+    fn first(out: &[f32], round: &[f32]) -> (Option<(f32, usize)>, usize) {
+        let walked = Cell::new(0);
+        let r = first_there(out.len(), |i| out[i], |_| 10.0, |i| {
+            walked.set(walked.get() + 1);
+            10.0 * round[i]
+        });
+        (r, walked.get())
+    }
+
+    /// A kind made after another has already arrived is not walked for (v1a80: every kind of every lab was)
+    #[test]
+    fn a_kind_made_too_late_is_not_walked_for() {
+        assert_eq!(first(&[5.0, 40.0, 60.0, 80.0], &[1.5, 1.0, 1.0, 1.0]), (Some((20.0, 0)), 1));
+    }
+
+    /// The opposite case: the one made soonest walks round a cliff, and the one made later is there first
+    #[test]
+    fn the_soonest_made_is_not_taken_when_it_walks_round_a_cliff() {
+        assert_eq!(first(&[5.0, 12.0, 60.0], &[4.0, 1.0, 1.0]), (Some((22.0, 1)), 2));
+    }
+
+    /// No lab makes it: none is first
+    #[test]
+    fn no_kind_is_no_first() {
+        assert_eq!(first(&[], &[]), (None, 0));
     }
 }
