@@ -4,8 +4,9 @@
 
 This page lists every fixed constant, threshold, assumed default or BARb fallback still in the decision tree, as read
 from the code on 2026-12-02 (HEAD 800fce3). CLAUDE.md §2: each is a frozen decision to be replaced by a computed value,
-and this list may only shrink. The full inventory of the C++ and script side is [AUDIT.md](../../AUDIT.md); this page
-covers the Rust brain.
+and this list may only shrink. It is out of date:
+much of the core was rewritten since and has to be read again. What came before the Rust core is in
+[AUDIT.md](../../AUDIT.md).
 
 The gaps are ranked by how many decisions read them.
 

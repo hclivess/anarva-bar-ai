@@ -138,6 +138,22 @@ ours (v1a94, Pinewood Derby, lost); two maps, so a hint and not a measure:
 Next: free ground near the base as a stock like metal and energy, each building charged for what it keeps out, next to
 nothing while there is plenty. Not coded.
 
+### Written down late: 23 and 24 December
+
+- **The live page charts the churn by minute** (f49cf31, 19a22d1; owner: "make sure that every other possible part of the
+  churn is well charted on that site"): questions by kind and by asker, orders refused, sent again or come to nothing, plans
+  worked out again and why, rounds, slow updates. `/api/view/churn`, `/api/view/asks`. **It does not show everything**: the
+  distances and the questions counted since 308a0de are missing, promised to the owner ("leave nothing out"), not started.
+- **One report of every gate** (19a22d1): on v1a90 546 lines became 73, no limit changed. The decision gate had judged every
+  map by Comet Catcher's winners; it takes the game's own map now.
+- **The live map shows the game's own unit icons** (8ffcf2d, 835b992; owner: "i have no idea what is what"), each named, and
+  readable in the light theme.
+- **Only a commit that compiles goes to main** (`push_main.py`, 3e61df6). Main had stood on 70cba3a to 66cf951, which did
+  not compile: the missing line was in the tested tree and never committed.
+- **The lab trial** (not merged, `runs/kept/lab_trial/split_worth.patch`): a lab's output valued by what its mix of units is
+  worth. Practice games on Pinewood Derby, seeds 1-4, all lost: 47:20, 46:58, 48:57, 46:37, against 24:20, 49:55, 52:12, 16:18
+  for its base 3e61df6. Two games lasted longer, two ended sooner, none was won: no verdict for it.
+
 ## 2026-12-24: chat in a player's words
 
 - Owner, of our lines in the game: "what are those comments? how much metal was traded? you are a fucking nerd, fix it".
