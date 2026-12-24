@@ -4016,6 +4016,22 @@ impl Brain {
                 parts.join(" ")
             ));
             self.job_ms.borrow_mut().clear();
+            // the frames questions were asked in, those asked too soon after another (`cause::ASK_FRAMES`) and by whom,
+            // most first: `tools/calls_gate.py` and the stop gate `asking` refuse any
+            let asking = crate::cause::take_asking();
+            let mut early: Vec<_> = asking.by.iter().collect();
+            early.sort_by_key(|x| std::cmp::Reverse(*x.1));
+            g.log(&format!(
+                "[ANV-ASKING] f={f} frames={} early={} questions={} by={}",
+                asking.frames,
+                asking.early,
+                early.iter().map(|x| *x.1).sum::<u32>(),
+                if early.is_empty() {
+                    "-".to_string()
+                } else {
+                    early.iter().map(|((k, p), n)| format!("{k}@{p}:{n}")).collect::<Vec<_>>().join(",")
+                }
+            ));
             // the minute's engine questions and events: what the event model asks of the engine, against what happened
             use crate::ffi::events::*;
             let names = [

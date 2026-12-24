@@ -48,6 +48,118 @@ thread_local! {
     /// the breaches since the last take: their count, by gate (`unbound`, `reader`, `decider`), kind (`part`: a timed
     /// part, `ask`: an engine question, `order`: an order) and the part it was done in
     static BREACH: RefCell<BTreeMap<(&'static str, &'static str, &'static str), u32>> = const { RefCell::new(BTreeMap::new()) };
+    /// the frames questions were asked in since the last take (`Asking`)
+    static ASKING: RefCell<Asking> = const { RefCell::new(Asking::new()) };
+}
+
+/// Questions are asked in at most one frame of any this many (owner, 2026-12-24: "did you already make it illegal to send
+/// questions every frame??? do that now,1 per 30 max gate")
+pub const ASK_FRAMES: i32 = 30;
+
+/// Which frames questions were asked in: our own look-ups (`Brain::tally`) and the engine's (`check_ask`) alike. The first
+/// frame that asks opens `ASK_FRAMES` frames in which no other may: any number of questions in that one frame is one
+/// asking frame, and a question in a later frame of the span is early, counted with who asked it. An early frame opens no
+/// span of its own, so asking every frame reads as 29 early frames of 30 and not as one long span
+#[derive(Debug, Default, PartialEq)]
+pub struct Asking {
+    /// the frame the event being handled came in
+    now: i32,
+    /// the frame that opened the span now running, none before the first question
+    open: Option<i32>,
+    /// the last early frame counted, so a frame counts once
+    last: Option<i32>,
+    /// since the last take: the frames that asked, the early ones of them, and the early questions by (question, part)
+    pub frames: u32,
+    pub early: u32,
+    pub by: BTreeMap<(&'static str, &'static str), u32>,
+}
+
+impl Asking {
+    pub const fn new() -> Self {
+        Asking { now: 0, open: None, last: None, frames: 0, early: 0, by: BTreeMap::new() }
+    }
+
+    /// A question `name` asked by `part` in the frame `now`
+    fn ask(&mut self, name: &'static str, part: &'static str) {
+        if self.open == Some(self.now) {
+            return;
+        }
+        if self.open.is_none_or(|o| self.now - o >= ASK_FRAMES) {
+            self.open = Some(self.now);
+            self.frames += 1;
+            return;
+        }
+        if self.last != Some(self.now) {
+            self.last = Some(self.now);
+            self.frames += 1;
+            self.early += 1;
+        }
+        *self.by.entry((name, part)).or_insert(0) += 1;
+    }
+
+    /// The counts since the last take; the span now running goes on over it
+    fn take(&mut self) -> Asking {
+        let next = Asking { now: self.now, open: self.open, last: self.last, ..Asking::new() };
+        std::mem::replace(self, next)
+    }
+}
+
+/// The frame of the event now handled (`engine::dispatch`)
+pub fn at(frame: i32) {
+    ASKING.with(|a| a.borrow_mut().now = frame);
+}
+
+/// A question is asked inside `part`: held against `ASK_FRAMES`, unless another AI's own code asks it (`Other`)
+pub fn asked(name: &'static str, part: &'static str) {
+    if !OTHER.with(|o| o.get()) {
+        ASKING.with(|a| a.borrow_mut().ask(name, part));
+    }
+}
+
+/// The frames asked in since the last take (`[ANV-ASKING]`, once a game minute)
+pub fn take_asking() -> Asking {
+    ASKING.with(|a| a.borrow_mut().take())
+}
+
+#[cfg(test)]
+mod asking_tests {
+    use super::*;
+
+    /// what is early of one question asked in each of `frames`
+    fn early(frames: impl IntoIterator<Item = i32>) -> (u32, u32) {
+        let mut a = Asking::new();
+        for f in frames {
+            a.now = f;
+            a.ask("sum.line", "tower");
+        }
+        (a.frames, a.early)
+    }
+
+    #[test]
+    fn a_question_every_frame_is_early_in_all_but_one_of_thirty() {
+        assert_eq!(early(0..90), (90, 87));
+        // the world read as it stood on 2026-12-24, every 15 frames
+        assert_eq!(early((0..90).step_by(15)), (6, 3));
+    }
+
+    /// the opposite case: thirty frames apart, and any number of questions in the one frame, are allowed
+    #[test]
+    fn thirty_frames_apart_is_allowed() {
+        assert_eq!(early((0..90).step_by(30)), (3, 0));
+        assert_eq!(early([7, 7, 7, 37, 37]), (2, 0));
+    }
+
+    /// the span runs on over the minute's log line, and the early question is named with who asked
+    #[test]
+    fn the_span_outlives_the_take() {
+        let mut a = Asking::new();
+        a.now = 1799;
+        a.ask("engine", "w.own");
+        assert_eq!(a.take().early, 0);
+        a.now = 1801;
+        a.ask("sum.line", "tower");
+        assert_eq!(a.take().by, BTreeMap::from([(("sum.line", "tower"), 1)]));
+    }
 }
 
 /// The cause of the work being done now
@@ -71,6 +183,7 @@ pub fn check(part: &'static str) {
 /// An engine question is asked inside `part` (`tape::scope`): a breach when nothing caused it, and when it is asked
 /// outside the one world read
 pub fn check_ask(part: &'static str) {
+    asked("engine", part);
     if NOW.with(|c| c.get()).is_none() {
         breach("unbound", "ask", part);
     }

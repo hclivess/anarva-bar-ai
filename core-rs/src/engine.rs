@@ -216,6 +216,8 @@ pub fn dispatch(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
     // the questions an event's handling asks are counted under its kind (`[ANV-ASK-ALL]`), an update's untimed rest under
     // "update": counted as "-", 4,764 waypoints a game minute at 19:00 had no source (rs275 replayed)
     let prev = crate::tape::scope_enter(topic_name(topic));
+    // which frame its questions are asked in (`cause::Asking`): an update brings its own, `g.frame` is still the last one
+    crate::cause::at(if topic == EVENT_UPDATE { n.first().map_or(g.frame, |f| *f as c_int) } else { g.frame });
     // the work this event's handling does is done for it (`cause`): an update's is bound only where the pass answers news
     let _cause = crate::cause::Bound::new(
         (topic != EVENT_UPDATE).then(|| crate::cause::Cause { topic, unit: n.first().copied().unwrap_or(-1.0) as c_int, frame: g.frame }),

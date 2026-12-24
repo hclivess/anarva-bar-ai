@@ -62,7 +62,7 @@ def build():
 
 def run(exe, game, to):
     path, _, team = game.partition(":")
-    args = [exe, os.path.join(ROOT, path), "--team", team or "0", "--grep", "ANV-TIME,ANV-PICK,ANV-PLAN,ANV-SEARCH"]
+    args = [exe, os.path.join(ROOT, path), "--team", team or "0", "--grep", "ANV-TIME,ANV-PICK,ANV-PLAN,ANV-SEARCH,ANV-ASKING"]
     if to:
         args += ["--to", to]
     t0 = time.time()
@@ -108,7 +108,8 @@ def run(exe, game, to):
             x = again.setdefault(name, [0, 0])
             x[0] += int(a)
             x[1] += int(k)
-    return rows, parts, worst_jobs, time.time() - t0, picks, engine_ms, asked, again
+    asking = "\n".join(l for l in out.splitlines() if "[ANV-ASKING]" in l)   # the frames asked in (`calls_gate.asking`)
+    return rows, parts, worst_jobs, time.time() - t0, picks, engine_ms, asked, again, asking
 
 
 # Facts of the game that never change once read: asked twice is a question for an answer already had (owner, 2026-12-02:
@@ -269,7 +270,7 @@ def main():
     failed = False
     unmeasured = []
     for game in a.games:
-        rows, parts, worst_jobs, secs, picks, engine_ms, asked, again = run(exe, game, a.to)
+        rows, parts, worst_jobs, secs, picks, engine_ms, asked, again, _ = run(exe, game, a.to)
         failed |= ask_gate(game, asked, again)
         if engine_ms is None:
             unmeasured.append(game)

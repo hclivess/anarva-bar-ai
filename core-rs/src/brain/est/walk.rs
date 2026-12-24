@@ -279,6 +279,7 @@ impl Brain {
         self.job_ms.borrow_mut().entry(name).or_insert((0.0, 0)).1 += 1;
         let by = self.scope.borrow().last().copied().unwrap_or("-");
         self.asked_by.borrow_mut().entry((name, by)).or_insert((0.0, 0)).1 += 1;
+        crate::cause::asked(name, by);
     }
 
     /// The one door for how far a unit of `d` walks from `from` to `to` (`walk_secs` is this over a speed): the ground's

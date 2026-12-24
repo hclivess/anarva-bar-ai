@@ -9,6 +9,10 @@ v1a94 (42 minutes, a losing late game: its hunt for raiders asked 38,564 walks a
 so v1a80 alone hid it, 2026-12-24). It fails too when the questions at the doors together pass `perf_check.ALL_MAX` in a
 minute: the parts were judged one by one, and "265,000 questions a minute" was no line of its own.
 
+And questions are asked in at most one frame of any 30 (`cause::ASK_FRAMES`; owner, 2026-12-24: "did you already make it
+illegal to send questions every frame??? do that now,1 per 30 max gate"): `[ANV-ASKING]` counts the frames that asked too
+soon after another, our own look-ups and the engine's questions alike, with who asked. One such frame fails.
+
     python -I tools/calls_gate.py                      # both late games, to their ends
     python -I tools/calls_gate.py --log <file>         # an `[ANV-TIME]` log already made
 """
@@ -80,6 +84,34 @@ def doors(parts):
     return peak, at, sum(n > perf_check.ALL_MAX for n in sums.values())
 
 
+def asking(text):
+    """[(minute's frame, frames asked in, early ones, early questions, {asker: questions})] from `[ANV-ASKING]` lines"""
+    return [(int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)),
+             {k: int(n) for k, n in re.findall(r"([^,\s]+):(\d+)", m.group(5))})
+            for m in re.finditer(r"\[ANV-ASKING\] f=(\d+) frames=(\d+) early=(\d+) questions=(\d+) by=(\S+)", text)]
+
+
+def judge_asking(text, name):
+    """Tells the frames that asked within 30 of another and who asked in them; whether there were none. A log without the
+    count fails: nothing says it kept to it"""
+    rows = asking(text)
+    if not rows:
+        print(f"asking gate, {name}: not counted in this version (no [ANV-ASKING] line)")
+        return False
+    frames, early, qs = (sum(r[i] for r in rows) for i in (1, 2, 3))
+    worst = max(rows, key=lambda r: r[2])
+    s = worst[0] // perf_check.FPS
+    print(f"asking gate, {name}: {early:,} of {frames:,} asking frames came within 30 frames of another ({qs:,} questions); "
+          f"worst minute to {s // 60}:{s % 60:02}, {worst[2]:,} of {worst[1]:,}")
+    by = {}
+    for r in rows:
+        for k, n in r[4].items():
+            by[k] = by.get(k, 0) + n
+    for k, n in sorted(by.items(), key=lambda x: -x[1])[:SHOWN]:
+        print(f"  {k:32} {n:>12,} asked too soon")
+    return early == 0
+
+
 def judge(parts, name):
     """Tells one game's parts and questions at a limit; whether it has none"""
     if not parts:
@@ -101,11 +133,15 @@ def main():
     ap.add_argument("--log")
     a = ap.parse_args()
     if a.log:
-        ok = judge(read(open(a.log, encoding="utf-8", errors="replace").read()), os.path.basename(a.log))
+        text = open(a.log, encoding="utf-8", errors="replace").read()
+        ok = all([judge(read(text), os.path.basename(a.log)), judge_asking(text, os.path.basename(a.log))])
     else:
         exe = perf_check.build()
         # every game is judged before the verdict: one failing never hides the other
-        ok = all([judge(perf_check.run(exe, game, to)[1], f"{game} to {to}") for game, to in GAMES])
+        ok = True
+        for game, to in GAMES:
+            got = perf_check.run(exe, game, to)
+            ok = all([ok, judge(got[1], f"{game} to {to}"), judge_asking(got[8], f"{game} to {to}")])
     print("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)
 

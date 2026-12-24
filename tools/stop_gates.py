@@ -115,6 +115,8 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              reach `perf_check.PART_MAX`. perf_check judged the two gate tapes only, and the rule's "read every real
              game's jobs against the same rates" stood ungated: v1a63 ran 71,028 calls a minute against 35,000 and was
              installed and played on
+    asking   questions in more than one frame of any 30 (owner, 2026-12-24: "did you already make it illegal to send
+             questions every frame??? do that now,1 per 30 max gate"), our own look-ups and the engine's: `[ANV-ASKING]`
     trade    metal of theirs killed for each of ours lost (finished units), to a minute's end, under every same-map
              winner's at that minute who had lost as much by then, by more than 20%. The in-memory truth or the real
              game's deep capture; the winners' captures. Added on the owner's word of 2026-12-18 ("add as many new gates as
@@ -217,7 +219,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "asking", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -841,6 +843,7 @@ def check(path, mapname=MAP, back=False):
     forecast(w, text)
     raids_closed(w, text)
     lean(w, text)
+    asking(w, text)
     stuck(w, text)
     marched(w, text)
     army_gates(w, os.path.dirname(path), mapname)
@@ -1023,6 +1026,19 @@ def lean(w, text):
                    f"{perf_check.PART_MAX})")
             return
 
+
+
+def asking(w, text):
+    """`asking`: questions in more than one frame of any 30 (`cause::ASK_FRAMES`), our look-ups and the engine's alike, from
+    the game's own `[ANV-ASKING]` lines. A log from before the count has none and is not judged here"""
+    import calls_gate
+    for f, frames, early, qs, by in calls_gate.asking(text):
+        if early:
+            top = sorted(by.items(), key=lambda x: -x[1])[:5]
+            w.fail("asking", f // 30, "questions asked in more than one frame of any 30",
+                   f"f={f} {early} of {frames} asking frames came within 30 of another, {qs} questions: "
+                   + ", ".join(f"{k}={n}" for k, n in top))
+            return
 
 
 def marched(w, text):

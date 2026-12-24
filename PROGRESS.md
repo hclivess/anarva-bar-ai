@@ -19,6 +19,11 @@ and [TACTICS.md](TACTICS.md).
 - **The practice games are still not the real ones.** With the BARb fault below fixed, they still kill about twice what the
   real games do from 11:00 on. No practice result says how a version does against a real opponent.
 
+- **Questions in at most one frame of any 30** (owner: "do that now,1 per 30 max gate"): the gate `asking`, counting our own
+  look-ups and the engine's (`[ANV-ASKING]`). Nothing keeps to it yet. The stripped branch replayed: v1a94 asked too soon
+  in 8,200 of 10,376 asking frames, v1a80 in 15,761 of 17,384. Every gate run and every new game fails on it until all
+  asking is done in one shared frame.
+
 ### The owner's three lost games against players
 
 Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Salt Reef (30:59).

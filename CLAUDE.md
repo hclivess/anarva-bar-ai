@@ -131,6 +131,9 @@ per 10 frames max" / "NOTHING EVER UNDER 1 PER FRAME" / "NOT MORE THAN 250 WHATE
   - one engine walk per 10 frames, all askers together (`WALK_FRAMES`);
   - no part 390 times a game minute or more (`PART_MAX`; owner, 2026-12-22: "you are not allowed to call anything 390 times a minute, your gates should tell you that");
   - at most 35,000 calls a game minute all together (`ALL_MAX`; owner, 2026-12-15: "move it form 18000 to 35000").
+  - questions, our own look-ups and the engine's alike, in at most one frame of any 30 (`cause::ASK_FRAMES`, `[ANV-ASKING]`,
+    the gate `asking`; owner, 2026-12-24: "did you already make it illegal to send questions every frame??? do that now,1
+    per 30 max gate").
 
   An event's work is spread over slots, never done all in its frame.
 - **Event-based.** Re-decide when an event says an input changed, or on a named change. Never on a timer, and never

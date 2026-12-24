@@ -2,6 +2,8 @@
 
     python -I tools/tool_tests.py
 """
+import contextlib
+import io
 import os
 import re
 import sqlite3
@@ -156,6 +158,37 @@ class Lean(unittest.TestCase):
     def test_fewer_is_not(self):
         """the opposite case: many parts, each under the limit"""
         self.assertEqual(self.told("raid.front=3109/389 plans=40/122"), [])
+
+
+class Asking(unittest.TestCase):
+    """`asking` and `calls_gate` refuse questions in more than one frame of any 30 (owner, 2026-12-24: "did you already make
+    it illegal to send questions every frame??? do that now,1 per 30 max gate")"""
+
+    BAD = "[ANV-ASKING] f=1800 frames=120 early=60 questions=900 by=sum.line@tower:600,engine@w.own:300\n"
+    GOOD = "[ANV-ASKING] f=1800 frames=60 early=0 questions=0 by=-\n"
+
+    @staticmethod
+    def told(text):
+        import calls_gate
+        class Fails(list):
+            def fail(self, *a):
+                self.append(a[0])
+        w = Fails()
+        stop_gates.asking(w, text)
+        with contextlib.redirect_stdout(io.StringIO()):
+            return list(w), calls_gate.judge_asking(text, "x")
+
+    def test_early_frames_are_refused(self):
+        self.assertEqual(self.told(self.GOOD + self.BAD), (["asking"], False))
+
+    def test_one_frame_in_thirty_passes(self):
+        self.assertEqual(self.told(self.GOOD), ([], True))
+
+    def test_a_replay_without_the_count_fails(self):
+        self.assertEqual(self.told("[ANV-TIME] f=1800 jobs ms/calls: plans=1/1\n"), ([], False))
+
+    def test_the_gate_is_listed(self):
+        self.assertIn("asking", stop_gates.GATES)
 
 
 class Doors(unittest.TestCase):
