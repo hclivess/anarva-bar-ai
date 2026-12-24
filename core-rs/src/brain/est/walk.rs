@@ -415,8 +415,17 @@ impl Brain {
 
     /// Whether builder kind `b` can work at `to` coming from `from`: in its build reach already, or some ground it moves on
     /// comes within that reach of `to` (`start::works_at`). Without it a trip ended at the ground nearest `to` however far
-    /// off, and every tree and spot inland was a ship's (owner, 2026-12-22: "you are sending sea constructors to land")
+    /// off, and every tree and spot inland was a ship's (owner, 2026-12-22: "you are sending sea constructors to land").
+    /// One shut in by our buildings works only at what it reaches from in there (`pens`): sent off to site after site it
+    /// stood 18 minutes (Angel Crossing, 2026-12-24)
     fn can_work(&self, b: &Def, from: Vec3, to: Vec3) -> bool {
+        // (no pen on nearly every call: nothing is looked up then)
+        if !b.flies && !self.pens.is_empty() {
+            let pt = self.ground.get().map_or(b.path_type, |gr| gr.canon(b.path_type));
+            if let Some(p) = self.pens.iter().find(|p| p.pt == pt && p.holds(from)) {
+                return p.reaches(to, b.build_distance);
+            }
+        }
         b.flies
             || b.path_type < 0
             || from.d2(&to) <= b.build_distance
@@ -607,7 +616,13 @@ impl Brain {
     ///
     /// An ally's building that came up lets go only the lab sites kept on its ground or with their door on it: kept, a lab
     /// was built facing what an ally had put up since the site was chosen
+    ///
+    /// An ally's building gone may open what was shut, a site or a builder: both are asked again, as when one of ours goes
     pub fn ground_seen(&mut self, g: &Game) {
+        if std::mem::take(&mut self.world.ally_gone) {
+            self.no_reach.clear();
+            self.pens.clear();
+        }
         for (def, at, face) in std::mem::take(&mut self.world.ally_new) {
             if let Some(d) = self.def(def) {
                 self.drop_lab_sites(&crate::brain::site::body(d, at, face));

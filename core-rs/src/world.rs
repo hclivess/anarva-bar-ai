@@ -315,6 +315,8 @@ pub struct World {
     pub ally_face: BTreeMap<i32, i32>,
     /// allied buildings first read since the last look (def, where, facing): a lab site kept there is no site any more
     pub ally_new: Vec<(i32, Vec3, i32)>,
+    /// an allied building went since the last look: the ground it stood on is open (`Brain::ground_seen`)
+    pub ally_gone: bool,
     /// our allies' mobile units, by id: known, so their kind is not asked again
     pub ally_mob: std::collections::BTreeSet<i32>,
     /// each allied commander's place when first seen, its start: the spots nearer an ally's start than ours are its to
@@ -852,8 +854,10 @@ impl World {
         if allies {
             let fr: std::collections::BTreeSet<i32> =
                 g.friendly_units().into_iter().filter(|id| !self.own.contains_key(id)).collect();
+            let gone = &mut self.ally_gone;
             self.ally_bld.retain(|id, _| {
                 let stands = fr.contains(id);
+                *gone |= !stands;
                 if !stands {
                     g.falls(*id);
                 }

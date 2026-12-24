@@ -1312,6 +1312,9 @@ pub struct Brain {
     pub walk_best: BTreeMap<i32, (Vec3, f32, i32, Option<f32>)>,
     /// sites a builder of a move type walked at and never got closer to: (path type, site)
     pub no_reach: Vec<(i32, Vec3)>,
+    /// ground builders of ours are shut in on (`pen_of`): from there only what is in reach of it is a job (`can_work`).
+    /// Let go with `no_reach`, when a building goes
+    pub pens: Vec<site::Pen>,
     /// builder -> the foes its safety fight took on, each with its distance when the fight began (econ::safety)
     pub engaged: BTreeMap<i32, Vec<(i32, f32)>>,
     /// build orders watched frame by frame until they are held or let go: (builder, frame, def, place, held yet)
@@ -2155,6 +2158,7 @@ impl Brain {
             leave_claim: BTreeMap::new(),
             walk_best: BTreeMap::new(),
             no_reach: Vec::new(),
+            pens: Vec::new(),
             engaged: BTreeMap::new(),
             order_watch: Vec::new(),
             dirty: true,
@@ -6102,6 +6106,7 @@ impl Brain {
                 // for good, one walled-in walk barred the only lab site for the rest of the game (vs96: barred at f=24510,
                 // the walls died at f=27000, no lab offered in 636 picks to the end)
                 self.no_reach.clear();
+                self.pens.clear();
             }
         }
         self.engaged.remove(&u);
@@ -8477,6 +8482,7 @@ impl Brain {
             // and 461 of the cuts in sim self141 11:00-13:00, while their finished buildings destroyed freed nothing)
             self.forget_ground(at, d, None, true);
             self.no_reach.clear();
+            self.pens.clear();
         }
         // a launcher of a nuke that landed killed: the blasts known are its (`nuked`)
         if let Some(d) = self.world.enemies.get(&e).filter(|x| x.id >= 0).and_then(|x| self.defs.get(x.def)) {

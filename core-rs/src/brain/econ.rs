@@ -9528,13 +9528,34 @@ impl Brain {
         }
         for (u, pt, pos, best, secs, inputs) in stuck {
             g.log(&format!("[ANV-STUCK] f={} #{u} site ({:.0},{:.0}) best={best:.0} for {secs:.0} s: out of reach{inputs}", g.frame, pos.x, pos.z));
-            self.no_reach.push((pt, pos));
+            // whose fault it is: a builder shut in reaches no site, and the site is let be for the others. Barred each time,
+            // the Commander shut in on Angel Crossing (2026-12-24, 10:06) closed good sites to its whole kind for 18 minutes
+            let eco = self.eco(g);
+            let pen = self.pen_of(g, &eco, u);
+            let door = pen.as_ref().and_then(|p| p.1);
+            match pen {
+                Some((pen, _)) => {
+                    g.log(&format!("[ANV-PEN] f={} #{u} shut in on {} squares{inputs} doors={} takes {}", g.frame, pen.squares.len(), pen.doors.len(),
+                        door.map_or("none".to_string(), |d| format!("#{d}"))));
+                    // one a place: what was read there before is this one's
+                    self.pens.retain(|p| p.pt != pen.pt || !pen.squares.iter().any(|s| p.squares.binary_search(s).is_ok()));
+                    self.pens.push(pen);
+                }
+                None => self.no_reach.push((pt, pos)),
+            }
             self.walk_best.remove(&u);
             self.claims.retain(|c| c.2 != u);
             self.stop_unit(g, u, "job");
             if let Some(o) = self.world.own.get_mut(&u) {
                 o.job = Job::None;
                 o.spend = 0.0;
+            }
+            // and the way is opened, by the builder itself: nothing else it can do from in there is worth its getting out
+            if let Some((id, at)) = door.and_then(|d| self.world.own.get(&d)).map(|x| (x.id, x.pos)) {
+                if self.chain(g, u, "job") {
+                    g.reclaim_unit(u, id, 0);
+                    self.eats_now(g.frame, u, at);
+                }
             }
         }
         let army: Vec<Vec3> = self

@@ -446,6 +446,118 @@ pub fn walls_read(blocks: &[Block], new: Block, walkers: &[Walker], ground: Opti
     (walled, Some(WallRead { win: chain, wf, read }))
 }
 
+/// Ground a builder can't walk out of (`shut_in`)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pen {
+    /// the move type shut in
+    pub pt: i32,
+    /// where its middle can stand in there (heightmap squares), sorted
+    pub squares: Vec<(i32, i32)>,
+    /// the buildings, by their place among those asked, each of which taken away alone lets it out
+    pub doors: Vec<usize>,
+}
+
+impl Pen {
+    /// Whether `p` lies in the pen. One square off counts: a builder is pushed about within its own square
+    pub fn holds(&self, p: Vec3) -> bool {
+        let (x, z) = ((p.x / 8.0).floor() as i32, (p.z / 8.0).floor() as i32);
+        (-1..=1).any(|i| (-1..=1).any(|j| self.squares.binary_search(&(x + i, z + j)).is_ok()))
+    }
+
+    /// Whether a builder in there comes within `reach` of `to`
+    pub fn reaches(&self, to: Vec3, reach: f32) -> bool {
+        self.squares.iter().any(|&(x, z)| Vec3::new(x as f32 * 8.0 + 4.0, 0.0, z as f32 * 8.0 + 4.0).d2(&to) <= reach)
+    }
+}
+
+/// Whether the walker `k` standing at `at` is shut in by the buildings `blocks` and the ground, and what lets it out. None
+/// when it walks out: it gets `LAND_SQUARES` from where it stands, the bound of every pocket looked for here. Asked of a
+/// late builder with no way to its site: the site may be open and the builder the one shut in. On Angel Crossing
+/// (2026-12-24) our Commander stood behind its own Wind Turbine from 10:06 to 28:32, and each site it was sent to was
+/// barred to every builder of its kind
+pub fn shut_in(ground: &Ground, k: Walker, at: Vec3, blocks: &[Block]) -> Option<Pen> {
+    let stands = ground.stander(k.pt)?;
+    let w = k.w.max(1);
+    let half = LAND_SQUARES + w;
+    let n = 2 * half + 1;
+    // the grid's first square, the builder's own in the middle
+    let (gx, gz) = ((at.x / 8.0).floor() as i32 - half, (at.z / 8.0).floor() as i32 - half);
+    let win = Rect2 { x0: gx as f32 * 8.0, x1: (gx + n) as f32 * 8.0, z0: gz as f32 * 8.0, z1: (gz + n) as f32 * 8.0 };
+    let near: Vec<usize> = (0..blocks.len()).filter(|&i| blocks[i].overlaps(&win)).collect();
+    // how many buildings block each square
+    let mut full = vec![0u8; (n * n) as usize];
+    let stamp = |full: &mut [u8], b: &Block, up: bool| {
+        let (bx, bz) = ((b.x0 / 8.0).round() as i32, (b.z0 / 8.0).round() as i32);
+        for z in bz.max(gz)..((b.z1 / 8.0).round() as i32).min(gz + n) {
+            for x in bx.max(gx)..((b.x1 / 8.0).round() as i32).min(gx + n) {
+                if b.shape.blocks((x - bx) as usize, (z - bz) as usize) {
+                    let c = &mut full[((z - gz) * n + x - gx) as usize];
+                    *c = if up { *c + 1 } else { *c - 1 };
+                }
+            }
+        }
+    };
+    for &i in &near {
+        stamp(&mut full, &blocks[i], true);
+    }
+    // its middle on square (x, z) of the grid: its footprint clear of buildings, and ground it stands on
+    let fits = |full: &[u8], x: i32, z: i32| {
+        let (x0, z0) = (x - w / 2, z - w / 2);
+        x0 >= 0
+            && z0 >= 0
+            && x0 + w <= n
+            && z0 + w <= n
+            && stands(gx + x, gz + z)
+            && (z0..z0 + w).all(|j| (x0..x0 + w).all(|i| full[(j * n + i) as usize] == 0))
+    };
+    // the ground it walks from `s`, none once it is out
+    let flood = |full: &[u8], s: (i32, i32)| -> Option<Vec<(i32, i32)>> {
+        let mut met = vec![false; (n * n) as usize];
+        met[(s.1 * n + s.0) as usize] = true;
+        let mut all = vec![s];
+        let mut next = 0;
+        while next < all.len() {
+            let (x, z) = all[next];
+            next += 1;
+            if (x - half).abs() >= LAND_SQUARES || (z - half).abs() >= LAND_SQUARES {
+                return None;
+            }
+            for (a, b) in [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)] {
+                if !met[(b * n + a) as usize] && fits(full, a, b) {
+                    met[(b * n + a) as usize] = true;
+                    all.push((a, b));
+                }
+            }
+        }
+        Some(all)
+    };
+    // where it stands, or the nearest square within its own width it fits on: one pressed against a building reads as
+    // standing in its edge. One that fits nowhere there is not judged
+    let s = (0..=w).find_map(|r| {
+        let ring = (-r..=r).flat_map(|j| (-r..=r).map(move |i| (i, j))).filter(|(i, j)| i.abs().max(j.abs()) == r);
+        ring.filter(|&(i, j)| fits(&full, half + i, half + j)).min_by_key(|&(i, j)| (i * i + j * j, i, j))
+    })?;
+    let s = (half + s.0, half + s.1);
+    let pen = flood(&full, s)?;
+    // a door is a building beside the pen: within the walker's width of a square of it
+    let reach = w as f32 * 8.0;
+    let (x0, x1) = pen.iter().fold((i32::MAX, i32::MIN), |a, p| (a.0.min(p.0), a.1.max(p.0)));
+    let (z0, z1) = pen.iter().fold((i32::MAX, i32::MIN), |a, p| (a.0.min(p.1), a.1.max(p.1)));
+    let e = |g: i32, v: i32| (g + v) as f32 * 8.0;
+    let about = Rect2 { x0: e(gx, x0) - reach, x1: e(gx, x1 + 1) + reach, z0: e(gz, z0) - reach, z1: e(gz, z1 + 1) + reach };
+    let mut doors = Vec::new();
+    for &i in near.iter().filter(|&&i| blocks[i].overlaps(&about)) {
+        stamp(&mut full, &blocks[i], false);
+        if flood(&full, s).is_none() {
+            doors.push(i);
+        }
+        stamp(&mut full, &blocks[i], true);
+    }
+    let mut squares: Vec<(i32, i32)> = pen.into_iter().map(|(x, z)| (gx + x, gz + z)).collect();
+    squares.sort_unstable();
+    Some(Pen { pt: k.pt, squares, doors })
+}
+
 /// Whether a building at `new` cuts off ground a walker `w` squares wide could stand on, among our buildings `blocks`:
 /// in a window about it (its own half and two walker widths beyond), the squares a walker's footprint fits on that reach
 /// the window's edge without it and no longer do with it. Ground already cut off before is not this building's doing.
@@ -899,6 +1011,47 @@ impl Brain {
             Some(block(g, u, c.1, face))
         }));
         v
+    }
+
+    /// The ground builder `u` is shut in on, if it is (`shut_in`), and the building of ours to take away to let it out: of
+    /// those that do alone, the one that costs least to put up again, if that is less than the builder is worth. The metal
+    /// comes back with the reclaim (`unitEfficiency` 1), so its price is its energy and the work. A lab is never taken
+    /// here, whatever it holds: whether one is eaten is the labs' own decision (`eat`). An ally's building is let be
+    pub fn pen_of(&self, g: &Game, eco: &super::econ::Eco, u: i32) -> Option<(Pen, Option<i32>)> {
+        let o = self.world.own.get(&u)?;
+        let d = self.def(o.def)?;
+        let ground = self.ground.get()?;
+        // what stands, not what is planned (`own_bodies` holds both): a plan shuts nobody in
+        let (mut ids, mut blocks): (Vec<i32>, Vec<Block>) = self
+            .world
+            .own
+            .values()
+            .filter_map(|x| {
+                let b = self.def(x.def).filter(|b| !b.mobile)?;
+                Some((x.id, block(g, b, x.pos, if b.factory { g.unit_facing(x.id) } else { 0 })))
+            })
+            .unzip();
+        blocks.extend(self.ally_bodies(g));
+        ids.resize(blocks.len(), -1);
+        let k = Walker { w: d.xsize.max(d.zsize).max(d.move_xsize), pt: ground.canon(d.path_type) };
+        let pen = shut_in(ground, k, o.pos, &blocks)?;
+        let door = pen
+            .doors
+            .iter()
+            .filter_map(|&i| {
+                let x = self.world.own.get(&ids[i])?;
+                let b = self.def(x.def).filter(|b| !b.factory)?;
+                Some((b.cost_e * eco.p_e + self.work_price(b, d, eco), x.id))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            .filter(|&(lost, _)| lost < self.priced(d, eco))
+            .map(|(_, id)| id);
+        Some((pen, door))
+    }
+
+    /// What builder `d`'s time to put `b` up again is worth: the builder's own price, over the work that made it
+    fn work_price(&self, b: &crate::defs::Def, d: &crate::defs::Def, eco: &super::econ::Eco) -> f32 {
+        if d.build_time > 0.0 { self.priced(d, eco) * b.build_time / d.build_time } else { 0.0 }
     }
 
     /// The ground the buildings claimed (`claims`) take, as a key: what each is and where, not who builds it (a builder
@@ -2323,6 +2476,44 @@ mod land_walls_tests {
         let guard = at(6016.0, 6544.0, 4.0);
         assert!(!shuts(&theirs, guard));
         assert!(shuts(&[&theirs[..], &others[..]].concat(), guard));
+    }
+
+    /// Angel Crossing 10:06 to 28:32 (2026-12-24): our Commander behind our own Wind Turbine. It is the builder that is
+    /// shut in, and that turbine lets it out. The opposite: with the turbine not there it walks off, so a site it can't
+    /// get to is the site's fault; and its own kind of ground alone, no building about, shuts nobody in
+    #[test]
+    fn a_builder_shut_in_is_told_from_a_site_shut() {
+        let ring = [
+            at(6408.0, 6840.0, 6.0), at(6344.0, 7016.0, 6.0), at(6568.0, 6904.0, 6.0), at(6344.0, 6920.0, 6.0),
+            at(6464.0, 6864.0, 8.0), at(6440.0, 6920.0, 6.0), at(6440.0, 7016.0, 6.0), at(6632.0, 6824.0, 6.0),
+            at(6536.0, 7016.0, 6.0), at(6568.0, 6840.0, 6.0), at(6392.0, 7064.0, 6.0), at(6616.0, 7064.0, 6.0),
+            at(6272.0, 7040.0, 4.0), at(6688.0, 6912.0, 12.0), at(6464.0, 6960.0, 4.0), at(6696.0, 7000.0, 6.0),
+            at(6632.0, 7016.0, 6.0), at(6584.0, 6984.0, 6.0), at(6440.0, 7208.0, 6.0), at(6504.0, 7064.0, 6.0),
+        ];
+        // the map's side of `W` squares is short of this place: the same buildings, moved onto it
+        let (dx, dz) = (-5600.0, -6000.0);
+        let on = |v: &[Block]| -> Vec<Block> {
+            v.iter().map(|r| b(r.x0 + dx, r.x1 + dx, r.z0 + dz, r.z1 + dz)).collect()
+        };
+        let (g, com) = (land(&|_, _| false), Vec3::new(6495.0 + dx, 0.0, 6992.0 + dz));
+        let pen = shut_in(&g, CAR[0], com, &on(&ring)).expect("the Commander can't get out");
+        assert!(pen.doors.contains(&(ring.len() - 1)), "the turbine lets it out: {:?}", pen.doors);
+        assert!(pen.holds(com));
+        // jobs beside it are in its reach, one across the base is not
+        assert!(pen.reaches(com, 100.0) && !pen.reaches(Vec3::new(com.x + 900.0, 0.0, com.z), 145.0));
+        assert_eq!(shut_in(&g, CAR[0], com, &on(&ring[..ring.len() - 1])), None);
+        assert_eq!(shut_in(&g, CAR[0], com, &[]), None);
+    }
+
+    /// A cliff is the pen's other side as it is a ring's (Pinewood Derby 11:14), and none of it is a door
+    #[test]
+    fn a_builder_between_a_cliff_and_buildings_is_shut_in() {
+        let (two, last) = pocket();
+        let (all, inside) = ([two[0], two[1], last], Vec3::new(1060.0, 0.0, 1024.0));
+        let pen = shut_in(&land(&strip), CAR[0], inside, &all).expect("shut in");
+        assert_eq!(pen.doors, vec![0, 1, 2]);
+        // a kind that climbs the cliff is out
+        assert_eq!(shut_in(&land(&strip), Walker { w: 5, pt: 2 }, inside, &all), None);
     }
 
     /// The map's edge is a wall as a cliff is
