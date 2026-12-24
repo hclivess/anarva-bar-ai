@@ -42,6 +42,58 @@ impl InTime {
     }
 }
 
+/// The order `n` sites are weighed in, each with the most it can come to (`most`; none: not priced yet, so anything): the
+/// priced ones first, the most promising ahead, so the best is known before those that can't be it are asked anything
+fn by_most(sites: impl Iterator<Item = usize>, most: impl Fn(usize) -> Option<f32>) -> Vec<(f32, usize)> {
+    let (mut priced, mut rest) = (Vec::new(), Vec::new());
+    for i in sites {
+        match most(i) {
+            Some(m) => priced.push((m, i)),
+            None => rest.push((f32::INFINITY, i)),
+        }
+    }
+    priced.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    priced.extend(rest);
+    priced
+}
+
+/// Whether site `i`, that can come to `most` at most, can still be the one built on (`best`: its value and its place in the
+/// list; of equals the first in the list)
+fn can_win(best: Option<(f32, usize)>, most: f32, i: usize) -> bool {
+    best.is_none_or(|(v, b)| most > v || (most == v && i < b))
+}
+
+#[cfg(test)]
+mod by_most_tests {
+    use super::{by_most, can_win};
+
+    /// The site chosen is the one weighing every site chooses, equals too, and only those that could still be it are
+    /// weighed; the opposite: one not priced yet is always weighed, and so is one that promises more than the best is worth
+    #[test]
+    fn a_site_that_cannot_win_is_not_weighed() {
+        // what each can come to at most and what it does come to; the fifth is not priced yet
+        let sites = [(900.0f32, 100.0f32), (500.0, 400.0), (300.0, 250.0), (400.0, 400.0), (700.0, 650.0), (90.0, 80.0), (650.0, 300.0)];
+        let pick = |known: &dyn Fn(usize) -> bool, skip: bool| {
+            let (mut best, mut asked) = (None::<(f32, usize)>, Vec::new());
+            for (most, i) in by_most(0..sites.len(), |i| known(i).then_some(sites[i].0)) {
+                if skip && !can_win(best, most, i) {
+                    continue;
+                }
+                asked.push(i);
+                if can_win(best, sites[i].1, i) {
+                    best = Some((sites[i].1, i));
+                }
+            }
+            (best.map(|b| b.1), asked)
+        };
+        assert_eq!(pick(&|_| true, false).0, Some(4));
+        assert_eq!(pick(&|_| true, true), (Some(4), vec![0, 4]));
+        assert_eq!(pick(&|i| i != 4, true), (Some(4), vec![0, 6, 1, 4]));
+        // of two that come to the same the first in the list is it, whichever was weighed first
+        assert!(can_win(Some((400.0, 3)), 400.0, 1) && !can_win(Some((400.0, 1)), 400.0, 3));
+    }
+}
+
 #[cfg(test)]
 mod in_time_tests {
     use super::InTime;
@@ -357,7 +409,27 @@ impl Brain {
             // the sites are counted against the frame's ceiling (`may_take`): 8 builders' sites took 22 ms of one
             // frame (rs266 replayed, 30:00: `tower.loop=22/8`, `tower.raid=14/211`); past it the pick goes on next frame
             let n_sites = if self.may_take(SITE, cands.iter().filter(|c| here(**c)).count() as i64) { cands.len() } else { 0 };
-            for (ci, &at) in cands.iter().enumerate().take(n_sites).filter(|c| here(*c.1)) {
+            // the tower's price at a site, less what its frame there has
+            let price = |ci: usize| eco.cost(d) * (1.0 - frames.get(ci).map_or(0.0, |fr| fr.1));
+            // whether no raid comes to a priced site: none of theirs that hit ours lives, behind the front, and none is
+            // forecast, at it
+            let quiet = |s: &crate::brain::TowerSite| if !s.lead.1 && !s.next { behind.is_empty() } else { s.raid.is_empty() };
+            // a site comes to no more than all that stands behind it, held for sure, less the tower's price: known without a
+            // question where the site is priced (`TowerSite`). Those with the most behind them are weighed first, and one that
+            // can't come to the best's value is asked nothing: neither the builder's way there, nor when their raid is at it,
+            // nor who of ours is there in time. Asked at every site, that was 102,352 ways, as many raids' times twice over
+            // and 155,264 walks of our fighters in v1a80 replayed to 31:11
+            let sites = by_most((0..n_sites).filter(|&c| here(cands[c])), |c| {
+                let kept = self.tower_site.borrow().get(&(opt, cands[c].x.to_bits(), cands[c].z.to_bits())).cloned()?;
+                Some(if quiet(&kept) { f32::NEG_INFINITY } else { kept.worth - price(c) })
+            });
+            let mut best_at = None::<(f32, usize)>;
+            for (most, ci) in sites {
+                if most == f32::NEG_INFINITY || !can_win(best_at, most, ci) {
+                    continue;
+                }
+                let at = cands[ci];
+                self.tally("tower.weighed");
                 let tb = self.build_secs(eco, b.build_speed, d);
                 let tt = self.walk_own(b, at, o.pos, 0.0);
                 // the raid it fights: the first to stand at its site, or the one standing there once it is up, if
@@ -521,7 +593,11 @@ impl Brain {
                 // behind the front the raid is the one there now, its numbers read here: the same raid at every site
                 // behind, its strength against this kind of tower worked out once a pick (`behind_en`)
                 let now = !site.lead.1 && !site.next;
-                if if now { behind.is_empty() } else { site.raid.is_empty() } {
+                if quiet(&site) {
+                    continue;
+                }
+                // (priced just now: what stands behind it is known from here on)
+                if !can_win(best_at, site.worth - price(ci), ci) {
                     continue;
                 }
                 let (raid, vs_raid, stands) = if now { (&behind, &behind, &site.stands) } else { (&site.raid, &site.vs_raid, &site.stands) };
@@ -689,7 +765,7 @@ impl Brain {
                 // at the price the forecast gives its metal and energy (`Eco::cost`), as every other job's: at its fixed
                 // value a tower paid in full from a store throwing metal away, and a side whose army and lab were gone
                 // built nothing at all (sim self93 team 1 14:00-30:00, `banked=2000/2000`, no tower offered)
-                let cost = eco.cost(d) * (1.0 - own_frame.unwrap_or(0.0));
+                let cost = price(ci);
                 // the same metal as the lab's fighters: out after their build at the lab's power, then the walk; they
                 // hold the site when there before the raid has killed what stands there (as the fighters above). Their
                 // net worth here (worth they hold less their metal, never below none) is what the tower must beat
@@ -718,7 +794,8 @@ impl Brain {
                     (worth * (q * s_alt + (1.0 - q) * held_fixed - held).max(0.0) - cost * displaced).max(0.0)
                 });
                 let v = worth * gain - cost - alt;
-                if best.as_ref().is_none_or(|x| v > x.0) {
+                if can_win(best_at, v, ci) {
+                    best_at = Some((v, ci));
                     best = Some((v, at, format!("[worth={worth:.0} come={chance:.2} have={:.0} with={:.0} en={en:.0} bare={en_bare:.0} q={q:.2} fixed={held_fixed:.2}/{won_fixed:.2} guard={:.0} lab={lab_n:.1} covers={covered} frame={:.2} enw={en_with:.0} alt={alt:.0}/n{:.2}/out{:.0}/by{:.0} at={:.0},{:.0}", have.strength(), with.strength(), guard.map_or(-1.0, |x| x.1), own_frame.unwrap_or(-1.0), alt_in.0, alt_in.1, (raid_at + t_kill).max(tt + tb), at.x, at.z), worth * gain, held));
                 }
             }
