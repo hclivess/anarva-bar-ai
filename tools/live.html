@@ -527,7 +527,7 @@ function tinted(code,col){const f=(ICONS[code]||[])[0];if(!f)return null;const k
  if(!p.ok)return null;const cv=document.createElement('canvas'),x=cv.getContext('2d');cv.width=cv.height=64;x.imageSmoothingQuality='high';
  x.drawImage(p,0,0,64,64);x.globalCompositeOperation='multiply';x.fillStyle=col;x.fillRect(0,0,64,64);x.globalCompositeOperation='destination-in';x.drawImage(p,0,0,64,64);
  cv.url=cv.toDataURL();return TINTS[k]=cv}
-const swatch=(code,col)=>{const p=tinted(code,col);return p?`<img src="${p.url}" alt="">`:`<svg viewBox="-9 -9 18 18" aria-hidden=true><circle r=5 fill="${col}" /></svg>`};
+const swatch=(code,col)=>{const p=tinted(code,col);return p?`<img src="${p.url}" alt="">`:`<svg viewBox="-9 -9 18 18" aria-hidden=true><circle r=5 fill="${col}" stroke="#000" /></svg>`};
 // what stood on the field at the time shown: the last snapshot at or before it; at the end, the page's own
 const snapAt=t=>{const F=H&&H.frames;if(!F||!F.length||t*30<F[0])return -1;let lo=0,hi=F.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(F[m]<=t*30)lo=m;else hi=m-1}return lo};
 function units(){if(T==null&&(D.units||[]).length)return [D.units,(D.uframe||0)/30];const i=snapAt(at());if(i<0)return [[],null];
@@ -587,7 +587,7 @@ function renderUnits(){const [L]=units(),n={us:{},them:{}};for(const u of L)if(u
  put($('#counts'),`<div><h3><i class="sw us"></i>${esc(NM.us)}</h3>${one('us')}</div><div><h3><i class="sw them"></i>${esc(NM.them)}</h3>${one('them')}</div>`);
  // every icon on the field with the names it stands for: one icon can mean one kind of each faction
  const by={};for(const u of L){const f=(ICONS[u[1]]||[])[0]||u[1],e=by[f]=by[f]||{c:u[1],r:KEY.of[u[2]].r,n:new Set()};e.n.add(u[2])}
- put($('#mapkey'),ROLES.map(([r])=>Object.values(by).filter(e=>e.r===r).map(e=>`<span>${swatch(e.c,I.fg)}${esc([...e.n].sort().join(', '))}</span>`).join('')).join(''))}
+ put($('#mapkey'),ROLES.map(([r])=>Object.values(by).filter(e=>e.r===r).map(e=>`<span>${swatch(e.c,'#fff')}${esc([...e.n].sort().join(', '))}</span>`).join('')).join(''))}
 const light=e=>{const b=e.target.closest&&e.target.closest('.k[data-k]'),n=b?{k:b.dataset.k,s:b.dataset.sd}:null;if((n&&n.k+n.s)!==(HL&&HL.k+HL.s)){HL=n;for(const k of $('#counts').querySelectorAll('.k'))k.classList.toggle('on',!!n&&k.dataset.k===n.k&&k.dataset.sd===n.s);drawMap()}};
 $('#counts').addEventListener('pointerover',light);$('#counts').addEventListener('focusin',light);$('#counts').addEventListener('pointerleave',()=>light({target:document}));$('#counts').addEventListener('focusout',()=>light({target:document}));
 function zoom(f,e){const b=field.getBoundingClientRect(),k=Math.max(1,Math.min(12,VIEW.k*f));if(e){const dx=e.clientX-b.left-b.width/2,dz=e.clientY-b.top-b.height/2,s=VIEW.s,s2=s*k/VIEW.k;VIEW.x+=dx*(1/s-1/s2)/MAP.x;VIEW.z+=dz*(1/s-1/s2)/MAP.z}VIEW.k=k;drawMap()}

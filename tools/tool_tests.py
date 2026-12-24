@@ -630,6 +630,14 @@ class LivePage(unittest.TestCase):
         self.play("g1")
         self.assertEqual([(d[1], d[3]) for d in self.seen("g1")["deaths"]], [("them", "Grunt")])
 
+    def test_the_keys_icons_show_their_shape_in_both_themes(self):
+        """the icons carry black details: tinted with the light theme's ink every one was a black blot (owner, 2026-12-24:
+        "light theme has some issues with the unit icons"). A tint of the key is a fixed light one, never the theme's ink"""
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "live.html"), encoding="utf-8") as f:
+            page = f.read()
+        self.assertIn("swatch(e.c,'#fff')", page)
+        self.assertNotRegex(page, r"swatch\([^()]*,I\.fg\)")
+
     def test_units_are_drawn_with_the_games_own_icons(self):
         """Owner, 2026-12-24, of the shapes drawn before: "i have no idea what is what". Off a package made here: a kind
         whose picture is missing is left out, a file the table does not name is not served, no game installed is no error."""
