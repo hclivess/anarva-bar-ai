@@ -802,7 +802,7 @@ Every gate the code must pass, in one place. **Refuses** withholds the stamp (`t
 | fixed facts | `perf_check.py` | a fixed fact (a def, the ground, the map) asked twice | refuses |
 | growth | `perf_check.py` | questions, or questions asked again, a unit in use above the first half's busiest minutes | refuses |
 | 390 a minute | `perf_check.py` | any part at 390 calls a game minute or more (`PART_MAX`; owner, 2026-12-22: "you are not allowed to call anything 390 times a minute, your gates should tell you that"; 2,160 before) | refuses |
-| 390 a minute, late game | `calls_gate.py` | the same limit on a late 1v1 replayed (`runs/v1a80/g00:0 --to 31:11`), before the memory game is played, the walk questions counted at their doors (`ask.walk`, `ask.home`, `ask.reach`, `ask.near`, `ask.flood`) in all and by the part that asked (owner, 2026-12-22, of 48.6 million walk questions in 31 minutes: "a gate should catch this") | refuses |
+| 390 a minute, late game | `calls_gate.py` | the same limit on two late games replayed (`runs/v1a80/g00:0 --to 31:11`, `runs/v1a94/g00:0 --to 41:55`), and 35,000 a minute for all questions together, before the memory game is played, the walk questions counted at their doors (`ask.walk`, `ask.home`, `ask.reach`, `ask.near`, `ask.flood`) in all and by the part that asked (owner, 2026-12-22, of 48.6 million walk questions in 31 minutes: "a gate should catch this") | refuses |
 | 35,000 a minute | `perf_check.py` | all parts together over 35,000 calls a game minute (`ALL_MAX`; owner, 2026-12-15) | refuses |
 | engine time | `perf_check.py` | a tape without the engine's time (`UNMEASURED`) | refuses |
 | walk rate | the Brain (`engine_walk`) | more than one engine walk per 10 frames, all askers together (`WALK_FRAMES`): refused in the code, the walk waits for the next slot | built in |
@@ -1346,7 +1346,8 @@ jobs`) stay on the wall clock, since a cycle read at every part's entry and exit
 `python -I tools/perf_check.py runs/rs275/g00:0 [--to 40:00] [--cost]`
 
 #### `calls_gate.py`: nothing 390 times a game minute, on a late game
-Replays v1a80's tape to 31:11 through the current code and fails on every part or inner question at `perf_check.PART_MAX`
+Replays v1a80's tape to 31:11 and v1a94's to 41:55 through the current code. Fails when the questions at all doors together
+(`ask.*`) pass `perf_check.ALL_MAX` in a minute, and on every part or inner question at `perf_check.PART_MAX`
 in any minute, worst first, with its peak minute, how many minutes were at the limit and the total. `--log <file>` reads
 a log already replayed. `gate.py` runs it before the memory game: the older checks came after a won game, and were
 never reached by a version that lost it.

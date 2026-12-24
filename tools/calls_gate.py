@@ -3,10 +3,13 @@
 Owner, 2026-12-22: "48.6 million walk questions in 31 minutes, peaking at 4,985,417 in one minute - a gate should catch
 this, absolutely unacceptable". `lean` and `perf_check` hold the same limit (`perf_check.PART_MAX`) and neither told it:
 the walks had no count, and both run after the in-memory game is won, so a build that lost it (candidate `in`, 2026-12-22)
-was never asked. This one replays a recorded real game (v1a80, 31 minutes, 291 places of ours late) through the current code
-and lists every part and every question at its one door (`ask.*`, `Brain::tally`) at the limit or over, the worst first.
+was never asked. This one replays two recorded real games through the current code and lists every part and every question at
+its one door (`ask.*`, `Brain::tally`) at the limit or over, the worst first: v1a80 (31 minutes, 291 places of ours late) and
+v1a94 (42 minutes, a losing late game: its hunt for raiders asked 38,564 walks a minute at 38:00 and 5,580 at most in v1a80,
+so v1a80 alone hid it, 2026-12-24). It fails too when the questions at the doors together pass `perf_check.ALL_MAX` in a
+minute: the parts were judged one by one, and "265,000 questions a minute" was no line of its own.
 
-    python -I tools/calls_gate.py                      # the late game, to 31:11
+    python -I tools/calls_gate.py                      # both late games, to their ends
     python -I tools/calls_gate.py --log <file>         # an `[ANV-TIME]` log already made
 """
 import argparse
@@ -17,8 +20,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import perf_check  # noqa: E402
 
-# which recorded game it is read on, a tool setting: the longest 1v1 tape of the game version now played
-GAME, TO = "runs/v1a80/g00:0", "31:11"
+# which recorded games it is read on, a tool setting: long tapes of the game version now played, one crowded, one losing late
+GAMES = [("runs/v1a80/g00:0", "31:11"), ("runs/v1a94/g00:0", "41:55")]
 SHOWN = 40
 
 
@@ -38,24 +41,42 @@ def over(parts):
     return sorted(((p, at, mins, tot, k) for k, (p, at, mins, tot) in seen.items() if mins), reverse=True)
 
 
+def doors(parts):
+    """(most questions at all the doors together in one minute, that minute's frame, minutes over `ALL_MAX`): a door's own
+    count (`ask.walk`), without its shares by who asked (`ask.walk@tower`), which it holds already"""
+    sums = {f: sum(n for _, n, k in ps if k.startswith("ask.") and "@" not in k) for f, ps in parts.items()}
+    peak, at = max(((n, f) for f, n in sums.items()), default=(0, 0))
+    return peak, at, sum(n > perf_check.ALL_MAX for n in sums.values())
+
+
+def judge(parts, name):
+    """Tells one game's parts and questions at a limit; whether it has none"""
+    if not parts:
+        print(f"calls gate, {name}: no `[ANV-TIME] jobs` line to read")
+        return False
+    bad, (peak, at, mins) = over(parts), doors(parts)
+    s = at // perf_check.FPS
+    print(f"calls gate, {name}: {len(bad)} part(s) or question(s) at {perf_check.PART_MAX} calls a game minute or more")
+    print(f"  all questions together           {peak:>10,} in the minute to {s // 60}:{s % 60:02}, {mins:>2} of {len(parts)} minutes "
+          f"over {perf_check.ALL_MAX:,}")
+    for peak, at, mins, total, k in bad[:SHOWN]:
+        s = at // perf_check.FPS
+        print(f"  {k:32} {peak:>10,} in the minute to {s // 60}:{s % 60:02}, {mins:>2} of {len(parts)} minutes over, {total:,} in all")
+    return not bad and doors(parts)[2] == 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--log")
     a = ap.parse_args()
     if a.log:
-        parts = read(open(a.log, encoding="utf-8", errors="replace").read())
+        ok = judge(read(open(a.log, encoding="utf-8", errors="replace").read()), os.path.basename(a.log))
     else:
-        parts = perf_check.run(perf_check.build(), GAME, TO)[1]
-    if not parts:
-        print("calls gate: no `[ANV-TIME] jobs` line to read\nFAIL")
-        sys.exit(1)
-    bad = over(parts)
-    print(f"calls gate: {len(bad)} part(s) or question(s) at {perf_check.PART_MAX} calls a game minute or more")
-    for peak, at, mins, total, k in bad[:SHOWN]:
-        s = at // perf_check.FPS
-        print(f"  {k:32} {peak:>10,} in the minute to {s // 60}:{s % 60:02}, {mins:>2} of {len(parts)} minutes over, {total:,} in all")
-    print("FAIL" if bad else "PASS")
-    sys.exit(1 if bad else 0)
+        exe = perf_check.build()
+        # every game is judged before the verdict: one failing never hides the other
+        ok = all([judge(perf_check.run(exe, game, to)[1], f"{game} to {to}") for game, to in GAMES])
+    print("PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
 
 
 if __name__ == "__main__":

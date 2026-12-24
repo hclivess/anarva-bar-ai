@@ -201,6 +201,20 @@ class Calls(unittest.TestCase):
         import calls_gate
         self.assertEqual(calls_gate.over(calls_gate.read("f=1800 jobs ms/calls: plans=40/389 ask.walk=0/389\n")), [])
 
+    def test_all_questions_together_have_their_limit(self):
+        """v1a94 and v1a80, 2026-12-24: the doors together, a door's shares by who asked not counted twice"""
+        import calls_gate
+        of = lambda walk, near: calls_gate.doors(calls_gate.read(
+            f"f=1800 jobs ms/calls: ask.walk=0/{walk} ask.walk@tower=0/{walk} ask.near=0/{near} plans=9/99999\n"))
+        self.assertEqual(of(30000, 5001), (35001, 1800, 1))
+        self.assertEqual(of(30000, 5000), (35000, 1800, 0))
+
+    def test_a_losing_late_game_is_judged_too(self):
+        """v1a80 alone hid the hunt's 38,564 walks a minute at v1a94's 38:00"""
+        import calls_gate
+        self.assertIn(("runs/v1a94/g00:0", "41:55"), calls_gate.GAMES)
+        self.assertIn(("runs/v1a80/g00:0", "31:11"), calls_gate.GAMES)
+
     def test_it_runs_before_the_game(self):
         g = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "gate.py"), encoding="utf-8").read()
         g = g[g.index("def main"):]
