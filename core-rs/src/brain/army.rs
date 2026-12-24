@@ -1864,13 +1864,19 @@ impl Brain {
             made_m / (self.now - f as f32 / super::FPS).max(1.0 / super::FPS)
         });
         // their soonest ground fighter's walk between the bases, over the ground each walks
-        let meet = self
+        // (the quickest on the line first: only those that can still be the soonest are walked, `meet_secs`)
+        let foes: Vec<&Def> = self
             .their_options()
             .into_iter()
             .filter_map(|i| self.def(i))
             .filter(|d| self.is_fighter(d) && !d.flies && d.speed > 0.0)
-            .map(|d| self.walk_own(d, self.enemy_home, self.home, 0.0))
-            .fold(f32::INFINITY, f32::min);
+            .collect();
+        let meet = super::est::walk::nearest_of(
+            foes.len(),
+            |i| self.line_own(foes[i], self.enemy_home, self.home, 0.0),
+            |i| self.walk_own(foes[i], self.enemy_home, self.home, 0.0),
+        )
+        .map_or(f32::INFINITY, |x| x.0);
         // none walks to us: they meet no sooner than the horizon, so what we add over it is counted
         let meet = meet.min(self.h);
         let budget = (rate * meet).min(self.m_inc * meet);
