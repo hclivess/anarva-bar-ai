@@ -7,6 +7,75 @@ use crate::brain::jobs::{JobCtx, Then};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
 
+/// Which of our fighters hold a site in time, each holding only the site it reaches first (`job_tower`). A fighter's site
+/// is sought when a site it could reach in time first asks, once for each clump
+struct InTime {
+    /// the first fighter of each one's clump
+    first: Vec<usize>,
+    /// the site a clump holds, by its first fighter
+    site: Vec<std::cell::OnceCell<usize>>,
+}
+
+impl InTime {
+    /// The fighters by the clumps they stand in
+    fn new(clumps: impl Iterator<Item = (i32, i32, i32)>) -> Self {
+        let mut seen: crate::det::HashMap<(i32, i32, i32), usize> = Default::default();
+        let first: Vec<usize> = clumps.enumerate().map(|(k, c)| *seen.entry(c).or_insert(k)).collect();
+        let site = first.iter().map(|_| std::cell::OnceCell::new()).collect();
+        InTime { first, site }
+    }
+
+    /// Those that hold site `ci` within `t` seconds. `line`: the least seconds a fighter needs there, `nearest`: the site
+    /// it reaches first, `walk`: its seconds here over the ground
+    fn at<'a>(
+        &'a self,
+        ci: usize,
+        t: f32,
+        line: impl Fn(usize) -> f32 + 'a,
+        nearest: impl Fn(usize) -> usize + 'a,
+        walk: impl Fn(usize) -> f32 + 'a,
+    ) -> impl Iterator<Item = usize> + 'a {
+        (0..self.first.len()).filter(move |&k| {
+            let f = self.first[k];
+            line(k) <= t && *self.site[f].get_or_init(|| nearest(f)) == ci && walk(k) <= t
+        })
+    }
+}
+
+#[cfg(test)]
+mod in_time_tests {
+    use super::InTime;
+    use std::cell::Cell;
+
+    /// A fighter too far on the line for every site weighed is never asked which it holds, and a clump is asked once; the
+    /// opposite: one in time is counted at the site it reaches first and at no other
+    #[test]
+    fn a_fighter_too_far_for_every_site_is_not_asked() {
+        // fighters by where they stand on a line, two of them in one clump; sites at 0 and 100
+        let at = [10.0f32, 11.0, 90.0, 900.0];
+        let sites = [0.0f32, 100.0];
+        let t = InTime::new([(1, 0, 0), (1, 0, 0), (1, 1, 0), (1, 9, 0)].into_iter());
+        let (near, walks) = (Cell::new(0), Cell::new(0));
+        let here = |ci: usize, secs: f32| -> Vec<usize> {
+            let gap = |k: usize| (at[k] - sites[ci]).abs();
+            let nearest = |k: usize| {
+                near.set(near.get() + 1);
+                usize::from((at[k] - sites[1]).abs() < (at[k] - sites[0]).abs())
+            };
+            let walk = |k: usize| {
+                walks.set(walks.get() + 1);
+                gap(k)
+            };
+            t.at(ci, secs, gap, nearest, walk).collect()
+        };
+        assert_eq!(here(0, 95.0), vec![0, 1]);
+        assert_eq!(here(1, 95.0), vec![2]);
+        assert_eq!((near.get(), walks.get()), (2, 3));
+        assert_eq!(here(1, 5.0), Vec::<usize>::new());
+        assert_eq!(here(1, 1000.0), vec![2, 3]);
+    }
+}
+
 impl Brain {
     /// A tower where it holds ground: at an extractor of ours or on the ground their raiders cross
     pub(crate) fn job_tower(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
@@ -199,12 +268,11 @@ impl Brain {
                 };
                 crate::brain::est::walk::nearest_of(cands.len(), least, |i| reach(f, cands[i])).map(|x| x.1)
             };
-            // (fighters of a kind on one piece of ground go to the same site: asked once a clump)
-            let mut near: crate::det::HashMap<(i32, i32, i32), usize> = Default::default();
-            let holds: Vec<usize> = fighters
-                .iter()
-                .map(|f| *near.entry(crate::brain::clump(f.1.id, f.0)).or_insert_with(|| nearest(f).unwrap_or(0)))
-                .collect();
+            // (fighters of a kind on one piece of ground go to the same site: asked once a clump, of its first)
+            // asked only of those a site could count: where the raid it meets leaves the line no time, whose site the
+            // fighter holds changes nothing (`InTime`). Asked of all before any site was weighed, it was 118,000 walks over
+            // v1a94 replayed, 8,000 in the worst minute
+            let in_time = InTime::new(fighters.iter().map(|f| crate::brain::clump(f.1.id, f.0)));
             // what the tower's metal makes instead: the fighters our lab turns it into (its best fighter by the share it
             // moves, as the extractor job prices metal), which hold the site too if they get there in time, and every
             // other site and the attack besides. A player puts a tower only where the army it would have been can't be
@@ -235,14 +303,13 @@ impl Brain {
                         .map(|(fd, _)| (lp, ld.build_speed, fd))
                 })
                 .next();
-            // and the lab's next fighters stand in one place as the living ones do (`holds`): the site they reach first.
+            // and the lab's next fighters stand in one place as the living ones do (`InTime`): the site they reach first.
             // Counted at every site, each read guarded by all the lab would make until the raid had won there, and no
             // Sentry went up (sim tw1 f=8506-17296: `lab=34.9` to `40.3`, `have=6411 with=6727`, the best site below
             // nothing; one Sentry at 8:00 in vz1, vz6 and vz7 against 8, 15 and 6 of the same-map winners 57d1df6a,
             // 18a2046b and ea25036b, most within a minute of the extractor they stand at)
-            let lab_holds: Option<usize> = alt_lab.and_then(|(lp, _, fd)| {
-                nearest(&(lp, fd))
-            });
+            // (asked at the first site its line leaves it the time for)
+            let lab_holds: std::cell::OnceCell<Option<usize>> = std::cell::OnceCell::new();
             // only metal the store can't pay comes out of the lab's fighters: stored metal waits for a spender
             let displaced =
                 ((d.cost_m - eco.m_cur) / d.cost_m.max(f32::EPSILON)).clamp(0.0, 1.0);
@@ -489,12 +556,19 @@ impl Brain {
                 // within the horizon every job is valued over: a raid that can't hurt what stands there (no dps) read
                 // `t_kill` ~3e10 and every fighter "in time" (rs186: `by=32212254720` in the tower notes)
                 let t_kill = (hp / raid_dps.max(f32::EPSILON)).min(h);
-                for (_, fd) in fighters
-                    .iter()
-                    .enumerate()
-                    .filter(|(k, fd)| holds[*k] == ci && reach(fd, at) <= t_kill)
-                {
-                    let f = tower(fd.1);
+                // our fighters in time here: found once for what they add and for what the raid meets (`vs` below)
+                let ours_here: Vec<&Def> = in_time
+                    .at(
+                        ci,
+                        t_kill,
+                        |k| self.line_own(fighters[k].1, fighters[k].0, at, fighters[k].1.range_ground),
+                        |k| nearest(&fighters[k]).unwrap_or(0),
+                        |k| reach(&fighters[k], at),
+                    )
+                    .map(|k| fighters[k].1)
+                    .collect();
+                for fd in &ours_here {
+                    let f = tower(fd);
                     have = Force {
                         dps: have.dps + f.dps,
                         hp: have.hp + f.hp,
@@ -527,7 +601,10 @@ impl Brain {
                 // open extractors (sim cvseq21 f=2266: `tower:armllt@1184,3280 v=6745 [worth=4496 have=0 ... alt=0/n0.00]`
                 // against `mex v=2291`; 3 extractors at 3:00, the Comet Catcher winners 5.8)
                 let mut lab_n = 0.0f32;
-                if let Some((lp, lbp, fd)) = alt_lab.filter(|_| lab_holds == Some(ci)) {
+                if let Some((lp, lbp, fd)) = alt_lab.filter(|(lp, _, fd)| {
+                    raid_at + t_kill > self.line_own(fd, *lp, at, fd.range_ground)
+                        && *lab_holds.get_or_init(|| nearest(&(*lp, *fd))) == Some(ci)
+                }) {
                     let rate = (lbp / fd.build_time.max(f32::EPSILON))
                         .min(eco.m_inc / fd.cost_m.max(f32::EPSILON));
                     lab_n = ((raid_at + t_kill - reach(&(lp, fd), at)).max(0.0) * rate).max(0.0);
@@ -576,13 +653,7 @@ impl Brain {
                 // don't shoot back - not a tower (rs138: Grunts read `en=0` against a Sentry that outranges them, and
                 // with nothing of ours there `share(0, 0)` held half; the Grunts killed 4 extractors and the lab 2:28-5:03)
                 let mut vs = stands.clone();
-                vs.extend(
-                    fighters
-                        .iter()
-                        .enumerate()
-                        .filter(|(k, fd)| holds[*k] == ci && reach(fd, at) <= t_kill)
-                        .map(|(_, fd)| (fd.1.id, 1.0)),
-                );
+                vs.extend(ours_here.iter().map(|fd| (fd.id, 1.0)));
                 vs.extend(guard);
                 if let Some((_, _, fd)) = alt_lab.filter(|_| lab_n > 0.0) {
                     vs.push((fd.id, lab_n));
