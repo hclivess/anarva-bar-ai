@@ -101,6 +101,73 @@ mod chance_met_tests {
     }
 }
 
+/// Whether a walk ends within `t` seconds: `line` is the least it can take, `kept` its seconds once `walk` was asked. One
+/// the line says is too late is not asked (`Brain::known_by`)
+fn in_time(line: f32, t: f32, kept: &std::cell::OnceCell<f32>, walk: impl FnOnce() -> f32) -> bool {
+    line <= t && *kept.get_or_init(walk) <= t
+}
+
+/// The seconds until a fighter that sets out in `out` seconds at `pace` has walked `len`: one that set out before is there
+/// already where its walk is over (`Brain::unseen_from`)
+pub(crate) fn unseen_at(out: f32, pace: f32, len: f32) -> f32 {
+    if pace <= 0.0 { f32::INFINITY } else { (out + len / pace).max(0.0) }
+}
+
+/// Who of theirs a raid is counted from, the same for every place (`Brain::raid_side`)
+pub struct RaidSide {
+    /// each fighter on the ground we know, in the world's order: kind, where, how far it may have gone since
+    known: Vec<(i32, Vec3, f32)>,
+    /// their metal, the commander left out
+    known_m: f32,
+    /// what their raid is made of, by share (`raid_kinds`)
+    kinds: Vec<(i32, f32)>,
+    com_known: bool,
+}
+
+/// A raid as one place reads it (`Brain::raid_place`): each known fighter's seconds there, in `RaidSide::known`'s order,
+/// asked when first needed
+pub struct RaidPlace {
+    side: std::rc::Rc<RaidSide>,
+    walks: Vec<std::cell::OnceCell<f32>>,
+}
+
+/// What of theirs we have not seen, by what they can make (`Brain::unseen_made`)
+struct Unseen {
+    /// the kinds, by share, one such fighter's metal and its pace
+    mix: Vec<(i32, f32)>,
+    unit_m: f32,
+    pace: f32,
+    /// the fighter metal a second they have shown, and what a lab of theirs makes unseen from `blind_from` seconds on
+    rate: f32,
+    blind: f32,
+    blind_from: f32,
+    /// the fighter metal we know of, alive and killed
+    known: f32,
+}
+
+impl Unseen {
+    /// The fighters of theirs unseen that have been made and have set out `left` seconds after the first could be out
+    fn count(&self, left: f32) -> f32 {
+        // none before the first is out: with no rate shown, `self.unit_m + 0` stood the first at every spot from 0:00 whatever
+        // `first` said (rs170 spectator: `held=0.00 raid=1.0` at the corner extractor at 0:00, four Sentries before
+        // the lab)
+        // within a frame of none is the first itself: raid_first sets `t` to its walk after `first`, and `left` is then
+        // 0 but for rounding, the side of 0 it fell on deciding whether the lab saw any raid (v1a06 in memory, f=2610 to
+        // f=3750: `raid=0` on every lab pick, two Construction Bots before the first Pawn at 145 s)
+        let made_m = if left < -1.0 / FPS {
+            0.0
+        } else {
+            self.unit_m + (left * self.rate).max((left - self.blind_from).max(0.0) * self.blind)
+        };
+        // a lab makes whole fighters: one not finished stands nowhere. Counted as the metal made so far, the raid grew
+        // by a fraction of a fighter every frame and at every builder's arrival time, so every spot's hold was asked
+        // as a new question: `held.*` 6,853 calls a game minute for 11 minutes, 41k of 65k misses on keys never seen
+        // (v1a42 replayed; the gate game in memory, 20 minutes). Whole, the raid changes when one more is out
+        let made_m = (made_m / self.unit_m).floor() * self.unit_m;
+        (made_m - self.known).max(0.0) / self.unit_m
+    }
+}
+
 impl Brain {
     /// A spot in their start box that their commander could have reached and put an extractor on by now, and that none
     /// of ours sees free this moment: a player takes it as theirs - the opponent's start metal is the first thing it
@@ -457,100 +524,9 @@ impl Brain {
     ///   metal was right and the count three times too high, scouts our commander beats (rs167: forecast 15.6 by +120 s,
     ///   five 120-metal fighters in truth).
     pub fn raid_by(&self, g: &Game, at: Vec3, t: f32, first: f32) -> Vec<(i32, f32)> {
-        self.raid_by_from(g, at, t, first).0
-    }
-
-    /// Seconds until `raid_by` at `at` holds a fighter of theirs we have not seen: the same count, solved for the time.
-    /// A fighter out of sight was made when it was and has walked since, not from their home now: timed by the walk from
-    /// their base alone (`raid_home`), the commander's walk to a 43-metal wreck 70 s out read `risk=29` against a 130,974
-    /// stake while `raid_by` itself stood their unseen army there; a Shiva never seen, standing in the middle since
-    /// 22:40, shot it at 23:56 (sim seed_od9_2 f=41211-43074, the game lost with 26 Zeus and 14 Hammers alive)
-    pub(crate) fn unseen_from(&self, g: &Game, at: Vec3, first: f32) -> f32 {
-        self.raid_by_from(g, at, 0.0, first).1
-    }
-
-    /// The chance that the raid `them` (`raid_by` at `at` within `t` seconds) is met by one of ours that sweeps `swept` of
-    /// ground: `raid_by` says who can be there, this says whether they are. Each is somewhere on the ground it can have
-    /// reached by then: one known, round where it was last seen (`unsure`, and its walk since); one never seen, anywhere on
-    /// the map. Weighed by metal over the raid, which comes as one group. Priced as all of them there at every place at
-    /// once, the commander's risk read 0.63 of its stake on 6,829 trips of 20 memory games where the fighters that came
-    /// near would have cost it 0.05 (tools/com_close.py), and it left one Grunt 21 s away to kill five extractors
-    /// (`back=5838` of `stake=13975`, sim pr_3 f=6270)
-    pub(crate) fn raid_met(&self, g: &Game, at: Vec3, t: f32, them: &[(i32, f32)], swept: f32, sight: f32) -> f32 {
-        let (mw, mh) = g.map_size();
-        let map = mw * mh;
-        let metal = |i: i32, n: f32| self.def(i).map_or(0.0, |d| d.cost_m * n);
-        let all: f32 = them.iter().map(|&(i, n)| metal(i, n)).sum();
-        if all <= 0.0 {
-            return 0.0;
-        }
-        let key = (at.x.to_bits(), at.z.to_bits());
-        let (mut known, mut met) = (0.0, 0.0);
-        if let Some(b) = self.raid_by_base.get(g.frame as i64, &key) {
-            for &(i, _, unsure) in b.0.iter().filter(|x| x.1 <= t) {
-                let gone = unsure + self.def(i).map_or(0.0, |d| d.speed) * t;
-                let m = metal(i, 1.0);
-                known += m;
-                met += m * chance_met(swept, sight, gone, map);
-            }
-        }
-        (met + (all - known).max(0.0) * chance_met(swept, sight, f32::INFINITY, map)) / all
-    }
-
-    /// `raid_by`, and the seconds until its unseen part holds a fighter (INFINITY: none can be made)
-    fn raid_by_from(&self, g: &Game, at: Vec3, t: f32, first: f32) -> (Vec<(i32, f32)>, f32) {
-        let mut from = f32::INFINITY;
-        let now = seconds(g.frame);
-        let fastest = self
-            .their_options()
-            .into_iter()
-            .filter_map(|i| self.def(i))
-            .filter(|d| !d.flies)
-            .map(|d| d.speed)
-            .fold(0.0, f32::max);
-        // the ground it may have covered since it was seen widens its reach, as `foes_armed` reads it: taken off the reach,
-        // each second out of sight walked it farther away, and the Incisor #3493 lost from sight beside our outpost read
-        // `raid=-0.0` against `arr=6` at (2272,528); a Construction Aircraft was sent there and its frame shot (sim ts_v1a35
-        // f=27485-27535, the unfinished stop at 15:18)
-        let walk_to = |d: &Def, from: Vec3, unsure: f32| {
-            self.walk_own(d, at, from, d.range_ground + unsure)
-        };
-        let mut out: Vec<(i32, f32)> = Vec::new();
-        // each known enemy's walk here doesn't depend on the time asked: worked out once a frame and place
-        // (`raid_by_base`), only compared with `t` at each call
-        let key = (at.x.to_bits(), at.z.to_bits());
-        let base = match self.raid_by_base.get(g.frame as i64, &key) {
-            Some(b) => b,
-            None => {
-                let mut walks: Vec<(i32, f32, f32)> = Vec::new();
-                let mut known_m = 0.0;
-                let mut com_known = false;
-                for e in self.world.enemies.values() {
-                    let Some(d) = self
-                        .def(e.def)
-                        .filter(|d| d.mobile && d.is_armed() && (!d.builder || d.commander) && !d.flies)
-                    else {
-                        continue;
-                    };
-                    com_known |= d.commander;
-                    if !d.commander {
-                        known_m += d.cost_m;
-                    }
-                    let unsure = e.uncertainty(&self.defs, g.frame, fastest);
-                    walks.push((e.def, walk_to(d, e.pos, unsure), unsure));
-                }
-                let b = std::rc::Rc::new((walks, known_m, self.raid_kinds(), com_known));
-                self.raid_by_base.put(key, b.clone());
-                b
-            }
-        };
-        for &(def, w, _) in &base.0 {
-            if w <= t {
-                out.push((def, 1.0));
-            }
-        }
-        let (known_m, kinds, com_known) = (base.1, &base.2, base.3);
-        if !com_known {
+        let place = self.raid_place(g, at);
+        let mut out: Vec<(i32, f32)> = self.known_by(g, at, &place, t).map(|k| (k.0, 1.0)).collect();
+        if !place.side.com_known {
             if let Some(c) = self.def(self.their_com) {
                 // never seen: at their start now, building there (a commander builds its base first) and walking from
                 // there. Walking since the game began, it stood at every spot by the time a raid did and no spot was
@@ -576,7 +552,7 @@ impl Brain {
                 }
                 let route = self.their_route.borrow();
                 let route = route.as_ref().map_or(&[][..], |r| &r.1[..]);
-                let when = now + t;
+                let when = seconds(g.frame) + t;
                 let there = match route.iter().position(|r| r.1 > when) {
                     // still on its route: building at its last place, or walking to the next
                     Some(k) => {
@@ -585,12 +561,12 @@ impl Brain {
                         } else {
                             route[k - 1].0
                         };
-                        walk_to(c, last, 0.0) <= 0.0 || walk_to(c, route[k].0, 0.0) <= 0.0
+                        self.walks_by(c, at, last, c.range_ground, 0.0) || self.walks_by(c, at, route[k].0, c.range_ground, 0.0)
                     }
                     // done with it (or none): free to walk from its last place since
                     None => match route.last() {
-                        Some(&(last, done)) => walk_to(c, last, 0.0) <= when - done,
-                        None => walk_to(c, self.enemy_home, 0.0) <= t,
+                        Some(&(last, done)) => self.walks_by(c, at, last, c.range_ground, when - done),
+                        None => self.walks_by(c, at, self.enemy_home, c.range_ground, t),
                     },
                 };
                 if there {
@@ -599,82 +575,191 @@ impl Brain {
             }
         }
         // the unseen: what they make, by `raid_kinds`
+        if let Some(u) = self.unseen_made(g, first, &place.side) {
+            // their raid's walk from their home over the ground its kinds walk, needed only where the line leaves it the
+            // time to be here with one fighter past those we know
+            let since = seconds(g.frame) + t - first;
+            // along: a bound below every walk, never an answer
+            let soonest = since - at.d2(&self.enemy_home) / u.pace;
+            if u.count(soonest) > 0.0 {
+                let unseen = u.count(since - self.raid_len(at) / u.pace);
+                for &(i, w) in &u.mix {
+                    if unseen * w > 0.0 {
+                        out.push((i, unseen * w));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Seconds until `raid_by` at `at` holds a fighter of theirs we have not seen: the same count, solved for the time.
+    /// A fighter out of sight was made when it was and has walked since, not from their home now: timed by the walk from
+    /// their base alone (`raid_home`), the commander's walk to a 43-metal wreck 70 s out read `risk=29` against a 130,974
+    /// stake while `raid_by` itself stood their unseen army there; a Shiva never seen, standing in the middle since
+    /// 22:40, shot it at 23:56 (sim seed_od9_2 f=41211-43074, the game lost with 26 Zeus and 14 Hammers alive)
+    pub(crate) fn unseen_from(&self, g: &Game, at: Vec3, first: f32) -> f32 {
+        let (out, pace) = self.unseen_clock(g, first);
+        match out.is_finite() {
+            true => unseen_at(out, pace, self.raid_len(at)),
+            false => f32::INFINITY,
+        }
+    }
+
+    /// `unseen_from` before the walk, the same for every place: the seconds until the first fighter of theirs we have not
+    /// seen sets out from their base (below 0: it has; INFINITY: none can be made), and its pace (`unseen_at`). Read once
+    /// for all the places of a walk
+    pub(crate) fn unseen_clock(&self, g: &Game, first: f32) -> (f32, f32) {
+        self.unseen_made(g, first, &self.raid_side(g)).map_or((f32::INFINITY, 0.0), |u| {
+            // the first whole fighter past those known and killed is made when either rate has made the metal past the
+            // first (`Unseen::metal`)
+            let need = (u.known / u.unit_m).floor() * u.unit_m;
+            let by_rate = if u.rate > 0.0 { need / u.rate } else { f32::INFINITY };
+            let by_blind = if u.blind > 0.0 { u.blind_from + need / u.blind } else { f32::INFINITY };
+            (by_rate.min(by_blind).max(-1.0 / FPS) + first - seconds(g.frame), u.pace)
+        })
+    }
+
+    /// Who of theirs a raid is counted from, the same for every place (`RaidSide`): read once a frame
+    fn raid_side(&self, g: &Game) -> std::rc::Rc<RaidSide> {
+        if let Some(s) = self.raid_side.get(g.frame as i64, &()) {
+            return s;
+        }
+        let fastest = self
+            .their_options()
+            .into_iter()
+            .filter_map(|i| self.def(i))
+            .filter(|d| !d.flies)
+            .map(|d| d.speed)
+            .fold(0.0, f32::max);
+        let mut s = RaidSide { known: Vec::new(), known_m: 0.0, kinds: self.raid_kinds(), com_known: false };
+        for e in self.world.enemies.values() {
+            let Some(d) = self
+                .def(e.def)
+                .filter(|d| d.mobile && d.is_armed() && (!d.builder || d.commander) && !d.flies)
+            else {
+                continue;
+            };
+            s.com_known |= d.commander;
+            if !d.commander {
+                s.known_m += d.cost_m;
+            }
+            s.known.push((e.def, e.pos, e.uncertainty(&self.defs, g.frame, fastest)));
+        }
+        let s = std::rc::Rc::new(s);
+        self.raid_side.put((), s.clone());
+        s
+    }
+
+    /// The raid as a place reads it, for the frame (`RaidPlace`): nothing is walked until a time asked could hold it
+    fn raid_place(&self, g: &Game, at: Vec3) -> std::rc::Rc<RaidPlace> {
+        let key = (at.x.to_bits(), at.z.to_bits());
+        if let Some(p) = self.raid_by_base.get(g.frame as i64, &key) {
+            return p;
+        }
+        let side = self.raid_side(g);
+        let walks = side.known.iter().map(|_| std::cell::OnceCell::new()).collect();
+        let p = std::rc::Rc::new(RaidPlace { side, walks });
+        self.raid_by_base.put(key, p.clone());
+        p
+    }
+
+    /// Those of theirs we know (kind, where, how far it may have gone since it was seen) that can be at `at` within `t`
+    /// seconds. One the line alone keeps away longer is not walked, its answer being no either way: every one of them was
+    /// walked to every place the commander might pass, at every frame (18,815 walks a game minute, v1a80 replayed,
+    /// 30:00-31:00)
+    /// The ground it may have covered since it was seen widens its reach, as `foes_armed` reads it: taken off the reach,
+    /// each second out of sight walked it farther away, and the Incisor #3493 lost from sight beside our outpost read
+    /// `raid=-0.0` against `arr=6` at (2272,528); a Construction Aircraft was sent there and its frame shot (sim ts_v1a35
+    /// f=27485-27535, the unfinished stop at 15:18)
+    fn known_by<'a>(&'a self, _g: &'a Game, at: Vec3, place: &'a RaidPlace, t: f32) -> impl Iterator<Item = &'a (i32, Vec3, f32)> + 'a {
+        place.side.known.iter().zip(&place.walks).filter_map(move |(k, w)| {
+            let d = self.def(k.0)?;
+            let reach = d.range_ground + k.2;
+            in_time(self.line_own(d, at, k.1, reach), t, w, || self.walk_own(d, at, k.1, reach)).then_some(k)
+        })
+    }
+
+    /// The chance that the raid `them` (`raid_by` at `at` within `t` seconds) is met by one of ours that sweeps `swept` of
+    /// ground: `raid_by` says who can be there, this says whether they are. Each is somewhere on the ground it can have
+    /// reached by then: one known, round where it was last seen (`unsure`, and its walk since); one never seen, anywhere on
+    /// the map. Weighed by metal over the raid, which comes as one group. Priced as all of them there at every place at
+    /// once, the commander's risk read 0.63 of its stake on 6,829 trips of 20 memory games where the fighters that came
+    /// near would have cost it 0.05 (tools/com_close.py), and it left one Grunt 21 s away to kill five extractors
+    /// (`back=5838` of `stake=13975`, sim pr_3 f=6270)
+    pub(crate) fn raid_met(&self, g: &Game, at: Vec3, t: f32, them: &[(i32, f32)], swept: f32, sight: f32) -> f32 {
+        let (mw, mh) = g.map_size();
+        let map = mw * mh;
+        let metal = |i: i32, n: f32| self.def(i).map_or(0.0, |d| d.cost_m * n);
+        let all: f32 = them.iter().map(|&(i, n)| metal(i, n)).sum();
+        if all <= 0.0 {
+            return 0.0;
+        }
+        let (mut known, mut met) = (0.0, 0.0);
+        let place = self.raid_place(g, at);
+        for &(i, _, unsure) in self.known_by(g, at, &place, t) {
+            let gone = unsure + self.def(i).map_or(0.0, |d| d.speed) * t;
+            let m = metal(i, 1.0);
+            known += m;
+            met += m * chance_met(swept, sight, gone, map);
+        }
+        (met + (all - known).max(0.0) * chance_met(swept, sight, f32::INFINITY, map)) / all
+    }
+
+    /// What of theirs we have not seen is made as, and how fast (`Unseen`): the same for every place. None when no kind of
+    /// theirs can be a raid
+    fn unseen_made(&self, g: &Game, first: f32, side: &RaidSide) -> Option<Unseen> {
+        let kinds = &side.kinds;
         let mix: Vec<(&Def, f32)> = kinds.iter().filter_map(|&(i, w)| self.def(i).map(|d| (d, w))).collect();
         let unit_m: f32 = mix.iter().map(|(d, w)| w * d.cost_m).sum();
         let unit_bt: f32 = mix.iter().map(|(d, w)| w * d.build_time).sum();
         let pace = self.raid_speed(kinds);
-        if unit_m > 0.0 && pace > 0.0 {
-            // the lab that makes it soonest: the quickest a commander puts up (our commander's options, as spot_hold reads)
-            let lab_bp = self
-                .def(self.our_com)
-                .map(|c| {
-                    c.options
-                        .iter()
-                        .filter_map(|&l| self.def(l))
-                        .filter(|l| l.factory)
-                        .map(|l| l.build_speed)
-                        .fold(0.0, f32::max)
-                })
-                .unwrap_or(0.0);
-            // fighter metal a second: the rate they have shown, the fighter metal seen and killed over the time since their
-            // first could be out. Before any is seen that is none beyond the first (the one that can be out, the raid a
-            // player guards against blind). Priced at the most their lab and metal can make while none was seen, the
-            // forecast put 119-221 metal of raiders at the middle at 1:00-1:30 against 0-26 in truth (rs168 raid_check),
-            // every spot read raided and a Construction Bot from the lab was worth less than its cost (rs169 decide:
-            // `armck=-0.438` at 1:16, a Pawn made instead); and a lab bound after one was seen read 12 fighters by 2:00
-            // against 2 (their lab made constructors too, rs167)
-            let shown = known_m + self.world.killed_army_m;
-            let one = unit_bt / lab_bp.max(f32::EPSILON);
-            let rate_m = shown / (now - first).max(one);
-            // - but what we have not seen is not none: a lab, once its first fighter is out, makes one build of its own
-            // choice (a constructor, as ours does) and then fighters as fast as its build power and their income (ours,
-            // the horizon's premise) let it. With the rate shown alone, one Rascal stood for their whole raid until a
-            // unit was seen, `+120:1.0/26` at 1:25 while the army read `enemy=389`; one Pawn beat that, every second
-            // fighter read `raid=55-120`, and the lab made three Construction Bots before an Incisor took the middle at
-            // 2:05 (rs263 f=2550). BARb's true army 43-146 at 2:00 and 120-386 at 3:00 (rs259-rs263 `[HARNESS] stats`);
-            // the full rate from `first` read 119-221 by 1:30 against 0-26 (rs168), which the one build of its own sets.
-            // The lab keeps taking turns: a build of its own choice, then a fighter, its time and metal shared between the
-            // two; the whole of it read 243 by 2:00 and 446 by 3:00 against BARb's 120 and 240 (rs263 decide f=1800, the
-            // truth 2 metal a second of fighters on 7.2 income)
-            let turns = 2.0;
-            let blind_rate = (unit_m / one.max(f32::EPSILON)).min(g.income(g.res_m)) / turns;
-            let blind_from = one;
-            // made by the time it must leave to be here: the first at `first`, the rest at rate_m (none before the first's
-            // build began - the count through the arrivals, as in the order search)
-            // their raid's walk from their home over the ground its kinds walk
-            let walk = self.walk_kinds(&kinds.iter().map(|k| k.0).collect::<Vec<_>>(), self.enemy_home, at, 0.0, pace);
-            // none before the first is out: with no rate shown, `unit_m + 0` stood the first at every spot from 0:00 whatever
-            // `first` said (rs170 spectator: `held=0.00 raid=1.0` at the corner extractor at 0:00, four Sentries before
-            // the lab)
-            let left = now + t - walk - first;
-            // within a frame of none is the first itself: raid_first sets `t` to its walk after `first`, and `left` is then
-            // 0 but for rounding, the side of 0 it fell on deciding whether the lab saw any raid (v1a06 in memory, f=2610 to
-            // f=3750: `raid=0` on every lab pick, two Construction Bots before the first Pawn at 145 s)
-            let made_m = if left < -1.0 / FPS {
-                0.0
-            } else {
-                unit_m + (left * rate_m).max((left - blind_from).max(0.0) * blind_rate)
-            };
-            // a lab makes whole fighters: one not finished stands nowhere. Counted as the metal made so far, the raid grew
-            // by a fraction of a fighter every frame and at every builder's arrival time, so every spot's hold was asked
-            // as a new question: `held.*` 6,853 calls a game minute for 11 minutes, 41k of 65k misses on keys never seen
-            // (v1a42 replayed; the gate game in memory, 20 minutes). Whole, the raid changes when one more is out
-            let made_m = (made_m / unit_m).floor() * unit_m;
-            let unseen = (made_m - known_m - self.world.killed_army_m).max(0.0) / unit_m;
-            for (d, w) in &mix {
-                if unseen * w > 0.0 {
-                    out.push((d.id, unseen * w));
-                }
-            }
-            // the same count solved for the time: the first whole fighter past those known and killed is made when either
-            // rate has made the metal past the first (`made_m` above), and is here its walk after
-            let need = ((known_m + self.world.killed_army_m) / unit_m).floor() * unit_m;
-            let by_rate = if rate_m > 0.0 { need / rate_m } else { f32::INFINITY };
-            let by_blind = if blind_rate > 0.0 { blind_from + need / blind_rate } else { f32::INFINITY };
-            let left_needed = by_rate.min(by_blind).max(-1.0 / FPS);
-            from = (left_needed + walk + first - now).max(0.0);
+        if unit_m <= 0.0 || pace <= 0.0 {
+            return None;
         }
-        (out, from)
+        // the lab that makes it soonest: the quickest a commander puts up (our commander's options, as spot_hold reads)
+        let lab_bp = self
+            .def(self.our_com)
+            .map(|c| {
+                c.options
+                    .iter()
+                    .filter_map(|&l| self.def(l))
+                    .filter(|l| l.factory)
+                    .map(|l| l.build_speed)
+                    .fold(0.0, f32::max)
+            })
+            .unwrap_or(0.0);
+        // fighter metal a second: the rate they have shown, the fighter metal seen and killed over the time since their
+        // first could be out. Before any is seen that is none beyond the first (the one that can be out, the raid a
+        // player guards against blind). Priced at the most their lab and metal can make while none was seen, the
+        // forecast put 119-221 metal of raiders at the middle at 1:00-1:30 against 0-26 in truth (rs168 raid_check),
+        // every spot read raided and a Construction Bot from the lab was worth less than its cost (rs169 decide:
+        // `armck=-0.438` at 1:16, a Pawn made instead); and a lab bound after one was seen read 12 fighters by 2:00
+        // against 2 (their lab made constructors too, rs167)
+        let shown = side.known_m + self.world.killed_army_m;
+        let one = unit_bt / lab_bp.max(f32::EPSILON);
+        let rate_m = shown / (seconds(g.frame) - first).max(one);
+        // - but what we have not seen is not none: a lab, once its first fighter is out, makes one build of its own
+        // choice (a constructor, as ours does) and then fighters as fast as its build power and their income (ours,
+        // the horizon's premise) let it. With the rate shown alone, one Rascal stood for their whole raid until a
+        // unit was seen, `+120:1.0/26` at 1:25 while the army read `enemy=389`; one Pawn beat that, every second
+        // fighter read `raid=55-120`, and the lab made three Construction Bots before an Incisor took the middle at
+        // 2:05 (rs263 f=2550). BARb's true army 43-146 at 2:00 and 120-386 at 3:00 (rs259-rs263 `[HARNESS] stats`);
+        // the full rate from `first` read 119-221 by 1:30 against 0-26 (rs168), which the one build of its own sets.
+        // The lab keeps taking turns: a build of its own choice, then a fighter, its time and metal shared between the
+        // two; the whole of it read 243 by 2:00 and 446 by 3:00 against BARb's 120 and 240 (rs263 decide f=1800, the
+        // truth 2 metal a second of fighters on 7.2 income)
+        let turns = 2.0;
+        let blind_rate = (unit_m / one.max(f32::EPSILON)).min(g.income(g.res_m)) / turns;
+        Some(Unseen {
+            mix: mix.iter().map(|(d, w)| (d.id, *w)).collect(),
+            unit_m,
+            pace,
+            rate: rate_m,
+            blind: blind_rate,
+            blind_from: one,
+            known: shown,
+        })
     }
 
     /// The first raid that can stand at `at`, as every reader of a spot's risk sees it (an extractor job, its builder, a

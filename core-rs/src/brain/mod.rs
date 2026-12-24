@@ -799,12 +799,14 @@ pub struct Brain {
     /// and the share held, the raider's speed and when it can come (their bits), kept until a spot news (as the
     /// constructor's spot holds are, `spot_hold_cache`)
     pub mex_facts: memo::Memo<(usize, i32, i32, u32, u32), std::rc::Rc<MexFacts>>,
-    /// `raid_by`'s part that doesn't read the time asked, by place for the frame: each known armed enemy's walk there and
-    /// how far it may have gone since it was seen (in the world's order), the fighter metal known, the kinds seen, whether their commander is known. Walked over every
+    /// Who of theirs a raid is counted from, for the frame (`Brain::raid_side`)
+    pub raid_side: memo::Memo<(), std::rc::Rc<est::raid::RaidSide>>,
+    /// `raid_by`'s part that doesn't read the time asked, by place for the frame: each known armed enemy's walk there,
+    /// asked once a time given could hold it. Walked over every
     /// enemy at each call, the commander's round trip at every spot alone was `mex.r.com=421/123239` ms a game minute
     /// (rs275 replayed, 12:00). Bounded by the places asked in one frame
     pub raid_by_base:
-        memo::Memo<(u32, u32), std::rc::Rc<(Vec<(i32, f32, f32)>, f32, Vec<(i32, f32)>, bool)>>,
+        memo::Memo<(u32, u32), std::rc::Rc<est::raid::RaidPlace>>,
     /// a raid's strength against our mix (`raid_strength`), by everything it reads; emptied every frame. Every spot's
     /// hold asked it again for the same raid (rs266 31:00 replayed: `held.en=1739/89374` ms)
     pub en_cache: memo::Memo<EnKey, f32>,
@@ -2031,6 +2033,7 @@ impl Brain {
             epoch: -1,
             back_cache: memo::Memo::new("back_cache", memo::Forget::Update),
             mex_facts: memo::Memo::new("mex_facts", memo::Forget::SpotNews),
+            raid_side: memo::Memo::new("raid_side", memo::Forget::Frame),
             raid_by_base: memo::Memo::new("raid_by_base", memo::Forget::Frame),
             tour_cache: memo::Memo::new("tour_cache", memo::Forget::Update),
             turn_hit: Default::default(),

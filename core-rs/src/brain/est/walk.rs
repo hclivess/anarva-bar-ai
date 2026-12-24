@@ -329,6 +329,13 @@ impl Brain {
     /// The walk's length is kept for each place (`HomeWalks`): the front asks it of every building of ours each time it is
     /// worked out, 892,130 times in 11 minutes, 9.3 of the 12.7 s the front took (v1a80 replayed, 20:00-31:11)
     pub(crate) fn raid_home(&self, at: Vec3, ready: f32, raider: f32) -> f32 {
+        ready + self.raid_len(at) / raider.max(f32::EPSILON)
+    }
+
+    /// How far the raid of theirs walks from their home to `at` (`HomeWalks`; counted: `ask.home`): one length for when it
+    /// comes (`raid_home`) and for who has come by a time (`raid_by`, `unseen_from`). The last two walked it apart, once for
+    /// each time asked: 96,000 of the 505,100 walks of one game minute (v1a80 replayed, 30:00-31:00)
+    pub(crate) fn raid_len(&self, at: Vec3) -> f32 {
         self.tally("ask.home");
         let key = self.now.to_bits();
         let mut kept = self.home_walks.borrow_mut();
@@ -349,10 +356,9 @@ impl Brain {
         // commander might pass made its own for every move type: 1,681 of the 2,704 fields of one frame, 1.3-2.2 s (g8v8b
         // replayed, f=11103, the call stack of each field)
         let home = self.enemy_home;
-        let len = kept.len(self.stamp_of(crate::brain::memo::Forget::Unused), home, at, |i| {
+        kept.len(self.stamp_of(crate::brain::memo::Forget::Unused), home, at, |i| {
             self.def(i).map_or(0.0, |d| self.walk_len_by(d, at, home, crate::brain::start::walk_len_to))
-        });
-        ready + len / raider.max(f32::EPSILON)
+        })
     }
 
     /// The least `walk_own` can be, asking no ground: the line's seconds (`walk_len` is never under the line)
