@@ -829,5 +829,22 @@ class GatesToldOnce(unittest.TestCase):
         self.assertEqual(sorted(code - listed), [])
 
 
+class OldPracticeGamesArePruned(unittest.TestCase):
+    """practice games filled the owner's disk (2026-12-24, 8 GB left): the oldest go, and nothing that is no game"""
+
+    def test_the_oldest_go_and_the_rest_stays(self):
+        import prune_sims
+        with tempfile.TemporaryDirectory() as root:
+            for i, (name, sub) in enumerate([("old", "g00"), ("mid", "g00"), ("new", "g00"), ("gate", "g00"), ("tape", "x")]):
+                os.makedirs(os.path.join(root, name, sub))
+                with open(os.path.join(root, name, sub, "infolog.txt"), "wb") as f:
+                    f.write(b"x" * 1000)
+                os.utime(os.path.join(root, name), (1000 + i, 1000 + i))
+            names = lambda limit: [os.path.basename(p) for p in prune_sims.over(root, limit)]
+            self.assertEqual(names(2000), ["old"])
+            self.assertEqual(names(0), ["old", "mid", "new"])
+            self.assertEqual(names(3000), [])
+
+
 if __name__ == "__main__":
     unittest.main()

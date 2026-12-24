@@ -1072,6 +1072,12 @@ and `v` where it is worse than an earlier game of ours reached. The ratchet in [
 change is played in memory before and after on the gate tape and set side by side here.
 `python -I tools/ledger.py --minutes 1,2,4,8,12 runs/sim/before runs/sim/after`
 
+#### `prune_sims.py`: the practice games fit on the disk
+
+`python -I tools/prune_sims.py [--gb 5]` deletes the oldest practice games in memory (`runs/sim/<name>/g00`) until the rest
+fit. The batch scripts run it before each batch: pruned by hand they filled the owner's disk twice. It never follows a
+link and never touches a real game (`OldPracticeGamesArePruned` in `tool_tests.py`).
+
 #### `game_view.py`: the truth against what we believed
 Joins one of our games' deep capture (what happened) with Anarvā's log (what it knew and decided). `blind` lists each
 of our losses with whether its killer was seen, heard or targeted; `timeline` shows truth and decisions frame by frame;
