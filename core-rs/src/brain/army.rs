@@ -381,7 +381,8 @@ pub struct ForceCtx {
     /// at the first ask of the frame, and each kind's take once per count
     prey: std::cell::RefCell<Option<std::rc::Rc<Prey>>>,
     took: std::cell::RefCell<BTreeMap<(i32, u32), f32>>,
-    /// the tours' walks by who walks and between which places: a tour of one more of a kind goes the same way
+    /// the tours' walks, their lengths by move type and between which places: a tour of one more of a kind, or of another
+    /// kind that walks the same, goes the same way
     legs: std::cell::RefCell<crate::det::HashMap<(i32, [u32; 4]), f32>>,
 }
 
@@ -2511,11 +2512,20 @@ impl Brain {
             p.get_or_insert_with(|| std::rc::Rc::new(self.prey())).clone()
         };
         let whole = [(d.id, k)];
+        // (a leg's length once for all the kinds of one move type, each timed by its own reach and speed: asked for each
+        // kind, 165,221 walks of v1a80 replayed to 31:11, 41,834 in its worst minute)
         let leg = |who: &Def, from: Vec3, to: Vec3| {
-            *c.legs
+            let straight = from.d2(&to);
+            if straight <= who.range_ground {
+                return 0.0;
+            }
+            let path = if who.flies { -1 } else { who.path_type };
+            let len = *c
+                .legs
                 .borrow_mut()
-                .entry((who.id, [from.x.to_bits(), from.z.to_bits(), to.x.to_bits(), to.z.to_bits()]))
-                .or_insert_with(|| self.walk_own(who, from, to, who.range_ground))
+                .entry((path, [from.x.to_bits(), from.z.to_bits(), to.x.to_bits(), to.z.to_bits()]))
+                .or_insert_with(|| self.walk_len(who, from, to));
+            crate::brain::est::walk::secs_over(len, straight, who.range_ground, who.speed)
         };
         // what can catch it: the kinds of theirs seen, and the first fighter we forecast them to make. Read from the mix
         // their budget could buy, a Shadow bomber they never had ended every Rover raid at 0:20 (sim pdbg)
@@ -2537,8 +2547,18 @@ impl Brain {
             .filter(|x| x.1.is_finite())
             .collect();
         let (mut at, mut t, mut taken, mut shown) = (self.home, 0.0f32, 0.0f32, None::<f32>);
+        let mut far: Vec<Vec3> = Vec::new();
         while let Some(i) = (0..left.len()).min_by(|&a, &b| at.d2(&left[a].0).total_cmp(&at.d2(&left[b].0)).then(a.cmp(&b))) {
             let (p, kill, cost, v, bd) = left.swap_remove(i);
+            // One whose line alone ends past the horizon ends the raid, if there is a way to it, and where there is none it
+            // goes on to the next: walked to only once a next one is found that it could still take
+            if bd.shut.is_none() && t + self.line_own(d, at, p, d.range_ground) + kill > self.h {
+                far.push(p);
+                continue;
+            }
+            if far.drain(..).any(|q| leg(d, at, q).is_finite()) {
+                break;
+            }
             let walk = leg(d, at, p);
             if !walk.is_finite() {
                 continue;
