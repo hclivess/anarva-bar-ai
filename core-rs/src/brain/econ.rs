@@ -131,10 +131,25 @@ mod caught_tests {
     // The nearest cover is not the safest where it holds less; cover that can't be reached, or none, saves nobody
     #[test]
     fn the_cover_that_holds_is_run_to() {
-        assert_eq!(caught_by(5.0, [(1.0, 4.0), (0.6, 1.0)]), 0.0);
-        assert!((caught_by(5.0, [(1.0, 50.0), (0.6, 1.0)]) - 0.4).abs() < 1e-6);
-        assert_eq!(caught_by(5.0, [(1.0, f32::INFINITY)]), 1.0);
-        assert_eq!(caught_by(5.0, []), 1.0);
+        let asked = std::cell::Cell::new(0);
+        let by = |covers: &[(f32, f32)]| {
+            asked.set(0);
+            let asked = &asked;
+            caught_by(5.0, covers.iter().map(|&(h, bk)| {
+                (h, move || {
+                    asked.set(asked.get() + 1);
+                    bk
+                })
+            }))
+        };
+        assert_eq!(by(&[(1.0, 4.0), (0.6, 1.0)]), 0.0);
+        // the first saves it whole: how far the second is changes nothing, and isn't asked
+        assert_eq!(asked.get(), 1);
+        assert!((by(&[(1.0, 50.0), (0.6, 1.0)]) - 0.4).abs() < 1e-6);
+        // the better one is out of reach: the second is asked
+        assert_eq!(asked.get(), 2);
+        assert_eq!(by(&[(1.0, f32::INFINITY)]), 1.0);
+        assert_eq!(by(&[]), 1.0);
     }
 }
 
