@@ -2747,7 +2747,16 @@ impl Brain {
     /// tw56-tw58, no fighter before 3:20; the three same-map winners had 8-14 Rovers by 3:00)
     /// With `opposed` false, what it takes with nothing of ours in its way: the stake our commander and towers keep
     /// from it is the difference (`raid_ctx`).
-    fn raid_takes(&self, from: Vec3, whole: &[(i32, f32)], worth: &[(Vec3, &Def, f32)], opposed: bool) -> f32 {
+    /// `legs` keeps the walks' lengths for both tours, as the raid is the same and goes the same way until something stops
+    /// it: walked twice over, 106,503 walks of v1a80 replayed to 31:11, 11,984 in its worst minute
+    fn raid_takes(
+        &self,
+        from: Vec3,
+        whole: &[(i32, f32)],
+        worth: &[(Vec3, &Def, f32)],
+        opposed: bool,
+        legs: &mut BTreeMap<[u32; 4], f32>,
+    ) -> f32 {
         let kinds: Vec<(&Def, f32)> = whole.iter().filter_map(|&(i, k)| self.def(i).map(|d| (d, k))).collect();
         // it moves together, at its slowest, and fires from its longest reach
         let speed = kinds.iter().map(|x| x.0.speed).fold(f32::INFINITY, f32::min).max(f32::EPSILON);
@@ -2768,8 +2777,23 @@ impl Brain {
         let (mut at, mut t, mut taken) = (from, 0.0, 0.0);
         while let Some(i) = (0..left.len()).min_by(|&a, &b| at.d2(&left[a].0).total_cmp(&at.d2(&left[b].0)).then(a.cmp(&b))) {
             let (p, b, kill, v) = left.swap_remove(i);
-            let walk = self.walk_group(kinds.iter().map(|x| x.0), at, p, reach, speed);
             let cost = b.value(self.defs.e_per_m).min(v);
+            let straight = at.d2(&p);
+            let timed = |len: f32| crate::brain::est::walk::secs_over(len, straight, reach, speed);
+            // (one the line alone gets to past the horizon ends the raid too, and is not walked to)
+            if t + timed(straight) + kill > self.h && (b.shut.is_none() || v <= cost) {
+                break;
+            }
+            let walk = if straight <= reach {
+                0.0
+            } else {
+                // (the group's walk at a speed of 1 is its length)
+                timed(
+                    *legs
+                        .entry([at.x.to_bits(), at.z.to_bits(), p.x.to_bits(), p.z.to_bits()])
+                        .or_insert_with(|| self.walk_group(kinds.iter().map(|x| x.0), at, p, 0.0, 1.0)),
+                )
+            };
             // the horizon ends the raid here: a finished Solar of ours under its fire is dark (`stop_takes`)
             let late = t + walk + kill > self.h;
             if late && (b.shut.is_none() || v <= cost) {
@@ -3013,8 +3037,9 @@ impl Brain {
         // while 25 of them stood at home and the Instigators killed 25 outer extractors 10:10-19:51, hunts `not worth
         // it: saved=2472 loss=20260 n=25` for chases they could not close; 2 Sentries by 15:00 against the same-map
         // winners' 4-6 by 5:00 (sim seed_od26_4)
-        let taken = self.raid_takes(from, &whole, &worth, true);
-        let bare = self.raid_takes(from, &whole, &worth, false);
+        let mut legs = BTreeMap::new();
+        let taken = self.raid_takes(from, &whole, &worth, true, &mut legs);
+        let bare = self.raid_takes(from, &whole, &worth, false, &mut legs);
         let (far, stake) = (chance * taken, chance * (bare - taken).max(0.0));
         let alone = self.force_of(&army, &whole);
         Some(RaidCtx {
