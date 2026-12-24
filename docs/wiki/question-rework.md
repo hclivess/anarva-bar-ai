@@ -107,6 +107,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | 40a2219 sight1 | what ours see is kept as a grid of 64-elmo squares (`sight.rs`), changed only where a unit crosses a square, instead of every unit against every place |
 | ef1a539 near8 | metal spots, extractors, sight, defenders at a post, jammer hits and parked enemies are looked up in squares, the search ending once nothing further can change the answer |
 | e9df05f near10 | each fact measured once: a building's edges against its neighbours, lost extractors, starts that are one, an attack's cover, tour guards |
+| 52fb614 near11 | a raid's distances kept per pair of places (`Around`, est/prey.rs), shared by every kind and count of ours |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -122,6 +123,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | sight1 | 155,930,246 | 17,388,547 | 51,575,685 | 2,805,161 |
 | near8 | 108,384,556 | 13,300,984 | 46,234,537 | 2,456,835 |
 | near10 | 92,990,439 | 10,741,047 | 37,448,017 | 2,288,279 |
+| near11 | 80,824,871 | 8,485,027 | 36,524,354 | 2,254,525 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -134,9 +136,10 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | sight1 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
 | near8 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
 | near10 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
+| near11 | 2,302,419 | 998,784 | 1,895,163 | 808,220 |
 
-The limit is 35,000 a minute. After near10 31 of 31 minutes of v1a80 and 40 of 41 of v1a94 are still over it.
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with near10's askers by line and by decision.
+The limit is 35,000 a minute. After near11 31 of 31 minutes of v1a80 and 40 of 41 of v1a94 are still over it.
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with near11's askers by line and by decision.
 
 The largest askers of distances after near8, in millions (lines of ef1a539):
 

@@ -113,6 +113,13 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
 - **A test that proves less than its commit says.** `a_search_that_stops_early_answers_as_a_full_one` was seen failing with
   `past` and `reached` broken, not with `nearest_in` broken: measuring on past the first answer still passed. The message
   of ef1a539 claims all three. Tightened in e9df05f: each is counted by itself, and seen failing broken.
+- **A raid's distances kept per pair of places** (near11, 52fb614, same branch, not installed). Every tour of every kind and
+  count of ours measured the same buildings and guards for itself. v1a80 to 31:11: 93.0 to 80.8 million, worst minute
+  10.7 to 8.5 million; v1a94 to 41:55: 37.4 to 36.5 million, worst 2.29 to 2.25. All 9,847 and 9,569 orders are the
+  same, so those checks told it nothing new. Two broken versions of the kept lists were seen failing their test. The
+  worst minute is still over 200 times the limit: repeats are not the main fault, pricing every job afresh for each
+  builder is (about 47,000 distances a time). Owner: "I really doubt you were meaningfully using any of those answers".
+  Next: one job list for the side. An order comparison run as `--orders` without a file name compared no orders.
 - **Each fact measured once** (near10, e9df05f, same branch, not installed): a building's edges against its neighbours, what
   killed our extractors, whether two starts are one, an attack's cover in one pass. The builders' job list fell from 40.2 to
   31.8 million on v1a80 and from 14.5 to 11.6 on v1a94. Tried and hardly worth it: tour guards split into standing and
