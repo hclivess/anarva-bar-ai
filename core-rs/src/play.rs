@@ -1604,6 +1604,11 @@ impl Play {
         // beside it every unit crept through every turn (runs/sim/csp1-8, op50L_5-8: our commander 9 elmos behind v1a50's
         // at f=120, its first extractor built from 167 off instead of 160)
         assert!(crate::build::offline_files(), "no unit files in {}: the world in memory would be wrong", crate::build::UNIT_FILES);
+        // nor without the unit scripts: built in a copy that had `ref/game` and not these, constructors began building
+        // before their arms were out and nothing said so (runs/sim/pine_q3e61_1-4 and pine_split1_1-4, both void:
+        // the same game with the scripts went another way from f=3450)
+        let scripts = std::path::Path::new(crate::build::UNIT_SCRIPTS);
+        assert!(crate::build::scripts_in(scripts), "no unit scripts in {}: the world in memory would be wrong", crate::build::UNIT_SCRIPTS);
         let rez_e = facts.get("Mod_getResurrectEnergyCostFactor").map_or(0.5, |_| facts.n("Mod_getResurrectEnergyCostFactor") as f32);
         let map_w = facts.n("Map_getWidth") as f32 * SQ;
         // each team's allyteam, from the setup script (`[teamN] ... allyteam=K;`, its newlines escaped on the tape)

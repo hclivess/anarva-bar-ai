@@ -239,6 +239,12 @@ fn written(name: &str) -> Written {
 /// where the game's unit scripts are: BAR's `scripts/Units`, beside this code's folder
 pub const UNIT_SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../ref/bar_game/scripts/Units");
 
+/// Offline only: whether the unit scripts are in `dir`. Asked before the world in memory starts (`Play::new`): a missing
+/// folder answers for every unit as a Lua script does (`offline_cob`: None), so nothing told it from one
+pub fn scripts_in(dir: &std::path::Path) -> bool {
+    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("cob")))
+}
+
 /// Offline only: the compiled script (`.cob`) the game runs for this unit, read once; None when the game runs a Lua one
 /// or the file is not there. BAR's `unit_script.lua` gadget runs a Lua script in place of the def's `script` when one of
 /// the same base name, `.cob` read as `.lua`, lies anywhere under `scripts/Units`: `corlab.lua` for `Units/CORLAB.cob`,
@@ -836,6 +842,20 @@ mod tests {
         assert_eq!(far(&mut s), Some(before + 16.0));
         assert!(s.falls(7));
         assert_eq!(far(&mut s), Some(0.0));
+    }
+
+    /// A folder that is missing, or holds no compiled script, is told from one that has them
+    #[test]
+    fn a_missing_script_folder_is_seen() {
+        let d = std::env::temp_dir().join(format!("anv_scripts_{}", std::process::id()));
+        assert!(!scripts_in(&d));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("corlab.lua"), "").unwrap();
+        assert!(!scripts_in(&d));
+        std::fs::write(d.join("CORCK.COB"), "").unwrap();
+        let there = scripts_in(&d);
+        std::fs::remove_dir_all(&d).unwrap();
+        assert!(there);
     }
 
     #[test]

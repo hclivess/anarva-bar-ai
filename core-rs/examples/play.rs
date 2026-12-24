@@ -253,6 +253,14 @@ fn main() {
         coms.push(d);
         w.borrow_mut().start_at(teams - 1, [q[3].parse().unwrap_or(0.0), 0.0, q[4].parse().unwrap_or(0.0)]);
     }
+    // `--start0 <x>,<z>`: the first team's commander stands there, whatever its AI chose, so two starts are played by one
+    // version over the same seeds. Pinewood Derby: ours chose (326,2302), beside two extractor spots, while the players of
+    // both 1v1s on that map stand by the three in the north-west (runs/replays.db 54bc046b (506,813), c425ee6a (619,507))
+    if let Some(p) = opt("--start0") {
+        let v: Vec<f32> = p.split(',').map(|s| s.trim().parse().expect("--start0 <x>,<z>")).collect();
+        assert!(v.len() == 2, "--start0 <x>,<z>");
+        w.borrow_mut().start_at(0, [v[0], 0.0, v[1]]);
+    }
     w.borrow_mut().spawn_commanders(&coms);
     // the recorded player's units in the world: (team, kind, nth) -> unit, from the world's `born` lines
     let mut rec_ids: std::collections::BTreeMap<(String, String, usize), i32> = Default::default();
