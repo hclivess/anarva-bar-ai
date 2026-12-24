@@ -100,6 +100,18 @@ fn first_of(k: &Walkers, co: &Coarse, w: usize, h: usize, p: Vec3) -> f32 {
     len.max(gap(near)) / k.speed
 }
 
+/// The lesser of two answers, each with the least it can be: the one that can be less is asked first, the other only where it
+/// could still be under it (`Brain::come_first`)
+fn first_of_two(a: (f32, impl FnOnce() -> f32), b: (f32, impl FnOnce() -> f32)) -> f32 {
+    if a.0 <= b.0 {
+        let x = a.1();
+        if b.0 < x { x.min(b.1()) } else { x }
+    } else {
+        let x = b.1();
+        if a.0 < x { x.min(a.1()) } else { x }
+    }
+}
+
 impl Brain {
     /// The seconds until the first of `a` is in reach of `p`; `walkers`: only those that walk are asked
     fn first_there(&self, a: &Arrivals, p: Vec3, walkers: bool) -> f32 {
@@ -134,6 +146,17 @@ impl Brain {
         best
     }
 
+    /// The least `first_there` can answer, asking no ground: the line's seconds of each unit (0: in reach now)
+    fn line_there(a: &Arrivals, p: Vec3) -> f32 {
+        if a.still.iter().any(|s| s.0.d2(&p) <= s.1) {
+            return 0.0;
+        }
+        // along: a bound below every walk, never an answer
+        let air = a.air.iter().map(|&(at, reach, speed)| (at.d2(&p) - reach).max(0.0) / speed);
+        let on_foot = a.walkers.iter().map(|k| k.units.iter().map(|u| u.0.d2(&p) - u.1).fold(f32::INFINITY, f32::min).max(0.0) / k.speed);
+        air.chain(on_foot).fold(f32::INFINITY, f32::min)
+    }
+
     /// `make`'s units kept over one slow pass (`memo_period`): they move a few steps in it
     fn arrivals(&self, slot: usize, make: impl FnOnce() -> Arrivals) -> Rc<Arrivals> {
         let now = self.memo_period();
@@ -153,8 +176,31 @@ impl Brain {
     /// was seen to stay, only where it reaches from there
     pub(crate) fn foe_reach(&self, g: &Game, p: Vec3) -> f32 {
         self.tally("ask.reach");
-        let a = self.arrivals(0, || Arrivals::new(self.foes_reaching(g).into_iter().filter_map(|f| self.def(f.3).map(|d| (f.0, f.1, f.2, d)))));
-        self.first_there(&a, p, false)
+        self.first_there(&self.foes_now(g), p, false)
+    }
+
+    /// The armed enemies we know as one arrival map (`foe_reach`)
+    fn foes_now(&self, g: &Game) -> Rc<Arrivals> {
+        self.arrivals(0, || Arrivals::new(self.foes_reaching(g).into_iter().filter_map(|f| self.def(f.3).map(|d| (f.0, f.1, f.2, d)))))
+    }
+
+    /// The least `foe_reach` can be at `p`, by the line: says where it need not be asked, as its answer would change nothing
+    pub(crate) fn foe_line(&self, g: &Game, p: Vec3) -> f32 {
+        Self::line_there(&self.foes_now(g), p)
+    }
+
+    /// The least `come_first` can be at `p`, by the line
+    pub(crate) fn come_line(&self, g: &Game, p: Vec3, ready: f32, raider: f32) -> f32 {
+        // along: a bound below every walk, never an answer
+        self.foe_line(g, p).min(ready + p.d2(&self.enemy_home) / raider.max(f32::EPSILON))
+    }
+
+    /// Seconds until the first of theirs is at `p`: one we know (`foe_reach`), or the raid from their base (`raid_home`).
+    /// The one nearer by the line is asked first, and the other only where its line could still beat it
+    pub(crate) fn come_first(&self, g: &Game, p: Vec3, ready: f32, raider: f32) -> f32 {
+        // along: bounds below every walk, never an answer
+        let home = ready + p.d2(&self.enemy_home) / raider.max(f32::EPSILON);
+        first_of_two((home, || self.raid_home(p, ready, raider)), (self.foe_line(g, p), || self.foe_reach(g, p)))
     }
 
     /// Our guards as one arrival map: when the first of them can be anywhere, searched once and read by every asker
@@ -259,6 +305,24 @@ mod arrive_tests {
         let t = first_of(&band(50.0, &[(at(500.0, 500.0), 100.0), (at(2500.0, 2500.0), 400.0)]), &c, g.w, g.h, at(1500.0, 500.0));
         assert!((t - 18.0).abs() < 0.1, "{t} s for 900 elmos at 50");
         assert_eq!(first_of(&band(50.0, &[(at(500.0, 500.0), 100.0)]), &c, g.w, g.h, at(550.0, 500.0)), 0.0);
+    }
+
+    // The failure it holds off (v1a80 replayed): both answers asked at every place, where the line says one can't be first.
+    // The opposite: one whose line is under the other's answer is asked, and wins when it is less
+    #[test]
+    fn the_later_of_two_is_not_asked() {
+        let asked = std::cell::Cell::new(0);
+        let q = |x: f32| {
+            let asked = &asked;
+            move || {
+                asked.set(asked.get() + 1);
+                x
+            }
+        };
+        assert_eq!((first_of_two((5.0, q(8.0)), (20.0, q(30.0))), asked.replace(0)), (8.0, 1));
+        assert_eq!((first_of_two((20.0, q(30.0)), (5.0, q(8.0))), asked.replace(0)), (8.0, 1));
+        assert_eq!((first_of_two((5.0, q(50.0)), (20.0, q(30.0))), asked.replace(0)), (30.0, 2));
+        assert_eq!((first_of_two((20.0, q(21.0)), (5.0, q(90.0))), asked.replace(0)), (21.0, 2));
     }
 
     // Units of two speeds are two searches: the fast one behind is first at the far place

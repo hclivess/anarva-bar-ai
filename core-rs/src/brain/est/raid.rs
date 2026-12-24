@@ -148,7 +148,7 @@ struct Unseen {
 impl Unseen {
     /// The fighters of theirs unseen that have been made and have set out `left` seconds after the first could be out
     fn count(&self, left: f32) -> f32 {
-        // none before the first is out: with no rate shown, `self.unit_m + 0` stood the first at every spot from 0:00 whatever
+        // none before the first is out: with no rate shown, one fighter stood the first at every spot from 0:00 whatever
         // `first` said (rs170 spectator: `held=0.00 raid=1.0` at the corner extractor at 0:00, four Sentries before
         // the lab)
         // within a frame of none is the first itself: raid_first sets `t` to its walk after `first`, and `left` is then
@@ -525,7 +525,7 @@ impl Brain {
     ///   five 120-metal fighters in truth).
     pub fn raid_by(&self, g: &Game, at: Vec3, t: f32, first: f32) -> Vec<(i32, f32)> {
         let place = self.raid_place(g, at);
-        let mut out: Vec<(i32, f32)> = self.known_by(g, at, &place, t).map(|k| (k.0, 1.0)).collect();
+        let mut out: Vec<(i32, f32)> = self.known_by(at, &place, t).map(|k| (k.0, 1.0)).collect();
         if !place.side.com_known {
             if let Some(c) = self.def(self.their_com) {
                 // never seen: at their start now, building there (a commander builds its base first) and walking from
@@ -612,7 +612,7 @@ impl Brain {
     pub(crate) fn unseen_clock(&self, g: &Game, first: f32) -> (f32, f32) {
         self.unseen_made(g, first, &self.raid_side(g)).map_or((f32::INFINITY, 0.0), |u| {
             // the first whole fighter past those known and killed is made when either rate has made the metal past the
-            // first (`Unseen::metal`)
+            // first (`Unseen::count`)
             let need = (u.known / u.unit_m).floor() * u.unit_m;
             let by_rate = if u.rate > 0.0 { need / u.rate } else { f32::INFINITY };
             let by_blind = if u.blind > 0.0 { u.blind_from + need / u.blind } else { f32::INFINITY };
@@ -672,7 +672,7 @@ impl Brain {
     /// each second out of sight walked it farther away, and the Incisor #3493 lost from sight beside our outpost read
     /// `raid=-0.0` against `arr=6` at (2272,528); a Construction Aircraft was sent there and its frame shot (sim ts_v1a35
     /// f=27485-27535, the unfinished stop at 15:18)
-    fn known_by<'a>(&'a self, _g: &'a Game, at: Vec3, place: &'a RaidPlace, t: f32) -> impl Iterator<Item = &'a (i32, Vec3, f32)> + 'a {
+    fn known_by<'a>(&'a self, at: Vec3, place: &'a RaidPlace, t: f32) -> impl Iterator<Item = &'a (i32, Vec3, f32)> + 'a {
         place.side.known.iter().zip(&place.walks).filter_map(move |(k, w)| {
             let d = self.def(k.0)?;
             let reach = d.range_ground + k.2;
@@ -697,7 +697,7 @@ impl Brain {
         }
         let (mut known, mut met) = (0.0, 0.0);
         let place = self.raid_place(g, at);
-        for &(i, _, unsure) in self.known_by(g, at, &place, t) {
+        for &(i, _, unsure) in self.known_by(at, &place, t) {
             let gone = unsure + self.def(i).map_or(0.0, |d| d.speed) * t;
             let m = metal(i, 1.0);
             known += m;
@@ -775,8 +775,7 @@ impl Brain {
         ready: f32,
         raider: f32,
     ) -> (Vec<(i32, f32)>, f32, f32) {
-        let arrive =
-            self.raid_home(at, ready, raider).min(self.foe_reach(g, at));
+        let arrive = self.come_first(g, at, ready, raider);
         self.raid_then(g, at, arrive)
     }
 
@@ -796,12 +795,18 @@ impl Brain {
             .own
             .values()
             .filter(|o| self.def(o.def).is_some_and(|d| !d.mobile))
-            .filter_map(|o| {
-                let come = self.raid_home(o.pos, ready, raider).min(self.foe_reach(g, o.pos));
+            .fold(f32::NEG_INFINITY, |best, o| {
+                // when we can be there first: where even the line leaves them no greater lead than the best found, they are
+                // not asked about. Asked in full at every building, the front was 54,132 questions of one game minute
+                // (v1a80 replayed, 30:00-31:00)
+                let ours = self.ours_in(o.pos);
+                if ours - self.come_line(g, o.pos, ready, raider) <= best {
+                    return best;
+                }
+                let come = self.come_first(g, o.pos, ready, raider);
                 // a place they never reach leads nothing
-                come.is_finite().then(|| self.ours_in(o.pos) - come)
-            })
-            .fold(f32::NEG_INFINITY, f32::max);
+                if come.is_finite() { best.max(ours - come) } else { best }
+            });
         self.front_cache.set((now, v));
         v
     }
@@ -840,8 +845,7 @@ impl Brain {
     ) -> ((f32, bool), (Vec<(i32, f32)>, f32, f32)) {
         // the forecast (`r`) is worked out only where it comes: worked out first, it was thrown away at every place
         // behind the front, all but one or two of those a builder or a tower weighs
-        let arrive =
-            self.raid_home(at, ready, raider).min(self.foe_reach(g, at));
+        let arrive = self.come_first(g, at, ready, raider);
         let lead = self.ours_in(at) - arrive;
         if lead >= self.front_lead(g, ready, raider) {
             ((lead, true), r())

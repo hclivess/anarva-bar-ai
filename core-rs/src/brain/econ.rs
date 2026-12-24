@@ -31,8 +31,12 @@ fn walk_left(bk: f32, warned: f32) -> f32 {
 /// The share of a raid that catches it, `warned` seconds after the raid showed: by the cover it is safest running to, of
 /// the nearest that holds at each share (the share, the seconds' walk there). A longer walk is never safer, so of those
 /// that hold alike only the nearest is asked (`Brain::com_cover`)
-fn caught_by(warned: f32, covers: impl IntoIterator<Item = (f32, f32)>) -> f32 {
-    covers.into_iter().map(|(hold, bk)| 1.0 - (1.0 - walk_left(bk, warned)) * hold).fold(1.0, f32::min)
+/// Even a cover stood at saves no more than the share it holds, so one that holds no better than what is already saved is not
+/// asked how far it is
+fn caught_by<F: FnOnce() -> f32>(warned: f32, covers: impl IntoIterator<Item = (f32, F)>) -> f32 {
+    covers.into_iter().fold(1.0, |least, (hold, bk)| {
+        if 1.0 - hold >= least { least } else { least.min(1.0 - (1.0 - walk_left(bk(), warned)) * hold) }
+    })
 }
 
 /// What the foes in sight cost on a walk: `by` is each one's chance to be met (`est::raid::chance_met`) and its kind,
@@ -2992,7 +2996,7 @@ impl Brain {
         // is what the raid gives from now (`raid_warned`)
         let caught_at = |q: &Vec3, r: f32| {
             let warned = raid_warned(r, after, self.warning(*q, b.los, &their_ground));
-            caught_by(warned, cover.iter().map(|(h, p)| (*h, self.nearest_secs(b, p, *q))))
+            caught_by(warned, cover.iter().map(|(h, p)| (*h, || self.nearest_secs(b, p, *q))))
         };
         // two raids, each met as what it is: the one not seen, from their base (`ready`, the way from there), as many
         // as they can have sent by then (`raid_by`); and those in our sight or radar now, which are who they are. Read
@@ -3046,11 +3050,22 @@ impl Brain {
         // below stands at the site (`unseen_from`). Timed from their base alone, a 70 s walk to a 43-metal wreck read
         // `risk=29` of 130,974 and the commander was shot there by a Shiva never seen (sim seed_od9_2 f=41211-43074)
         let first = self.their_first();
-        let far_at = |q: &Vec3| self.raid_home(*q, ready, raider).min(self.unseen_from(g, *q, first)) - after;
+        // both are one walk from their base (`raid_len`), asked where the line leaves them the time to be there at all: each
+        // point of each road asked them both, whatever the time, and each walked every enemy known there. With the covers
+        // it was a third of all the questions of a late game's minute (v1a80 replayed, 30:00-31:00: 96,000 walks of
+        // their raid, 18,815 of their fighters, 9,037 looks for the nearest foe and 27,942 for our cover)
+        let (out, pace) = self.unseen_clock(g, first);
+        let far_in = |len: f32| (ready + len / raider.max(f32::EPSILON)).min(super::est::raid::unseen_at(out, pace, len)) - after;
+        let far_at = |q: &Vec3| far_in(self.raid_len(*q));
+        // along: a bound below every walk, never an answer
+        let far_line = |q: &Vec3| far_in(q.d2(&self.enemy_home));
         let near_at = |q: &Vec3| self.foe_reach(g, *q) - after;
+        let near_line = |q: &Vec3| self.foe_line(g, *q) - after;
         let (r_far, r_near) = (far_at(&pos), near_at(&pos));
         let reach = r_far.min(r_near);
+        // (either raid's seconds, whichever is first, and what it catches: asked once for the two)
         let caught = caught_at(&pos, reach);
+        let caught_in = |r: f32| if r == reach { caught } else { caught_at(&pos, r) };
         // the way there too: the walk passes points nearer their side than the site, each reached `t` seconds in;
         // where a raider gets there first the commander is caught on the way. Priced at the site alone, the walk
         // to a Converter on the shelf beside our base read `com_risk=338` while the only path up ran by BARb's
@@ -3070,12 +3085,18 @@ impl Brain {
             // along: `route` is the ground's way (`walk_route`), or the line where it stands already there
             let t = walked / b.speed.max(f32::EPSILON);
             // those in sight first: who they are is known, and what the commander wins alone against them is its own
-            let rn = near_at(&w[1]);
-            // (the way back is looked at only where the raid can be there by then)
-            let there = exposure(rn, t);
-            let xn = if there > 0.0 { there * caught_at(&w[1], rn) } else { 0.0 };
-            if xn > on_way {
-                on_way = on_way.max(xn * worst_met(seen_by(&w[1], t, swept((t - rn).min(t), b.speed)), |x| 1.0 - won_alone(x)));
+            // (asked only where the line leaves them there for a greater share of the walk than the worst so far, and the way
+            // back only where the raid can be there by then)
+            if exposure(near_line(&w[1]), t) > on_way {
+                let rn = near_at(&w[1]);
+                let there = exposure(rn, t);
+                let xn = if there > on_way { there * caught_at(&w[1], rn) } else { 0.0 };
+                if xn > on_way {
+                    on_way = on_way.max(xn * worst_met(seen_by(&w[1], t, swept((t - rn).min(t), b.speed)), |x| 1.0 - won_alone(x)));
+                }
+            }
+            if far_line(&w[1]) >= t {
+                continue;
             }
             let r = far_at(&w[1]);
             // the seconds of the walk so far that it can be there: the most it can be met, before who they are is asked
@@ -3104,12 +3125,12 @@ impl Brain {
         let t_site = walked / b.speed.max(f32::EPSILON) + busy;
         // the seconds of the job the unseen raid can be there, and the chance it is
         let met = self.raid_met(g, pos, t_site + after, &them, swept((busy - r_far).min(busy), 0.0), b.los);
-        let at_site = ((1.0 - hold.max(alone)) * met * caught_at(&pos, r_far))
+        let at_site = ((1.0 - hold.max(alone)) * met * caught_in(r_far))
             // (those in sight are met there by the same chance, over the seconds of the job they can be there)
             .max(
                 worst_met(seen_by(&pos, t_site, swept((busy - r_near).min(busy), 0.0)), |x| 1.0 - hold.max(won_alone(x)))
                     * exposure(r_near, busy)
-                    * caught_at(&pos, r_near),
+                    * caught_in(r_near),
             );
         let risk = stake * at_site.max(on_way);
         (risk, on_way, pts, reach, caught)
