@@ -185,6 +185,24 @@ class Doors(unittest.TestCase):
         self.assertEqual(Lean.told("ask.home=0/81103 raid.front=3109/10"), ["lean"])
 
 
+class PushMain(unittest.TestCase):
+    """`push_main` sends out only a commit that is what was tested: 70cba3a..66cf951 went to main without a line that
+    stood uncommitted in the tested tree, and did not compile (2026-12-24)"""
+
+    def test_a_tree_that_is_not_the_commit_is_refused_uncompiled(self):
+        import push_main
+        self.assertEqual(push_main.why_not([" M core-rs/src/brain/econ.rs", "?? ab_crate/"], lambda: self.fail("compiled")),
+                         "not committed: core-rs/src/brain/econ.rs")
+
+    def test_a_commit_that_does_not_compile_is_refused(self):
+        import push_main
+        self.assertEqual(push_main.why_not([], lambda: False), "the commit does not compile")
+
+    def test_a_clean_commit_goes_out_whatever_lies_untracked(self):
+        import push_main
+        self.assertIsNone(push_main.why_not(["?? ab_crate/"], lambda: True))
+
+
 class Calls(unittest.TestCase):
     """`calls_gate` names the worst question and runs before the game in memory: 4,985,417 walks in a minute were told by no
     gate (owner, 2026-12-22: "a gate should catch this, absolutely unacceptable")"""
