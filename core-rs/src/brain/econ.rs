@@ -558,6 +558,65 @@ mod raid_warned_tests {
     }
 }
 
+/// The walks from each lab place to the open extractor spots, asked once a planning round: every order of the round that
+/// puts the same lab at the same place has the same walks. Asked again by each order they were 19,435 of the first
+/// minute's walks (v1a80 replayed, 2026-12-24: `plans.expand`, an order for every place in the list a lab can take). It
+/// lives in the round (`open_spots`) and goes with it, so no ground or building that changed is read from it later.
+#[derive(Default)]
+struct SpotWalks(Vec<((i32, i32, u32, u32), std::rc::Rc<[f32]>)>);
+
+impl SpotWalks {
+    /// The walk of constructor kind `con` from the lab at `at` to each of `spots` (the open ones of extractor kind
+    /// `mex`), by `ask` the first time and as answered then after that
+    fn of(&mut self, mex: i32, con: i32, at: Vec3, spots: &[(Vec3, f32, f32)], ask: impl Fn(Vec3) -> f32) -> std::rc::Rc<[f32]> {
+        let key = (mex, con, at.x.to_bits(), at.z.to_bits());
+        if let Some((_, w)) = self.0.iter().find(|(k, _)| *k == key) {
+            return w.clone();
+        }
+        let w: std::rc::Rc<[f32]> = spots.iter().map(|s| ask(s.0)).collect();
+        self.0.push((key, w.clone()));
+        w
+    }
+}
+
+#[cfg(test)]
+mod spot_walks_tests {
+    use super::*;
+
+    /// A place on flat ground
+    fn at(x: f32, z: f32) -> Vec3 {
+        Vec3 { x, y: 0.0, z }
+    }
+
+    /// v1a80's first minute: ten orders with the same lab at the same place ask its walks once, not ten times
+    #[test]
+    fn orders_with_one_lab_ask_its_walks_once() {
+        let spots = [(at(100.0, 0.0), 2.0, 0.0), (at(0.0, 300.0), 2.0, 0.0)];
+        let asked = std::cell::Cell::new(0);
+        let mut w = SpotWalks::default();
+        for _ in 0..10 {
+            let got = w.of(1, 2, at(0.0, 0.0), &spots, |p| {
+                asked.set(asked.get() + 1);
+                p.d2(&at(0.0, 0.0))
+            });
+            assert_eq!(&got[..], &[100.0, 300.0]);
+        }
+        assert_eq!(asked.get(), 2);
+    }
+
+    /// The opposite: a lab at another place, another constructor or another extractor's spots is a walk of its own
+    #[test]
+    fn another_lab_place_or_kind_is_asked_anew() {
+        let spots = [(at(100.0, 0.0), 2.0, 0.0)];
+        let mut w = SpotWalks::default();
+        let near = w.of(1, 2, at(0.0, 0.0), &spots, |p| p.d2(&at(0.0, 0.0)));
+        let far = w.of(1, 2, at(-100.0, 0.0), &spots, |p| p.d2(&at(-100.0, 0.0)));
+        assert_eq!((near[0], far[0]), (100.0, 200.0));
+        assert_eq!(w.of(1, 3, at(0.0, 0.0), &spots, |_| 7.0)[0], 7.0);
+        assert_eq!(w.of(4, 2, at(0.0, 0.0), &spots, |_| 9.0)[0], 9.0);
+    }
+}
+
 /// The length of the segment a-b (on the ground plane) inside the circle of radius r about c.
 pub(crate) fn chord(a: Vec3, b: Vec3, c: Vec3, r: f32) -> f32 {
     chord_span(a, b, c, r).map_or(0.0, |(lo, hi)| hi - lo)
@@ -10917,6 +10976,8 @@ impl Brain {
                 let open_spots: std::cell::RefCell<Option<(i32, Vec<(Vec3, f32, f32)>)>,
                 > =
                     std::cell::RefCell::new(None);
+                // and the walks to them from each place an order puts a lab at, asked once for all the round's orders
+                let spot_walks: std::cell::RefCell<SpotWalks> = std::cell::RefCell::default();
                 // the energy-copy climb below asks for an order that keeps the first `j` jobs of one already run: the
                 // run goes on from that one's record (sim::Rec) at job `j` instead of from the start, and keeps its own
                 // record for the next round (`resume` in, `rec_out` out). The same economy, the steps before `j` not
@@ -11427,18 +11488,19 @@ impl Brain {
                                 })
                                 .map(|(step, &m)| (jobs[live[m]].pos, out.done[k0 + step].min(h)))
                                 .collect();
-                            let mut spots: Vec<(f32, f32, f32)> = cache
-                                .as_ref()
-                                .map_or(&[][..], |c| &c.1[..])
+                            let open = cache.as_ref().map_or(&[][..], |c| &c.1[..]);
+                            let walks = spot_walks.borrow_mut().of(mx.id, cd.id, at, open, |pos| self.walk_own(cd, pos, at, 0.0));
+                            let mut spots: Vec<(f32, f32, f32)> = open
                                 .iter()
-                                .map(|&(pos, metal, crew_done)| {
+                                .zip(walks.iter())
+                                .map(|(&(pos, metal, crew_done), &walk_s)| {
                                     let by_order = mexes
                                         .iter()
                                         .filter(|(p, _)| p.d2(&pos) < r)
                                         .map(|&(_, d)| d)
                                         .fold(crew_done, f32::min);
                                     (
-                                        self.walk_own(cd, pos, at, 0.0),
+                                        walk_s,
                                         metal * mx.extracts,
                                         by_order,
                                     )
