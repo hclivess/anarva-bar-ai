@@ -4957,6 +4957,17 @@ impl Brain {
         // party gets there sooner): taken best bound first, a spot whose bound is under the best found is passed. Only one
         // seen: a spot guessed held by the share of theirs we hold (`present`) sent 46 of 48 parties to ground with
         // nothing on it (vs104 `present=0.02-0.24`)
+        // the seconds the quickest of `team` walks to a place: from the shortest line up, ending at the first whose line is
+        // longer than the best walk found (`nearest_of`). Every free member was walked to every spot, 120,715 walks of
+        // v1a80 replayed to 31:11 for 10 minutes with more than 20 free
+        let quickest = |team: &[(i32, Vec3, i32, f32, f32, f32, f32)], at: Vec3| -> f32 {
+            crate::brain::est::walk::nearest_of(
+                team.len(),
+                |i| crate::brain::est::walk::secs_over(team[i].1.d2(&at), team[i].1.d2(&at), 0.0, team[i].3),
+                |i| self.def(team[i].2).map_or(f32::MAX, |d| self.walk_secs(d, team[i].1, at, 0.0, team[i].3)),
+            )
+            .map_or(f32::MAX, |x| x.0.min(f32::MAX))
+        };
         let mut spots: Vec<(Vec3, f32, f32, f32, i32, i32)> = built
             .iter()
             .filter_map(|b| {
@@ -4968,7 +4979,7 @@ impl Brain {
                 let sp = self.spots.iter().find(|s| s.pos.d2(&b.1) <= reach_m)?;
                 let rate = sp.metal * x;
                 let worth = b.3 + rate * t_c(b.1);
-                let t_min = free.iter().map(|m| self.def(m.2).map_or(f32::MAX, |d| self.walk_secs(d, m.1, b.1, 0.0, m.3))).fold(f32::MAX, f32::min);
+                let t_min = quickest(&free, b.1);
                 (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), md, b.0))
             })
             .collect();
@@ -4982,7 +4993,7 @@ impl Brain {
             let d = self.def(e.def).filter(|d| !d.is_armed() && !d.factory)?;
             let worth = self.kill_worth(g, d, b.1, their_bp) + self.hid_worth(e, d, g.frame);
             let rate = (worth - b.3) / (b.3 / self.their_m_inc.max(f32::EPSILON)).min(self.h).max(1.0 / FPS);
-            let t_min = free.iter().map(|m| self.def(m.2).map_or(f32::MAX, |d| self.walk_secs(d, m.1, b.1, 0.0, m.3))).fold(f32::MAX, f32::min);
+            let t_min = quickest(&free, b.1);
             (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), d.id, b.0))
         }));
         // and each extractor of theirs forecast and not seen (`guessed`), weighed as a seen one is. Left out, with only
@@ -4991,7 +5002,7 @@ impl Brain {
         // spots (`lit=0/8`) is for the scout to answer by looking, not for the raid to answer by staying home
         spots.extend(guessed.iter().filter_map(|&(id, at, rate)| {
             let worth = mex_v + rate * t_c(at);
-            let t_min = free.iter().map(|m| self.def(m.2).map_or(f32::MAX, |d| self.walk_secs(d, m.1, at, 0.0, m.3))).fold(f32::MAX, f32::min);
+            let t_min = quickest(&free, at);
             (worth > 0.0).then(|| (at, worth, rate, worth / t_min.max(1.0 / FPS), mex_id, id))
         }));
         // ...none that already stands under our guns: it dies to what reaches it, sooner than a party walks there. With
@@ -5015,9 +5026,8 @@ impl Brain {
             let body = freed.iter().filter_map(|m| self.def(m.2)).map(|d| self.in_body(d)).fold(f32::MAX, f32::min);
             spots.retain(|s| {
                 let worth_up = s.1 * ((book[1] + s.1) / (book[0] + s.1).max(f32::EPSILON)).max(1.0);
-                let trip = freed.iter().map(|m| self.def(m.2).map_or(f32::MAX, |d| self.walk_secs(d, m.1, s.0, 0.0, m.3))).fold(f32::MAX, f32::min);
                 seen.binary_search(&s.5).is_err()
-                    || worth_up / trip.max(1.0 / FPS) > body
+                    || worth_up / quickest(&freed, s.0).max(1.0 / FPS) > body
                     || gone.iter().any(|x| free.iter().any(|m| seg_dist(x.1, m.1, s.0) <= x.2))
             });
         }
