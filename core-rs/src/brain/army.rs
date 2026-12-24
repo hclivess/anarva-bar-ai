@@ -10020,8 +10020,9 @@ impl Brain {
                     let mut near: Vec<(i32, f32, f32, f32)> = alive
                         .iter()
                         .filter_map(|u| self.world.own.get(u))
+                        // (one the line alone brings too late is not walked)
                         .filter_map(|o| {
-                            self.def(o.def).map(|d| {
+                            self.def(o.def).filter(|d| self.line_own(d, o.pos, at, 0.0) < t_kill).map(|d| {
                                 (
                                     o.id,
                                     self.walk_own(d, o.pos, at, 0.0),
@@ -10572,7 +10573,11 @@ impl Brain {
                             }
                             // only the wave's (`slowest`, its last arrival): one walking from the lab past that joins the next
                             // fight, and waited for, each new one held the front again as the lab sent them on
-                            let t = self.walk_own(md, o.pos, *tp, reach);
+                            // (the line first: where even it is past the wave, the walk is)
+                            let mut t = self.line_own(md, o.pos, *tp, reach);
+                            if t <= slowest {
+                                t = self.walk_own(md, o.pos, *tp, reach);
+                            }
                             if t <= slowest {
                                 let e = edge.entry(u).or_insert(t);
                                 *e = e.min(t);
