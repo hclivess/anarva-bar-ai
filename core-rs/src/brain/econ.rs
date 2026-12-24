@@ -7302,6 +7302,10 @@ impl Brain {
                     // from the first second, the commander read 6 towers 2,900 off by a mobile anti-nuke (`cormabm#1426`)
                     // as on it, `dps_in=1932 t_die=1.9` at hp 3700 (vs104 f=41490, replayed with the walk above)
                     let er = self.world.reach(e.id, ed);
+                    // (and none is walked that can't hurt it, or that even the line brings only after the fight)
+                    if hit <= 0.0 || (ed.mobile && self.line_own(ed, e.pos, o.pos, er) > t_kill) {
+                        continue;
+                    }
                     let turn = if ed.mobile {
                         self.walk_own(ed, e.pos, o.pos, er).max(self.turn_to(e, ed, id, o.pos, d))
                     } else {
@@ -7314,7 +7318,7 @@ impl Brain {
                             || nearest
                                 .is_some_and(|p| e.pos.d2(&p) <= self.world.reach(e.id, ed) + d.range_ground)
                     };
-                    if hit > 0.0 && joins {
+                    if joins {
                         // its fire counts toward how long we last once it is on us; till then, in the line below
                         if turn <= 0.0 {
                             dps_in += hit;
@@ -7482,7 +7486,8 @@ impl Brain {
             // - but one firing on a building of ours stands there till the building is down: it is not kiting, and the
             // commander closes on it (rs177 8:22-9:00: 44 `leave` at hp 98-100% from Thuds - 45 elmo/s against 37.5, reach
             // over its 300 - shelling the Vehicle Plant and the Bot Lab, `t_die=16.7 t_kill=12.7`; both labs lost)
-            let on_ours: Vec<i32> = self
+            // (the attackers of our buildings, each with the building and the seconds it lasts)
+            let razed: Vec<(Vec3, f32, Vec<i32>)> = self
                 .world
                 .own
                 .values()
@@ -7491,38 +7496,35 @@ impl Brain {
                 // Any building's attackers at any distance read as on ours, so a Grunt coming on was walked at 1856 off
                 // instead of met where the commander stood (rs215 f=10245 `fight at (2964,718) to (1108,755)
                 // [corak#4469:74@1856]`, 17 s and no job while the extractor it fired on died anyway)
-                .flat_map(|b| {
+                .filter_map(|b| {
                     let (dps, who) = self.fire_on(g, b);
                     // nobody fires on it: nothing to walk to (176,101 walks to every building of ours, v1a80 replayed)
                     if who.is_empty() {
-                        return who;
+                        return None;
                     }
                     let hp = if b.hp > 0.0 {
                         b.hp
                     } else {
                         self.def(b.def).map_or(0.0, |bd| bd.health)
                     };
-                    let close =
-                        self.walk_own(d, o.pos, b.pos, d.range_ground);
-                    if close <= hp / dps.max(f32::EPSILON) {
-                        who
-                    } else {
-                        Vec::new()
-                    }
+                    Some((b.pos, hp / dps.max(f32::EPSILON), who))
                 })
-                // - and one with a building of ours in its reach, between shots or between targets: read off its shots
-                // alone, a Gator on the lab dropped out each reload, read as `coming`, and the hold stopped the fight the
-                // commander had picked the tick before (rs203 f=4605 `fight ... corgator#12390`, STOP at f=4631, the
-                // commander still 17 s while it burnt the lab; again f=21414/21438). A constructor of ours is in it too: it
-                // stands at its job like a building (rs204 f=4620-4736: the hold stopped the commander while a Grunt shot
-                // Construction Bot #21145 and then an extractor)
-                .chain(
-                    self.world
-                        .enemies
-                        .iter()
-                        .filter(|(_, e)| self.at_ours(e, id, o.pos, d))
-                        .map(|(&eid, _)| eid),
-                )
+                .collect();
+            // - and one with a building of ours in its reach, between shots or between targets: read off its shots
+            // alone, a Gator on the lab dropped out each reload, read as `coming`, and the hold stopped the fight the
+            // commander had picked the tick before (rs203 f=4605 `fight ... corgator#12390`, STOP at f=4631, the
+            // commander still 17 s while it burnt the lab; again f=21414/21438). A constructor of ours is in it too: it
+            // stands at its job like a building (rs204 f=4620-4736: the hold stopped the commander while a Grunt shot
+            // Construction Bot #21145 and then an extractor)
+            // Asked of those it fights, whose standing decides below; of the rest only whether there is one (`chosen`).
+            // Every enemy known was asked at every look, a walk each: 26,500 in one game (v1a94 replayed)
+            let on_ours: Vec<i32> = foes
+                .iter()
+                .filter(|e| {
+                    razed.iter().any(|(at, lasts, by)| by.contains(&e.id) && self.walks_by(d, o.pos, *at, d.range_ground, *lasts))
+                        || self.at_ours(e, id, o.pos, d)
+                })
+                .map(|e| e.id)
                 .collect();
             // - nor one standing or coming on: kiting is moving off as we close, read off its heading as a player sees it
             // (rs177 f=15960-16050: Thuds standing 520-560 off and firing, `t_die=16.7 t_kill=12.7`, left 32 times)
@@ -7624,7 +7626,12 @@ impl Brain {
             // a fight nothing of ours needs is the commander's own choice, and it pays only if what it kills is worth the
             // share of its hp it gives, of the game it carries: `taken=1630` of 2931 for one tower 427 off in their half
             // read as won, and it walked on at 1410 hp to die to the raiders behind it (rs246 f=21060-22399)
-            let chosen = on_ours.is_empty() && d.commander && ends;
+            // (needed when any of theirs, fought or not, is at ours: asked last, till the first that is)
+            let chosen = d.commander
+                && ends
+                && on_ours.is_empty()
+                && !razed.iter().any(|(at, lasts, _)| self.walks_by(d, o.pos, *at, d.range_ground, *lasts))
+                && !self.world.enemies.values().any(|e| !who.contains(&e.id) && self.at_ours(e, id, o.pos, d));
             // its verdict is logged (`chose=kill/hp-share`): rs247's spectator could not tell a refusal from no fight
             let mut cover_why = String::new();
             let mut stay_why = String::new();
