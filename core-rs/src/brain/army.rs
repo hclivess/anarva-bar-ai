@@ -229,6 +229,9 @@ pub struct Army {
     /// no member has a place of theirs left to look at (`scout`: every spot of their box within a look, which a walker's
     /// look never loses to age), so a walking look is none to be had (`member_look_cost`, `lab_picks`, `eye_info`)
     pub scout_none: bool,
+    /// The frame a lab's new scout, a better look than any member (`Look::net`), is forecast to be out by: the members
+    /// stay till then, and once it is past with none sent the best member goes. None while no member waits
+    pub look_wait: Option<i32>,
     /// the last scout sent: where, what of theirs was seen when it left (`their_eco_seen`), and its kind. A kind whose
     /// trip to a place added nothing to what is seen is not sent there again: the next kind goes (`scout`)
     pub scout_last: Option<(Vec3, f32, i32)>,
@@ -718,6 +721,114 @@ mod enters_tests {
         assert!(enters(p(0.0, 0.0), p(1000.0, 0.0), p(500.0, 150.0), 100.0).is_none());
         assert!(enters(p(0.0, 0.0), p(300.0, 0.0), p(500.0, 0.0), 100.0).is_none());
         assert!(enters(p(0.0, 0.0), p(-1000.0, 0.0), p(500.0, 0.0), 100.0).is_none());
+    }
+}
+
+/// What a look at their side is worth and how long our scouts live there, for `net`
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Look {
+    /// Their metal nothing seen accounts for
+    pub unplaced: f32,
+    /// Our army's metal, which what is seen decides over
+    pub army: f32,
+    /// Our metal income
+    pub inc: f32,
+    /// Seconds one look informs what we spend: until the armies meet, and while the scout lives on
+    pub span: f32,
+    /// Seconds a scout of ours lives out there, measured (the horizon with none dead)
+    pub life: f32,
+    /// The horizon
+    pub h: f32,
+}
+
+impl Look {
+    /// The metal a look decides over when it comes `delay` seconds from now: what we spend until then was spent blind
+    pub(crate) fn value(&self, delay: f32) -> f32 {
+        self.unplaced.min(self.army + self.inc * (self.span - delay).max(0.0))
+    }
+
+    /// What one look nets: its value by the chance the scout lives its `walk` seconds, less the scout's own `worth` in
+    /// metal by the chance it dies there, and by the share of the horizon it is away from the army when it lives
+    pub(crate) fn net(&self, worth: f32, delay: f32, walk: f32) -> f32 {
+        if walk == f32::INFINITY {
+            return f32::MIN;
+        }
+        let lives = (-walk / self.life).exp();
+        self.value(delay) * lives - worth * ((1.0 - lives) + lives * (walk / self.h).min(1.0))
+    }
+}
+
+/// Which start to look at: the most value ruled out (`gain`) per second of the walk there, the last of equals. Walked to
+/// from the most the straight line could make of one down, so one that can't be the best is not walked to. A start can be
+/// worth less than nothing (`their_starts`): then a longer walk loses less a second, and nothing a second is the most it
+/// can make, whatever its line
+pub(crate) fn best_start(gain: &[f32], line: impl Fn(usize) -> f32, walk: impl Fn(usize) -> f32) -> Option<usize> {
+    let n = gain.len();
+    let rate = |i: usize, secs: f32| -(gain[i] / secs.max(1.0 / FPS));
+    super::est::walk::nearest_of(
+        n,
+        |k| rate(n - 1 - k, line(n - 1 - k)).min(0.0),
+        |k| rate(n - 1 - k, walk(n - 1 - k)),
+    )
+    .map(|x| n - 1 - x.1)
+}
+
+#[cfg(test)]
+mod look_tests {
+    use super::{Look, best_start};
+
+    /// A start worth less than nothing is not the first looked at, however near; with only such ones the one that loses
+    /// the least a second is, as when all of them are walked to (runs/v1a80 replayed, f=5827)
+    #[test]
+    fn a_start_worth_less_than_nothing_is_not_looked_at_first() {
+        let t = [5.0, 40.0, 60.0];
+        assert_eq!(best_start(&[-300.0, 500.0, 600.0], |i| t[i], |i| t[i] * 1.2), Some(1));
+        assert_eq!(best_start(&[-300.0, -500.0, -600.0], |i| t[i], |i| t[i] * [1.0, 1.0, 9.0][i]), Some(2));
+    }
+
+    /// The best of 150 near-equal starts is the one asking all would give, for a few walks
+    #[test]
+    fn few_starts_are_walked_to() {
+        let gain: Vec<f32> = (0..150).map(|i| 900.0 + (i % 7) as f32).collect();
+        let line = |i: usize| ((i * 37) % 150) as f32 + 20.0;
+        let walk = |i: usize| line(i) * (1.0 + ((i * 13) % 6) as f32 / 10.0);
+        let all = (0..150).max_by(|&a, &b| (gain[a] / walk(a)).total_cmp(&(gain[b] / walk(b))));
+        let asked = std::cell::Cell::new(0);
+        assert_eq!(best_start(&gain, line, |i| { asked.set(asked.get() + 1); walk(i) }), all);
+        assert!(asked.get() < 15, "walked to {}", asked.get());
+    }
+
+    /// The early game on Angel Crossing, our scouts living `life` seconds out there
+    fn look(life: f32) -> Look {
+        Look { unplaced: 900.0, army: 400.0, inc: 8.0, span: 160.0, life, h: 300.0 }
+    }
+
+    /// Angel Crossing, 2026-12-24: a Wolverine (213 metal, 144 s to their base) against a Rascal the same Vehicle Plant
+    /// makes (31 metal, 20 s to build, 47 s to drive). By the old metal-seconds the member always went first
+    #[test]
+    fn the_artillery_stays_when_a_cheap_scout_can_be_made() {
+        for life in [300.0, 60.0] {
+            let l = look(life);
+            assert!(l.net(31.0, 20.0 + 47.0, 47.0) > l.net(213.0, 144.0, 144.0), "life {life}");
+        }
+    }
+
+    /// The opposite case: the Grunt at 0:41, standing there and as quick as a new one, goes; and with no lab to make
+    /// another the artillery still looks when what is unseen outweighs it
+    #[test]
+    fn a_cheap_member_goes_and_so_does_the_only_one_there_is() {
+        let l = look(300.0);
+        assert!(l.net(57.0, 61.0, 61.0) > 0.0);
+        // a new one goes only when it nets more (`scout`): with all that is unseen covered either way they are equal
+        assert!(l.net(57.0, 20.0 + 61.0, 61.0) <= l.net(57.0, 61.0, 61.0));
+        assert!(l.net(213.0, 144.0, 144.0) > 0.0);
+    }
+
+    /// Little left to see, and scouts dying in a minute: nobody is sent to die for it
+    #[test]
+    fn a_look_worth_less_than_the_scout_is_not_taken() {
+        let l = Look { unplaced: 60.0, ..look(60.0) };
+        assert!(l.net(213.0, 144.0, 144.0) < 0.0);
     }
 }
 
@@ -1695,6 +1806,11 @@ impl Brain {
     /// army makes reads it - and no more than the army those decisions move (#133, rs100: `budget=7115` against a real
     /// 2890, the army on defend all game).
     pub fn look_value(&self) -> f32 {
+        self.look().value(0.0)
+    }
+
+    /// The parts of `look_value`, and how long our scouts live out there: what any one look nets (`Look::net`)
+    pub(crate) fn look(&self) -> Look {
         let army_m: f32 = self
             .army
             .members
@@ -1714,18 +1830,34 @@ impl Brain {
         // sims bz189 and bz192, the same seeds). With no life counted at all, a Rover read 7.6 times its cost against 9-24 for each further constructor, the first was chosen at 2:46 and done at 3:20 in all eight sims, and lived 37-206 s (wy1-wy8, the comp stop at 3:00; the
         // three same-map winners' first Rovers 1:24-1:50: 57d1df, 18a204, ea2503)
         let (out, died) = self.army.scout_out;
-        let lives = if died > 0 {
-            let life = (out / died as f32).max(f32::EPSILON);
-            life * (1.0 - (-self.h / life).exp())
-        } else {
-            self.h
-        };
-        self.enemy_ctx()
-            .unplaced_m
-            .min(army_m + self.m_inc * (self.meet_secs() + lives))
+        // (none dead yet: the horizon, for the risk of one trip as well)
+        let life = if died > 0 { (out / died as f32).max(f32::EPSILON) } else { self.h.max(f32::EPSILON) };
+        let lives = if died > 0 { life * (1.0 - (-self.h / life).exp()) } else { self.h };
+        Look {
+            unplaced: self.enemy_ctx().unplaced_m,
+            army: army_m,
+            inc: self.m_inc,
+            span: self.meet_secs() + lives,
+            life,
+            h: self.h.max(f32::EPSILON),
+        }
     }
 
-    /// The metal-seconds the cheapest member ties up to reach their base (the scout's own measure): `f32::MAX` with none.
+    /// One member for each kind and half a sight of ground: those beside it have the same way to walk, and are not asked
+    /// for theirs (200 members asked 10,065-14,850 walks a minute for one scout, runs/v1a93 replayed, 8:00-13:00)
+    pub(crate) fn look_from(&self, may: impl Fn(i32) -> bool) -> Vec<i32> {
+        let mut out: Vec<(i32, i32, Vec3)> = Vec::new();
+        for &u in self.army.members.iter().filter(|&&u| may(u)) {
+            let Some(o) = self.world.own.get(&u) else { continue };
+            let Some(d) = self.def(o.def).filter(|d| d.speed > 0.0 && d.los > 0.0) else { continue };
+            if !out.iter().any(|x| x.1 == d.id && x.2.d2(&o.pos) <= d.los / 2.0) {
+                out.push((u, d.id, o.pos));
+            }
+        }
+        out.into_iter().map(|x| x.0).collect()
+    }
+
+    /// The most a member nets by looking at their base (`Look::net`, the scout's own measure): `f32::MIN` with none.
     /// A member whose road a dead scout holds (its verdict in `scout_roads`) is no look: it dies on the way like the one
     /// before it. Counted, it outbid the Scout plane of the Aircraft Plant built for exactly that held road
     /// (`eye_info`): sim es28 f=15375 `scout=armpeep:2563/1512`, the plant's first unit a Banshee, the army 6% tier-1 air
@@ -1733,30 +1865,58 @@ impl Brain {
     /// None either once no member has a place left to look at (`scout_none`): sim idle49, every spot of their box looked
     /// at once by f=18367, no walker sent for the next 7,300 frames with 24,137 metal of theirs unplaced, and the Aircraft
     /// Plant refused its Finch for a Grunt's look that could not be (`scout=corfink:2319/770 look=12356`), empty at 14:15
-    pub fn member_look_cost(&self) -> f32 {
+    pub(crate) fn member_look(&self, look: &Look) -> f32 {
         if self.army.scout_none {
-            return f32::MAX;
+            return f32::MIN;
         }
-        self.army
-            .members
+        let of: Vec<(&Def, Vec3)> = self
+            .look_from(|u| self.army.scout_roads.1.get(&u).is_none_or(|r| !r.2))
             .iter()
-            .filter(|u| self.army.scout_roads.1.get(u).is_none_or(|r| !r.2))
             .filter_map(|u| self.world.own.get(u))
-            .filter_map(|o| {
-                self.def(o.def)
-                    .filter(|d| d.speed > 0.0 && d.los > 0.0)
-                    .map(|d| d.value(self.defs.e_per_m) * self.walk_own(d, o.pos, self.enemy_home, 0.0))
-            })
-            .fold(f32::MAX, f32::min)
+            .filter_map(|o| self.def(o.def).map(|d| (d, o.pos)))
+            .collect();
+        let net = |i: usize, t: f32| -look.net(of[i].0.value(self.defs.e_per_m), t, t);
+        super::est::walk::nearest_of(
+            of.len(),
+            |i| net(i, self.line_own(of[i].0, of[i].1, self.enemy_home, 0.0)),
+            |i| net(i, self.walk_own(of[i].0, of[i].1, self.enemy_home, 0.0)),
+        )
+        .map_or(f32::MIN, |x| -x.0)
     }
 
-    /// The same metal-seconds for a unit a lab of ours is already ordered to make (`fac_order`, `fac_next`): it is the
+    /// The best look a lab of ours could make from now, `Look::net` with its build before its walk, and the seconds until
+    /// it is out: what a member's look is held against (`scout`). Two Wolverines, 213 metal each, went alone at 2:29 and
+    /// 6:42 and died at 4:38 and 7:47 (Angel Crossing, 2026-12-24) while the Vehicle Plant that made them makes a Rascal
+    /// for 31, there sooner. None with no lab that makes one
+    pub(crate) fn lab_look(&self, look: &Look) -> Option<(f32, f32)> {
+        let mut best: Option<(f32, f32)> = None;
+        for (l, o) in self.world.own.values().filter(|o| o.done).filter_map(|o| self.def(o.def).filter(|l| l.factory && !l.mobile).map(|l| (l, o))) {
+            // what it has on its pad comes first
+            let pad = self.world.own.values().filter(|q| !q.done && q.pos.d2(&o.pos) <= l.radius).filter_map(|q| self.def(q.def)).map(|q| q.build_time).fold(0.0, f32::max);
+            for d in l.options.iter().filter_map(|&u| self.def(u)).filter(|d| d.mobile && !d.builder && !d.commander && d.speed > 0.0 && d.los > 0.0) {
+                let made = (pad + d.build_time) / l.build_speed.max(f32::EPSILON);
+                let worth = d.value(self.defs.e_per_m);
+                let net = |t: f32| look.net(worth, made + t, t);
+                // the ones that could still be the best by the line are walked
+                if best.is_some_and(|b| net(self.line_own(d, o.pos, self.enemy_home, 0.0)) <= b.0) {
+                    continue;
+                }
+                let n = net(self.walk_own(d, o.pos, self.enemy_home, 0.0));
+                if best.is_none_or(|b| n > b.0) {
+                    best = Some((n, made));
+                }
+            }
+        }
+        best
+    }
+
+    /// The same for a unit a lab of ours is already ordered to make (`fac_order`, `fac_next`): it is the
     /// look on its way, and `Army::scout` names it only once it is sent. Not counted, the Vehicle Plant queued a second
     /// Rover behind the first at f=2580 (`next armfav scout v=39.07` over a constructor at 22.9) in all eight sims
     /// xa1-xa8, the first still in its yard: the first constructor came 16 s later than in wy1-wy8, no radar stood by
     /// 3:00 and 10 extractors stood at 4:00 against 14. Once no walker has a place left to look at (`scout_none`) only
-    /// an eye in the making is a look. `f32::MAX` with none.
-    pub fn ordered_look_cost(&self, g: &Game) -> f32 {
+    /// an eye in the making is a look. `f32::MIN` with none.
+    pub(crate) fn ordered_look(&self, g: &Game, look: &Look) -> f32 {
         self.fac_order
             .iter()
             .chain(self.fac_next.iter())
@@ -1766,10 +1926,11 @@ impl Brain {
                 let bp = self.def(l.def)?.build_speed.max(f32::EPSILON);
                 let d = self.def(u).filter(|d| d.mobile && !d.builder && d.speed > 0.0 && d.los > 0.0)?;
                 (!self.army.scout_none || super::eyes::is_eye(d)).then(|| {
-                    d.value(self.defs.e_per_m) * (d.build_time / bp + self.walk_own(d, l.pos, self.enemy_home, 0.0))
+                    let t = self.walk_own(d, l.pos, self.enemy_home, 0.0);
+                    look.net(d.value(self.defs.e_per_m), d.build_time / bp + t, t)
                 })
             })
-            .fold(f32::MAX, f32::min)
+            .fold(f32::MIN, f32::max)
     }
 
     /// Seconds until the armies meet: their fastest ground raider crossing between the bases.
@@ -5647,7 +5808,17 @@ impl Brain {
             return;
         }
         // what a look would place: the metal they earned that nothing seen accounts for
-        let guessed = { let _t = super::econ::TimeOnDrop::new(self, "scout.ctx"); self.enemy_ctx().unplaced_m };
+        let hunt = self.com_hunting().then_some(());
+        let look = { let _t = super::econ::TimeOnDrop::new(self, "scout.ctx"); self.look() };
+        let guessed = look.unplaced;
+        // nothing of theirs left to place: no look pays whoever goes, so nobody's way is asked
+        if guessed <= 0.0 && hunt.is_none() {
+            return;
+        }
+        // what is kept of the roads is held apart while the members are gone through, and put back after
+        let mut roads = std::mem::take(&mut self.army.scout_roads);
+        let mut alts = std::mem::take(&mut self.army.scout_alts);
+        let mut shares = std::mem::take(&mut self.army.scout_shared);
         // where to look: their base's centre, else the spot of their box nearest it not looked at, on a grid of the
         // scout's sight (each look covers a sight's radius)
         let lookable =
@@ -5693,7 +5864,6 @@ impl Brain {
         // and not looked at since the claim was forecast to stand
         let claimed_unseen: Vec<Vec3> = self.unseen_mexes().into_iter().map(|c| c.1).collect();
         let gains: std::cell::RefCell<crate::det::HashMap<u32, Vec<(f32, Vec3)>>> = Default::default();
-        let hunt = self.com_hunting().then_some(());
         let spot = |los: f32, from: Vec3, sd: &Def| -> Option<Vec3> {
             let speed = sd.speed;
             if !lab_seen {
@@ -5709,13 +5879,13 @@ impl Brain {
                 });
                 // every guessed start looked at and a player still unfound: the box is searched as below (a guess can be
                 // wrong; one per player runs out where the box's every candidate never did)
-                let best = gain
-                    .iter()
-                    .map(|&(gain, p)| (gain / self.walk_secs(sd, from, p, 0.0, speed).max(1.0 / FPS), p))
-                    .max_by(|a, b| a.0.total_cmp(&b.0))
-                    .map(|x| x.1);
-                if best.is_some() {
-                    return best;
+                let best = best_start(
+                    &gain.iter().map(|g| g.0).collect::<Vec<f32>>(),
+                    |i| self.line_own(sd, from, gain[i].1, 0.0),
+                    |i| self.walk_secs(sd, from, gain[i].1, 0.0, speed),
+                );
+                if let Some(i) = best {
+                    return Some(gain[i].1);
                 }
             }
             if lookable(&home, los) {
@@ -5753,46 +5923,59 @@ impl Brain {
                 hunt.and_then(|_| self.com_hunt(f, from, los)).map(|p| Vec3::new(p.x, g.elevation(p.x, p.z), p.z))
             })
         };
-        // the cheapest scout by cost x time first, and the roads walked only until one is clear: the same pick as walking
-        // every member's road, without asking the engine for the roads of those it would not have picked (rs275: 56-98
-        // ms frames at 6:00-9:00 in `scout.road`, every member's road and each dead scout's asked again as they moved)
-        let mut order: Vec<(f32, i32, Vec3, f32, f32)> = Vec::new();
+        // the member whose look nets the most first (`Look::net`: what it would show, by when, the chance it gets there, and
+        // its own metal lost or away), and ways walked only until one is clear. By cost x time alone, one Wolverine after
+        // another drove into their guns, 10 of 10 dead (the three games of 2026-12-24)
         // with their base found, where to look depends on the sight alone (their box's grid at that sight, nearest their
         // base): worked out once per sight, not once per member - every member searched the whole grid against every
         // look, 44-48 ms a frame (gate17 replayed 21:00-23:00, `army.scout`, 269-308 units)
         let mut by_los: crate::det::HashMap<u32, Option<Vec3>> = Default::default();
-        let _ts = super::econ::TimeOnDrop::new(self, "scout.spot");
         // the scout is one the army commands now and hands over: one in contact is micro's (`Brain::commander`; sim chain6
         // f=22447: a Stout in a fight sent to scout)
-        for &u in self.army.members.iter().filter(|u| {
-            self.commander(**u) == "army"
-                && !self.army.post.contains_key(u)
-                && !self.army.stuck.contains_key(u)
-        }) {
-            let Some(o) = self.world.own.get(&u) else {
-                continue;
-            };
-            let Some(d) = self.def(o.def).filter(|d| d.speed > 0.0 && d.los > 0.0) else {
+        let mut could: Vec<(i32, &Def, Vec3, Option<Vec3>)> = Vec::new();
+        for u in self.look_from(|u| self.commander(u) == "army" && !self.army.post.contains_key(&u) && !self.army.stuck.contains_key(&u)) {
+            let Some((o, d)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|d| (o, d))) else {
                 continue;
             };
             let at = if lab_seen && hunt.is_none() {
-                *by_los.entry(d.los.to_bits()).or_insert_with(|| spot(d.los, o.pos, d))
+                let at = *by_los.entry(d.los.to_bits()).or_insert_with(|| spot(d.los, o.pos, d));
+                if at.is_none() {
+                    continue;
+                }
+                at
             } else {
-                spot(d.los, o.pos, d)
+                None
             };
-            let Some(at) = at else {
+            could.push((u, d, o.pos, at));
+        }
+        let key = |d: &Def, t: f32| -look.net(d.value(ev), t, t);
+        // no walk is shorter than the line to its place, nor, its place not chosen yet, than the line to the nearest start left
+        let mut line = super::est::walk::Soonest::new(could.len(), |i| {
+            let (_, d, from, at) = could[i];
+            let t = match at {
+                Some(p) => self.line_own(d, from, p, 0.0),
+                None if left.is_empty() => 0.0,
+                None => left.iter().map(|x| self.line_own(d, from, x.1, 0.0)).fold(f32::INFINITY, f32::min),
+            };
+            key(d, t)
+        });
+        let ats: std::cell::RefCell<Vec<Option<(Vec3, f32)>>> = std::cell::RefCell::new(vec![None; could.len()]);
+        let mut pick: Option<(f32, i32, Vec3, f32, f32)> = None;
+        while let Some((key, i)) = line.next(|i| {
+            let _t = super::econ::TimeOnDrop::new(self, "scout.spot");
+            let (_, d, from, at) = could[i];
+            let Some(p) = at.or_else(|| spot(d.los, from, d)) else {
+                return f32::INFINITY;
+            };
+            let t = self.walk_own(d, from, p, 0.0);
+            ats.borrow_mut()[i] = Some((p, t));
+            key(d, t)
+        }) {
+            let u = could[i].0;
+            let Some((at, t)) = ats.borrow()[i] else {
                 continue;
             };
-            let (cost, t) = (d.value(ev), self.walk_own(d, o.pos, at, 0.0));
-            order.push((cost * t, u, at, cost, t));
-        }
-        drop(_ts);
-        order.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        // nobody has anywhere to go though members stand free to: said to the labs, whose eye flies over the old looks
-        // again by their age (`eye_send`)
-        self.army.scout_none = order.is_empty() && !self.army.members.is_empty();
-        let mut pick: Option<(f32, i32, Vec3, f32, f32)> = None;
-        for &(key, u, at, cost, t) in &order {
+            let cost = could[i].1.value(ev);
             let Some((o, d)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|d| (o, d))) else {
                 continue;
             };
@@ -5816,21 +5999,17 @@ impl Brain {
             };
             // no road walked when no scout died yet: the way's length only weighs against a death point
             if !self.army.scout_dead.is_empty() {
-                let kept = self
-                    .army
-                    .scout_roads
+                let kept = roads
                     .1
                     .get(&u)
                     .filter(|r| r.0.d2(&at) <= f32::EPSILON && r.1.d2(&o.pos) <= d.los / 2.0)
                     .map(|r| r.2);
                 let pt = d.path_type;
                 let los_b = d.los.to_bits();
-                let shared = self
-                    .army
-                    .scout_shared
+                let shared = shares
                     .iter()
                     .position(|e| e.0 == pt && e.1 == los_b && e.3.d2(&at) <= f32::EPSILON && e.2.d2(&o.pos) <= d.los / 2.0);
-                let blocked = kept.or_else(|| shared.map(|i| self.army.scout_shared[i].4)).unwrap_or_else(|| {
+                let blocked = kept.or_else(|| shared.map(|i| shares[i].4)).unwrap_or_else(|| {
                     // a ground path is never shorter than the straight line, so a death point whose straight detour is
                     // already longer than the way is off the road without a walk (bb18 28:00: 23,839 walks a minute, one
                     // per death point per member, about 80 deaths by then)
@@ -5848,9 +6027,7 @@ impl Brain {
                 // search walks one road per sight of their box, once per member until something changes
                 let (pos, speed, sdef) = (o.pos, d.speed, d.id);
                 let alt: Option<(bool, Option<Vec3>)> = (blocked && !lab_seen).then(|| {
-                    let kept_a = self
-                        .army
-                        .scout_alts
+                    let kept_a = alts
                         .get(&u)
                         .filter(|(from, p)| {
                             from.d2(&o.pos) <= d.los / 2.0 && p.is_none_or(|p| left.iter().any(|(_, q)| q.d2(&p) <= f32::EPSILON))
@@ -5858,7 +6035,7 @@ impl Brain {
                         .map(|x| x.1)
                         .or_else(|| {
                             shared
-                                .and_then(|i| self.army.scout_shared[i].5)
+                                .and_then(|i| shares[i].5)
                                 .filter(|p| p.is_none_or(|p| left.iter().any(|(_, q)| q.d2(&p) <= f32::EPSILON)))
                         });
                     let alt = kept_a.unwrap_or_else(|| {
@@ -5902,23 +6079,23 @@ impl Brain {
                     (kept_a.is_none(), alt)
                 });
                 if kept.is_none() {
-                    self.army.scout_roads.1.insert(u, (at, pos, blocked));
+                    roads.1.insert(u, (at, pos, blocked));
                 }
                 let alt_now = alt.map(|x| x.1);
                 match shared {
                     Some(i) => {
                         if alt.is_some_and(|x| x.0) {
-                            self.army.scout_shared[i].5 = alt_now;
+                            shares[i].5 = alt_now;
                         }
                     }
-                    None => self.army.scout_shared.push((pt, los_b, pos, at, blocked, alt_now)),
+                    None => shares.push((pt, los_b, pos, at, blocked, alt_now)),
                 }
                 if blocked {
                     let Some((fresh, alt)) = alt else {
                         continue;
                     };
                     if fresh {
-                        self.army.scout_alts.insert(u, (pos, alt));
+                        alts.insert(u, (pos, alt));
                     }
                     let Some(p) = alt else {
                         continue;
@@ -5930,12 +6107,37 @@ impl Brain {
             pick = Some((key, u, at, cost, t));
             break;
         }
+        let none = ats.borrow().iter().all(|a| a.is_none());
+        drop(line);
+        self.army.scout_roads = roads;
+        self.army.scout_alts = alts;
+        self.army.scout_shared = shares;
+        // nobody has anywhere to go though members stand free to: said to the labs, whose eye flies over the old looks
+        // again by their age (`eye_send`)
+        self.army.scout_none = none && !self.army.members.is_empty();
         let Some((_, u, at, cost, t)) = pick else {
             return;
         };
         // (their commander hunted: finding it ends the game, worth all they own, more than any scout)
-        if guessed <= cost && hunt.is_none() {
-            return;
+        let net = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(f32::MIN, |d| look.net(d.value(ev), t, t));
+        if hunt.is_none() {
+            if net <= 0.0 {
+                return;
+            }
+            // a lab's new scout is the better look: the member stays with the army until that one is forecast out
+            // (`look_wait`). Past it with none sent, that forecast was wrong and the member goes: held on without an end,
+            // no scout went for 8 minutes and more (v1a04, v1a05)
+            match self.army.look_wait {
+                Some(till) if f < till => return,
+                Some(_) => {}
+                None => {
+                    if let Some((_, made)) = self.lab_look(&look).filter(|x| x.0 > net) {
+                        self.army.look_wait = Some(f + (made * FPS) as i32);
+                        g.log(&format!("[ANV-SCOUT] f={f} wait #{u} nets {net:.0}, a lab's new one more, out in {made:.0} s"));
+                        return;
+                    }
+                }
+            }
         }
         // a scout only once its walk is sent: a held one (`army_move`) walks on to its last place, and recorded as a scout
         // it stood at that place while the log said it was sent (sim idle1 f=3157 and 3247, Tick #1091)
@@ -5945,6 +6147,7 @@ impl Brain {
             return;
         }
         self.army.scout = Some((u, at, f));
+        self.army.look_wait = None;
         // the look took a member from the body: a jammer walking with it goes back to the body (`jams_join`)
         if self.army.jam_to.values().any(|t| t.0 == u) {
             self.due.push(super::Due::Jams);
@@ -5958,8 +6161,8 @@ impl Brain {
             .and_then(|o| self.def(o.def))
             .map_or("?", |d| d.name.as_str());
         g.log(&format!(
-            "[ANV-SCOUT] f={f} send {name}#{u} to ({:.0},{:.0}) t={t:.0} cost={cost:.0} guessed={guessed:.0} seen={seen:.0} looked={} bases={found}/{their_players}",
-            at.x, at.z, self.army.looked.len()
+            "[ANV-SCOUT] f={f} send {name}#{u} to ({:.0},{:.0}) t={t:.0} cost={cost:.0} net={net:.0} life={:.0} guessed={guessed:.0} seen={seen:.0} looked={} bases={found}/{their_players}",
+            at.x, at.z, look.life, self.army.looked.len()
         ));
     }
 

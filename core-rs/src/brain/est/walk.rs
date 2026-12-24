@@ -749,6 +749,71 @@ pub(crate) fn nearest_of(n: usize, least: impl Fn(usize) -> f32, walk: impl Fn(u
     best
 }
 
+/// Goes through `n` places by their exact key, the least first, and asks a key only once its `least` is the least left:
+/// the same order as asking all of them, for the few that are looked at before one is taken
+pub(crate) struct Soonest {
+    open: Vec<(f32, usize, bool)>,
+}
+
+impl Soonest {
+    /// `least(i)` is never over the exact key of `i`
+    pub(crate) fn new(n: usize, least: impl Fn(usize) -> f32) -> Self {
+        Soonest { open: (0..n).map(|i| (least(i), i, false)).collect() }
+    }
+
+    /// The next one and its key, asked by `key(i)` once each; an infinite key is no place and is left out
+    pub(crate) fn next(&mut self, mut key: impl FnMut(usize) -> f32) -> Option<(f32, usize)> {
+        loop {
+            // (of equals the first, and one not asked yet before one that is: its key may be the same)
+            let at = (0..self.open.len()).min_by(|&a, &b| {
+                let (a, b) = (self.open[a], self.open[b]);
+                a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)).then(a.1.cmp(&b.1))
+            })?;
+            let (k, i, asked) = self.open.swap_remove(at);
+            if asked {
+                return Some((k, i));
+            }
+            let k = key(i);
+            if k < f32::INFINITY {
+                self.open.push((k, i, true));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod soonest_tests {
+    use super::*;
+
+    /// 150 places, walks 1 to 1.5 times the line: the order is the one of asking all, and the first asks only a few
+    #[test]
+    fn the_order_is_the_same_and_few_are_asked() {
+        let line = |i: usize| ((i * 37) % 150) as f32 * 40.0 + 500.0;
+        let walk = |i: usize| line(i) * (1.0 + ((i * 13) % 6) as f32 / 10.0);
+        let mut all: Vec<(f32, usize)> = (0..150).map(|i| (walk(i), i)).collect();
+        all.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut asked = 0;
+        let mut s = Soonest::new(150, line);
+        let first = s.next(|i| { asked += 1; walk(i) });
+        assert_eq!(first, Some(all[0]));
+        assert!(asked < 15, "asked {asked} of 150");
+        let mut got = vec![first.unwrap()];
+        while let Some(x) = s.next(walk) {
+            got.push(x);
+        }
+        assert_eq!(got, all);
+    }
+
+    /// One with no way there is never handed out
+    #[test]
+    fn no_way_is_left_out() {
+        let mut s = Soonest::new(2, |_| 0.0);
+        let key = |i: usize| if i == 0 { f32::INFINITY } else { 3.0 };
+        assert_eq!(s.next(key), Some((3.0, 1)));
+        assert_eq!(s.next(key), None);
+    }
+}
+
 #[cfg(test)]
 mod nearest_tests {
     use super::*;

@@ -14762,18 +14762,20 @@ impl Brain {
         let metal = |t: f32| (lab.build_speed * t * rate).min(eco.m_cur + eco.m_inc * t);
         let (m_first, m_last) = (metal(meet), metal(self.h.max(meet)));
         // a scout, as a player makes one: a look at their base is due and this lab makes a unit that gets there for
-        // less metal tied up (its value x its build and travel time) than any member - the cheapest look, not the
-        // cheapest unit. Worth the look's value beyond its cost (#133: 1v1 winners make a Rover or a Tick by ~2.8 min,
+        // more net than any member (`Look::net`: what it shows by when, less its metal by the chance it dies) - the best
+        // look, not the cheapest unit. Worth that net per metal of it (#133: 1v1 winners make a Rover or a Tick by ~2.8 min,
         // 312 Rovers and 180 Ticks before 6:00 in 107 games, runs/replays.db `built`; rs100 sent Pawns, the one that
         // reached their base dead at (6983,1287) having seen 50 metal)
         // (an eye in the air is that look already: `Army::eyes`)
+        let looks = self.look();
         let look = if self.army.scout.is_none() && self.army.eyes.is_empty() {
-            self.look_value()
+            looks.value(0.0)
         } else {
             0.0
         };
-        // (and one a lab is already making: `ordered_look_cost`)
-        let member_look = self.member_look_cost().min(self.ordered_look_cost(g));
+        // (and one a lab is already making: `ordered_look`; both net what the look brings less the scout's risk, `Look::net`,
+        // as the scout's own choice does; asked only while a look is due)
+        let member_look = if look > 0.0 { self.member_look(&looks).max(self.ordered_look(g, &looks)) } else { f32::MIN };
         let mut scout_note = String::new();
         if let Some((sv, so, sc)) = lab
             .options
@@ -14781,24 +14783,20 @@ impl Brain {
             .filter_map(|&o| self.def(o))
             .filter(|d| d.mobile && !d.builder && d.speed > 0.0 && d.los > 0.0)
             // with no place left a walker would be sent to, only an eye is a look: it goes over the old ones again
-            .filter(|d| !self.army.scout_none || super::eyes::is_eye(d))
+            .filter(|d| look > 0.0 && (!self.army.scout_none || super::eyes::is_eye(d)))
             .map(|d| {
                 let c = d.value(self.defs.e_per_m).max(f32::EPSILON);
-                (
-                    c * (d.build_time / lab.build_speed.max(f32::EPSILON)
-                        + self.walk_own(d, lpos, self.enemy_home, 0.0)),
-                    d.id,
-                    c,
-                )
+                let t = self.walk_own(d, lpos, self.enemy_home, 0.0);
+                (looks.net(c, d.build_time / lab.build_speed.max(f32::EPSILON) + t, t), d.id, c)
             })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .max_by(|a, b| a.0.total_cmp(&b.0))
         {
             scout_note = format!(
                 " scout={}:{sv:.0}/{member_look:.0} look={look:.0}",
                 self.def(so).map_or("?", |d| d.name.as_str())
             );
-            if look > sc && sv < member_look {
-                picks.push(((look - sc) / sc, so, "scout"));
+            if sv > 0.0 && sv > member_look {
+                picks.push((sv / sc, so, "scout"));
             }
         }
         // a lab makes only what the energy free for building pays for, and only the energy the other spenders leave: the other labs and our builders draw the same income
