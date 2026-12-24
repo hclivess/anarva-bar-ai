@@ -814,6 +814,76 @@ mod soonest_tests {
     }
 }
 
+/// Who of `n` comes to a fight before it is over, and when: it starts at `go`, lasts `fight` seconds with who is there, and
+/// each that comes makes it longer by its own `kill`, which may let the next in. `least(i)` is never over `walk(i)`: one it
+/// keeps out is not walked, and one walked and too late is not walked again as the fight grows. A fight that never ends
+/// (`kill` infinite) takes nobody more
+pub(crate) fn who_joins(
+    n: usize,
+    go: f32,
+    mut fight: f32,
+    least: impl Fn(usize) -> f32,
+    walk: impl Fn(usize) -> f32,
+    kill: impl Fn(usize) -> f32,
+) -> Vec<(usize, f32)> {
+    // still out: each with the least its walk can be, and the walk itself once made
+    let mut out: Vec<(usize, f32, Option<f32>)> = (0..n).map(|i| (i, least(i), None)).collect();
+    let mut come: Vec<(usize, f32)> = Vec::new();
+    while fight.is_finite() {
+        let (end, had) = (go + fight, come.len());
+        out.retain_mut(|(i, l, w)| {
+            if *l >= end {
+                return true;
+            }
+            let at = *w.get_or_insert_with(|| walk(*i));
+            if at < end {
+                come.push((*i, at));
+            }
+            at >= end
+        });
+        if come.len() == had {
+            break;
+        }
+        for c in &come[had..] {
+            fight += kill(c.0);
+        }
+    }
+    come
+}
+
+#[cfg(test)]
+mod join_tests {
+    use super::who_joins;
+    use std::cell::Cell;
+
+    // The failure it holds off: every enemy known walked to the building again each time one more joined the fight, 23,800
+    // walks in one game minute (v1a94 replayed, 41:00-41:55). 100 foes 1 s apart on the line, each 0.5 s to kill, all past a
+    // way twice the line: walked is only who the line lets in, and each once
+    #[test]
+    fn a_foe_is_walked_to_the_fight_once() {
+        let asked = Cell::new(0usize);
+        let come = who_joins(100, 2.0, 3.0, |i| i as f32, |i| {
+            asked.set(asked.get() + 1);
+            2.0 * i as f32
+        }, |_| 0.5);
+        // 0, 1, 2 at 0, 2, 4 s before 5.0; 3 at 6.0 before 6.5; 7.0 lets in nobody more
+        assert_eq!(come, vec![(0, 0.0), (1, 2.0), (2, 4.0), (3, 6.0)]);
+        assert_eq!(asked.get(), 7, "0-6 are let in by the line, each walked once");
+    }
+
+    // The opposite: one kept out at first is let in once those before it have made the fight longer, and one the ground
+    // keeps out (no way there) never is
+    #[test]
+    fn who_comes_late_joins_a_fight_grown_longer() {
+        let walk = |i: usize| [1.0, 5.0, 9.0, f32::INFINITY][i];
+        assert_eq!(who_joins(4, 0.0, 2.0, |_| 0.0, walk, |_| 4.0).len(), 3);
+        assert_eq!(who_joins(4, 0.0, 2.0, |_| 0.0, walk, |_| 1.0).len(), 1);
+        // a foe we can't kill ends the count: the fight is refused anyway
+        assert_eq!(who_joins(4, 0.0, 2.0, |_| 0.0, walk, |_| f32::INFINITY).len(), 1);
+        assert_eq!(who_joins(4, 0.0, f32::INFINITY, |_| 0.0, walk, |_| 1.0).len(), 0);
+    }
+}
+
 #[cfg(test)]
 mod nearest_tests {
     use super::*;

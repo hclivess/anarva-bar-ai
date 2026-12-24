@@ -8832,33 +8832,28 @@ impl Brain {
             // the fight is over fires from the second it gets there, and is killed in its turn. Weighed against the raiders
             // at the building alone, the commander went to save a Tidal in the middle `worth=230 cost=34` at 23:14 and died
             // there at 24:25 to seven Levelers and a Pounder that came on it, 200-500 off (rs245 f=41820-43950)
-            let mut joined = 0usize;
-            loop {
-                let t_end = t_go + line.iter().map(|x| x.1).sum::<f32>();
-                let comers: Vec<(f32, f32, i32, f32)> = self
-                    .world
-                    .enemies
-                    .values()
-                    .filter(|e| (e.los || e.radar) && !line.iter().any(|x| x.2 == e.id))
-                    .filter_map(|e| {
-                        let ed = self
-                            .def(e.def)
-                            .filter(|ed| ed.mobile && ed.is_armed() && ed.speed > 0.0)?;
-                        let at = self.walk_own(ed, e.pos, b.pos, ed.range_ground);
-                        (at < t_end).then(|| {
-                            let (h, k, id) = fight_line(e, ed);
-                            (h, k, id, (at - t_go).max(0.0))
-                        })
-                    })
-                    .collect();
-                if comers.is_empty() {
-                    break;
-                }
-                joined += comers.len();
-                line.extend(comers);
-                if line.iter().any(|x| !x.1.is_finite()) {
-                    break;
-                }
+            // Each of them is walked to the building once, and only where the line could bring it in time (`who_joins`):
+            // every enemy known was walked to every building razed again at each turn of this loop, 23,800 walks in one
+            // game minute (v1a94 replayed, 41:00-41:55)
+            let others: Vec<(&crate::world::Enemy, &Def)> = self
+                .world
+                .enemies
+                .values()
+                .filter(|e| (e.los || e.radar) && !line.iter().any(|x| x.2 == e.id))
+                .filter_map(|e| self.def(e.def).filter(|ed| ed.mobile && ed.is_armed() && ed.speed > 0.0).map(|ed| (e, ed)))
+                .collect();
+            let come = super::est::walk::who_joins(
+                others.len(),
+                t_go,
+                line.iter().map(|x| x.1).sum::<f32>(),
+                |i| self.line_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground),
+                |i| self.walk_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground),
+                |i| fight_line(others[i].0, others[i].1).1,
+            );
+            let joined = come.len();
+            for (i, at) in come {
+                let (h, k, id) = fight_line(others[i].0, others[i].1);
+                line.push((h, k, id, (at - t_go).max(0.0)));
             }
             if line.iter().any(|x| !x.1.is_finite()) {
                 let names: Vec<String> = foes
@@ -8930,12 +8925,12 @@ impl Brain {
                         .map(|ud| (u, ud))
                 })
                 .filter_map(|(u, ud)| {
-                    let go =
-                        self.walk_own(ud, u.pos, b.pos, ud.range_ground);
+                    // in reach of the building now (its walk is 0), read off the line
+                    let near = self.line_own(ud, u.pos, b.pos, ud.range_ground);
                     // only a unit already answering: in reach of the building, or hunting one of them. rs218 f=14820: a
                     // Warrior of the army's `defend kept (2530,1374)` read as the answer in 7.1 s, 538 from the Leveler
                     // and closing to 451, while the Leveler razed the Sentries and lived to 11:26
-                    let coming = go <= 0.0
+                    let coming = near <= 0.0
                         || self
                             .army
                             .hunt
@@ -8963,17 +8958,17 @@ impl Brain {
                         .map(|(_, ed)| self.defs.dps(ed, ud))
                         .sum();
                     let u_hp = if u.hp > 0.0 { u.hp } else { ud.health };
-                    (k < u_hp / on_u.max(f32::EPSILON)).then_some((
-                        go + k,
-                        u.id,
-                        ud.name.as_str(),
-                        u.pos,
-                    ))
+                    (k < u_hp / on_u.max(f32::EPSILON)).then_some((near + k, k, u, ud))
                 })
-                .fold(
-                    (horizon, 0, "-", o.pos),
-                    |a, x| if x.0 < a.0 { x } else { a },
-                );
+                // walked only where the line lets it be before the first found so far: every fighter of ours was walked
+                // to every building razed, 4,300 in one game minute (v1a94 replayed), to be let go as not answering
+                .fold((horizon, 0, "-", o.pos), |a, (least, k, u, ud)| {
+                    if least >= a.0 {
+                        return a;
+                    }
+                    let t = self.walk_own(ud, u.pos, b.pos, ud.range_ground) + k;
+                    if t < a.0 { (t, u.id, ud.name.as_str(), u.pos) } else { a }
+                });
             let (by_other, by_id, by_name, by_at) = by_other;
             let by_d = foes
                 .iter()
