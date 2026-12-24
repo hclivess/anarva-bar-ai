@@ -4287,7 +4287,7 @@ impl Brain {
                 .values()
                 .filter_map(|o| self.def(o.def).filter(|d| !d.mobile || d.commander).map(|d| (o.pos.d2(&at), o.id, d)))
                 .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
-                .map_or("base", |x| x.2.human.as_str());
+                .map_or("base", |x| super::remarks::called(x.2));
             let line = super::remarks::help(&who, ours, &super::remarks::place(at, g.map_size()));
             self.chat(g, g.frame, crate::game::Hear::Allies, &line);
         }
@@ -4467,8 +4467,12 @@ impl Brain {
             "[ANV-ATTB] f={} attack of {} after {went:.0}s of walk {t:.0}s fight {t_fight:.0}s weighed destroyed={worth:.0} loss={loss:.0}: destroyed={did:.0} lost={dead:.0}; all so far destroyed={:.0}/{:.0} loss={:.0}/{:.0}",
             g.frame, sent.len(), b[1], b[0], b[3], b[2]
         ));
-        // the attack closed in chat against what it said when it went, judged on what it left us (`remarks::closed`)
-        self.chat(g, g.frame, crate::game::Hear::All, &super::remarks::closed(did, dead, worth, loss));
+        // in chat only a dunk gets a word (`Remarks::won`); every attack is closed against its forecast in the line above
+        let com = self.def(self.our_com).map_or(f32::INFINITY, |c| c.value(self.defs.e_per_m));
+        let line = self.remarks.borrow_mut().won(did, dead, worth, loss, com);
+        if let Some(line) = line {
+            self.chat(g, g.frame, crate::game::Hear::All, &line);
+        }
     }
 
     /// A party ended: what it was weighed at goes into the book against what it did.
@@ -6131,9 +6135,9 @@ impl Brain {
             went.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",")
         ));
         {
-            // the run in chat: what it goes for and what it expects to take (`Brain::chat`)
-            let human = self.world.enemies.get(&t).and_then(|e| self.def(e.def)).map_or("unit", |d| d.human.as_str());
-            let line = super::remarks::bombers(went.len(), human, &super::remarks::place(at, g.map_size()), worth, loss);
+            // the run in chat: what it goes for (`Brain::chat`); what it expects to take is in the line above
+            let human = self.world.enemies.get(&t).and_then(|e| self.def(e.def)).map_or("unit", super::remarks::called);
+            let line = super::remarks::bombers(human, &super::remarks::place(at, g.map_size()));
             self.chat(g, f, crate::game::Hear::Allies, &line);
         }
         let n = went.len();
@@ -10255,13 +10259,13 @@ impl Brain {
                             let foe = self.army.held_eid.get()[pass]
                                 .and_then(|e| self.world.enemies.get(&e))
                                 .and_then(|e| self.def(e.def))
-                                .map(|d| d.human.as_str());
+                                .map(super::remarks::called);
                             let at = super::remarks::place(target, g.map_size());
                             self.chat(
                                 g,
                                 f,
                                 crate::game::Hear::Allies,
-                                &super::remarks::attack(members.len(), foe, &at, att_fc.0, att_fc.1),
+                                &super::remarks::attack(foe, &at),
                             );
                         }
                         self.army.att_open = Some((att_fc.0, att_fc.1, members, kinds, kd, f, att_fc.2, att_fc.3));

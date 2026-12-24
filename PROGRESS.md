@@ -7,6 +7,16 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-24: chat in a player's words
+
+- Owner, of our lines in the game: "what are those comments? how much metal was traded? you are a fucking nerd, fix it".
+  They read out forecasts, metal and map coordinates ("I expect to kill about 156 metal and lose 191").
+- Now: "attacking their Bot Lab, top left", "raiding bottom right with 2 Pawns", "help top! 3 Grunts on my mex". No figures;
+  those stay in the log. An attack gets a word to everyone only when it is a dunk and bigger than the last one told.
+- One Anarva greets for its side, and every line begins "Anarva:", since the engine sends it in its host's name.
+- Tests: no line holds a figure, metal or a forecast (fails on the old attack and kill lines); only a dunk is told (fails
+  when every attack is); one greets for the side.
+
 ## 2026-12-24: cliffs and allies' buildings count when a building would shut ground in
 
 - Three games of the owner's against players were lost that night: Pinewood Derby (29:44), Angel Crossing (28:41), Salt

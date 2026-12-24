@@ -1,6 +1,9 @@
 //! What Anarva says in chat: the words of each remark, and what was said already, so each event is told once.
 //!
 //! The decisions are the plan's (`army.rs`); here they are only put into words and heard by whom `Brain::chat` says.
+//! They are a player's words, short and with no figures: what a fight was forecast to trade and what it did trade stand in
+//! the log (`[ANV-ATTB]`, `[ANV-BOMB]`, `[ANV-SENT]`). Owner, 2026-12-24, of "I expect to kill about 156 metal and lose
+//! 191": "what are those comments? how much metal was traded? you are a fucking nerd, fix it".
 //! Nothing here runs on a timer: a remark is made where its event happens, and what is kept is bounded (`Remarks`).
 use crate::game::Vec3;
 use std::collections::BTreeMap;
@@ -13,6 +16,8 @@ pub struct Remarks {
     raids: BTreeMap<i32, Vec3>,
     /// the largest single kill told of, in metal: the next must beat it, so a game has few (`killed`)
     big: f32,
+    /// the most an attack of ours told of left us, killed less lost: the next must beat it (`won`)
+    trade: f32,
     /// their commanders dead so far
     coms: usize,
     /// the end of the game was said ("gg")
@@ -110,8 +115,23 @@ impl Remarks {
         self.big = self.big.max(k.value);
         Some(match k.commander {
             true => format!("One {} down. Nothing personal!", k.name),
-            false => format!("Your {} was lovely while it lasted: {} metal, gone xd", k.name, metal(k.value)),
+            false => format!("Your {} was lovely while it lasted xd", k.name),
         })
+    }
+
+    /// An attack closed: `did` killed for `dead` lost, where `worth` for `loss` was expected. A word only on a dunk: more
+    /// killed than forecast and than lost, by no less than our own commander's worth (`com_value`, what counts as big in
+    /// `killed`), and more left to us than by any told of before. One that went as planned or badly is closed in the log
+    /// alone. The words are of the kind 1v1 winners say mid-game (`tools/chat_study.py winners`, 110 demos: "c00ked",
+    /// "worth", "gogo", "xd"; owner, 2026-12-21: "trash talk the opponent a bit when you dunk on him, study best players
+    /// chats")
+    pub fn won(&mut self, did: f32, dead: f32, worth: f32, loss: f32, com_value: f32) -> Option<String> {
+        let left = did - dead;
+        if self.over || did < worth || left < worth - loss || did < com_value || left <= self.trade {
+            return None;
+        }
+        self.trade = left;
+        Some(if dead > 0.0 { "c00ked xd" } else { "worth. didn't lose a single one xd" }.into())
     }
 
     /// Our own death ends the game for our side: said once
@@ -120,22 +140,7 @@ impl Remarks {
     }
 }
 
-/// Metal in whole numbers. None is "0": an empty sum of floats is -0.0, and a remark said "-0 lost" (v1a87)
-pub fn metal(x: f32) -> String {
-    whole(x).to_string()
-}
-
-/// Metal as it is said: compared as whole numbers too, so no remark calls two equal numbers better or worse
-fn whole(x: f32) -> i64 {
-    x.round() as i64
-}
-
-/// A number of things: "1 bomber", "3 bombers"
-fn count(n: usize, what: &str) -> String {
-    format!("{n} {what}{}", if n == 1 { "" } else { "s" })
-}
-
-/// Units by kind, as the game calls them: "2 Pawn, 1 Tick"
+/// Units by kind as a player says them: "a Pawn", "2 Pawns and a Tick"; of more than two kinds, "a mixed group"
 pub fn units<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
     let mut by: Vec<(&str, usize)> = Vec::new();
     for n in names {
@@ -144,70 +149,62 @@ pub fn units<'a>(names: impl IntoIterator<Item = &'a str>) -> String {
             None => by.push((n, 1)),
         }
     }
-    by.iter().map(|(h, n)| format!("{n} {h}")).collect::<Vec<_>>().join(", ")
+    let some = |&(name, n): &(&str, usize)| match n {
+        1 if name.starts_with(['A', 'E', 'I', 'O', 'U']) => format!("an {name}"),
+        1 => format!("a {name}"),
+        _ => format!("{n} {name}s"),
+    };
+    match &by[..] {
+        [] => "something".into(),
+        [a] => some(a),
+        [a, b] => format!("{} and {}", some(a), some(b)),
+        _ => "a mixed group".into(),
+    }
 }
 
-/// A place as a player finds it on the minimap: which ninth of the map, then the map's own numbers
+/// What a player calls a building or unit in chat: an extractor is a "mex", a commander a "com", the rest by its name
+pub fn called(d: &crate::defs::Def) -> &str {
+    if d.is_mex() {
+        "mex"
+    } else if d.commander {
+        "com"
+    } else {
+        d.human.as_str()
+    }
+}
+
+/// A place as a player says it: which ninth of the map ("top left", "middle", "right side")
 pub fn place(p: Vec3, map: (f32, f32)) -> String {
     let third = |x: f32, size: f32| ((3.0 * x / size.max(1.0)) as i32).clamp(0, 2) as usize;
-    let at = match (["top", "middle", "bottom"][third(p.z, map.1)], ["left", "", "right"][third(p.x, map.0)]) {
-        ("middle", "") => "the middle".to_string(),
-        ("middle", side) => format!("the {side}"),
-        (row, "") => format!("the {row}"),
-        (row, side) => format!("the {row} {side}"),
-    };
-    format!("{at} ({:.0},{:.0})", p.x, p.z)
+    match (["top", "middle", "bottom"][third(p.z, map.1)], ["left", "", "right"][third(p.x, map.0)]) {
+        ("middle", "") => "middle".to_string(),
+        ("middle", side) => format!("{side} side"),
+        (row, "") => row.to_string(),
+        (row, side) => format!("{row} {side}"),
+    }
 }
 
-/// Our attack as it goes: what at, where, with how many, and its forecast. `target` None: nothing known by kind there
-pub fn attack(n: usize, target: Option<&str>, place: &str, worth: f32, loss: f32) -> String {
-    let what = target.map_or(String::new(), |t| format!("their {t} at "));
-    format!(
-        "Attacking {what}{place} with {}: I expect to kill about {} metal and lose {}.",
-        count(n, "unit"),
-        metal(worth.max(0.0)),
-        metal(loss.max(0.0))
-    )
+/// Our attack as it goes: at what and where. `target` None: nothing known by kind there
+pub fn attack(target: Option<&str>, place: &str) -> String {
+    match target {
+        Some(t) => format!("attacking their {t}, {place}"),
+        None => format!("attacking {place}"),
+    }
 }
 
 /// A raid of ours as it goes: with whom and where to
 pub fn raid(units: &str, place: &str) -> String {
-    format!("Raiding with {units} toward {place}.")
+    format!("raiding {place} with {units}")
 }
 
-/// Our bombers as they go: how many, at what and where, and the run's forecast
-pub fn bombers(n: usize, target: &str, place: &str, worth: f32, loss: f32) -> String {
-    format!("Sending {} at their {target} at {place}: worth {} metal, expecting to lose {}.", count(n, "bomber"), metal(worth), metal(loss))
+/// Our bombers as they go: at what and where
+pub fn bombers(target: &str, place: &str) -> String {
+    format!("bombing their {target}, {place}")
 }
 
 /// A raid the plan has no answer to: who raids what of ours, and where
 pub fn help(units: &str, ours: &str, place: &str) -> String {
-    format!("Need help! {units} going for my {ours} at {place}, more than I can stop.")
-}
-
-/// An attack closed against its forecast: `did` killed for `dead` lost, where `worth` for `loss` was expected. Better or
-/// worse is what it left us, killed less lost, against what the forecast left: read by the killed alone, one that killed
-/// a little less for far less lost was called worse. A trade won by less than forecast is told as won: v1a87 11:36, 59
-/// killed for 26 lost against 140 for 29, was said to have gone "worse than I expected" and read as a loss. A dunk, more killed than forecast
-/// and than lost, gets a word of the kind 1v1 winners say mid-game (`tools/chat_study.py winners`, 110 demos: "c00ked",
-/// "worth", "gogo", "xd"; the winners' talk is short and light); a forecast that missed is said as plainly as in the log
-/// (owner, 2026-12-21: "trash talk the opponent a bit when you dunk on him, study best players chats")
-pub fn closed(did: f32, dead: f32, worth: f32, loss: f32) -> String {
-    let (did, dead, worth, loss) = (whole(did), whole(dead), whole(worth), whole(loss));
-    let (left, meant) = (did - dead, worth - loss);
-    if did >= worth && left >= meant && left > 0 {
-        return match dead {
-            0 => format!("worth. {did} metal of yours for none of mine xd"),
-            _ => format!("c00ked. {did} metal of yours for {dead} of mine (I expected {worth} for {loss})."),
-        };
-    }
-    let how = match left.cmp(&meant) {
-        std::cmp::Ordering::Greater => "went better than",
-        std::cmp::Ordering::Equal => "went as",
-        std::cmp::Ordering::Less if left > 0 => "paid off, but less than",
-        std::cmp::Ordering::Less => "went worse than",
-    };
-    format!("That attack {how} I expected: {did} killed for {dead} lost, against {worth} for {loss}.")
+    format!("help {place}! {units} on my {ours}")
 }
 
 #[cfg(test)]
@@ -219,36 +216,42 @@ mod tests {
         Raider { id, pos: Vec3::new(x, 0.0, 0.0), reach: 100.0, to: Vec3::new((x / 1000.0).floor(), 0.0, 0.0) }
     }
 
-    /// Nothing lost is "0", never "-0" (v1a87); an empty sum is -0.0
+    /// A dunk gets a word, each bigger than the last; a trade as forecast, a small one or a lost one gets none
     #[test]
-    fn nothing_lost_is_plain_zero() {
-        let none: f32 = Vec::<f32>::new().into_iter().sum();
-        for x in [none, -0.0, -0.3, 0.3] {
-            assert_eq!(metal(x), "0");
-        }
-        assert_eq!(metal(-12.4), "-12");
-        assert_eq!(metal(1234.6), "1235");
-        for (did, worth, loss) in [(-0.0, 500.0, 100.0), (300.0, 500.0, 400.0), (600.0, 500.0, 100.0)] {
-            assert!(!closed(did, none, worth, loss).contains("-0"));
-        }
-        assert!(!bombers(1, "Metal Extractor", "the left (1,2)", 60.0, none).contains("-0"));
-        assert!(!attack(3, None, "the left (1,2)", none, none).contains("-0"));
+    fn only_a_dunk_is_told() {
+        let mut r = Remarks::default();
+        // Pinewood Derby and v1a87's kind of attack: 59 killed for 26, and one that lost more than it killed
+        assert!(r.won(59.0, 26.0, 40.0, 29.0, 3000.0).is_none(), "small");
+        assert!(r.won(4000.0, 4500.0, 3500.0, 5000.0, 3000.0).is_none(), "lost more than it killed");
+        assert!(r.won(4000.0, 500.0, 5000.0, 500.0, 3000.0).is_none(), "less than forecast");
+        assert!(r.won(4000.0, 500.0, 3500.0, 500.0, 3000.0).is_some());
+        assert!(r.won(4000.0, 500.0, 3500.0, 500.0, 3000.0).is_none(), "no bigger than the last");
+        assert!(r.won(9000.0, 0.0, 3500.0, 500.0, 3000.0).is_some());
     }
 
-    /// Better and worse are what the attack left against what it was to leave 
+    /// No line talks metal, coordinates or forecasts: no figure of two digits or more, no "metal", "expect" or "worth N"
+    /// (the owner's games of 2026-12-24: "I expect to kill about 156 metal and lose 191", "(2007,45)")
     #[test]
-    fn an_attack_is_called_what_it_was() {
-        assert!(closed(700.0, 100.0, 800.0, 600.0).contains("better than I expected"));
-        assert!(closed(300.0, 500.0, 800.0, 200.0).contains("worse than I expected"));
-        // v1a87 11:36: a trade won, by less than forecast
-        assert!(closed(59.0, 26.0, 140.0, 29.0).contains("paid off, but less than I expected"));
-        // more killed than forecast, but far more lost: no dunk
-        assert!(closed(900.0, 950.0, 800.0, 100.0).contains("worse than I expected"));
-        assert!(!closed(900.0, 800.0, 800.0, 100.0).starts_with("c00ked"));
-        assert!(closed(800.2, 599.9, 799.8, 600.1).starts_with("c00ked"));
-        assert!(closed(100.0, 0.0, 200.0, 100.0).contains("went as I expected"));
-        assert!(closed(900.0, 0.0, 800.0, 100.0).starts_with("worth."));
-        assert!(closed(900.0, 100.0, 800.0, 100.0).starts_with("c00ked."));
+    fn chat_has_no_figures() {
+        let map = (9000.0, 9000.0);
+        let at = place(Vec3::new(2007.0, 0.0, 45.0), map);
+        let mut r = Remarks::default();
+        let lines = [
+            attack(Some("Construction Bot"), &at),
+            attack(None, &at),
+            raid(&units(["Pawn", "Pawn", "Tick"]), &at),
+            bombers("Radar Tower", &at),
+            help(&units(["Grunt"; 4]), "mex", &at),
+            r.won(4000.0, 500.0, 3500.0, 500.0, 3000.0).unwrap(),
+            r.won(9000.0, 0.0, 3500.0, 500.0, 3000.0).unwrap(),
+            r.killed(kill(5000.0)).unwrap(),
+        ];
+        for l in &lines {
+            let b = l.replace("c00ked", "");
+            assert!(!b.as_bytes().windows(2).any(|w| w.iter().all(u8::is_ascii_digit)), "{l}");
+            assert!(!["metal", "expect", "forecast"].iter().any(|w| b.to_lowercase().contains(w)), "{l}");
+            assert!(l.len() <= 60, "too long to read in a fight: {l}");
+        }
     }
 
     /// One raid, one call: not again each round, nor for each of its raiders; another place or a later raid is a new one
@@ -284,7 +287,7 @@ mod tests {
         let mut r = Remarks::default();
         assert!(r.killed(kill(2999.0)).is_none(), "small");
         assert!(r.killed(Kill { ours: false, ..kill(5000.0) }).is_none(), "not ours");
-        assert!(r.killed(kill(5000.0)).is_some_and(|l| l.contains("Fusion Reactor") && l.contains("5000")));
+        assert!(r.killed(kill(5000.0)).is_some_and(|l| l.contains("Fusion Reactor")));
         assert!(r.killed(kill(5000.0)).is_none(), "no bigger than the last");
         assert!(r.killed(kill(9000.0)).is_some());
     }
@@ -306,22 +309,22 @@ mod tests {
         }
     }
 
-    /// The names and the place stand in every remark, one unit is one
+    /// What and where stand in every remark, in a player's words
     #[test]
     fn remarks_name_what_and_where() {
         let map = (9000.0, 9000.0);
-        assert_eq!(place(Vec3::new(100.0, 0.0, 100.0), map), "the top left (100,100)");
-        assert_eq!(place(Vec3::new(4500.0, 0.0, 4500.0), map), "the middle (4500,4500)");
-        assert_eq!(place(Vec3::new(9000.0, 0.0, 4500.0), map), "the right (9000,4500)");
-        assert_eq!(place(Vec3::new(4500.0, 0.0, 9100.0), map), "the bottom (4500,9100)");
-        assert_eq!(units(["Pawn", "Tick", "Pawn"]), "2 Pawn, 1 Tick");
-        assert_eq!(
-            attack(1, Some("Bot Lab"), "the left (1,2)", 500.0, 100.0),
-            "Attacking their Bot Lab at the left (1,2) with 1 unit: I expect to kill about 500 metal and lose 100."
-        );
-        assert!(attack(4, None, "the left (1,2)", 1.0, 1.0).starts_with("Attacking the left (1,2) with 4 units:"));
-        assert!(bombers(1, "Radar Tower", "the left (1,2)", 1.0, 1.0).starts_with("Sending 1 bomber at their Radar Tower at"));
-        let h = help("3 Grunt", "Metal Extractor", "the top (1,2)");
-        assert!(h.contains("3 Grunt") && h.contains("Metal Extractor") && h.contains("the top (1,2)"));
+        let at = |x: f32, z: f32| place(Vec3::new(x, 0.0, z), map);
+        assert_eq!(at(100.0, 100.0), "top left");
+        assert_eq!(at(4500.0, 4500.0), "middle");
+        assert_eq!(at(9000.0, 4500.0), "right side");
+        assert_eq!(at(4500.0, 9100.0), "bottom");
+        assert_eq!(units(["Pawn", "Tick", "Pawn"]), "2 Pawns and a Tick");
+        assert_eq!(units(["Incisor"]), "an Incisor");
+        assert_eq!(units(["Pawn", "Tick", "Mace"]), "a mixed group");
+        assert_eq!(attack(Some("Bot Lab"), "top left"), "attacking their Bot Lab, top left");
+        assert_eq!(attack(None, "middle"), "attacking middle");
+        assert_eq!(raid("2 Pawns", "bottom"), "raiding bottom with 2 Pawns");
+        assert_eq!(bombers("Radar Tower", "right side"), "bombing their Radar Tower, right side");
+        assert_eq!(help("3 Grunts", "mex", "top"), "help top! 3 Grunts on my mex");
     }
 }

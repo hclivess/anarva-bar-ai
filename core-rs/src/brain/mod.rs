@@ -1542,9 +1542,9 @@ pub struct TowerSite {
 
 impl Brain {
     /// Says a line in the game's chat and logs it (`[ANV-CHAT]`, read by the live page). Chat says only the few decisions
-    /// a watcher would follow (the greeting, an attack, a raid, a bomber run), each with what it expects, so a forecast is
-    /// seen in the game as it is made (owner, 2026-12-21: "btw please add chit chat please"), a raid we can't answer, a big
-    /// kill and the end of the game. The words are in `remarks`, each event told once. A line of words, never an order: no
+    /// a watcher would follow (the greeting, an attack, a raid, a bomber run; owner, 2026-12-21: "btw please add chit chat
+    /// please"), a raid we can't answer, a big kill or trade and the end of the game. Each line begins with our name: the
+    /// engine sends it in the name of the player hosting us (`Setup::allies_hear`), who would seem to have said it. The words are in `remarks`, each event told once. A line of words, never an order: no
     /// unit's queue is touched and the order count (`[ANV-RATE]`) does not see it.
     ///
     /// Who hears it: what is over (an attack closed, a big kill, "gg") and the greeting go to all; what is about to happen
@@ -1554,7 +1554,7 @@ impl Brain {
     pub fn chat(&self, g: &Game, f: i32, to: Hear, msg: &str) {
         let heard = to == Hear::All || self.setup.allies_hear(g.team, g.ally);
         if heard {
-            g.say(to, msg);
+            g.say(to, &format!("Anarva: {msg}"));
         }
         let who = match to {
             _ if !heard => "nobody",
@@ -2337,8 +2337,11 @@ impl Brain {
         // the greeting, once at the start, and to allies what their chat will carry from here on (`Brain::chat`). The
         // engine takes chat this early: its command table stands before the AIs are made (Recoil `CGame::Load`), and it
         // sends its own messages about the AI over the same connection around this event (`CreateSkirmishAI`)
-        b.chat(g, -1, Hear::All, "gl hf! Anarva here.");
-        b.chat(g, -1, Hear::Allies, "I'll call my attacks, raids and bomber runs here, and where I need help.");
+        // one of us says it for the side: three Anarvas greeted three times over (Angel Crossing, 2026-12-24)
+        if b.setup.greets(g.team, g.ally) {
+            b.chat(g, -1, Hear::All, "gl hf!");
+            b.chat(g, -1, Hear::Allies, "I'll call out attacks, raids and where I need help");
+        }
         b
     }
 

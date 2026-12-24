@@ -161,6 +161,20 @@ impl Setup {
                     && num(p, "team").is_some_and(|t| self.team_ally.get(&t) == Some(&ally))
             })
     }
+    /// Whether the AI of `team` speaks for all of its kind on side `ally`: the lowest team among the start script's `[aiN]`
+    /// of the same `shortname` there. Each works it out alone from the same script, so exactly one of them speaks. An AI the
+    /// script does not name speaks for itself
+    pub fn greets(&self, team: i32, ally: i32) -> bool {
+        let ais: Vec<(i32, Option<&str>)> = self
+            .game
+            .sub
+            .iter()
+            .filter(|(n, _)| n.strip_prefix("ai").is_some_and(|n| n.parse::<i32>().is_ok()))
+            .filter_map(|(_, s)| Some((s.get("team")?.trim().parse().ok()?, s.get("shortname"))))
+            .collect();
+        let Some(&(_, kind)) = ais.iter().find(|a| a.0 == team) else { return true };
+        !ais.iter().any(|&(t, k)| t < team && k == kind && self.team_ally.get(&t) == Some(&ally))
+    }
     pub fn modoption(&self, k: &str) -> Option<&str> {
         self.game.sub.get("modoptions")?.get(k)
     }
@@ -180,6 +194,18 @@ mod tests {
         assert_eq!(st.team_ally[&1], 1);
         assert_eq!(st.start_type, 2);
         assert_eq!(st.modoption("deathmode"), Some("com"));
+    }
+
+    /// Three of us on a side and one against them: one greets for each side; another AI on our side greets for no one
+    #[test]
+    fn one_greets_for_the_side() {
+        let s = "[game]{[team1]{allyteam=0;}[team2]{allyteam=0;}[team5]{allyteam=0;}[team0]{allyteam=1;}[team3]{allyteam=0;}\
+                 [ai0]{team=5;shortname=Anarva;}[ai1]{team=2;shortname=Anarva;}[ai2]{team=0;shortname=Anarva;}\
+                 [ai3]{team=1;shortname=BARb;}[ai4]{team=3;shortname=Anarva;}}";
+        let st = Setup::read(s, 1.0, 1.0);
+        assert_eq!([2, 3, 5].map(|t| st.greets(t, 0)), [true, false, false]);
+        assert!(st.greets(0, 1), "the other side has its own");
+        assert!(st.greets(9, 0), "not in the script");
     }
 
     /// Our plan goes to ally chat only when the player hosting us plays on our side: never to the human we fight
