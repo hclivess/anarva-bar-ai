@@ -191,6 +191,35 @@ class Asking(unittest.TestCase):
         self.assertIn("asking", stop_gates.GATES)
 
 
+class Dud(unittest.TestCase):
+    """`dud` refuses a game whose Junos fired and never killed (owner, 2026-12-24: "youve never used juno")"""
+
+    SHOT = "[ANV-PULSE] f=67567 #523 fires at (7024,4512) worth=10733 shot=207 r=700 known=10\n"
+
+    @staticmethod
+    def told(text):
+        class Fails(list):
+            def fail(self, *a):
+                self.append(a[0])
+        w = Fails()
+        stop_gates.dud(w, text)
+        return list(w)
+
+    def stats(self, f, n):
+        return f"[HARNESS] stats f={f} dead=false team=0 units=9 juno_n={n} nuke_out=0\n"
+
+    def test_shots_that_never_kill_are_refused(self):
+        self.assertEqual(self.told(self.SHOT + self.stats(72000, 0)), ["dud"])
+
+    def test_a_kill_a_shot_in_flight_and_no_count_pass(self):
+        self.assertEqual(self.told(self.SHOT + self.stats(72000, 2)), [])
+        self.assertEqual(self.told(self.SHOT + self.stats(67800, 0)), [])
+        self.assertEqual(self.told(self.SHOT), [])
+
+    def test_the_gate_is_listed(self):
+        self.assertIn("dud", stop_gates.GATES)
+
+
 class Doors(unittest.TestCase):
     """The questions many parts ask are counted at their one door, so the gates see them: `raid_home` had no count, and
     892,130 of them in 11 minutes stood behind a part told as 390 calls a minute (v1a80 replayed; owner, 2026-12-22:

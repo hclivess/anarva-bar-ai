@@ -310,6 +310,8 @@ pub struct Army {
     /// Weighed again only when one of them changes
     pub bomb_key: Option<(Vec<i32>, usize, usize)>,
     pub pulse_key: Option<usize>,
+    /// the pulses' shots at what we still know of: place, radius and the frame each lands (`eyes::pulsed`)
+    pub pulsed: Vec<(Vec3, f32, i32)>,
 }
 
 impl Army {

@@ -117,6 +117,8 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              installed and played on
     asking   questions in more than one frame of any 30 (owner, 2026-12-24: "did you already make it illegal to send
              questions every frame??? do that now,1 per 30 max gate"), our own look-ups and the engine's: `[ANV-ASKING]`
+    dud      Junos' shots told to fire that killed nothing all game (owner, 2026-12-24: "youve never used juno"): the
+             forecast of `[ANV-PULSE] fires` closed against the game's own count
     trade    metal of theirs killed for each of ours lost (finished units), to a minute's end, under every same-map
              winner's at that minute who had lost as much by then, by more than 20%. The in-memory truth or the real
              game's deep capture; the winners' captures. Added on the owner's word of 2026-12-18 ("add as many new gates as
@@ -219,7 +221,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "asking", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -844,6 +846,7 @@ def check(path, mapname=MAP, back=False):
     raids_closed(w, text)
     lean(w, text)
     asking(w, text)
+    dud(w, text, os.path.dirname(path))
     stuck(w, text)
     marched(w, text)
     army_gates(w, os.path.dirname(path), mapname)
@@ -1039,6 +1042,31 @@ def asking(w, text):
                    f"f={f} {early} of {frames} asking frames came within 30 of another, {qs} questions: "
                    + ", ".join(f"{k}={n}" for k, n in top))
             return
+
+
+def dud(w, text, g00=None):
+    """`dud`: Juno shots fired on a forecast of kills (`[ANV-PULSE] ... fires`), every one that had time to land, and not
+    one kill all game: the harness's `juno_n` (radars and jammers our Junos destroyed), or the in-memory truth's `pulse`
+    lines. v1a62-v1a78 as Armada: 85 shots told, 0 kills, the order was one the engine refuses. A shot at mines alone is
+    not in `juno_n`. A log with neither count is not judged"""
+    shots = []
+    for m in re.finditer(r"\[ANV-PULSE\] f=(\d+) #\d+ fires at \((-?\d+),(-?\d+)\) worth=(-?\d+)(?:[^\n]*? lands=(\d+))?", text):
+        f = int(m.group(1))
+        # older lines name no landing: a minute, longer than a flight over any map
+        shots.append((int(m.group(5) or f + 1800), f, m.group(2), m.group(3), int(m.group(4))))
+    truth = os.path.join(g00, "truth.txt") if g00 else None
+    if truth and os.path.isfile(truth):
+        with open(truth, encoding="utf-8", errors="replace") as fh:
+            kills = [(0, sum(int(ln.split()[6]) for ln in fh if ln.startswith("pulse ") and ln.split()[2] == "0"))]
+        end = max((x[0] for x in shots), default=0)
+    else:
+        kills = [(int(f), int(n)) for f, n in re.findall(r"\[HARNESS\] (?:stats|final) f=(\d+) dead=\w+ team=0 [^\n]*?juno_n=(\d+)", text)]
+        end = max((f for f, _ in kills), default=-1)
+    landed = [x for x in shots if x[0] <= end]
+    if landed and kills and not max(n for _, n in kills):
+        _, f, x, z, _ = landed[0]
+        w.fail("dud", f // 30, "Junos fired and killed nothing all game",
+               f"f={f} {len(landed)} shots landed, the first at ({x},{z}), forecast {sum(v[4] for v in landed)} metal, 0 kills")
 
 
 def marched(w, text):

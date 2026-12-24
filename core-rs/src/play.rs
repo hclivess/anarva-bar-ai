@@ -386,6 +386,8 @@ pub struct Def {
     /// a hand-fired, stockpiled pulse (a weapon named `*juno_pulse`, as the gadget knows it): its blast radius (the
     /// engine's damage area) and the seconds one stock takes
     pub pulse: Option<(f32, f32)>,
+    /// whether it takes the D-gun's order (`UnitDef_canManualFire`): the commanders, not the Juno
+    dguns: bool,
     pub make: [f32; 2],
     pub upkeep: [f32; 2],
     pub extracts: f32,
@@ -579,6 +581,14 @@ fn load_def(f: &Facts, d: i32) -> Def {
             })
         })
         .collect();
+    // the unit's own word on the D-gun order; a tape without it: any weapon fired by hand that is not stockpiled
+    let dguns = match f.get(&format!("UnitDef_canManualFire {d}")) {
+        Some(_) => f.n(&format!("UnitDef_canManualFire {d}")) != 0.0,
+        None => (0..mounts).any(|i| {
+            let w = f.n(&format!("UnitDef_WeaponMount_getWeaponDef {d} {i}")) as i32;
+            f.n(&format!("WeaponDef_isManualFire {w}")) != 0.0 && f.n(&format!("WeaponDef_isStockpileable {w}")) == 0.0
+        }),
+    };
     let pulse = (0..mounts).find_map(|i| {
         let w = f.n(&format!("UnitDef_WeaponMount_getWeaponDef {d} {i}")) as i32;
         let name = f.get(&format!("WeaponDef_getName {w}")).and_then(|a| fields(a).first().map(|s| s.get(1..).unwrap_or("").to_string())).unwrap_or_default();
@@ -596,6 +606,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
     Def {
         pulse_kill: params.iter().any(|p| p.0 == "juno_kill" || p.0 == "mine"),
         pulse,
+        dguns,
         name: name.clone(),
         cost: [r("getCost", 0), r("getCost", 1)],
         power: {
@@ -6641,11 +6652,12 @@ impl Play {
                     }
                 }
                 // the manual weapon's shot at a unit (`Game::manual_fire`): an order like an attack (`Order::Dgun`), for a
-                // unit with a manual weapon (Recoil `CCommandAI::AllowedCommand` refuses it to others)
+                // unit whose def takes it (`canManualFire`; Recoil `CCommandAI::AllowedCommand` refuses it to others, the Juno
+                // among them: its weapon is fired by hand, by an attack order)
                 if c.cmdId == crate::game::CMD_MANUALFIRE && c.params_size == 1 {
                     let t = *c.params as i32;
                     let d = self.units.get(&c.unitId).filter(|x| x.team == team && x.built).map(|x| x.def);
-                    let can = d.is_some_and(|d| self.def(d).weapons.iter().any(|w| w.manual));
+                    let can = d.is_some_and(|d| self.def(d).dguns);
                     if can {
                         self.give(c.unitId, Order::Dgun(t), c.options);
                     }
@@ -6656,7 +6668,9 @@ impl Play {
                 if let (Some((_, t)), true) = (pulse, c.cmdId == crate::game::CMD_STOCKPILE) {
                     let f = self.frame;
                     self.pulse_ready.entry(c.unitId).or_insert(f + (t * FPS) as i32);
-                } else if let (Some((r, t)), true) = (pulse, c.cmdId == crate::game::CMD_MANUALFIRE && c.params_size == 3) {
+                } else if let (Some((r, t)), true) = (pulse, c.cmdId == CMD_ATTACK && c.params_size == 3) {
+                    // an attack order at a place, the only one that fires it (`Weapon.cpp` lets a unit without `canManualFire`
+                    // fire such a weapon at any target). It took the D-gun's order here, so no practice Juno ever fired
                     let f = self.frame;
                     if self.pulse_ready.get(&c.unitId).is_some_and(|&at| f >= at) {
                         let p = std::slice::from_raw_parts(c.params, 3);
@@ -6913,5 +6927,68 @@ mod tests {
         assert_eq!(makes(&p), [0.0, 20.0]);
         p.frame = 405;
         assert_eq!(makes(&p), [20.0, 20.0]);
+    }
+
+    thread_local! { static JUNO: RefCell<Option<Play>> = const { RefCell::new(None) }; }
+
+    /// Our own firing code against the practice world, which answers as the engine does: a Juno told to fire at a radar
+    /// kills it by the order `fire_pulse` sends, and not by the D-gun's, which it doesn't take (2026-12-24: 85 shots told
+    /// in 9 real games, none fired). The opposite: a commander still takes the D-gun's order at a unit
+    #[test]
+    fn a_juno_fires_by_an_attack_order_and_a_commander_by_the_dguns() {
+        use crate::ffi::callback::SSkirmishAICallback;
+        use crate::game::{Game, Vec3, CMD_MANUALFIRE};
+        unsafe extern "C" fn zero(_: c_int) -> c_int { 0 }
+        unsafe extern "C" fn limit(_: c_int) -> c_int { 32000 }
+        unsafe extern "C" fn resource(_: c_int, _: *const std::os::raw::c_char) -> c_int { 0 }
+        unsafe extern "C" fn log(_: c_int, _: *const std::os::raw::c_char) {}
+        /// the engine's end of an order: the practice world's
+        unsafe extern "C" fn sent(_: c_int, _: c_int, _: c_int, topic: c_int, data: *mut c_void) -> c_int {
+            JUNO.with(|p| unsafe { p.borrow_mut().as_mut().expect("world").command_for(0, topic, data) })
+        }
+        let mut last: std::collections::BTreeMap<String, String> = Default::default();
+        for (d, name, params) in [(1, "corjuno", ""), (2, "armrad", "juno_kill\ts1"), (3, "corcom", "")] {
+            last.insert(format!("UnitDef_getName {d}"), format!("s{name}"));
+            last.insert(format!("UnitDef_getCustomParams {d} 1 "), format!("s{params}"));
+            last.insert(format!("UnitDef_getHealth {d}"), "n100".into());
+            for side in ["X", "Z"] {
+                last.insert(format!("UnitDef_get{side}Size {d}"), "n4".into());
+            }
+        }
+        for (d, w, name, stock, dguns) in [(1, 11, "corjuno_juno_pulse", 1, 0), (3, 13, "corcom_disintegrator", 0, 1)] {
+            last.insert(format!("UnitDef_getWeaponMounts {d}"), "n1".into());
+            last.insert(format!("UnitDef_WeaponMount_getWeaponDef {d} 0"), format!("n{w}"));
+            last.insert(format!("UnitDef_canManualFire {d}"), format!("n{dguns}"));
+            last.insert(format!("WeaponDef_getName {w}"), format!("s{name}"));
+            last.insert(format!("WeaponDef_isManualFire {w}"), "n1".into());
+            last.insert(format!("WeaponDef_isStockpileable {w}"), format!("n{stock}"));
+            last.insert(format!("WeaponDef_getAreaOfEffect {w}"), "n700".into());
+        }
+        last.insert("Map_getWidth".into(), "n64".into());
+        last.insert("Map_getHeight".into(), "n64".into());
+        let mut p = Play::new(Facts { last, feat_by_name: Default::default(), first_pos: Vec::new() }, 2, 1);
+        let juno = p.new_unit(0, 1, [100.0, 0.0, 100.0], 0, true, -1);
+        let radar = p.new_unit(1, 2, [400.0, 0.0, 400.0], 0, true, -1);
+        let com = p.new_unit(0, 3, [100.0, 0.0, 400.0], 0, true, -1);
+        p.pulse_ready.insert(juno, p.frame);
+        JUNO.with(|w| *w.borrow_mut() = Some(p));
+        let mut cb: SSkirmishAICallback = unsafe { std::mem::zeroed() };
+        cb.Game_getMyTeam = Some(zero);
+        cb.Game_getMyAllyTeam = Some(zero);
+        cb.getResourceByName = Some(resource);
+        cb.Log_log = Some(log);
+        cb.Unit_getMax = Some(limit);
+        cb.Engine_handleCommand = Some(sent);
+        let g = Game::new(0, Box::leak(Box::new(cb)));
+        g.commanded.set(true);
+        let hit = || JUNO.with(|w| w.borrow().as_ref().expect("world").pulse_hits.iter().map(|h| h.0).collect::<Vec<_>>());
+        let told = |u: i32| JUNO.with(|w| w.borrow().as_ref().expect("world").pending.iter().filter(|q| q.0 == u).count());
+        g.custom(juno, CMD_MANUALFIRE, &[400.0, 0.0, 400.0], 0);
+        g.manual_fire(juno, radar);
+        assert_eq!((hit(), told(juno)), (vec![], 0), "the engine refuses a Juno the D-gun's order");
+        g.manual_fire(com, radar);
+        assert_eq!(told(com), 1, "a commander takes it");
+        crate::brain::eyes::fire_pulse(&g, juno, Vec3::new(400.0, 0.0, 400.0));
+        assert_eq!(hit(), vec![radar]);
     }
 }

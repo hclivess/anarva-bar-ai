@@ -152,7 +152,6 @@ pub enum Act {
     ResurrectFeature(i32, i16),
     ResurrectArea(Vec3, f32, i16),
     Dgun(i32),
-    DgunPos(Vec3),
     FireState(i32),
     MoveState(i32),
     OnOff(bool),
@@ -764,7 +763,6 @@ impl Game {
             Act::ResurrectFeature(f, opt) => self.resurrect_feature(u, f, opt),
             Act::ResurrectArea(p, r, opt) => self.resurrect_area(u, p, r, opt),
             Act::Dgun(target) => self.dgun(u, target),
-            Act::DgunPos(p) => self.dgun_pos(u, p),
             Act::FireState(s) => self.fire_state(u, s),
             Act::MoveState(s) => self.move_state(u, s),
             Act::OnOff(on) => self.on_off(u, on),
@@ -2732,21 +2730,6 @@ impl Game {
         self.order(u, COMMAND_UNIT_D_GUN, &mut c, || format!("{u} {target}"))
     }
     #[track_caller]
-    pub fn dgun_pos(&self, u: c_int, p: Vec3) -> c_int {
-        if !self.commanded.get() {
-            return self.hand_up(u, Act::DgunPos(p));
-        }
-        let mut a = p.arr();
-        let mut c = SDGunPosUnitCommand {
-            unitId: u,
-            groupId: -1,
-            options: 0,
-            timeOut: NO_TIMEOUT,
-            pos_posF3: a.as_mut_ptr(),
-        };
-        self.order(u, COMMAND_UNIT_D_GUN_POS, &mut c, || format!("{u} {p:?}"))
-    }
-    #[track_caller]
     pub fn fire_state(&self, u: c_int, s: i32) -> c_int {
         if !self.commanded.get() {
             return self.hand_up(u, Act::FireState(s));
@@ -2790,7 +2773,10 @@ impl Game {
     pub fn manual_fire(&self, u: c_int, target: c_int) -> c_int {
         self.custom(u, CMD_MANUALFIRE, &[target as f32], 0)
     }
-    /// Fire at the ground (the engine's CMD_ATTACK with a position).
+    /// Fire at the ground (the engine's CMD_ATTACK with a position). Also how a stockpiled weapon fired by hand is shot
+    /// from a unit without a D-gun (the Juno): the engine takes CMD_MANUALFIRE only from a unit whose def says
+    /// `canManualFire` (CommandAI.cpp `AllowedCommand`) and drops it from any other without a word.
+    #[track_caller]
     pub fn attack_ground(&self, u: c_int, p: Vec3, opt: i16) -> c_int {
         self.custom(u, CMD_ATTACK, &[p.x, p.y, p.z], opt)
     }

@@ -15,7 +15,7 @@ use crate::game::Game;
 impl Brain {
     /// A pulse is worth the blasts it fires over what is left of the horizon once it stands and its first stock is
     /// ready: the best blasts at what we know of theirs, one per stock time, each worth more than its shot
-    /// (`pulse_aims`), less its cost and their shots' energy. One we have, or one another builder is on its way to,
+    /// (`pulse_aims`), less its cost and their shots' metal and energy. One we have, or one another builder is on its way to,
     /// takes those blasts first: this one is worth only the blasts beyond them.
     pub(crate) fn job_pulse(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
         let JobCtx { bid, o, b, h, .. } = *cx;
@@ -26,8 +26,9 @@ impl Brain {
         }
         let have = self.world.own.values().filter(|q| q.def == opt).count()
             + self.claims.iter().filter(|c| c.0 == opt && c.2 != bid).count();
-        let e_shot = w.cost_e * eco.p_e.min(eco.e_make);
-        let floor = w.cost_e / self.defs.e_per_m.max(f32::EPSILON);
+        // a shot's price, its metal with its energy (the Juno's 200 metal was left out, more than its energy is worth)
+        let e_shot = w.cost_m * eco.p_m + w.cost_e * eco.p_e.min(eco.e_make);
+        let floor = w.cost_m + w.cost_e / self.defs.e_per_m.max(f32::EPSILON);
         // the most it could be worth (every stock the horizon holds, none of it spent walking or building) before a site
         // is searched: with nothing of theirs worth a blast it is weighed at its cost, and no site is looked for (gate
         // perf 2026-12-10: the site searched for every Juno weighed, 137 plan evaluations at 1:00, the 34 ms frame)

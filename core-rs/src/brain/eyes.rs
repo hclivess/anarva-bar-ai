@@ -30,6 +30,23 @@ pub(crate) fn pulse_kills(d: &Def) -> bool {
     d.param("juno_kill").is_some() || d.param("mine").is_some()
 }
 
+/// One shot of a pulse at a place, and the next one stocked: an attack order at the ground, as players fire it (replays
+/// 2195046b f=46098, f29a046b f=67439: `ATTACK` at a place, `STOCKPILE` after it, radars dead). It went as the D-gun's
+/// order until 2026-12-24, which the engine refuses from a Juno (`Game::attack_ground`): 85 shots told in 9 games as
+/// Armada (v1a62-v1a78) and none ever fired (`juno_n=0`; owner: "youve never used juno").
+pub(crate) fn fire_pulse(g: &Game, u: i32, at: Vec3) {
+    g.attack_ground(u, at, 0);
+    g.custom(u, CMD_STOCKPILE, &[], 0);
+}
+
+/// Whether a shot of ours has landed on what stood at `at` and it was not seen since: dead, as far as we know. We are
+/// not told of a death out of our sight, so a radar shot at stayed known and drew every next shot (v1a74 f=69967 and
+/// f=72367: both at (4432,3872)). Seen again after the shot landed, it stands and counts. `shots`: place, radius, the
+/// frame it lands
+pub(crate) fn pulsed(shots: &[(Vec3, f32, i32)], at: Vec3, seen: i32) -> bool {
+    shots.iter().any(|s| seen <= s.2 && s.0.d2(&at) <= s.1)
+}
+
 /// A unit made to see: it moves and sees, with no gun and no build power. No step of the army or the builders orders it.
 pub(crate) fn is_eye(d: &Def) -> bool {
     d.mobile && !d.builder && !d.commander && !d.is_armed() && d.los > 0.0 && d.speed > 0.0 && d.jammer <= 0.0
@@ -181,7 +198,8 @@ impl Brain {
     /// The best `n` blasts of radius `r` at what we know of theirs, taken one after another (each kills what it covers,
     /// the next aims at what is left), each worth more than `floor`: where, and what it is worth (`pulse_worth` of
     /// theirs less the same of ours inside it). A unit of theirs only on radar or remembered where it stood counts if it
-    /// stands still; a mobile one only while it is in sight or on radar.
+    /// stands still; a mobile one only while it is in sight or on radar. One a shot of ours has hit counts no more until
+    /// it is seen again (`pulsed`).
     pub(crate) fn pulse_aims(&self, g: &Game, r: f32, n: usize, floor: f32, h: f32) -> Vec<(Vec3, f32)> {
         let unseen = self.unseen_m();
         // their side: their start box, else the map shared among the teams
@@ -197,7 +215,7 @@ impl Brain {
             .enemies
             .values()
             .filter_map(|e| self.def(e.def).map(|d| (e, d)))
-            .filter(|(e, d)| pulse_kills(d) && (!d.mobile || e.los || e.radar))
+            .filter(|(e, d)| pulse_kills(d) && (!d.mobile || e.los || e.radar) && !pulsed(&self.army.pulsed, e.pos, e.seen))
             .map(|(e, d)| (e.pos, self.pulse_worth(d, e.pos, h, unseen, side, self.hid_worth(e, d, g.frame))))
             .collect();
         let ours: Vec<(Vec3, f32)> = self
@@ -646,7 +664,8 @@ impl Brain {
                 self.army.pulses.remove(&u);
                 continue;
             };
-            let shot = w.cost_e / self.defs.e_per_m.max(f32::EPSILON);
+            // the whole price of a shot: 200 metal and 12,000 energy for the Juno's (its metal was left out)
+            let shot = w.cost_m + w.cost_e / self.defs.e_per_m.max(f32::EPSILON);
             let Some(&(at, v)) = self.pulse_aims(g, w.aoe, 1, shot, h).first() else {
                 g.log(&format!("[ANV-PULSE] f={f} #{u} holds: nothing of theirs worth a shot ({shot:.0}) in a blast of {:.0}, {known} killable known", w.aoe));
                 self.army.pulse_key = Some(known);
@@ -658,11 +677,33 @@ impl Brain {
             if !self.chain(g, u, "eyes") {
                 continue;
             }
-            g.dgun_pos(u, at);
-            g.custom(u, CMD_STOCKPILE, &[], 0);
+            fire_pulse(g, u, at);
+            // what it hits is taken as dead once it lands, until seen again; a shot whose blast holds nothing we still know
+            // of is forgotten
+            let fly = self.world.own.get(&u).map_or(0.0, |o| o.pos.d2(&at)) / w.speed.max(f32::EPSILON);
+            let lands = f + (fly * FPS) as i32;
+            self.army.pulsed.push((at, w.aoe, lands));
+            let enemies = &self.world.enemies;
+            self.army.pulsed.retain(|s| enemies.values().any(|e| pulsed(std::slice::from_ref(s), e.pos, e.seen)));
             self.army.pulses.insert(u, f + (w.reload * FPS) as i32);
             self.army.pulse_key = None;
-            g.log(&format!("[ANV-PULSE] f={f} #{u} fires at ({:.0},{:.0}) worth={v:.0} shot={shot:.0} r={:.0} known={known}", at.x, at.z, w.aoe));
+            g.log(&format!("[ANV-PULSE] f={f} #{u} fires at ({:.0},{:.0}) worth={v:.0} shot={shot:.0} r={:.0} known={known} lands={lands}", at.x, at.z, w.aoe));
         }
+    }
+}
+
+#[cfg(test)]
+mod pulse_tests {
+    use super::*;
+
+    /// v1a74 f=69967 and f=72367: two shots at one place. What a shot hit is not aimed at again unseen; the opposite: one
+    /// seen after the shot landed, and one outside its blast, are
+    #[test]
+    fn what_a_shot_hit_is_aimed_at_again_only_once_seen() {
+        let at = |x: f32| Vec3::new(x, 0.0, 3872.0);
+        let shots = [(at(4432.0), 700.0, 70300)];
+        assert!(pulsed(&shots, at(4500.0), 69000));
+        assert!(!pulsed(&shots, at(4500.0), 70400));
+        assert!(!pulsed(&shots, at(5200.0), 69000));
     }
 }

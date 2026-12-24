@@ -24,6 +24,12 @@ and [TACTICS.md](TACTICS.md).
   in 8,200 of 10,376 asking frames, v1a80 in 15,761 of 17,384. Every gate run and every new game fails on it until all
   asking is done in one shared frame.
 
+- **The Juno never fired** (owner: "youve never used juno"). It was told to with the D-gun's order, which the engine drops
+  from a unit without `canManualFire`: 85 shots told in 9 games (v1a62-v1a78), 0 kills. It fires by an attack order at a
+  place now, as players do (replays 2195046b, f29a046b). The practice world took a third order of its own, so it never
+  fired there either; it follows the engine's rule now. A shot's 200 metal was left out of its price, and a place already
+  shot at drew the next shot (v1a74 f=69967, f=72367). New gate `dud`. Not yet seen in a real game.
+
 ### The owner's three lost games against players
 
 Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Salt Reef (30:59).
