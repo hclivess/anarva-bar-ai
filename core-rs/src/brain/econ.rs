@@ -325,9 +325,52 @@ fn way_left(course: &[Vec3], site: Vec3, reach: f32, last: Option<f32>) -> Optio
     None
 }
 
+/// What a late builder's walk is, by the engine's course and our own ground
+#[derive(Debug, PartialEq)]
+enum Late {
+    /// The engine's course gets there: it walks on, this far
+    Walks(f32),
+    /// The site can be reached, this far by our ground with every building on it, but the builder does not get on: it is
+    /// caught on something, and its order is given again
+    Caught(f32),
+    /// No way there: the site is barred to its move type
+    Shut,
+}
+
+/// Which of the three a late builder is. The engine's course alone can't tell the last two apart: one that ends short of
+/// the site is "no way", or only the first part of a long one. Read as "no way" each time, all 9 late builders of Salt Reef
+/// (2026-12-24) had their site barred to every builder of their kind, 7 of them sites that could be reached (#29768 at
+/// 29:07, against an Advanced Solar's corner, 5,048 from its extractor). `ours`: our ground's way within reach of the site.
+/// Both are held to be shorter than the walk it was last timed by (`last`), so an order is given again only once a gain
+fn late_walk(course: &[Vec3], site: Vec3, reach: f32, last: Option<f32>, ours: Option<f32>) -> Late {
+    match way_left(course, site, reach, last) {
+        Some(left) => Late::Walks(left),
+        None => ours.filter(|l| last.is_none_or(|b| *l < b)).map_or(Late::Shut, Late::Caught),
+    }
+}
+
 #[cfg(test)]
 mod way_left_tests {
-    use super::{Vec3, way_left};
+    use super::{Late, Vec3, late_walk, way_left};
+
+    /// Salt Reef 29:07: the engine's course ends far short of the extractor, our ground has a way: caught, not shut out
+    #[test]
+    fn a_builder_caught_on_the_way_to_an_open_site_does_not_bar_it() {
+        let (at, site) = (Vec3::new(9314.0, 0.0, 5167.0), Vec3::new(6864.0, 0.0, 1152.0));
+        let part = [at, Vec3::new(9000.0, 0.0, 4700.0)];
+        assert_eq!(late_walk(&part, site, 162.0, None, Some(5048.0)), Late::Caught(5048.0));
+        assert_eq!(late_walk(&[], site, 162.0, None, Some(5048.0)), Late::Caught(5048.0));
+    }
+
+    /// The opposite: one closed in by buildings (Salt Reef #6884, 26:04) is shut out, as is one whose order was given
+    /// again and gained nothing; and one the engine leads there walks on
+    #[test]
+    fn a_builder_closed_in_or_caught_twice_is_shut_out() {
+        let (at, site) = (Vec3::new(8767.0, 0.0, 6575.0), Vec3::new(8928.0, 0.0, 7920.0));
+        assert_eq!(late_walk(&[at], site, 162.0, None, None), Late::Shut);
+        assert_eq!(late_walk(&[at], site, 162.0, Some(1354.0), Some(1354.0)), Late::Shut);
+        assert!(matches!(late_walk(&[at, site], site, 162.0, None, None), Late::Walks(_)));
+    }
 
     const SITE: Vec3 = Vec3 { x: 984.0, y: 0.0, z: 2248.0 };
 
@@ -8933,6 +8976,8 @@ impl Brain {
             })
             .collect();
         let mut stuck: Vec<(i32, i32, Vec3, f32, f32, String)> = Vec::new();
+        // late, with a way to the site: the order is given again (`Late::Caught`)
+        let mut caught: Vec<(i32, Vec3)> = Vec::new();
         for (id, pos, at, def, reach, speed, pt, hit, since, near) in walkers {
             // one fighting or hit since is held by the fight or the safety check, not by the ground; and a walk is timed
             // from its order: one given the same site again after the safety check sent it off kept the best from before
@@ -9039,15 +9084,43 @@ impl Brain {
                     // to its build distance, as the forecast was (`path_len` above)
                     let goal = self.def(def).map_or(reach, |b| b.build_distance);
                     let Some(course) = self.engine_walk(g, pt, at, pos, goal, moved) else { continue };
-                    if let Some(left) = way_left(&course, pos, reach, round) {
-                        g.log(&format!("[ANV-ROUND] f={} #{id} site ({:.0},{:.0}) best={best:.0} left={left:.0} near={near:.0}", g.frame, pos.x, pos.z));
-                        self.walk_best.insert(id, (pos, dist, g.frame, Some(left)));
-                        continue;
+                    // our ground's way, every building on it, asked only where the engine's course falls short: a late
+                    // builder is rare (63 in the three team games of 2026-12-24)
+                    let ours = if way_left(&course, pos, reach, round).is_some() {
+                        None
+                    } else {
+                        self.ground.get().and_then(|w| w.way(pt, at, pos, goal)).filter(|w| w.1).map(|w| {
+                            let from = std::iter::once(&at).chain(&w.0);
+                            from.zip(&w.0).map(|(a, b)| a.d2(b)).sum::<f32>()
+                        })
+                    };
+                    match late_walk(&course, pos, reach, round, ours) {
+                        Late::Walks(left) => {
+                            g.log(&format!("[ANV-ROUND] f={} #{id} site ({:.0},{:.0}) best={best:.0} left={left:.0} near={near:.0}", g.frame, pos.x, pos.z));
+                            self.walk_best.insert(id, (pos, dist, g.frame, Some(left)));
+                            continue;
+                        }
+                        Late::Caught(left) => {
+                            // where the engine's course ended says whether it was cut short
+                            let end = course.last().map_or(-1.0, |p| p.d2(&pos));
+                            g.log(&format!("[ANV-CAUGHT] f={} #{id} site ({:.0},{:.0}) best={best:.0} left={left:.0} at ({:.0},{:.0}) course={} ends={end:.0} off", g.frame, pos.x, pos.z, at.x, at.z, course.len()));
+                            self.walk_best.insert(id, (pos, dist, g.frame, Some(left)));
+                            caught.push((id, pos));
+                            continue;
+                        }
+                        Late::Shut => {}
                     }
                 }
                 stuck.push((id, pt, pos, best, (g.frame - from) as f32 / FPS,
                     format!(" at ({:.0},{:.0}) near={near:.0} reach={reach:.0} frame={frame_here}", at.x, at.z)));
             }
+        }
+        // the same job, ordered anew: the engine then looks for the way from where the builder stands. The two Construction
+        // Vehicles held 96 and 81 s against the Advanced Solar on Salt Reef drove off at their next order
+        for (u, pos) in caught {
+            let Some(Job::Build { def, .. }) = self.world.own.get(&u).map(|o| o.job.clone()) else { continue };
+            self.stop_unit(g, u, "job");
+            self.build_order(g, u, def, pos);
         }
         for (u, pt, pos, best, secs, inputs) in stuck {
             g.log(&format!("[ANV-STUCK] f={} #{u} site ({:.0},{:.0}) best={best:.0} for {secs:.0} s: out of reach{inputs}", g.frame, pos.x, pos.z));

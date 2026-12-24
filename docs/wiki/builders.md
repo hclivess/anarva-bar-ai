@@ -106,6 +106,12 @@ walled commander stood 80 s and was never called stuck, since its path length co
 stopped, its claim released and its job cleared; the site goes on `no_reach` for its path type, so `jobs()` leaves it
 out (econ.rs:2678). **Log:** `[ANV-STUCK] f= #u site (x,z) best= for N s: out of reach` (econ.rs:4570).
 
+Since 2026-12-24 a late walk has three answers (`late_walk`), not two. The engine's course gets there: it walks on
+(`[ANV-ROUND]`). The course falls short, but our own ground, every building on it, has a way: the builder is caught on
+something, so the same order is given again and nothing is barred (`[ANV-CAUGHT]`); caught again with no gain, or with no
+way on our ground either, the site is barred as above. Read as "no way" every time, 7 of the 9 sites barred on Salt Reef
+(2026-12-24) could be reached.
+
 A builder is queued this update (econ.rs:4587-4631) when all hold:
 
 - it is finished, a builder, mobile and not a factory, and not an army member;
