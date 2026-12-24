@@ -667,6 +667,9 @@ enum Late {
     /// The site can be reached, this far by our ground with every building on it, but the builder does not get on: it is
     /// caught on something, and its order is given again
     Caught(f32),
+    /// The site can be reached, but the builder's order was given again and it gained nothing: the fault is where it
+    /// stands, so the site is barred from there alone (`est::walk::NoWay::from`)
+    Wedged,
     /// No way there: the site is barred to its move type
     Shut,
 }
@@ -675,11 +678,19 @@ enum Late {
 /// the site is "no way", or only the first part of a long one. Read as "no way" each time, all 9 late builders of Salt Reef
 /// (2026-12-24) had their site barred to every builder of their kind, 7 of them sites that could be reached (#29768 at
 /// 29:07, against an Advanced Solar's corner, 5,048 from its extractor). `ours`: our ground's way within reach of the site.
-/// Both are held to be shorter than the walk it was last timed by (`last`), so an order is given again only once a gain
+/// Both are held to be shorter than the walk it was last timed by (`last`), so an order is given again only once a gain.
+/// With a way there and no gain it is wedged, never shut out: Construction Bot #18970 stood at (842,2112) with its site
+/// open, the site was barred to its kind, and the half-built Advanced Bot Lab 104 off read `late[walk=inf]` to every
+/// Construction Bot from 11:45. Its one builder died at 12:47 and nobody took it over: 81% built, it decayed to 2% by
+/// 18:00 (v1a94, 2026-12-24)
 fn late_walk(course: &[Vec3], site: Vec3, reach: f32, last: Option<f32>, ours: Option<f32>) -> Late {
     match way_left(course, site, reach, last) {
         Some(left) => Late::Walks(left),
-        None => ours.filter(|l| last.is_none_or(|b| *l < b)).map_or(Late::Shut, Late::Caught),
+        None => match ours {
+            Some(l) if last.is_none_or(|b| l < b) => Late::Caught(l),
+            Some(_) => Late::Wedged,
+            None => Late::Shut,
+        },
     }
 }
 
@@ -696,13 +707,22 @@ mod way_left_tests {
         assert_eq!(late_walk(&[], site, 162.0, None, Some(5048.0)), Late::Caught(5048.0));
     }
 
-    /// The opposite: one closed in by buildings (Salt Reef #6884, 26:04) is shut out, as is one whose order was given
-    /// again and gained nothing; and one the engine leads there walks on
+    /// v1a94 11:39: caught once, ordered anew and no nearer, with a way there still: wedged where it stands. Until
+    /// 2026-12-24 this test held it to be shut out, and the site was barred to every builder of its kind
     #[test]
-    fn a_builder_closed_in_or_caught_twice_is_shut_out() {
+    fn a_builder_caught_twice_is_wedged_and_not_shut_out() {
+        let (at, site) = (Vec3::new(842.0, 0.0, 2112.0), Vec3::new(576.0, 0.0, 2272.0));
+        assert_eq!(late_walk(&[at], site, 146.0, Some(310.0), Some(310.0)), Late::Wedged);
+        assert_eq!(late_walk(&[at, site], site, 146.0, Some(310.0), Some(310.0)), Late::Wedged);
+    }
+
+    /// The opposite: one closed in by buildings (Salt Reef #6884, 26:04) is shut out, the first time and the second; and
+    /// one the engine leads there walks on
+    #[test]
+    fn a_builder_closed_in_is_shut_out() {
         let (at, site) = (Vec3::new(8767.0, 0.0, 6575.0), Vec3::new(8928.0, 0.0, 7920.0));
         assert_eq!(late_walk(&[at], site, 162.0, None, None), Late::Shut);
-        assert_eq!(late_walk(&[at], site, 162.0, Some(1354.0), Some(1354.0)), Late::Shut);
+        assert_eq!(late_walk(&[at], site, 162.0, Some(1354.0), None), Late::Shut);
         assert!(matches!(late_walk(&[at, site], site, 162.0, None, None), Late::Walks(_)));
     }
 
@@ -4178,8 +4198,11 @@ impl Brain {
             if super::place_refused(&self.refused.borrow(), j.def, &j.pos) {
                 Some("its next job refused".to_string())
             } else if self
-                .def(self.world.own.get(&bid).map_or(-1, |o| o.def))
-                .is_some_and(|b| self.no_reach.iter().any(|(pt, p)| *pt == b.path_type && p.d2(&j.pos) <= b.build_distance))
+                .world
+                .own
+                .get(&bid)
+                .and_then(|o| self.def(o.def).map(|b| (b, o.pos)))
+                .is_some_and(|(b, at)| self.no_way(b, at, j.pos))
             {
                 // a site its move type was seen not to reach (`[ANV-STUCK]`, `no_reach`, the walk's own test) takes it
                 // for ever: followed on, the Construction Vehicle #1133 was sent to the Solar at (776,2568) three times,
@@ -9539,6 +9562,8 @@ impl Brain {
             let walks = self.world.own.get(&id).is_some_and(|o| o.vel.x.hypot(o.vel.z) > 0.0);
             if late && !began && !(frame_here && near <= reach) && (walks || !frame_here) {
                 let at = self.world.own.get(&id).map_or(pos, |o| o.pos);
+                // where it stands wedged, with a way to its site (`Late::Wedged`)
+                let mut wedged = None;
                 // late by a walk forecast without our buildings: the engine's own way, asked once for this late builder in
                 // the one walk slot, tells one walking round them from one that can't get there. An answer asked for since
                 // this walk was last timed is taken, however far the builder has come in that time
@@ -9557,7 +9582,9 @@ impl Brain {
                             from.zip(&w.0).map(|(a, b)| a.d2(b)).sum::<f32>()
                         })
                     };
-                    match late_walk(&course, pos, reach, round, ours) {
+                    let verdict = late_walk(&course, pos, reach, round, ours);
+                    wedged = (verdict == Late::Wedged).then_some(at);
+                    match verdict {
                         Late::Walks(left) => {
                             g.log(&format!("[ANV-ROUND] f={} #{id} site ({:.0},{:.0}) best={best:.0} left={left:.0} near={near:.0}", g.frame, pos.x, pos.z));
                             self.walk_best.insert(id, (pos, dist, g.frame, Some(left)));
@@ -9571,10 +9598,10 @@ impl Brain {
                             caught.push((id, pos));
                             continue;
                         }
-                        Late::Shut => {}
+                        Late::Wedged | Late::Shut => {}
                     }
                 }
-                stuck.push((id, pt, pos, best, (g.frame - from) as f32 / FPS,
+                stuck.push((id, pt, pos, best, (g.frame - from) as f32 / FPS, wedged,
                     format!(" at ({:.0},{:.0}) near={near:.0} reach={reach:.0} frame={frame_here}", at.x, at.z)));
             }
         }
@@ -9585,8 +9612,9 @@ impl Brain {
             self.stop_unit(g, u, "job");
             self.build_order(g, u, def, pos);
         }
-        for (u, pt, pos, best, secs, inputs) in stuck {
-            g.log(&format!("[ANV-STUCK] f={} #{u} site ({:.0},{:.0}) best={best:.0} for {secs:.0} s: out of reach{inputs}", g.frame, pos.x, pos.z));
+        for (u, pt, pos, best, secs, wedged, inputs) in stuck {
+            g.log(&format!("[ANV-STUCK] f={} #{u} site ({:.0},{:.0}) best={best:.0} for {secs:.0} s: out of reach{inputs}{}", g.frame, pos.x, pos.z,
+                if wedged.is_some() { " wedged" } else { "" }));
             // whose fault it is: a builder shut in reaches no site, and the site is let be for the others. Barred each time,
             // the Commander shut in on Angel Crossing (2026-12-24, 10:06) closed good sites to its whole kind for 18 minutes
             let eco = self.eco(g);
@@ -9600,7 +9628,7 @@ impl Brain {
                     self.pens.retain(|p| p.pt != pen.pt || !pen.squares.iter().any(|s| p.squares.binary_search(s).is_ok()));
                     self.pens.push(pen);
                 }
-                None => self.no_reach.push((pt, pos)),
+                None => self.no_reach.push(super::est::walk::NoWay { pt, site: pos, from: wedged }),
             }
             self.walk_best.remove(&u);
             self.claims.retain(|c| c.2 != u);

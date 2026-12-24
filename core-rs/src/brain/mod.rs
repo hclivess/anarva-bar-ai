@@ -1310,8 +1310,8 @@ pub struct Brain {
     /// a walking builder's closest distance to its site so far: (site, distance, frame it got there)
     /// and, once it was late, how long the engine's own way round our buildings was (`way_left`), which times it since
     pub walk_best: BTreeMap<i32, (Vec3, f32, i32, Option<f32>)>,
-    /// sites a builder of a move type walked at and never got closer to: (path type, site)
-    pub no_reach: Vec<(i32, Vec3)>,
+    /// sites a builder of a move type walked at and never got closer to, from anywhere or from where it stood wedged
+    pub no_reach: Vec<est::walk::NoWay>,
     /// ground builders of ours are shut in on (`pen_of`): from there only what is in reach of it is a job (`can_work`).
     /// Let go with `no_reach`, when a building goes
     pub pens: Vec<site::Pen>,

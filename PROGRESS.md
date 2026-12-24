@@ -8539,3 +8539,15 @@ fixed facts, the engine's rules for the rest, the same infolog as a real game ([
   find which still fire.
 - **2026-12-24, builders shut in on Angel Crossing.** In the owner's game (three Cortex Anarvas v five players, lost 28:41) six builders were closed in by buildings: Commander #3420 by its own Wind Turbine (6504,7064) from 10:06 to 28:32; Advanced Construction Vehicles #5990 and #11253 by an ally's Guard (6016,6544), 10:30 to 21:09; Construction Vehicles #18011 (13:39 to 27:35), #12285 (24:43 to 27:18) and #4936 (22:42 to 26:36). Each team's own buildings alone leave most of them open: the rings close only with the allies' (test `allies_buildings_close_a_ring`). Each site they could not reach was barred to every builder of their kind. Now `shut_in` (site.rs) tells the builder shut in from the site shut, `[ANV-PEN]`; it takes jobs in reach only and reclaims the cheapest building of ours that lets it out. Both tests fail without it. Not seen in a real game yet. Open: #31657 (12:54), #30100 (13:21) and #12285 (23:16) stood on open ground, cause unknown; a pen only an ally's building opens.
 - **2026-12-24, v1a94: LOST 42:07.** Pinewood Derby, Legion v BARb hard_aggressive (Armada). Lost 66,653 metal, killed 31,049. Largest faults: 38:00-42:07 posts of 3 to 10 beaten one by one (29,036 lost, 5,406 killed); 16:30-20:00 an attack kept with 3.5 to 5 times their army that killed nothing; the first Advanced Bot Lab left at 85% when its builder died at 12:47 and never resumed, so the first T2 lab stood at 23:23. Buildings touching a neighbour 64/66/78% at 5/10/20:00 (v1a93 25/25/40%). An attack's value counts wrecks deep in their land as gain: strikes went out at an own gain of -450 and -715. [Spectator](docs/spectator/v1a94.md).
+- **2026-12-24, one stuck builder barred a site to its whole kind.** v1a94 (Pinewood Derby, Legion, lost 42:07): at
+  11:39 a Construction Bot stood still at (842,2112) with an open way to its site at (576,2272). The site, and all within
+  its build reach, was barred to every Construction Bot. The half-built Advanced Bot Lab 104 off read `late[walk=inf]` to
+  them until 12:45 while another stood there building it. That one died at 12:47 at 81%, nobody took over, the frame
+  decayed to 2% by 18:00, and the first T2 lab stood at 23:23. Barred although a way was seen just before: 3 of 3 in
+  v1a94, 6 of 24 on the owner's Pinewood Derby, 1 of 30 on Angel Crossing. Now `late_walk` tells `Wedged` (a way there, no
+  gain) from `Shut` (no way), and a wedged builder's site is barred from the square it stands on alone. Tests:
+  `a_builder_caught_twice_is_wedged_and_not_shut_out` and `a_wedged_builder_bars_its_site_from_its_own_place_only` fail on
+  the old rule, `a_builder_closed_in_is_shut_out` and `a_site_with_no_way_is_barred_from_anywhere` on the opposite one.
+  Still open: why the builder stood still there; that 15:53-16:36 the lab, given to three builders in turn, was put behind
+  a Solar by 1.6% of the forecast, which does not count that a frame nobody builds loses its progress (after 9 s,
+  modrules `constructionDecay`; the engine gives the metal back, not the energy or the work).

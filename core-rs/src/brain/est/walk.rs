@@ -208,6 +208,51 @@ mod home_walk_tests {
     }
 }
 
+/// A site a builder walked at and never came closer to
+#[derive(Clone, Copy, Debug)]
+pub struct NoWay {
+    /// the builder's move type
+    pub pt: i32,
+    /// where its site is
+    pub site: Vec3,
+    /// where it stood, when the ground has a way to the site and only that builder did not get on (`Late::Wedged`): the
+    /// site is barred from there alone. `None`: no way for its move type, from anywhere
+    pub from: Option<Vec3>,
+}
+
+impl NoWay {
+    /// Whether it bars a builder of move type `pt` and build reach `reach`, standing at `at`, from `to`. A wedged one's
+    /// place is the ground's square it stood on: moved off it, it has got on, and nothing says it can't come there
+    fn bars(&self, pt: i32, reach: f32, at: Vec3, to: Vec3) -> bool {
+        let sq = |p: Vec3| ((p.x / crate::brain::ground::SQ) as i32, (p.z / crate::brain::ground::SQ) as i32);
+        self.pt == pt && self.site.d2(&to) <= reach && self.from.is_none_or(|f| sq(f) == sq(at))
+    }
+}
+
+#[cfg(test)]
+mod no_way_tests {
+    use super::{NoWay, Vec3};
+
+    /// v1a94 11:39-12:47: #18970 wedged at (842,2112) on its way to (576,2272). The Advanced Bot Lab's frame 104 off stays
+    /// open to the builder 200 from it, and shut to the wedged one where it stands
+    #[test]
+    fn a_wedged_builder_bars_its_site_from_its_own_place_only() {
+        let (at, site, lab) = (Vec3::new(842.0, 0.0, 2112.0), Vec3::new(576.0, 0.0, 2272.0), Vec3::new(664.0, 0.0, 2216.0));
+        let n = NoWay { pt: 3, site, from: Some(at) };
+        assert!(!n.bars(3, 146.0, Vec3::new(700.0, 0.0, 2400.0), lab));
+        assert!(n.bars(3, 146.0, at, site));
+    }
+
+    /// The opposite, Pinewood's closed pocket (2026-12-24): no way there bars it to its move type from anywhere, and to no
+    /// other move type
+    #[test]
+    fn a_site_with_no_way_is_barred_from_anywhere() {
+        let n = NoWay { pt: 3, site: Vec3::new(5240.0, 0.0, 2120.0), from: None };
+        assert!(n.bars(3, 134.0, Vec3::new(100.0, 0.0, 100.0), n.site));
+        assert!(!n.bars(4, 134.0, Vec3::new(100.0, 0.0, 100.0), n.site));
+    }
+}
+
 impl Brain {
     /// The one door for how long a unit of `d` takes from `from` until `to` is within `reach`, at `speed` (its own, or a
     /// group's slowest): along the ground its move type walks (`start::walk_len_now`, the ground read once, no engine
@@ -407,10 +452,15 @@ impl Brain {
             return f32::INFINITY;
         }
         // a site a builder of this move type walked at and never came closer to is not reached by walking there
-        if b.speed > 0.0 && self.no_reach.iter().any(|(pt, p)| *pt == b.path_type && p.d2(&to) <= b.build_distance) {
+        if b.speed > 0.0 && self.no_way(b, from, to) {
             return f32::INFINITY;
         }
         self.walk_secs(b, from, to, b.build_distance, b.speed)
+    }
+
+    /// Whether a builder of kind `b` at `from` is barred from `to` by a walk that failed before (`NoWay`)
+    pub(crate) fn no_way(&self, b: &Def, from: Vec3, to: Vec3) -> bool {
+        self.no_reach.iter().any(|n| n.bars(b.path_type, b.build_distance, from, to))
     }
 
     /// Whether builder kind `b` can work at `to` coming from `from`: in its build reach already, or some ground it moves on
@@ -442,7 +492,7 @@ impl Brain {
         if b.speed <= 0.0 || b.flies || b.path_type < 0 || !crate::brain::start::ground_of(self, g).knows(b.path_type) {
             return self.travel_secs(g, b, from, to);
         }
-        if self.no_reach.iter().any(|(pt, p)| *pt == b.path_type && p.d2(&to) <= b.build_distance) {
+        if self.no_way(b, from, to) {
             return f32::INFINITY;
         }
         if from.d2(&to) <= b.build_distance {
