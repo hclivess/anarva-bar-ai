@@ -108,6 +108,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | ef1a539 near8 | metal spots, extractors, sight, defenders at a post, jammer hits and parked enemies are looked up in squares, the search ending once nothing further can change the answer |
 | e9df05f near10 | each fact measured once: a building's edges against its neighbours, lost extractors, starts that are one, an attack's cover, tour guards |
 | 52fb614 near11 | a raid's distances kept per pair of places (`Around`, est/prey.rs), shared by every kind and count of ours |
+| 4f6c34c near12 | a walk measured once in raids, hunts and scouting; a planned job's walk kept with its plan; a tower kind's sites kept until a building changes |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -124,6 +125,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near8 | 108,384,556 | 13,300,984 | 46,234,537 | 2,456,835 |
 | near10 | 92,990,439 | 10,741,047 | 37,448,017 | 2,288,279 |
 | near11 | 80,824,871 | 8,485,027 | 36,524,354 | 2,254,525 |
+| near12 | 81,654,260 | 8,396,410 | 35,843,574 | 2,274,461 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -137,9 +139,41 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near8 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
 | near10 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
 | near11 | 2,302,419 | 998,784 | 1,895,163 | 808,220 |
+| near12 | 2,086,286 | 884,113 | 1,603,191 | 649,764 |
 
-The limit is 35,000 a minute. After near11 31 of 31 minutes of v1a80 and 40 of 41 of v1a94 are still over it.
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with near11's askers by line and by decision.
+The limit is 35,000 a minute. After near12 21 of 31 minutes of v1a80 and 18 of 41 of v1a94 are still over it.
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with near12's askers by line and by decision.
+
+**near12 changed decisions.** It was meant to save counting only. Fighters are now timed to a tower site from the middle of
+their 256-elmo square, not from the first fighter of each kind there, so some count at a different site. Found by
+replaying v1a80 to 5:12 without and with that step: without it every logged decision is near11's. The first order to
+differ is at 5:10 in v1a80 (a builder keeps its planned extractor, where near11 threw the plan away over 24 energy) and at
+6:11 in v1a94. Neither way of timing is truer. After that they are two different games, so part of the change in the
+totals is the game and not the code; distances rose by 1% in v1a80.
+
+Named questions after near12 by the outermost part that asked (thousands):
+
+| Part | v1a80 | v1a94 |
+|---|---|---|
+| a builder's jobs weighed | 705 | 534 |
+| no part named (a tracing gap) | 649 | 550 |
+| a constructor's spot (`cv.spot`) | 396 | 74 |
+| a raider hunted | 152 | 117 |
+| what to reclaim | 16 | 119 |
+| the start search | 29 | 95 |
+| a scout's spot | 0 | 57 |
+
+The largest lines (n, of them asked before; lines of 4f6c34c):
+
+| Line | What | v1a80 | v1a94 |
+|---|---|---|---|
+| hold.rs:269 | who of ours reaches a place in time | 246,007 / 13,572 | 48,102 / 2,775 |
+| tower.rs:436 | which site a fighter holds | 161,627 / 133,842 | 63,901 / 53,872 |
+| army.rs:3850 | a raider hunted | 150,040 / 19,344 | 113,870 / 21,390 |
+| econ.rs:7675 | how far safe ground is | 86,214 / 38,923 | 49,129 / 20,883 |
+| econ.rs:3709 | whether the Commander is caught on a road | 71,553 / 65,761 | 188,771 / 170,079 |
+
+tower.rs:436 still repeats because every tower kind lays its own sites and measures the same ground to them.
 
 The largest askers of distances after near8, in millions (lines of ef1a539):
 
