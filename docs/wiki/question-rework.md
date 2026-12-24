@@ -103,8 +103,9 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | 3aa7a83 near2, near3, crew3 | more lists by place. near2 alone made the total go **up**; crew3, who can help with a job, brought it down |
 | 097e57c near4 | hunts and towers search outward from the nearest and stop when nothing further can win |
 | be2b8f6 near5, near6 | one record per place (`est/place.rs`): who defends it, what threatens it, how far. Every distance is counted from here on |
-| near7 | a raid finds its next building from the nearest (`Left`), instead of measuring all that are left at each step |
-| sight1 | what ours see is kept as a grid of 64-elmo squares (`sight.rs`), changed only where a unit crosses a square, instead of every unit against every place |
+| 40a2219 near7 | a raid finds its next building from the nearest (`Left`), instead of measuring all that are left at each step |
+| 40a2219 sight1 | what ours see is kept as a grid of 64-elmo squares (`sight.rs`), changed only where a unit crosses a square, instead of every unit against every place |
+| ef1a539 near8 | metal spots, extractors, sight, defenders at a post, jammer hits and parked enemies are looked up in squares, the search ending once nothing further can change the answer |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -118,6 +119,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near6 | 327,550,875 | 39,895,840 | 150,808,516 | 7,728,570 |
 | near7 | 231,381,378 | 25,518,362 | 114,020,599 | 5,546,933 |
 | sight1 | 155,930,246 | 17,388,547 | 51,575,685 | 2,805,161 |
+| near8 | 108,384,556 | 13,300,984 | 46,234,537 | 2,456,835 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -128,16 +130,18 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near6 | 2,324,637 | | 1,881,843 | |
 | near7 | 2,322,714 | | 1,924,494 | |
 | sight1 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
+| near8 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
 
-The limit is 35,000 a minute. Every minute of both games is still over it.
+The limit is 35,000 a minute. After near8 31 of 31 minutes of v1a80 and 40 of 41 of v1a94 are still over it.
 
-The largest askers of distances after sight1, in millions (lines of that version):
+The largest askers of distances after near8, in millions (lines of ef1a539):
 
-- v1a80: posts guarding (army.rs:2758) 11.5, nearest metal spot (command.rs:554) 9.4, a building touching others
-  (site.rs:639) 9.3, spots' metal (econ.rs:3126) 5.7, nearest spot (econ.rs:2218) 5.3, does a place stand
-  (econ.rs:14636) 5.1, raids' prey (est/prey.rs:60) 5.0, raid ground (army.rs:2980) 4.9, parked enemies (world.rs:734) 4.8.
-- v1a94: scouts' spots against every start (army.rs:5939) 5.2, touching 3.4, raid ground 2.9, parked enemies 2.5, warning
-  of a raid (est/raid.rs:1147) 2.2.
+- v1a80: a building touching others (site.rs:639) 9.3, posts guarding (army.rs:2762) 7.0, raids' prey (est/prey.rs:60) 5.0,
+  raid ground (army.rs:2987) 4.9, who may yet be first (econ.rs:1453) 3.3, a pass on the way (econ.rs:5157) 3.1.
+- v1a94: scouts' spots against every start (army.rs:5946) 5.2, touching 3.4, raid ground 2.9.
+
+No line holds a tenth of v1a80 any more, so cutting single scans can't reach the limit. What is left is decisions made too
+often: each needs its runs counted (`[PART]`, below) and an event that lets it run again.
 
 What a count is: going through a record that was fetched once is one question; each entry measured anew is one more.
 
@@ -152,6 +156,8 @@ than 308a0de on the same seeds. Why isn't known; builders and labs waiting for a
 - `[TRACE] n= again= worst=<n>@<minute> <question> <file>:<line> in=<part>part> for=<event>`: each named question by the line
   that asked, the parts it was asked in and the event it was for. `[TRACE] all` is the total.
 - `[DISTANCE] n= worst=<n>@<minute> <file>:<line> in=<part>`: every distance, named or not.
+- `[PART] n= runs= in=<part>part>` (from the step after near8): each chain of parts, how often it ran and all that was
+  measured in it, its inner parts with it. It names the decision, where `[DISTANCE]` names the line.
 - A helper is never named in place of its caller (`#[track_caller]`; test `no_helper_stands_for_its_callers`).
 
 Gaps: 786,552 questions of v1a80 had no part named (near5). Distances worked out by hand, not through `Vec3::d2`, aren't
