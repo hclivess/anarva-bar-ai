@@ -163,7 +163,7 @@ class Doors(unittest.TestCase):
     892,130 of them in 11 minutes stood behind a part told as 390 calls a minute (v1a80 replayed; owner, 2026-12-22:
     "completely unacceptable and your gates should tell you taht")"""
 
-    DOORS = {"raid_home": "ask.home", "foe_reach": "ask.reach", "their_builder_reach": "ask.reach", "ours_in": "ask.ours",
+    DOORS = {"raid_len": "ask.home", "foe_reach": "ask.reach", "their_builder_reach": "ask.reach", "ours_in": "ask.ours",
              "our_guard_reach": "ask.ours", "walk_len_by": "ask.walk", "nearest_to": "ask.flood", "nearest_secs": "ask.near"}
 
     @staticmethod
@@ -629,6 +629,34 @@ class LivePage(unittest.TestCase):
         # v1a85: 1,840 named where 18 were killed. Here the Grunt is the only loss, and our moving Commander none
         self.play("g1")
         self.assertEqual([(d[1], d[3]) for d in self.seen("g1")["deaths"]], [("them", "Grunt")])
+
+    def test_units_are_drawn_with_the_games_own_icons(self):
+        """Owner, 2026-12-24, of the shapes drawn before: "i have no idea what is what". Off a package made here: a kind
+        whose picture is missing is left out, a file the table does not name is not served, no game installed is no error."""
+        import gzip
+        import struct
+        import urllib.request
+        data = os.path.join(self.runs, "bar")
+        table = 'armpw = {\n\tbitmap = "icons/raid_0.7.png",\n\tsize = 0.73,\n},\narmno = {\n\tbitmap = "icons/gone.png",\n\tsize = 1,\n},\n'
+        os.makedirs(data + "/packages")
+        with gzip.open(data + "/packages/a.sdp", "wb") as sdp:
+            for i, (name, body) in enumerate((("gamedata/icontypes.lua", table.encode()), ("icons/raid_0.7.png", b"PNG"), ("secret.txt", b"no"))):
+                md5 = bytes([i]) * 16
+                sdp.write(bytes([len(name)]) + name.encode() + md5 + struct.pack(">II", 0, len(body)))
+                os.makedirs(data + "/pool/" + md5.hex()[:2])
+                with gzip.open(data + "/pool/%s/%s.gz" % (md5.hex()[:2], md5.hex()[2:]), "wb") as fh:
+                    fh.write(body)
+        was = self.live.game_files.DATA
+        self.addCleanup(setattr, self.live.game_files, "DATA", was)
+        self.addCleanup(self.live._ICONS.clear)
+        self.live.game_files.DATA = data
+        self.live._ICONS.clear()
+        self.assertEqual(self.get("/icons.json"), {"armpw": ["raid_0.7.png", 0.73]})
+        read = lambda f: urllib.request.urlopen("http://127.0.0.1:%d/icon/%s" % (self.srv.server_address[1], f), timeout=30).read()  # noqa: E731
+        self.assertEqual((read("raid_0.7.png"), read("secret.txt"), read("..%2Fsecret.txt")), (b"PNG", b"", b""))
+        self.live._ICONS.clear()
+        self.live.game_files.DATA = os.path.join(self.runs, "nothing")
+        self.assertEqual(self.get("/icons.json"), {})
 
     def test_the_page_needs_nothing_from_outside(self):
         page = self.live.PAGE() if callable(self.live.PAGE) else self.live.PAGE

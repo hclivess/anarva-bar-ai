@@ -41,6 +41,12 @@ def files(sdp):
         yield name, md5, size
 
 
+def held(md5):
+    """A file's bytes out of the game's pool, by the sum `files` gives."""
+    with gzip.open(f"{DATA}/pool/{md5[:2]}/{md5[2:]}.gz") as fh:
+        return fh.read()
+
+
 def main():
     game, prefix = sys.argv[1], sys.argv[2].lower().rstrip("/") + "/"
     out = sys.argv[3] if len(sys.argv) > 3 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "runs", "game_files")

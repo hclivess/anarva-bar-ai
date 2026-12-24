@@ -63,7 +63,7 @@ button.t:hover{border-color:var(--us)}
 .zoom button{width:32px;height:32px;padding:0;font-size:17px;line-height:1}
 .layers{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.layers button{font-size:13px;padding:3px 9px}
 .key{display:flex;flex-wrap:wrap;gap:2px 12px;color:var(--mut);font-size:12.5px;margin-top:6px;align-items:center}
-.key svg{display:inline-block;width:13px;height:13px;vertical-align:-2px;margin-right:4px}
+.key svg,.key img{display:inline-block;width:18px;height:18px;vertical-align:-4px;margin-right:4px}
 
 table{border-collapse:collapse;font-variant-numeric:tabular-nums}
 .fig{width:100%}
@@ -93,7 +93,7 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
 .counts h4{font-size:12.5px;color:var(--mut);margin:7px 0 1px;font-weight:400}
 .counts .k{display:flex;align-items:center;gap:6px;width:100%;text-align:left;border:0;background:none;padding:1px 4px;margin-left:-4px;border-radius:3px;font-size:13px;line-height:1.35}
 .counts .k:hover,.counts .k.on{background:var(--grid)}
-.counts .k svg{width:14px;height:14px;flex:none}.counts .k b{min-width:1.6em;text-align:right;font-family:var(--disp)}
+.counts .k svg,.counts .k img{width:20px;height:20px;flex:none}.counts .k b{min-width:1.6em;text-align:right;font-family:var(--disp)}
 
 .legend{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--mut);font-size:13px}
 .charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));gap:14px}
@@ -511,18 +511,23 @@ function renderCharts(){const c=(t,k,i,extra=[])=>{const s=k==='mex'?{us:extract
  put($('#maincharts'),c('Metal income','minc',1)+c('Army, in metal','army',3)+c('Metal killed','killed')+c('Energy income','einc',2)+c('Extractors','mex',5)+c('Buildings, in metal','static'))}
 
 // ---------- the battlefield ----------
-// Every kind of unit its own mark (owner, 2026-12-01: "every unit should have its own icon or color or both so we can
-// actually know what is going on"): the shape says what it is, the fill which kind, the ring whose. A kind keeps its color
-// for the whole game: colors go out in the order kinds are first seen, within their shape, never by rank.
-const UPAL=['#00b894','#f2a600','#ec4647','#6a4ce2','#ee7fac','#0a8f1f','#13a8c2','#9b6b4f','#97c23a','#6b7685','#c0398f','#3f4fbf'];
+// Every kind of unit is drawn with the game's own icon in its side's color (owner, 2026-12-24, of the shapes in twelve
+// colors drawn before: "i have no idea what is what"), at the size the game gives it and never too small to read
 const ROLES=[['com','commander'],['arm','fighter'],['con','constructor'],['fac','lab'],['def','tower'],['eco','building']];
-const SIZE={com:1.15,arm:.6,con:.6,fac:1.15,def:.6,eco:.5};
-let KEY={of:{},n:{}},HL=null;  // the marks by kind; the kind pointed at in the unit list: {k: name, s: side}
+let KEY={of:{},n:{}},HL=null;  // what each kind is; the kind pointed at in the unit list: {k: name, s: side}
 const roleOf=(fl,name)=>/Commander/.test(name)?'com':fl&4?'fac':fl&8?'con':fl&1?(fl&2?'arm':'con'):fl&2?'def':'eco';
-function keyOf(name,fl){let k=KEY.of[name];if(k)return k;const r=roleOf(fl,name),i=KEY.n[r]=(KEY.n[r]||0)+1;return KEY.of[name]={r,c:UPAL[(i-1)%UPAL.length],dot:i>UPAL.length}}
-const POINTS={arm:[[0,-1.15],[1.05,.8],[-1.05,.8]],con:[[0,-1.15],[1.15,0],[0,1.15],[-1.15,0]],def:[0,1,2,3,4,5].map(i=>[Math.cos(Math.PI/3*i),Math.sin(Math.PI/3*i)]),fac:[[-1,-1],[1,-1],[1,1],[-1,1]],eco:[[-1,-1],[1,-1],[1,1],[-1,1]],
- com:Array.from({length:10},(_,i)=>{const a=Math.PI*i/5-Math.PI/2,q=i%2?.56:1.25;return [q*Math.cos(a),q*Math.sin(a)]})};
-const swatch=(k,ring)=>`<svg viewBox="-9 -9 18 18" aria-hidden=true><path d="M${POINTS[k.r].map(([a,b])=>`${(a*6).toFixed(1)},${(b*6).toFixed(1)}`).join('L')}Z" fill="${k.c}" stroke="${ring}" stroke-width=1.8 stroke-linejoin=round />${k.dot?'<circle r=2 fill="var(--card)" />':''}</svg>`;
+function keyOf(name,fl,code){return KEY.of[name]||(KEY.of[name]={r:roleOf(fl,name),code})}
+// code -> [the game's icon file, its size in the game]; the pictures as they load; each tinted in a color
+let ICONS={};const PICS={},TINTS={};let LATER=0;
+async function loadIcons(){try{ICONS=await (await fetch('icons.json')).json()||{}}catch(e){console.error(e)}if(D){drawMap();renderUnits()}}
+// the icon of a kind in a color: white in the game's file becomes the color and black stays, as the game draws a team's.
+// null until its picture is here (the map and the list are drawn again then) or where the game has none: a dot is drawn
+function tinted(code,col){const f=(ICONS[code]||[])[0];if(!f)return null;const k=f+col;if(TINTS[k])return TINTS[k];
+ let p=PICS[f];if(!p){p=PICS[f]=new Image();p.onload=()=>{p.ok=1;clearTimeout(LATER);LATER=setTimeout(()=>{if(D){drawMap();renderUnits()}},60)};p.src='icon/'+f}
+ if(!p.ok)return null;const cv=document.createElement('canvas'),x=cv.getContext('2d');cv.width=cv.height=64;x.imageSmoothingQuality='high';
+ x.drawImage(p,0,0,64,64);x.globalCompositeOperation='multiply';x.fillStyle=col;x.fillRect(0,0,64,64);x.globalCompositeOperation='destination-in';x.drawImage(p,0,0,64,64);
+ cv.url=cv.toDataURL();return TINTS[k]=cv}
+const swatch=(code,col)=>{const p=tinted(code,col);return p?`<img src="${p.url}" alt="">`:`<svg viewBox="-9 -9 18 18" aria-hidden=true><circle r=5 fill="${col}" /></svg>`};
 // what stood on the field at the time shown: the last snapshot at or before it; at the end, the page's own
 const snapAt=t=>{const F=H&&H.frames;if(!F||!F.length||t*30<F[0])return -1;let lo=0,hi=F.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(F[m]<=t*30)lo=m;else hi=m-1}return lo};
 function units(){if(T==null&&(D.units||[]).length)return [D.units,(D.uframe||0)/30];const i=snapAt(at());if(i<0)return [[],null];
@@ -551,21 +556,22 @@ function drawMap(){if(!D||!MAP)return;ground();const I=ink(),dpr=Math.min(3,devi
  const X=x=>bw/2+(x-VIEW.x*MAP.x)*s,Z=z=>bh/2+(z-VIEW.z*MAP.z)*s;VIEW.s=s;HITS=[];
  c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle=I.grid;c.fillRect(0,0,bw,bh);if(MAP.h){c.imageSmoothingQuality='high';c.drawImage(GROUND.cv,X(0),Z(0),MAP.x*s,MAP.z*s)}
  const q=Math.max(5.5,Math.min(8,bw/110))*Math.sqrt(VIEW.k),t=at(),hit=(x,z,r,h)=>HITS.push([x,z,r,h]);
- const poly=(r,x,z,k)=>{c.beginPath();POINTS[r].forEach(([a,b],i)=>c[i?'lineTo':'moveTo'](x+a*k,z+b*k));c.closePath()};
  const cross=(x,z,k)=>{c.beginPath();c.moveTo(x-k,z-k);c.lineTo(x+k,z+k);c.moveTo(x-k,z+k);c.lineTo(x+k,z-k);c.stroke()};
  if(layerOn('start')){const P=D.plan||{};c.setLineDash([6,4]);c.lineWidth=1.3;if(P.box){const [a,b,d,e]=P.box;c.strokeStyle=I.us;c.globalAlpha=.6;c.strokeRect(X(a),Z(b),(d-a)*s,(e-b)*s)}
   for(const [tm,[x,z]] of Object.entries(D.starts||{})){c.globalAlpha=.8;c.strokeStyle=I[sideOf(tm)];c.beginPath();c.arc(X(x),Z(z),q*2.6,0,7);c.stroke();hit(X(x),Z(z),5,`${esc(NM[sideOf(tm)])} started here`)}c.setLineDash([]);c.globalAlpha=1}
  const [L,ut]=units(),ord=['eco','def','fac','con','arm','com'];
- // the most numerous kinds of the first snapshot seen get the first colors
- const tally={};for(const u of L)tally[u[2]]=(tally[u[2]]||0)+1;
- for(const u of [...L].sort((p,r)=>tally[r[2]]-tally[p[2]]||(p[2]<r[2]?-1:1)))keyOf(u[2],u[7]);
+ for(const u of L)keyOf(u[2],u[7],u[1]);
  const by={};for(const u of L)(by[KEY.of[u[2]].r]=by[KEY.of[u[2]].r]||[]).push(u);
- c.lineJoin='round';
+ c.lineJoin='round';const LAB=[];
  for(const r of ord)for(const [tm,code,name,x,z,hp,bp,fl] of by[r]||[]){const k=KEY.of[name],sd=sideOf(tm),px=X(x),pz=Z(z);if(px<-20||pz<-20||px>bw+20||pz>bh+20)continue;
-  const on=!HL||(HL.k===name&&HL.s===sd),z2=q*SIZE[r]*(HL&&on?1.5:1);c.globalAlpha=on?1:.15;poly(r,px,pz,z2);c.fillStyle=k.c;if(bp<100){c.globalAlpha*=.35;c.fill();c.globalAlpha=on?1:.15;c.setLineDash([2,2])}else c.fill();
-  c.strokeStyle=I[sd];c.lineWidth=1.8;c.stroke();c.setLineDash([]);if(k.dot){c.fillStyle=I.card;c.beginPath();c.arc(px,pz,z2*.32,0,7);c.fill()}
-  hit(px,pz,z2+3,`<b>${esc(name)}</b><br>${esc(NM[sd])}${bp<100?`, being built (${bp}%)`:''}, health ${hp}%`)}
+  const on=!HL||(HL.k===name&&HL.s===sd),w=Math.max(15,17*((ICONS[code]||[])[1]||1))*Math.pow(VIEW.k,.35)*(HL&&on?1.4:1),p=tinted(code,I[sd]);c.globalAlpha=(on?1:.15)*(bp<100?.45:1);
+  if(p)c.drawImage(p,px-w/2,pz-w/2,w,w);else{c.fillStyle=I[sd];c.beginPath();c.arc(px,pz,w*.3,0,7);c.fill()}
+  if(on)LAB.push([name,px,pz+w/2,sd,r]);
+  hit(px,pz,w/2,`<b>${esc(name)}</b><br>${esc(NM[sd])}${bp<100?`, being built (${bp}%)`:''}, health ${hp}%`)}
  c.globalAlpha=1;
+ // zoomed in there is room for names: fighters and labs first, and a name that would cover another is left out
+ if(VIEW.k>=2){const put_=[];c.font='600 11px system-ui,sans-serif';c.textAlign='center';c.textBaseline='top';c.lineWidth=3;
+  for(const [n,x,y] of LAB.reverse()){const h=c.measureText(n).width/2+2;if(put_.some(b=>Math.abs(b[0]-x)<b[2]+h&&Math.abs(b[1]-y)<12))continue;put_.push([x,y,h]);c.strokeStyle=I.card;c.strokeText(n,x,y);c.fillStyle=I.fg;c.fillText(n,x,y)}}
  if(layerOn('loss')){for(const [dt,sd,,name,x,z,m] of D.deaths||[]){if(dt>t||dt<t-30)continue;const a=1-(t-dt)/38;c.globalAlpha=a;c.lineWidth=5;c.strokeStyle=I.card;cross(X(x),Z(z),q*.75);c.lineWidth=2.4;c.strokeStyle=I[sd];cross(X(x),Z(z),q*.75);hit(X(x),Z(z),q,`<b>${esc(name)}</b> of ${esc(NM[sd])} died at ${mm(dt)}<br>${fmt(m)} metal`)}c.globalAlpha=1}
  if(layerOn('orders')){const rec=l=>(l||[]).filter(a=>a[0]<=t&&a[0]>t-120);c.lineWidth=2;
   for(const [ft,u,x,z] of rec(D.flee)){c.fillStyle=I.c8;c.globalAlpha=.6;c.beginPath();c.arc(X(x),Z(z),3,0,7);c.fill();hit(X(x),Z(z),4,`${esc(nameOf(u))} fled from here at ${mm(ft)}`)}c.globalAlpha=1;
@@ -575,11 +581,13 @@ function drawMap(){if(!D||!MAP)return;ground();const I=ink(),dpr=Math.min(3,devi
  const none=!L.length;$('#mapnote').textContent=none?(H?'no units recorded'+(H.frames&&H.frames.length?' yet at this time':' for this game'):'reading the units'):`units as they stood at ${mm(ut)}`;
  field.setAttribute('aria-label',`Map with ${L.length} units at ${mm(at())}; the list Units on the field says the same in words`)}
 function renderUnits(){const [L]=units(),n={us:{},them:{}};for(const u of L)if(u[6]>=100){const s=n[sideOf(u[0])];if(s)s[u[2]]=(s[u[2]]||0)+1}
- for(const u of L)keyOf(u[2],u[7]);
+ for(const u of L)keyOf(u[2],u[7],u[1]);const I=ink();
  const one=sd=>{let h='';for(const [r,nm] of ROLES){const e=Object.entries(n[sd]).filter(([k])=>KEY.of[k].r===r).sort((a,b)=>b[1]-a[1]);
-   if(e.length)h+=`<h4>${nm[0].toUpperCase()+nm.slice(1)}s, ${e.reduce((a,q)=>a+q[1],0)}</h4>`+e.map(([k,c])=>`<button class="k${HL&&HL.k===k&&HL.s===sd?' on':''}" data-k="${esc(k)}" data-sd=${sd}>${swatch(KEY.of[k],`var(--${sd})`)}<b>${c}</b> ${esc(k)}</button>`).join('')}return h||'<p class=mut>None</p>'};
+   if(e.length)h+=`<h4>${nm[0].toUpperCase()+nm.slice(1)}s, ${e.reduce((a,q)=>a+q[1],0)}</h4>`+e.map(([k,c])=>`<button class="k${HL&&HL.k===k&&HL.s===sd?' on':''}" data-k="${esc(k)}" data-sd=${sd}>${swatch(KEY.of[k].code,I[sd])}<b>${c}</b> ${esc(k)}</button>`).join('')}return h||'<p class=mut>None</p>'};
  put($('#counts'),`<div><h3><i class="sw us"></i>${esc(NM.us)}</h3>${one('us')}</div><div><h3><i class="sw them"></i>${esc(NM.them)}</h3>${one('them')}</div>`);
- put($('#mapkey'),ROLES.map(([r,nm])=>`<span>${swatch({r,c:'var(--faint)'},'var(--fg)')}${nm}</span>`).join('')+'<span>the outline is the side, the fill the kind</span>')}
+ // every icon on the field with the names it stands for: one icon can mean one kind of each faction
+ const by={};for(const u of L){const f=(ICONS[u[1]]||[])[0]||u[1],e=by[f]=by[f]||{c:u[1],r:KEY.of[u[2]].r,n:new Set()};e.n.add(u[2])}
+ put($('#mapkey'),ROLES.map(([r])=>Object.values(by).filter(e=>e.r===r).map(e=>`<span>${swatch(e.c,I.fg)}${esc([...e.n].sort().join(', '))}</span>`).join('')).join(''))}
 const light=e=>{const b=e.target.closest&&e.target.closest('.k[data-k]'),n=b?{k:b.dataset.k,s:b.dataset.sd}:null;if((n&&n.k+n.s)!==(HL&&HL.k+HL.s)){HL=n;for(const k of $('#counts').querySelectorAll('.k'))k.classList.toggle('on',!!n&&k.dataset.k===n.k&&k.dataset.sd===n.s);drawMap()}};
 $('#counts').addEventListener('pointerover',light);$('#counts').addEventListener('focusin',light);$('#counts').addEventListener('pointerleave',()=>light({target:document}));$('#counts').addEventListener('focusout',()=>light({target:document}));
 function zoom(f,e){const b=field.getBoundingClientRect(),k=Math.max(1,Math.min(12,VIEW.k*f));if(e){const dx=e.clientX-b.left-b.width/2,dz=e.clientY-b.top-b.height/2,s=VIEW.s,s2=s*k/VIEW.k;VIEW.x+=dx*(1/s-1/s2)/MAP.x;VIEW.z+=dz*(1/s-1/s2)/MAP.z}VIEW.k=k;drawMap()}
@@ -837,6 +845,6 @@ async function poll(first){clearTimeout(TIMER);const me=++ASK,r=run;let wait=200
   if(D&&D.run===run&&wait>1000)wait=D.status==='live'?5000:20000}
  catch(e){if(me!==ASK)return;console.error(e);say(`The page can't reach the server (${e.message}). Trying again.`);wait=5000}
  if(me===ASK)TIMER=setTimeout(poll,wait)}
-theme(Q.get('theme')||stored());layers();poll(true);
+theme(Q.get('theme')||stored());layers();poll(true);loadIcons();
 </script>
 </html>

@@ -380,6 +380,30 @@ def mapname(run):
     return name
 
 
+_ICONS = {}   # "table": {unit code: [icon file, size in the game]}, "files": {icon file: its place in the game's pool}
+
+
+def icons():
+    """The game's own unit icons, read from the installed game's newest package that has them; empty where the game is not
+    installed (the page then draws dots). Owner, 2026-12-24, of the marks the page drew: "i have no idea what is what"."""
+    if _ICONS:
+        return _ICONS
+    table, held = {}, {}
+    for sdp in sorted(glob.glob(game_files.DATA + "/packages/*.sdp"), key=os.path.getmtime, reverse=True):
+        try:
+            held = {name.lower(): md5 for name, md5, _ in game_files.files(sdp)}
+            text = game_files.held(held["gamedata/icontypes.lua"]).decode("utf-8", "replace")
+        except (KeyError, OSError, EOFError, IndexError):   # another game's package, or one still being fetched
+            continue
+        for code, path, size in re.findall(r'(\w+)\s*=\s*\{\s*bitmap\s*=\s*"icons/([^"]+)",\s*size\s*=\s*([\d.]+)', text):
+            if "icons/" + path.lower() in held:
+                table[code] = [path, float(size)]
+        if table:
+            break
+    _ICONS.update(table=table, files={f: held["icons/" + f.lower()] for f, _ in table.values()})
+    return _ICONS
+
+
 _MAPF = Kept(64)   # map name -> a file with its ground
 
 
@@ -2530,6 +2554,7 @@ def loglines(run, tag):
 # parts together 35,000 a game minute (`ALL_MAX`; owner, 2026-12-10, 250 a second)
 # +20% (the owner, 2026-12-14), then to 35,000 (owner, 2026-12-15: "move it form 18000 to 35000"). Read from there, so
 # the page and the gate can't differ
+import game_files  # noqa: E402
 from perf_check import ALL_MAX, PART_MAX  # noqa: E402
 
 
@@ -2961,6 +2986,11 @@ class H(http.server.BaseHTTPRequestHandler):
         js = lambda v: json.dumps(v, separators=(",", ":")).encode()  # noqa: E731
         if path == "/api" or path.startswith("/api/"):
             return None, lambda: json.dumps(api(path, q)).encode(), "application/json"
+        if path.endswith("icons.json"):
+            return None, lambda: js(icons()["table"]), "application/json"
+        if "/icon/" in path:   # only a file the table names is read
+            md5 = icons()["files"].get(urllib.parse.unquote(path.split("/icon/", 1)[1]))
+            return None, lambda: game_files.held(md5) if md5 else b"", "image/png"
         if path.endswith("map.json"):
             return _mark(mapfile(run) or ""), lambda: js(ground(run)), "application/json"
         if path.endswith("overview.json"):
