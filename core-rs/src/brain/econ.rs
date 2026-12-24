@@ -2778,8 +2778,15 @@ impl Brain {
 
     /// Space the engine's site search keeps about a new building (Recoil `CGameHelper::ClosestBuildPos`: no immobile
     /// object within its half plus `minDist` squares): half the widest walker, so two buildings set by it leave room
-    /// between them only when each kept it. Ground cut off whole is refused apart (`site::walls_in`)
-    pub(crate) fn spacing(&self) -> i32 {
+    /// between them only when each kept it. Ground cut off whole is refused apart (`site::walls_in`).
+    /// Kept about a lab alone, whose units come out beside it; every other building stands edge to edge with its
+    /// neighbours, as players' do. Kept about each of them, 11-67% of our buildings touched one another at 10-20 min
+    /// where 26-98% of the players' did, and no room was left for the later labs (the owner's Pinewood Derby, Angel
+    /// Crossing and Salt Reef games, 2026-12-24)
+    pub(crate) fn spacing(&self, def: i32) -> i32 {
+        if !self.def(def).is_some_and(|d| d.factory) {
+            return 0;
+        }
         let biggest = self
             .world
             .own

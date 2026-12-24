@@ -486,6 +486,56 @@ impl Brain {
     }
 }
 
+/// How much of a building's edge touches the buildings standing, elmos (`touching`)
+fn edge_shared(blocks: &[Block], r: &Rect2) -> f32 {
+    blocks
+        .iter()
+        .map(|b| {
+            let along_x = r.x1.min(b.x1) - r.x0.max(b.x0);
+            let along_z = r.z1.min(b.z1) - r.z0.max(b.z0);
+            if (r.x0 == b.x1 || r.x1 == b.x0) && along_z > 0.0 {
+                along_z
+            } else if (r.z0 == b.z1 || r.z1 == b.z0) && along_x > 0.0 {
+                along_x
+            } else {
+                0.0
+            }
+        })
+        .sum()
+}
+
+/// The sites within `reach` of `at` that stand edge to edge with a building there, the one that touches most first and of
+/// equals the nearest: beside each building, on each side, in line with either of its corners. A row or a block grows so,
+/// as players' do (the human players of the owner's Pinewood Derby game, 2026-12-24: up to 97% of the buildings touching)
+fn touching(blocks: &[Block], size: (i32, i32), at: Vec3, reach: f32) -> Vec<Vec3> {
+    let (w, h) = (size.0 as f32 * 4.0, size.1 as f32 * 4.0);
+    let mut v: Vec<(f32, f32, Vec3)> = blocks
+        .iter()
+        .flat_map(|b| {
+            [
+                (b.x0 - w, b.z0 + h),
+                (b.x0 - w, b.z1 - h),
+                (b.x1 + w, b.z0 + h),
+                (b.x1 + w, b.z1 - h),
+                (b.x0 + w, b.z0 - h),
+                (b.x1 - w, b.z0 - h),
+                (b.x0 + w, b.z1 + h),
+                (b.x1 - w, b.z1 + h),
+            ]
+        })
+        .map(|(x, z)| Vec3::new(snap(x, size.0), at.y, snap(z, size.1)))
+        .filter(|p| p.d2(&at) <= reach)
+        .filter_map(|p| {
+            let r = Rect2 { x0: p.x - w, x1: p.x + w, z0: p.z - h, z1: p.z + h };
+            let shared = edge_shared(blocks, &r);
+            (shared > 0.0 && !blocks.iter().any(|b| b.overlaps(&r))).then(|| (shared, p.d2(&at), p))
+        })
+        .collect();
+    v.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)).then(a.2.x.total_cmp(&b.2.x)).then(a.2.z.total_cmp(&b.2.z)));
+    v.dedup_by(|a, b| a.2.x == b.2.x && a.2.z == b.2.z);
+    v.into_iter().map(|e| e.2).collect()
+}
+
 /// A centre on the engine's build grid for a footprint `size` squares across (Recoil `CGameHelper::Pos2BuildPos`): on a
 /// square's middle when `size & 2`, else on a square's corner, two squares apart
 pub(crate) fn snap(v: f32, size: i32) -> f32 {
@@ -557,6 +607,9 @@ pub fn body(d: &Def, pos: Vec3, facing: i32) -> Rect2 {
     } else {
         (d.xsize, d.zsize)
     };
+    // a standing building answers its model's middle, up to 3 elmos off its base: the plant of runs/v1a93 read as blocked by
+    // a Guard clear of its door, and no neighbour's edge would meet its own (`touching`). A site asked for is on the grid
+    let pos = base_of(pos, w, h);
     let (w, h) = (w as f32 * 4.0, h as f32 * 4.0);
     Rect2 {
         x0: pos.x - w,
@@ -572,6 +625,8 @@ pub fn lane(d: &Def, pos: Vec3, facing: i32) -> Rect2 {
     let b = body(d, pos, facing);
     let (dx, dz) = dir(facing);
     let depth = if dx != 0.0 { b.x1 - b.x0 } else { b.z1 - b.z0 };
+    // from the body's own middle, which is on the build grid where `pos` may be the model's (`body`)
+    let pos = Vec3::new((b.x0 + b.x1) / 2.0, pos.y, (b.z0 + b.z1) / 2.0);
     let (near, far) = (
         pos.add(&Vec3::new(dx, 0.0, dz).scale(depth / 2.0)),
         pos.add(&Vec3::new(dx, 0.0, dz).scale(depth * 1.5)),
@@ -745,7 +800,7 @@ impl Brain {
         // search
         // (the check at a kept site known to have failed leaves the search: counted too, it was 11 of a frame's 12 searches
         // uncounted, 37 ms, rs275 replayed f=23881)
-        let sp = self.spacing();
+        let sp = self.spacing(def);
         let asks = match kept {
             Some((_, _, None)) => false,
             Some((_, _, Some(q))) => {
@@ -1152,7 +1207,7 @@ impl Brain {
     /// none for a vent-only building with no clear vent.
     fn site_in(&self, g: &Game, def: i32, at: Vec3, radius: f32) -> Option<Vec3> {
         let d = self.def(def)?;
-        let gap = self.spacing() as f32 * 8.0;
+        let gap = self.spacing(def) as f32 * 8.0;
         let t_g = super::econ::TimeOnDrop::new(self, "site.ground");
         let sg = self.site_ground(g, def, d);
         let lanes = &sg.lanes;
@@ -1168,8 +1223,41 @@ impl Brain {
         // frame's option search, 35 ms of 59
         let fits = |p: Vec3| open(p) && g.can_build_at(def, p, 0) && !walls(p);
         let t_f = super::econ::TimeOnDrop::new(self, "site.first");
-        let first = self.build_site(g, def, at, radius, 0)?;
+        let first = self.build_site(g, def, at, radius, 0);
         drop(t_f);
+        // ground not read yet: the pick is cut, no other site stands in for the one not known
+        if self.budget.cut() {
+            return None;
+        }
+        // Edge to edge with what stands, wherever that costs no builder a longer walk: every builder of ours builds from
+        // where it stands out to its build distance, so all sites within the least of those, or as near as the nearest
+        // site, are the same walk. Of those the one that touches most of what stands takes the least new ground, and the
+        // ground kept whole is what the later labs need (the owner's Salt Reef game, 2026-12-24: no room for an Advanced
+        // Aircraft Plant, an Experimental Gantry and the Advanced Bot Lab, 18:33-30:30). Each is tested as any site is:
+        // off the lanes and metal spots, and shutting nothing in. A lab keeps its walker's gap while there is such a
+        // site, and stands edge to edge where there is none; a vent building stands on its vent
+        let size = (d.xsize, d.zsize);
+        let near = match first {
+            _ if d.need_geo || d.is_mex() => None,
+            None if d.factory => Some(radius),
+            Some(p) if !d.factory => {
+                let arm = self
+                    .world
+                    .own
+                    .values()
+                    .filter_map(|o| self.def(o.def))
+                    .filter(|b| b.mobile && b.builder)
+                    .map(|b| b.build_distance)
+                    .reduce(f32::min)
+                    .unwrap_or(0.0);
+                Some(p.d2(&at).max(arm).min(radius))
+            }
+            _ => None,
+        };
+        if let Some(p) = near.and_then(|r| touching(&sg.blocks, size, at, r).into_iter().find(|&p| fits(p))) {
+            return Some(p);
+        }
+        let first = first?;
         if clear(first) {
             return Some(first);
         }
@@ -1851,6 +1939,18 @@ mod door_tests {
         }
     }
 
+    /// An Advanced Vehicle Plant on (696,2248) facing east answers (699,2248), its model's middle. A Guard on (928,2272)
+    /// begins where the plant's lane ends, so its door is free (runs/v1a93, 13:48: told as blocked); one a build step
+    /// nearer does stand in it
+    #[test]
+    fn a_plants_door_is_read_from_its_base() {
+        let ds = defs();
+        let guard = Def { id: 5, xsize: 4, zsize: 4, ..Default::default() };
+        let door = lane(&ds[0], Vec3::new(699.0, 0.0, 2248.0), 1);
+        assert_eq!(in_door(&[(&guard, Vec3::new(928.0, 0.0, 2272.0), 0)], &door), 0);
+        assert_eq!(in_door(&[(&guard, Vec3::new(912.0, 0.0, 2272.0), 0)], &door), 1);
+    }
+
     /// A plant whose units all fly has no door to keep free; one with a unit that drives has
     #[test]
     fn only_a_lab_whose_units_leave_over_the_ground_has_a_door() {
@@ -2262,5 +2362,50 @@ mod land_walls_tests {
             }
         }
         assert!(shut > 50 && open > 50, "shut {shut}, open {open}");
+    }
+}
+
+#[cfg(test)]
+mod touching_tests {
+    use super::*;
+
+    /// A Solar Collector's body (5 squares of 16 a side) at (x, z)
+    fn solar(x: f32, z: f32) -> Block {
+        Block { rect: Rect2 { x0: x - 40.0, x1: x + 40.0, z0: z - 40.0, z1: z + 40.0 }, shape: Default::default() }
+    }
+
+    /// Solars set one after another from one stand, each at the first site `ok` takes
+    fn base(n: usize, at: Vec3, reach: f32, ok: impl Fn(Vec3) -> bool) -> Vec<Block> {
+        let mut v = vec![solar(1000.0, 1000.0)];
+        while v.len() < n {
+            let Some(p) = touching(&v, (10, 10), at, reach).into_iter().find(|&p| ok(p)) else { break };
+            v.push(solar(p.x, p.z));
+        }
+        v
+    }
+
+    /// Nine Solars from one stand make a full block of three by three, no ground lost between them: the owner's
+    /// Pinewood Derby game had ours 32 elmos and more apart
+    #[test]
+    fn buildings_stand_edge_to_edge_in_a_block() {
+        let v = base(9, Vec3::new(1000.0, 0.0, 1000.0), 200.0, |_| true);
+        assert_eq!(v.len(), 9);
+        let x0 = v.iter().map(|b| b.x0).fold(f32::MAX, f32::min);
+        let x1 = v.iter().map(|b| b.x1).fold(f32::MIN, f32::max);
+        let z0 = v.iter().map(|b| b.z0).fold(f32::MAX, f32::min);
+        let z1 = v.iter().map(|b| b.z1).fold(f32::MIN, f32::max);
+        assert_eq!((x1 - x0) * (z1 - z0), 9.0 * 80.0 * 80.0);
+    }
+
+    /// The opposite: ground that has to stay free (a door lane, a metal spot) is never built on for the sake of touching,
+    /// and nothing is sought past the builder's reach
+    #[test]
+    fn a_lane_beside_a_building_stays_free() {
+        let lane = Rect2 { x0: 1040.0, x1: 1200.0, z0: 900.0, z1: 1100.0 };
+        let ok = |p: Vec3| !lane.overlaps(&solar(p.x, p.z).rect);
+        let v = base(9, Vec3::new(1000.0, 0.0, 1000.0), 200.0, ok);
+        assert_eq!(v.len(), 9);
+        assert!(!v.iter().any(|b| b.overlaps(&lane)));
+        assert!(touching(&v[..1], (10, 10), Vec3::new(1000.0, 0.0, 1000.0), 79.0).is_empty());
     }
 }

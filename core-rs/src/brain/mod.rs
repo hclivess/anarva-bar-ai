@@ -2733,8 +2733,7 @@ impl Brain {
             // ground for the kind (def, facing) says whether any square was freed for it. None, and the kept answer stands
             // as it was; a map-wide "no site" was searched again at every loss on the map (gate06 replayed: one Geothermal
             // search from the base, 283 times to 25:00, each over a radius of 3,300-13,800)
-            let sp = self.spacing();
-            let gap = sp as f32 * 8.0;
+            let gap = |d: i32| self.spacing(d) as f32 * 8.0;
             let half = |d: i32| self.def(d).map_or(0.0, econ::footprint_half);
             let gone: Vec<(Vec3, f32, i32)> = gone.iter().map(|&(d, p)| (p, half(d), d)).collect();
             let ground = self.ground.get();
@@ -2748,13 +2747,13 @@ impl Brain {
             keep.retain(|k, v| {
                 let at = Vec3::new(k.1 as f32, 0.0, k.2 as f32);
                 let hb = half(k.0);
-                let reach = v.2.map_or(v.1, |q| q.d2(&at)) + hb + gap;
+                let reach = v.2.map_or(v.1, |q| q.d2(&at)) + hb + gap(k.0);
                 !gone.iter().enumerate().any(|(i, (p, h, gd))| {
                     p.d2(&at) <= reach + h
                         && fits(k.0, *p, *gd)
                         && *freed
                             .entry((k.0, k.3, i))
-                            .or_insert_with(|| g.find_build_site(k.0, *p, h + hb + gap, sp, k.3).is_some())
+                            .or_insert_with(|| g.find_build_site(k.0, *p, h + hb + gap(k.0), self.spacing(k.0), k.3).is_some())
                 })
             });
             drop(keep);
@@ -2765,7 +2764,7 @@ impl Brain {
                     fits(d, *p, *gd)
                         && *freed
                             .entry((d, fc, i))
-                            .or_insert_with(|| g.find_build_site(d, *p, h + hb + gap, sp, fc).is_some())
+                            .or_insert_with(|| g.find_build_site(d, *p, h + hb + gap(d), self.spacing(d), fc).is_some())
                 })
             });
         }
