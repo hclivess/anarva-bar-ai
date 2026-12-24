@@ -51,6 +51,102 @@ fn first_met<P>(points: impl IntoIterator<Item = (f32, P)>, t: f32, mut asks: im
     met
 }
 
+/// The first of `able` to be done, before `by`: each comes with the least it can take, and `asks` says what it takes. One the
+/// least already puts no sooner than the best found is not asked; of equals the first in the list stays (the rescue's
+/// answering fighters, `Brain::rescue_target`)
+fn first_done<P>(able: impl IntoIterator<Item = (f32, P)>, by: f32, mut asks: impl FnMut(&P) -> f32) -> Option<(f32, P)> {
+    let mut best: Option<(f32, P)> = None;
+    for (least, p) in able {
+        let than = best.as_ref().map_or(by, |b| b.0);
+        if least < than {
+            let t = asks(&p);
+            if t < than {
+                best = Some((t, p));
+            }
+        }
+    }
+    best
+}
+
+/// Which of the foes `fought` stand `at` ours, and whether nothing of ours needs the fight: none of them does, nor any other
+/// of `known`. The others are asked only where the answer `matters` and none fought is at ours, till the first that is
+/// (`Brain::safety`)
+fn theirs_at_ours(fought: &[i32], known: impl IntoIterator<Item = i32>, matters: bool, mut at: impl FnMut(i32) -> bool) -> (Vec<i32>, bool) {
+    let on: Vec<i32> = fought.iter().copied().filter(|&e| at(e)).collect();
+    let chosen = matters && on.is_empty() && !known.into_iter().any(|e| !fought.contains(&e) && at(e));
+    (on, chosen)
+}
+
+/// The seconds until a foe is on us when that is within `t`: `least` is never over `walk`, so one that can't hurt us, or that
+/// even the least brings too late, is not walked (`Brain::safety`)
+fn on_us_within(hurts: bool, t: f32, least: impl FnOnce() -> f32, walk: impl FnOnce() -> f32) -> Option<f32> {
+    if !hurts || least() > t {
+        return None;
+    }
+    Some(walk()).filter(|w| *w <= t)
+}
+
+#[cfg(test)]
+mod asked_tests {
+    use super::*;
+
+    // The failure it holds off: every fighter of ours walked to every building razed, 4,300 in one game minute (v1a94
+    // replayed). 100 fighters 1 s apart on the line, the ways half as long again: the first done ends it for the rest
+    #[test]
+    fn a_fighter_that_cant_be_first_is_not_walked() {
+        let mut asked = 0;
+        let first = first_done((0..100).map(|i| (2.0 + i as f32, i)), 60.0, |&i| {
+            asked += 1;
+            2.0 + 1.5 * i as f32
+        });
+        assert_eq!((first, asked), (Some((2.0, 0)), 1));
+    }
+
+    // The opposite: one nearer by the line whose way is long gives place to the one there first, wherever it is in the list;
+    // equals keep the first, and one done only after the raid is over is no answer
+    #[test]
+    fn the_fighter_there_first_is_found() {
+        let way = [30.0, 9.0, 9.0, 12.0];
+        assert_eq!(first_done([(1.0, 0), (8.0, 1), (2.0, 2), (3.0, 3)], 60.0, |&i| way[i]), Some((9.0, 1)));
+        assert_eq!(first_done([(1.0, 0), (8.0, 1)], 9.0, |&i| way[i]), None);
+    }
+
+    // The failure it holds off: every enemy known asked at every look whether it is at a building of ours, a walk each, 26,500
+    // in one game (v1a94 replayed). 2 fought, 200 known
+    #[test]
+    fn only_who_is_fought_is_asked_when_one_is_at_ours() {
+        let mut asked = 0;
+        let got = theirs_at_ours(&[7, 8], 0..200, true, |e| {
+            asked += 1;
+            e == 8
+        });
+        assert_eq!((got, asked), ((vec![8], false), 2));
+        // nor is any other when nobody reads whether the fight is ours to choose
+        let mut asked = 0;
+        assert_eq!(theirs_at_ours(&[7, 8], 0..200, false, |_| { asked += 1; false }), (vec![], false));
+        assert_eq!(asked, 2);
+    }
+
+    // The opposite: one not fought that is at ours makes the fight needed, and with none at ours it is our choice
+    #[test]
+    fn one_not_fought_at_ours_still_needs_us() {
+        assert_eq!(theirs_at_ours(&[7, 8], 0..200, true, |e| e == 150), (vec![], false));
+        assert_eq!(theirs_at_ours(&[7, 8], 0..200, true, |_| false), (vec![], true));
+    }
+
+    // The failure it holds off: a foe that can't hurt us or can't be there in time walked all the same. The opposite: one the
+    // line lets in is walked, and its way decides
+    #[test]
+    fn a_foe_too_late_by_the_line_is_not_walked() {
+        let never = || -> f32 { panic!("walked") };
+        assert_eq!(on_us_within(false, 10.0, || 0.0, never), None);
+        assert_eq!(on_us_within(true, 10.0, || 11.0, never), None);
+        assert_eq!(on_us_within(true, 10.0, || 4.0, || 9.0), Some(9.0));
+        assert_eq!(on_us_within(true, 10.0, || 4.0, || 12.0), None);
+        assert_eq!(on_us_within(true, 10.0, || 10.0, || 10.0), Some(10.0));
+    }
+}
+
 /// The share of a raid that catches it, `warned` seconds after the raid showed: by the cover it is safest running to, of
 /// the nearest that holds at each share (the share, the seconds' walk there). A longer walk is never safer, so of those
 /// that hold alike only the nearest is asked (`Brain::com_cover`)
@@ -7303,22 +7399,14 @@ impl Brain {
                     // as on it, `dps_in=1932 t_die=1.9` at hp 3700 (vs104 f=41490, replayed with the walk above)
                     let er = self.world.reach(e.id, ed);
                     // (and none is walked that can't hurt it, or that even the line brings only after the fight)
-                    if hit <= 0.0 || (ed.mobile && self.line_own(ed, e.pos, o.pos, er) > t_kill) {
-                        continue;
-                    }
                     let turn = if ed.mobile {
-                        self.walk_own(ed, e.pos, o.pos, er).max(self.turn_to(e, ed, id, o.pos, d))
+                        let walk = || self.walk_own(ed, e.pos, o.pos, er).max(self.turn_to(e, ed, id, o.pos, d));
+                        on_us_within(hit > 0.0, t_kill, || self.line_own(ed, e.pos, o.pos, er), walk)
                     } else {
-                        self.walk_own(d, o.pos, e.pos, er).max(self.turn_to(e, ed, id, o.pos, d))
+                        let covers = e.pos.d2(&o.pos) <= er || nearest.is_some_and(|p| e.pos.d2(&p) <= er + d.range_ground);
+                        (hit > 0.0 && covers).then(|| self.walk_own(d, o.pos, e.pos, er).max(self.turn_to(e, ed, id, o.pos, d)))
                     };
-                    let joins = if ed.mobile {
-                        turn <= t_kill
-                    } else {
-                        e.pos.d2(&o.pos) <= self.world.reach(e.id, ed)
-                            || nearest
-                                .is_some_and(|p| e.pos.d2(&p) <= self.world.reach(e.id, ed) + d.range_ground)
-                    };
-                    if joins {
+                    if let Some(turn) = turn {
                         // its fire counts toward how long we last once it is on us; till then, in the line below
                         if turn <= 0.0 {
                             dps_in += hit;
@@ -7516,16 +7604,14 @@ impl Brain {
             // commander still 17 s while it burnt the lab; again f=21414/21438). A constructor of ours is in it too: it
             // stands at its job like a building (rs204 f=4620-4736: the hold stopped the commander while a Grunt shot
             // Construction Bot #21145 and then an extractor)
-            // Asked of those it fights, whose standing decides below; of the rest only whether there is one (`chosen`).
-            // Every enemy known was asked at every look, a walk each: 26,500 in one game (v1a94 replayed)
-            let on_ours: Vec<i32> = foes
-                .iter()
-                .filter(|e| {
-                    razed.iter().any(|(at, lasts, by)| by.contains(&e.id) && self.walks_by(d, o.pos, *at, d.range_ground, *lasts))
-                        || self.at_ours(e, id, o.pos, d)
-                })
-                .map(|e| e.id)
-                .collect();
+            // Asked of those it fights, whose standing decides below; of the rest only whether there is one (`chosen`, read
+            // by a commander whose death ends the game). Every enemy known was asked at every look, a walk each: 26,500 in
+            // one game (v1a94 replayed)
+            let fought: Vec<i32> = foes.iter().map(|e| e.id).collect();
+            let (on_ours, chosen) = theirs_at_ours(&fought, self.world.enemies.keys().copied(), d.commander && ends, |eid| {
+                razed.iter().any(|(at, lasts, by)| by.contains(&eid) && self.walks_by(d, o.pos, *at, d.range_ground, *lasts))
+                    || self.world.enemies.get(&eid).is_some_and(|e| self.at_ours(e, id, o.pos, d))
+            });
             // - nor one standing or coming on: kiting is moving off as we close, read off its heading as a player sees it
             // (rs177 f=15960-16050: Thuds standing 520-560 off and firing, `t_die=16.7 t_kill=12.7`, left 32 times)
             let going = |eid: &i32| {
@@ -7626,12 +7712,7 @@ impl Brain {
             // a fight nothing of ours needs is the commander's own choice, and it pays only if what it kills is worth the
             // share of its hp it gives, of the game it carries: `taken=1630` of 2931 for one tower 427 off in their half
             // read as won, and it walked on at 1410 hp to die to the raiders behind it (rs246 f=21060-22399)
-            // (needed when any of theirs, fought or not, is at ours: asked last, till the first that is)
-            let chosen = d.commander
-                && ends
-                && on_ours.is_empty()
-                && !razed.iter().any(|(at, lasts, _)| self.walks_by(d, o.pos, *at, d.range_ground, *lasts))
-                && !self.world.enemies.values().any(|e| !who.contains(&e.id) && self.at_ours(e, id, o.pos, d));
+            // (`chosen`: needed when any of theirs, fought or not, is at ours)
             // its verdict is logged (`chose=kill/hp-share`): rs247's spectator could not tell a refusal from no fight
             let mut cover_why = String::new();
             let mut stay_why = String::new();
@@ -8965,18 +9046,13 @@ impl Brain {
                         .map(|(_, ed)| self.defs.dps(ed, ud))
                         .sum();
                     let u_hp = if u.hp > 0.0 { u.hp } else { ud.health };
-                    (k < u_hp / on_u.max(f32::EPSILON)).then_some((near + k, k, u, ud))
-                })
-                // walked only where the line lets it be before the first found so far: every fighter of ours was walked
-                // to every building razed, 4,300 in one game minute (v1a94 replayed), to be let go as not answering
-                .fold((horizon, 0, "-", o.pos), |a, (least, k, u, ud)| {
-                    if least >= a.0 {
-                        return a;
-                    }
-                    let t = self.walk_own(ud, u.pos, b.pos, ud.range_ground) + k;
-                    if t < a.0 { (t, u.id, ud.name.as_str(), u.pos) } else { a }
+                    (k < u_hp / on_u.max(f32::EPSILON)).then_some((near + k, (k, u, ud)))
                 });
-            let (by_other, by_id, by_name, by_at) = by_other;
+            // walked only where the line lets it be before the first found so far: every fighter of ours was walked
+            // to every building razed, 4,300 in one game minute (v1a94 replayed), to be let go as not answering
+            let by_other = first_done(by_other, horizon, |&(k, u, ud)| self.walk_own(ud, u.pos, b.pos, ud.range_ground) + k);
+            let (by_other, by_id, by_name, by_at) =
+                by_other.map_or((horizon, 0, "-", o.pos), |(t, (_, u, ud))| (t, u.id, ud.name.as_str(), u.pos));
             let by_d = foes
                 .iter()
                 .map(|(e, _)| e.pos.d2(&by_at))
