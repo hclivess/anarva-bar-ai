@@ -9461,7 +9461,7 @@ impl Brain {
                 _ => None,
             })
             .collect();
-        let mut stuck: Vec<(i32, i32, Vec3, f32, f32, String)> = Vec::new();
+        let mut stuck: Vec<(i32, i32, Vec3, f32, f32, Option<Vec3>, String)> = Vec::new();
         // late, with a way to the site: the order is given again (`Late::Caught`)
         let mut caught: Vec<(i32, Vec3)> = Vec::new();
         for (id, pos, at, def, reach, speed, pt, hit, since, near) in walkers {
