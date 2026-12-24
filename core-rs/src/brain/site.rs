@@ -2278,6 +2278,53 @@ mod land_walls_tests {
         assert!(!walls_read(&[north], b(992.0, 1136.0, 832.0, 896.0), &CAR, Some(&g)).0, "a row along the cliff");
     }
 
+    /// A building's ground from its middle and its sides in squares
+    fn at(x: f32, z: f32, side: f32) -> Block {
+        b(x - side * 4.0, x + side * 4.0, z - side * 4.0, z + side * 4.0)
+    }
+
+    /// Whether a building closes ground off among `blocks`, by the quick question and then the full one, as `site` asks
+    fn shuts(blocks: &[Block], new: Block) -> bool {
+        may_wall(blocks, &wall_groups(blocks, 5), new.rect, 5) && walls_read(blocks, new, &CAR, None).0
+    }
+
+    /// The owner's Angel Crossing game (2026-12-24), the buildings as they stood. 10:06: our Wind Turbine at (6504,7064)
+    /// shut our Commander in until 28:32, with an ally's Dragon's Maw at (6464,6960) and Wind Turbines in the ring. 10:30: an
+    /// ally's Guard at (6016,6544) shut two Advanced Construction Vehicles in until 21:09, the far end of their corridor
+    /// closed by a third one's Vehicle Plant. Read among one team's own
+    /// buildings, as each of us did, both are open
+    #[test]
+    fn allies_buildings_close_a_ring() {
+        let ours = [
+            at(6408.0, 6840.0, 6.0), at(6344.0, 7016.0, 6.0), at(6568.0, 6904.0, 6.0), at(6344.0, 6920.0, 6.0),
+            at(6464.0, 6864.0, 8.0), at(6440.0, 6920.0, 6.0), at(6440.0, 7016.0, 6.0), at(6632.0, 6824.0, 6.0),
+            at(6536.0, 7016.0, 6.0), at(6568.0, 6840.0, 6.0), at(6392.0, 7064.0, 6.0), at(6616.0, 7064.0, 6.0),
+        ];
+        let allies = [
+            at(6272.0, 7040.0, 4.0), at(6688.0, 6912.0, 12.0), at(6464.0, 6960.0, 4.0), at(6696.0, 7000.0, 6.0),
+            at(6632.0, 7016.0, 6.0), at(6584.0, 6984.0, 6.0), at(6440.0, 7208.0, 6.0),
+        ];
+        let turbine = at(6504.0, 7064.0, 6.0);
+        assert!(!shuts(&ours, turbine), "our own buildings leave a way out: what the old test read");
+        let all = [&ours[..], &allies[..]].concat();
+        assert!(shuts(&all, turbine));
+        // the opposite: a build step further off, with the way out left, it may stand
+        assert!(!shuts(&all, at(6504.0, 7160.0, 6.0)));
+
+        let theirs = [at(5920.0, 6352.0, 8.0)];
+        let others = [
+            at(5960.0, 6728.0, 18.0), at(6152.0, 6696.0, 6.0), at(6248.0, 6584.0, 6.0), at(6088.0, 6616.0, 6.0),
+            at(6240.0, 6784.0, 12.0), at(6248.0, 6504.0, 6.0), at(6168.0, 6584.0, 6.0), at(6136.0, 6776.0, 6.0),
+            at(6168.0, 6632.0, 6.0), at(6168.0, 6504.0, 6.0), at(6000.0, 6336.0, 4.0), at(5960.0, 6440.0, 6.0),
+            at(6000.0, 6400.0, 4.0), at(5920.0, 6320.0, 4.0), at(5808.0, 6416.0, 4.0), at(5816.0, 6568.0, 10.0),
+            at(5928.0, 6568.0, 10.0), at(5768.0, 6488.0, 6.0), at(5864.0, 6440.0, 6.0), at(5832.0, 6680.0, 6.0),
+            at(5864.0, 6728.0, 6.0), at(5728.0, 6672.0, 12.0),
+        ];
+        let guard = at(6016.0, 6544.0, 4.0);
+        assert!(!shuts(&theirs, guard));
+        assert!(shuts(&[&theirs[..], &others[..]].concat(), guard));
+    }
+
     /// The map's edge is a wall as a cliff is
     #[test]
     fn the_maps_edge_closes_a_ring() {
