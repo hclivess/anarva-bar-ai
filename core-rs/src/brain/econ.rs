@@ -12,6 +12,13 @@ pub(crate) fn exposure(reach: f32, busy: f32) -> f32 {
     ((busy - reach).max(0.0) / busy.max(f32::EPSILON)).min(1.0)
 }
 
+/// The ground a commander seeing `los` sweeps in `secs` where the unseen raid can already be: all within its sight, at the pace
+/// the two close, `own` the commander's. A raid that can be anywhere is met by the share of its ground swept (`raid_met`),
+/// not at every place
+fn ground_swept(los: f32, raider: f32, secs: f32, own: f32) -> f32 {
+    2.0 * los * raider.hypot(own) * secs.max(0.0)
+}
+
 /// The seconds of warning a raid gives the commander: from the moment it shows (`warning`), or from now if it is nearer
 /// than that. `r` is the raid's seconds already less the `after` seconds until the walk sets out, so they are given back:
 /// a raid that comes while the job is done shows as it comes, it does not take the warning away. Left out, a raid 30 s
@@ -53,6 +60,46 @@ fn caught_by<F: FnOnce() -> f32>(warned: f32, covers: impl IntoIterator<Item = (
     covers.into_iter().fold(1.0, |least, (hold, bk)| {
         if 1.0 - hold >= least { least } else { least.min(1.0 - (1.0 - walk_left(bk(), warned)) * hold) }
     })
+}
+
+/// One walk of the commander as a raid finds it, whatever it does there and for how long (`Brain::com_way`): the route's points
+/// and length, the share caught on the way, when a raid not seen and one in sight is at its end, what each catches there,
+/// asked by the first that reads it, and their fighters in sight as it was looked at (`com_seen`)
+struct ComWay {
+    seen: Vec<(i32, Vec3, f32, f32, f32)>,
+    pos: Vec3,
+    after: f32,
+    pts: usize,
+    walked: f32,
+    on_way: f32,
+    r_far: f32,
+    r_near: f32,
+    caught_far: std::cell::OnceCell<f32>,
+    caught_near: std::cell::OnceCell<f32>,
+}
+
+/// What a commander's jobs are all set against, from the one place it stands at: staying there, and walking home from there.
+/// Neither hangs on the job, only on where it stands, so one look at each serves every job and wreck of a pick; the seconds
+/// it stays are applied to it by each (`Brain::com_risk_rel`). Made anew by each pick, never kept past it.
+/// Asked again for every wreck, they were three of the five risks worked out at each stand: 13,780 in 13 minutes, all told
+/// (v1a93 replayed)
+struct ComStand<W = ComWay> {
+    here: std::cell::OnceCell<W>,
+    home: std::cell::OnceCell<W>,
+}
+
+impl<W> Default for ComStand<W> {
+    /// Nothing looked at yet: each pick starts with its own
+    fn default() -> Self {
+        Self { here: Default::default(), home: Default::default() }
+    }
+}
+
+impl<W> ComStand<W> {
+    /// Staying where it stands, or the walk home from there: looked at by `ask` for the first job that reads it
+    fn way(&self, home: bool, ask: impl FnOnce() -> W) -> &W {
+        if home { &self.home } else { &self.here }.get_or_init(ask)
+    }
 }
 
 /// What the foes in sight cost on a walk: `by` is each one's chance to be met (`est::raid::chance_met`) and its kind,
@@ -160,6 +207,23 @@ mod caught_tests {
         assert_eq!((met(&[(2.0, 3.0), (4.0, 5.0), (6.0, 6.0)], 30.0), asked.get()), (Some(3.0), 1));
         assert_eq!((met(&[(2.0, 20.0), (4.0, 5.0), (6.0, 6.0)], 30.0), asked.get()), (Some(5.0), 2));
         assert_eq!((met(&[(2.0, 40.0), (31.0, 31.0)], 30.0), asked.get()), (None, 1));
+    }
+
+    // The failure it holds off: staying put and the walk home worked out again for each of 264 wrecks (v1a93 f=15468). The
+    // opposite: the two are not taken for each other, and the next pick, perhaps from another place, looks again
+    #[test]
+    fn where_it_stands_is_looked_at_once_a_pick() {
+        let asked = std::cell::Cell::new(0);
+        let pick = |here: f32, home: f32| {
+            let stand = ComStand::<f32>::default();
+            let ask = |x: f32| {
+                asked.set(asked.get() + 1);
+                x
+            };
+            (0..264).map(|_| (*stand.way(false, || ask(here)), *stand.way(true, || ask(home)))).last()
+        };
+        assert_eq!((pick(3.0, 40.0), asked.get()), (Some((3.0, 40.0)), 2));
+        assert_eq!((pick(5.0, 60.0), asked.get()), (Some((5.0, 60.0)), 4));
     }
 
     // The nearest cover is not the safest where it holds less; cover that can't be reached, or none, saves nobody
@@ -3023,9 +3087,14 @@ impl Brain {
         busy: f32,
         stake: f32,
         hold: f32,
-        (ready, raider): (f32, f32),
+        rr: (f32, f32),
         after: f32,
     ) -> (f32, f32, usize, f32, f32) {
+        self.com_site(g, b, def, &self.com_way(g, b, def, from, pos, hold, rr, after), busy, stake, hold, rr)
+    }
+
+    /// The share of a raid that catches commander `b` at `q`, `r` seconds before a raider gets there
+    fn com_caught(&self, b: &Def, def: i32, hold: f32, q: &Vec3, r: f32, after: f32) -> f32 {
         let cover = self.com_cover(b, def, hold);
         // their ground fighters, the raid a warning is read against (`warning`: its fastest and its reach)
         let their_ground: Vec<(i32, f32)> = self
@@ -3043,10 +3112,13 @@ impl Brain {
         // sent to an extractor 1,250 out instead, and energy stalled at 5:06 (sim gate 2026-12-11 f=8461)
         // `r` comes in moved `after` seconds nearer, which says whether the raid is there by then (`exposure`); the warning
         // is what the raid gives from now (`raid_warned`)
-        let caught_at = |q: &Vec3, r: f32| {
-            let warned = raid_warned(r, after, self.warning(*q, b.los, &their_ground));
-            caught_by(warned, cover.iter().map(|(h, p)| (*h, || self.nearest_secs(b, p, *q))))
-        };
+        let warned = raid_warned(r, after, self.warning(*q, b.los, &their_ground));
+        caught_by(warned, cover.iter().map(|(h, p)| (*h, || self.nearest_secs(b, p, *q))))
+    }
+
+    /// Their fighters a commander can meet, in our sight or radar now: (kind, where, how far it shoots, its speed; a tower's
+    /// speed is 0, how far it may be from there), as `foe_reach` reads them
+    fn com_seen(&self, g: &Game) -> Vec<(i32, Vec3, f32, f32, f32)> {
         // two raids, each met as what it is: the one not seen, from their base (`ready`, the way from there), as many
         // as they can have sent by then (`raid_by`); and those in our sight or radar now, which are who they are. Read
         // as one - the nearest seen unit's seconds with the unseen raid's numbers - one Rascal in our base at 4:39-7:52
@@ -3061,10 +3133,7 @@ impl Brain {
             .filter(|d| !d.flies)
             .map(|d| d.speed)
             .fold(0.0, f32::max);
-        // (kind, where, how far it shoots, its speed; a tower's speed is 0, how far it may be from there), as `foe_reach`
-        // reads them
-        let seen: Vec<(i32, Vec3, f32, f32, f32)> = self
-            .world
+        self.world
             .enemies
             .values()
             .filter(|e| e.los || e.radar || self.def(e.def).is_some_and(|d| !d.mobile))
@@ -3076,27 +3145,49 @@ impl Brain {
                         (e.def, e.pos, self.world.reach(e.id, d) + unsure, if d.mobile { d.speed } else { 0.0 }, unsure)
                     })
             })
-            .collect();
+            .collect()
+    }
+
+    /// Those of `seen` that can be at `q` within `t` seconds, each with the chance it is met by a commander that sweeps
+    /// `ground` till then: it is somewhere on the ground it can have walked by then, as `raid_met` reads those not
+    /// seen; a tower is where it is
+    fn com_meets(g: &Game, b: &Def, seen: &[(i32, Vec3, f32, f32, f32)], q: &Vec3, t: f32, ground: f32) -> Vec<(f32, i32)> {
         let (mw, mh) = g.map_size();
-        // those of them that can be at `q` within `t` seconds, each with the chance it is met by a commander that sweeps
-        // `ground` till then: it is somewhere on the ground it can have walked by then, as `raid_met` reads those not
-        // seen; a tower is where it is
-        let seen_by = |q: &Vec3, t: f32, ground: f32| -> Vec<(f32, i32)> {
-            seen.iter()
-                .filter(|x| (x.1.d2(q) - x.2).max(0.0) <= x.3 * (t + after))
-                .map(|x| (super::est::raid::chance_met(ground, b.los, x.4 + x.3 * (t + after), mw * mh), x.0))
-                .collect()
-        };
+        seen.iter()
+            .filter(|x| (x.1.d2(q) - x.2).max(0.0) <= x.3 * t)
+            .map(|x| (super::est::raid::chance_met(ground, b.los, x.4 + x.3 * t, mw * mh), x.0))
+            .collect()
+    }
+
+    /// The share of the fight a commander of kind `def` wins alone against `them`
+    fn com_alone(&self, def: i32, them: &[(i32, f32)]) -> f32 {
+        if them.is_empty() {
+            return 1.0;
+        }
         let mine = [(def, 1.0)];
-        let won_alone = |them: &[(i32, f32)]| {
-            if them.is_empty() {
-                1.0
-            } else {
-                super::army::share(self.force_of(&mine, them).strength(), self.force_of(them, &mine).strength())
-            }
-        };
+        super::army::share(self.force_of(&mine, them).strength(), self.force_of(them, &mine).strength())
+    }
+
+    /// The walk of a commander from `from` to `pos`, setting out `after` seconds from now, as a raid finds it: all of
+    /// `com_risk_after` that does not hang on what it does there or for how long
+    #[allow(clippy::too_many_arguments)]
+    fn com_way(
+        &self,
+        g: &Game,
+        b: &Def,
+        def: i32,
+        from: Vec3,
+        pos: Vec3,
+        hold: f32,
+        (ready, raider): (f32, f32),
+        after: f32,
+    ) -> ComWay {
+        let seen = self.com_seen(g);
+        let caught_at = |q: &Vec3, r: f32| self.com_caught(b, def, hold, q, r, after);
+        let seen_by = |q: &Vec3, t: f32, ground: f32| Self::com_meets(g, b, &seen, q, t + after, ground);
+        let won_alone = |them: &[(i32, f32)]| self.com_alone(def, them);
         // the raid not seen: from their base, or their fighters already out of it and out of our sight, which `raid_by`
-        // below stands at the site (`unseen_from`). Timed from their base alone, a 70 s walk to a 43-metal wreck read
+        // stands at the site (`unseen_from`). Timed from their base alone, a 70 s walk to a 43-metal wreck read
         // `risk=29` of 130,974 and the commander was shot there by a Shiva never seen (sim seed_od9_2 f=41211-43074)
         let first = self.their_first();
         // both are one walk from their base (`raid_len`), asked where the line leaves them the time to be there at all: each
@@ -3111,18 +3202,12 @@ impl Brain {
         let near_at = |q: &Vec3| self.foe_reach(g, *q) - after;
         let near_line = |q: &Vec3| self.foe_line(g, *q) - after;
         let (r_far, r_near) = (far_at(&pos), near_at(&pos));
-        let reach = r_far.min(r_near);
-        // (either raid's seconds, whichever is first, and what it catches: asked once for the two)
-        let caught = caught_at(&pos, reach);
-        let caught_in = |r: f32| if r == reach { caught } else { caught_at(&pos, r) };
         // the way there too: the walk passes points nearer their side than the site, each reached `t` seconds in;
         // where a raider gets there first the commander is caught on the way. Priced at the site alone, the walk
         // to a Converter on the shelf beside our base read `com_risk=338` while the only path up ran by BARb's
         // base; the commander died there on its third trip, our army 2-4x theirs (rs204 f=30555
         // `convert:armmakr@2568,1080 t=169`, at (580,256) f=32475, dead to a Brute at (520,563) 18:57)
-        // the ground it sweeps in `secs` where the unseen raid can already be: all within its sight, at the pace the two
-        // close. A raid that can be anywhere is met by the share of its ground swept (`raid_met`), not at every place
-        let swept = |secs: f32, own: f32| 2.0 * b.los * raider.hypot(own) * secs.max(0.0);
+        let swept = |secs: f32, own: f32| ground_swept(b.los, raider, secs, own);
         let route = self.walk_route(g, b.path_type, from, pos, b.build_distance);
         let pts = route.len();
         // no path given (already there, or none found): the straight walk, as `route_fire` reads it
@@ -3159,6 +3244,34 @@ impl Brain {
             let met = self.raid_met(g, w[1], t + after, &them, swept((t - r).min(t), b.speed), b.los);
             on_way = on_way.max(x * met * (1.0 - won_alone(&them)));
         }
+        ComWay { seen, pos, after, pts, walked, on_way, r_far, r_near, caught_far: Default::default(), caught_near: Default::default() }
+    }
+
+    /// What a commander's walk `w` and `busy` seconds at its end risk of `stake`: (risk, the way's share, route points, when
+    /// the first raid is there, what it catches), as `com_risk`
+    #[allow(clippy::too_many_arguments)]
+    fn com_site(
+        &self,
+        g: &Game,
+        b: &Def,
+        def: i32,
+        w: &ComWay,
+        busy: f32,
+        stake: f32,
+        hold: f32,
+        (_, raider): (f32, f32),
+    ) -> (f32, f32, usize, f32, f32) {
+        let (pos, after, r_far, r_near) = (w.pos, w.after, w.r_far, w.r_near);
+        let seen_by = |q: &Vec3, t: f32, ground: f32| Self::com_meets(g, b, &w.seen, q, t + after, ground);
+        let won_alone = |them: &[(i32, f32)]| self.com_alone(def, them);
+        let swept = |secs: f32, own: f32| ground_swept(b.los, raider, secs, own);
+        // (either raid's seconds, whichever is first, and what it catches: asked once for the two)
+        let reach = r_far.min(r_near);
+        let caught_in = |r: f32| {
+            let kept = if r == r_far { &w.caught_far } else { &w.caught_near };
+            *kept.get_or_init(|| self.com_caught(b, def, hold, &pos, r, after))
+        };
+        let caught = caught_in(reach);
         // - and at the site it stands with the army's share or its own against what can come there by the job's end,
         // the better of the two: any raid read as one it loses, one Rascal-class raider 1.4 s off kept it from a Sentry
         // at our base it would have won alone (`com_risk=303945 hold=0.73 reach=1.4 caught=1.00`, rs247 f=4200)
@@ -3166,12 +3279,12 @@ impl Brain {
             g,
             pos,
             // along: the same way's length (`walk_route`)
-            walked / b.speed.max(f32::EPSILON) + busy + after,
+            w.walked / b.speed.max(f32::EPSILON) + busy + after,
             self.their_first(),
         );
         let alone = won_alone(&them);
         // along: the same way's length (`walk_route`)
-        let t_site = walked / b.speed.max(f32::EPSILON) + busy;
+        let t_site = w.walked / b.speed.max(f32::EPSILON) + busy;
         // the seconds of the job the unseen raid can be there, and the chance it is
         let met = self.raid_met(g, pos, t_site + after, &them, swept((busy - r_far).min(busy), 0.0), b.los);
         let at_site = ((1.0 - hold.max(alone)) * met * caught_in(r_far))
@@ -3181,8 +3294,8 @@ impl Brain {
                     * exposure(r_near, busy)
                     * caught_in(r_near),
             );
-        let risk = stake * at_site.max(on_way);
-        (risk, on_way, pts, reach, caught)
+        let risk = stake * at_site.max(w.on_way);
+        (risk, w.on_way, w.pts, reach, caught)
     }
 
     /// `com_risk` less what the commander risks standing where it is for the same time: idle is a choice too, and where
@@ -3202,11 +3315,17 @@ impl Brain {
         stake: f32,
         hold: f32,
         rr: (f32, f32),
+        stand: &ComStand,
     ) -> (f32, f32, usize, f32, f32, f32) {
+        // where it stands and its walk home from there are looked at once for all the pick weighs (`ComStand`)
+        let stood = |home: bool, t: f32| {
+            let w = stand.way(home, || self.com_way(g, b, def, from, if home { self.home } else { from }, hold, rr, 0.0));
+            self.com_site(g, b, def, w, t, stake, hold, rr).0
+        };
         let (risk, way, pts, reach, caught) = self.com_risk(g, b, def, from, pos, busy, stake, hold, rr);
         // the same seconds at `from`: the walk there and the job's
         let t = self.walk_own(b, pos, from, 0.0) + busy;
-        let here = self.com_risk(g, b, def, from, from, t, stake, hold, rr).0;
+        let here = stood(false, t);
         // - or walked home for them, which it can always do without any job: the safety home gives is the commander's
         // whatever it builds there, not the job's. Set against standing still alone, every job at home was credited with
         // home's safety, and a Hovercraft Platform on Comet Catcher that made nothing over our labs read `v=12989` on
@@ -3214,10 +3333,7 @@ impl Brain {
         // against the 1v1 winners' 3 labs by 15:00 (runs/replays.db 53 games)
         let stay = if from.d2(&self.home) > b.build_distance {
             let walk = self.walk_own(b, from, self.home, 0.0);
-            here.min(
-                self.com_risk(g, b, def, from, self.home, (t - walk).max(0.0), stake, hold, rr)
-                    .0,
-            )
+            here.min(stood(true, (t - walk).max(0.0)))
         } else {
             here
         };
@@ -3245,7 +3361,8 @@ impl Brain {
             }
         };
         let back = if pos.d2(&from) > 0.0 {
-            (home(pos, self.walk_own(b, from, pos, 0.0) + busy) - home(from, 0.0)).max(0.0)
+            let from_here = if from.d2(&self.home) > b.build_distance { stood(true, 0.0) } else { 0.0 };
+            (home(pos, self.walk_own(b, from, pos, 0.0) + busy) - from_here).max(0.0)
         } else {
             0.0
         };
@@ -3291,7 +3408,8 @@ impl Brain {
             return 0.0;
         }
         let (_, raider, ready) = self.spot_hold(g);
-        self.com_risk_rel(g, b, o.def, o.pos, pos, busy, self.at_stake(g, eco, b), self.com_hold(), (ready, raider)).0
+        self.com_risk_rel(g, b, o.def, o.pos, pos, busy, self.at_stake(g, eco, b), self.com_hold(), (ready, raider), &ComStand::default())
+            .0
     }
 
     /// The economy's state, metal and energy: 0 ok, 1 wasting (the room left fills within one slow update at the
@@ -5880,6 +5998,7 @@ impl Brain {
             let hold = self.com_hold();
             // every job, the extractors too (mex.rs keeps only the spot's record for the commander)
             com_risks.reserve(out.len());
+            let stand = ComStand::default();
             for p in out.iter_mut() {
                 let (risk, on_way, pts, reach, caught, stay) = self.com_risk_rel(
                     g,
@@ -5891,6 +6010,7 @@ impl Brain {
                     stake,
                     hold,
                     (ready, raider),
+                    &stand,
                 );
                 com_risks.push(risk);
                 p.value -= risk;
@@ -8932,7 +9052,7 @@ impl Brain {
                 // what going there adds to what it risks anyway, as its jobs and its helps are charged: charged whole, the
                 // walk home to one Gator it beats in 4 s read 265-1,000 while it walked the same way home to a Solar worth
                 // 33 (sim tw28 f=5640-6390)
-                let r = self.com_risk_rel(g, d, o.def, o.pos, b.pos, t, stake, hold, (ready, raider));
+                let r = self.com_risk_rel(g, d, o.def, o.pos, b.pos, t, stake, hold, (ready, raider), &ComStand::default());
                 let whole = self.com_risk(g, d, o.def, o.pos, b.pos, t, stake, hold, (ready, raider)).0;
                 parts = format!(
                     "[stake={stake:.0} hold={hold:.2} risk={whole:.0} way={:.3} reach={:.1} caught={:.2} stay={:.0} back={:.0}]",
@@ -12635,6 +12755,7 @@ impl Brain {
                 (self.at_stake(g, eco, b), self.com_hold(), (ready, raider))
             });
             let mut spent = busy;
+            let stand = ComStand::default();
             b.zip(o).and_then(|(b, def)| {
                 near.iter()
                     .filter(|q| !q.1)
@@ -12646,7 +12767,7 @@ impl Brain {
                         let v = m1 * lk * eco.p_m + e1 * lk * eco.p_e;
                         t > h
                             || self.foe_reach(g, q) <= t && self.our_guard_reach(q) >= self.foe_reach(g, q)
-                            || com.is_some_and(|(stake, hold, rr)| self.com_risk_rel(g, b, def, p, q, tr, stake, hold, rr).0 >= v)
+                            || com.is_some_and(|(stake, hold, rr)| self.com_risk_rel(g, b, def, p, q, tr, stake, hold, rr, &stand).0 >= v)
                     })
                     .map(|q| q.0)
             })
@@ -13097,6 +13218,7 @@ impl Brain {
         let stake = self.at_stake(g, eco, b);
         let hold = if b.commander { self.com_hold() } else { 0.0 };
         drop(_tc);
+        let from_here = ComStand::default();
         let stand = (b.build_distance * std::f32::consts::SQRT_2).max(1.0);
         // (the risk, how far our army is, the stay it was priced for, whether the way was priced in: without it the risk is at
         // least this)
@@ -13230,7 +13352,7 @@ impl Brain {
                         .fold(f32::INFINITY, f32::min);
                     let mut whole = true;
                     let r = if b.commander {
-                        self.com_risk_rel(g, b, o.def, at, p, busy, stake, hold, (ready, raider)).0
+                        self.com_risk_rel(g, b, o.def, at, p, busy, stake, hold, (ready, raider), &from_here).0
                     } else {
                         // the chance it dies there: the share of the fight at the wreck we don't hold, for the part of
                         // the trip a raid can be there - one from their base, or one we see when it is this place's
