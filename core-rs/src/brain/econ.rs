@@ -1229,7 +1229,211 @@ pub struct Eco {
 
 /// one raider's way (`raid_tours`): its speed, the kinds it can be (def ids), and its stops as (where, the second it
 /// leaves, its reach there, the line to the next)
-pub(crate) type Tour = (f32, Vec<i32>, Vec<(Vec3, f32, f32, f32)>);
+pub(crate) type Tour = (f32, Vec<i32>, Vec<Leg>);
+
+/// one stop of a raider's way: where, the second it leaves, its reach there, the line to the next
+pub(crate) type Leg = (Vec3, f32, f32, f32);
+
+/// The way of one raider through our buildings, followed only as far as someone has to know: its next stop is walked to when
+/// it is first asked for (`leg`), and stays walked. A spot asks when the first of all raiders comes to it, and a raider that
+/// is still at a building later than that is not that one, wherever it goes next. Followed each to the end, until it could
+/// have crossed the map, the ways were 155,313 walks of a 42-minute game (v1a94 replayed)
+pub struct FoeWay {
+    speed: f32,
+    kinds: Vec<i32>,
+    legs: std::cell::RefCell<Vec<Leg>>,
+    /// the most seconds its stops can put it ahead of the straight line (`Way::gain`)
+    gain: f32,
+    /// what is left of the way; none once it is over
+    ahead: std::cell::RefCell<Option<Ahead>>,
+}
+
+/// Where a raider's way (`FoeWay`) goes on from
+struct Ahead {
+    /// our buildings it has not been to, each with the seconds it takes to kill it
+    left: Vec<(Vec3, f32)>,
+    /// the building it goes to next from the last stop, not walked to yet
+    to: Option<(Vec3, f32)>,
+    /// where it is, the second it leaves and its reach there
+    at: Leg,
+    /// its reach at every stop after the first
+    stand: f32,
+    /// the second it is followed to: by then it could have crossed the map
+    until: f32,
+}
+
+impl FoeWay {
+    /// The way of a raider of `kinds` at `speed`, from `from` with `reach`, leaving at `out`, past the buildings `left`; at
+    /// each it stands off `stand`. It is followed till it could have walked `far`
+    fn new(kinds: Vec<i32>, speed: f32, (from, out, reach): (Vec3, f32, f32), left: Vec<(Vec3, f32)>, stand: f32, far: f32) -> FoeWay {
+        let gain = left.iter().map(|q| (stand / speed - q.1).max(0.0)).sum();
+        let ahead = (speed > 0.0).then(|| Ahead { left, to: None, at: (from, out, reach, 0.0), stand, until: out + far / speed });
+        FoeWay { speed, kinds, legs: Default::default(), gain, ahead: std::cell::RefCell::new(ahead) }
+    }
+
+    /// One that stays where it is
+    fn still(kind: i32, at: Vec3, reach: f32) -> FoeWay {
+        FoeWay { speed: 0.0, kinds: vec![kind], legs: std::cell::RefCell::new(vec![(at, 0.0, reach, 0.0)]), gain: 0.0, ahead: Default::default() }
+    }
+
+    /// The whole way, to its end
+    fn whole(self, walk: impl Fn(&[i32], Vec3, Vec3, f32, f32) -> f32) -> Tour {
+        let mut n = 0;
+        while self.leg(n, &walk).is_some() {
+            n += 1;
+        }
+        (self.speed, self.kinds, self.legs.into_inner())
+    }
+}
+
+/// A raider's way as `turn_in` reads it: walked whole already (`Tour`), or as far as it is asked for (`FoeWay`)
+pub(crate) trait Way {
+    /// its pace; 0 for one that stays where it is
+    fn speed(&self) -> f32;
+    /// the kinds in it, one for each way of moving
+    fn kinds(&self) -> &[i32];
+    /// the farthest it fires at any stop
+    fn far(&self) -> f32;
+    /// the most seconds it can be ahead of the straight line by going from building to building: each stop is timed as
+    /// reached from its own reach off, and the walk on starts at the stop itself, so a stop puts it ahead by that reach less
+    /// the time it kills there
+    fn gain(&self) -> f32;
+    /// its stop number `i`, or none past its end; `walk` is the seconds from one place to another (`walk_kinds`)
+    fn leg(&self, i: usize, walk: impl Fn(&[i32], Vec3, Vec3, f32, f32) -> f32) -> Option<Leg>;
+}
+
+impl Way for Tour {
+    /// the pace it was walked at
+    fn speed(&self) -> f32 {
+        self.0
+    }
+    /// the kinds it was walked for
+    fn kinds(&self) -> &[i32] {
+        &self.1
+    }
+    /// the farthest of its reaches
+    fn far(&self) -> f32 {
+        self.2.iter().map(|l| l.2).fold(0.0, f32::max)
+    }
+    /// not known of a way already walked: it is read to its end, which asks nothing
+    fn gain(&self) -> f32 {
+        f32::INFINITY
+    }
+    /// read off the way already walked: nothing is asked
+    fn leg(&self, i: usize, _: impl Fn(&[i32], Vec3, Vec3, f32, f32) -> f32) -> Option<Leg> {
+        self.2.get(i).copied()
+    }
+}
+
+impl Way for FoeWay {
+    /// the pace it is walked at
+    fn speed(&self) -> f32 {
+        self.speed
+    }
+    /// the kinds it is walked for
+    fn kinds(&self) -> &[i32] {
+        &self.kinds
+    }
+    /// its reach where it starts, or at every stop after
+    fn far(&self) -> f32 {
+        self.legs.borrow().iter().map(|l| l.2).chain(self.ahead.borrow().iter().flat_map(|a| [a.at.2, a.stand])).fold(0.0, f32::max)
+    }
+    /// read off our buildings when it was made
+    fn gain(&self) -> f32 {
+        self.gain
+    }
+    /// It goes from where it is to what of ours stands nearest, by the line, kills it and goes on to the next
+    fn leg(&self, i: usize, walk: impl Fn(&[i32], Vec3, Vec3, f32, f32) -> f32) -> Option<Leg> {
+        let mut legs = self.legs.borrow_mut();
+        let mut ahead = self.ahead.borrow_mut();
+        while legs.len() <= i {
+            let a = ahead.as_mut()?;
+            if let Some((q, kill)) = a.to.take() {
+                a.at = (q, a.at.1 + (walk(&self.kinds, a.at.0, q, a.at.2, self.speed) + kill), a.stand, 0.0);
+            }
+            let (at, t, r, _) = a.at;
+            if !(t <= a.until) {
+                *ahead = None;
+                return None;
+            }
+            // along: which of ours is next to it is read by the line, as a player sees it; the walk there is over the ground
+            let next = a.left.iter().enumerate().min_by(|x, y| at.d2(&x.1 .0).total_cmp(&at.d2(&y.1 .0)).then(x.0.cmp(&y.0))).map(|x| x.0);
+            let Some(n) = next else {
+                // nothing of ours left to go to: whatever goes up is next
+                legs.push((at, t, r, f32::INFINITY));
+                *ahead = None;
+                continue;
+            };
+            let to = a.left.swap_remove(n);
+            legs.push((at, t, r, at.d2(&to.0)));
+            a.to = Some(to);
+        }
+        legs.get(i).copied()
+    }
+}
+
+/// Whether a raider that leaves the stop `leg` can still be the first at `p`, on any way it goes from there: another is
+/// there after `first` seconds, and nobody is asked for before `from`. It has the line to walk at the least, less its
+/// longest reach (`far`) twice, for a pass is timed from the reach before its stop and into the reach of `p` (`pass_in`),
+/// and less what its stops put it ahead (`Way::gain`). With one reach taken off, a raider that did come first was dropped:
+/// 56 s read as 59 at the extractor (5440,1456), and 2,665 order lines differed (v1a80 replayed, f=24632)
+fn may_yet_be_first(first: f32, from: f32, p: Vec3, leg: &Leg, (far, gain): (f32, f32), speed: f32) -> bool {
+    // along: a bound below every walk, never an answer: it says whose way need not be followed
+    from < first && super::est::walk::may_be_first(first, leg.1 - gain, leg.0.d2(&p), 2.0 * far, speed)
+}
+
+#[cfg(test)]
+mod foe_way_tests {
+    use super::*;
+
+    // The failure it holds off: a raider followed from building to building though the line alone puts it at the spot after
+    // another. The opposite: one that could be there sooner is followed, also when it is at the spot's side already
+    #[test]
+    fn one_that_can_not_be_first_is_not_followed() {
+        let v = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+        let leg = (v(0.0), 10.0, 5.0, 100.0);
+        assert!(!may_yet_be_first(60.0, 0.0, v(1000.0), &leg, (5.0, 0.0), 1.0));
+        assert!(may_yet_be_first(2000.0, 0.0, v(1000.0), &leg, (5.0, 0.0), 1.0));
+        assert!(may_yet_be_first(60.0, 0.0, v(4.0), &leg, (5.0, 0.0), 1.0));
+        assert!(!may_yet_be_first(60.0, 60.0, v(4.0), &leg, (5.0, 0.0), 1.0));
+        // what its stops and its reach at both ends put it ahead of the line keeps it in
+        assert!(may_yet_be_first(60.0, 0.0, v(1000.0), &leg, (5.0, 960.0), 1.0));
+        assert!(may_yet_be_first(60.0, 0.0, v(59.0), &leg, (5.0, 0.0), 1.0) && !may_yet_be_first(60.0, 0.0, v(61.0), &leg, (5.0, 0.0), 1.0));
+        assert_eq!((way(3, 200.0).far(), FoeWay::still(1, v(0.0), 5.0).far()), (0.0, 5.0));
+    }
+
+    /// a raider at 1 a second from 0 past buildings each 100 on, 10 s to kill each, and the walks it asked
+    fn way(n: usize, far: f32) -> FoeWay {
+        let v = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+        FoeWay::new(vec![1], 1.0, (v(0.0), 0.0, 0.0), (1..=n).map(|i| (v(100.0 * i as f32), 10.0)).collect(), 0.0, far)
+    }
+
+    // The failure it holds off: each raider's way walked to its end for a spot it is not the first at (v1a94 replayed:
+    // 155,313 walks). Its first stop asks no walk, its third two, and asked again none
+    #[test]
+    fn a_way_is_walked_as_far_as_it_is_asked_for() {
+        let n = std::cell::Cell::new(0);
+        let walk = |_: &[i32], a: Vec3, b: Vec3, _: f32, _: f32| {
+            n.set(n.get() + 1);
+            a.d2(&b)
+        };
+        let w = way(50, f32::INFINITY);
+        assert_eq!((w.leg(0, walk).unwrap().1, n.get()), (0.0, 0));
+        assert_eq!((w.leg(2, walk).unwrap().1, n.get()), (220.0, 2));
+        assert_eq!((w.leg(1, walk).unwrap().1, n.get()), (110.0, 2));
+    }
+
+    // The opposite: asked to its end it is the whole way, each building once and then whatever goes up next; and it is over
+    // when it could have crossed the map
+    #[test]
+    fn a_way_asked_to_its_end_is_whole() {
+        let walk = |_: &[i32], a: Vec3, b: Vec3, _: f32, _: f32| a.d2(&b);
+        let (_, _, legs) = way(3, f32::INFINITY).whole(walk);
+        assert_eq!(legs.iter().map(|l| (l.0.x, l.1, l.3)).collect::<Vec<_>>(), [(0.0, 0.0, 100.0), (100.0, 110.0, 100.0), (200.0, 220.0, 100.0), (300.0, 330.0, f32::INFINITY)]);
+        assert_eq!(way(3, 200.0).whole(walk).2.len(), 2);
+        assert_eq!(FoeWay::still(1, Vec3::default(), 5.0).whole(walk).2.len(), 1);
+    }
+}
 
 /// What a spot's yield `kept` and its extractor's cost `paid` come to when a raider is there `reach` seconds from now, the
 /// builder in `tt` and the build takes `tb`: a raider there before the frame is done meets the frame, and only the share
@@ -4626,7 +4830,7 @@ impl Brain {
     /// stop at 5:42). None for a builder a lab has yet to make (`weigh_spot`): there is nothing to go after
     pub(crate) fn raid_turn(&self, g: &Game, p: Vec3, from: f32, with: Option<Vec3>) -> f32 {
         // (a raid from their base is kept under when it is ready and its speed, `raid_come`; those we see under none)
-        let tours = match self.kept(&self.tour_cache, &(0, 0)) {
+        let ways = match self.kept(&self.foe_ways, &()) {
             Some(t) => t,
             None => {
                 // only those that fire on the ground: what comes to `p` comes for a building or the builder at it. An
@@ -4637,23 +4841,25 @@ impl Brain {
                 // ground range, not the reach the world keeps: by that the Flak and the Slasher (corsent, corah) still came first
                 // to 336 (sim shot66)
                 let foes: Vec<_> = self.foes_armed(g).into_iter().filter(|f| self.def(f.0).is_some_and(|d| d.range_ground > 0.0)).map(|f| (f, 0.0)).collect();
-                let mut tours = self.raid_tours(g, foes);
+                let mut ways = self.foe_ways_of(g, foes);
                 // one gone from sight counts while its tour can still be true (`tour_failed`)
                 let gone = self.foes_gone(g);
                 let since: Vec<f32> = gone.iter().map(|x| x.1).collect();
-                for (tour, out) in self.raid_tours(g, gone).into_iter().zip(since) {
+                for (way, out) in self.foe_ways_of(g, gone).into_iter().zip(since) {
                     let seen = g.frame + (out * FPS) as i32;
                     let stood = |at: Vec3| self.world.own.values().any(|o| o.born <= seen && o.pos.x == at.x && o.pos.z == at.z);
-                    if !tour_failed(&tour.2, stood) {
-                        tours.push(tour);
+                    // (only the stops it has left by now can fail it)
+                    let left: Vec<Leg> = (0..).map_while(|i| way.leg(i, |k, a, b, r, s| self.walk_kinds(k, a, b, r, s)).filter(|l| l.1 <= 0.0)).collect();
+                    if !tour_failed(&left, stood) {
+                        ways.push(way);
                     }
                 }
-                let t = std::rc::Rc::new(tours);
-                self.keep(&self.tour_cache, (0, 0), t.clone());
+                let t = std::rc::Rc::new(ways);
+                self.keep(&self.foe_ways, (), t.clone());
                 t
             }
         };
-        self.turn_in(g, &tours, p, from, with)
+        self.turn_in(g, &ways, p, from, with)
     }
 
     /// The armed raiders of theirs we saw moving and see no more, each on its tour (`raid_tours`) from where it was last
@@ -4685,15 +4891,16 @@ impl Brain {
     /// (sim yi3 f=21501: a Construction Vehicle sent to (3280,2640) at `rh=inf` with 26 of their units 670 from it, on the
     /// spot 12 s later, the unfinished stop at 12:36; the log held nothing to tell which)
     pub(crate) fn raid_near_note(&self, p: Vec3) -> String {
-        let Some(tours) = self.kept(&self.tour_cache, &(0, 0)) else { return "-".into() };
-        tours
+        let Some(ways) = self.kept(&self.foe_ways, &()) else { return "-".into() };
+        // (`n`: its stops as far as it was followed)
+        ways
             .iter()
-            .filter(|t| t.0 > 0.0)
-            .filter_map(|t| t.2.first().map(|l| (l.0.d2(&p), l.2, l.3, t)))
+            .filter(|t| t.speed > 0.0)
+            .filter_map(|t| t.legs.borrow().first().map(|l| (l.0.d2(&p), l.2, l.3, t)))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map_or("-".into(), |(gap, reach, next, t)| {
-                let kind = t.1.first().and_then(|&i| self.def(i)).map_or("?", |d| d.name.as_str());
-                format!("{gap:.0}/{reach:.0}/{next:.0}/{kind}/n{}", t.2.len())
+                let kind = t.kinds.first().and_then(|&i| self.def(i)).map_or("?", |d| d.name.as_str());
+                format!("{gap:.0}/{reach:.0}/{next:.0}/{kind}/n{}", t.legs.borrow().len())
             })
     }
 
@@ -4719,7 +4926,9 @@ impl Brain {
         let kinds = self.raid_kinds();
         let reach: f32 = kinds.iter().filter_map(|&(i, w)| self.def(i).map(|d| w * d.range_ground)).sum();
         let t = std::rc::Rc::new(match kinds.is_empty() {
-            false => vec![self.raid_tour(g, &self.our_blocks(), &kinds, (self.enemy_home, reach, raider), reach, ready)],
+            false => vec![self
+                .raid_tour(g, &self.our_blocks(), &kinds, (self.enemy_home, reach, raider), reach, ready)
+                .whole(|k, a, b, r, s| self.walk_kinds(k, a, b, r, s))],
             true => vec![(raider.max(f32::EPSILON), Vec::new(), vec![(self.enemy_home, ready, 0.0, f32::INFINITY)])],
         });
         self.keep(&self.tour_cache, key, t.clone());
@@ -4729,7 +4938,7 @@ impl Brain {
     /// when the first of `tours` comes to `p` (`raid_turn`): at a stop it has `p` in reach at, at the stop `p` is nearer
     /// than the next of ours from, or on its way between two stops, where its course over the ground passes within its
     /// reach of `p` while `p` is ours (`pass_in`)
-    fn turn_in(&self, g: &Game, tours: &[Tour], p: Vec3, from: f32, with: Option<Vec3>) -> f32 {
+    fn turn_in(&self, g: &Game, tours: &[impl Way], p: Vec3, from: f32, with: Option<Vec3>) -> f32 {
         let mut first = f32::INFINITY;
         let mut hit = String::from("-");
         // the note of what set `first` (`rw=`): read for the pick's note only
@@ -4739,7 +4948,16 @@ impl Brain {
                 hit = format!("{k}/{i}/{:.0},{:.0}/{t:.0}/{how}", at.x, at.z);
             }
         };
-        for (speed, kinds, legs) in tours.iter() {
+        let walk = |k: &[i32], a: Vec3, b: Vec3, r: f32, s: f32| self.walk_kinds(k, a, b, r, s);
+        // the one that starts nearest first: it is the likeliest to be the first at `p`, and the others are followed only till
+        // they are later than the first found
+        let mut by: Vec<(f32, &_)> = tours
+            .iter()
+            .map(|w| (w.leg(0, walk).map_or(f32::INFINITY, |l| l.1 + super::est::walk::secs_over(l.0.d2(&p), l.0.d2(&p), l.2, w.speed())), w))
+            .collect();
+        by.sort_by(|a, b| a.0.total_cmp(&b.0));
+        for (_, way) in by {
+            let (speed, kinds, far) = (&way.speed(), way.kinds(), way.far());
             // its walk over the ground its kinds stand on (`walk_group`); a raid of no kind known goes straight, and the
             // `line` gate counts it
             let walk_to = |at: Vec3, reach: f32| self.walk_kinds(kinds, at, p, reach, *speed);
@@ -4747,25 +4965,31 @@ impl Brain {
             // where it was seen: its tour since says where it went (`foes_gone`). Read from where it was last seen, set
             // out `ago` seconds back, it was at every site the moment the builder came (the Crasher above and 208
             // Grunts, sim shot65, `rw=../chase` with its time below 0)
-            if let Some(&(at, _, reach, next)) = legs.first().filter(|l| *speed > 0.0 && l.1 >= 0.0) {
+            if let Some((at, sets_out, reach, next)) = way.leg(0, walk).filter(|l| *speed > 0.0 && l.1 >= 0.0) {
                 if with.is_some_and(|w| at.d2(&w) <= reach.max(next)) {
                     // one that can't come before the first found is not walked
-                    if !super::est::walk::may_be_first(first, legs[0].1, at.d2(&p), reach, *speed) {
+                    if !super::est::walk::may_be_first(first, sets_out, at.d2(&p), reach, *speed) {
                         continue;
                     }
-                    let s = from.max(legs[0].1 + walk_to(at, reach));
-                    note(first, s, kinds, 0, at, legs[0].1, "chase");
+                    let s = from.max(sets_out + walk_to(at, reach));
+                    note(first, s, kinds, 0, at, sets_out, "chase");
                     first = first.min(s);
                     continue;
                 }
             }
-            for (i, &(at, t, reach, next)) in legs.iter().enumerate() {
-                // a stop it has left by then is behind it
-                if legs.get(i + 1).is_some_and(|n| n.1 <= from) {
+            for i in 0.. {
+                let Some((at, t, reach, next)) = way.leg(i, walk) else { break };
+                // by the line it is not at `p` before another, whatever way it goes on: it is not followed
+                if !may_yet_be_first(first, from, p, &(at, t, reach, next), (far, way.gain()), *speed) {
+                    break;
+                }
+                // a stop it has left by then is behind it (one it leaves after `from` is not, wherever it goes next)
+                let then = if t <= from { way.leg(i + 1, walk) } else { None };
+                if then.is_some_and(|n| n.1 <= from) {
                     continue;
                 }
                 // on its way to the next stop by then, as far as it has walked: no nearer than where it fires on it from
-                let (at, t, reach, next) = match legs.get(i + 1) {
+                let (at, t, reach, next) = match then {
                     Some(n) if from > t && next > 0.0 => {
                         // along: where on its leg it stands by then, drawn on the line between the two stops
                         let gone = ((from - t) * speed).min((next - n.2).max(0.0));
@@ -4793,7 +5017,7 @@ impl Brain {
                 // 26-strong army 670 from it as gone: the Construction Vehicle sent there at `risk=0` was 12 s later
                 // `under a new foe: risk=5668`, 4 builds ordered, none finished (sim yi3 f=21501-21871, the unfinished stop
                 // at 12:36; yi2 the same at 11:52)
-                if let Some(n) = legs.get(i + 1) {
+                if let Some(n) = way.leg(i + 1, walk) {
                     if let Some(s) = self.pass_in(g, kinds, *speed, (at, t), (n.0, n.1, n.2), p, from) {
                         note(first, s, kinds, i, at, t, "pass");
                         first = first.min(s);
@@ -4849,11 +5073,16 @@ impl Brain {
     /// as long as the foe takes to kill what stands there. Followed until it could have crossed the whole map: past that a
     /// raid from their base, which every spot is weighed against anyway, has come too
     pub(crate) fn raid_tours(&self, g: &Game, foes: Vec<((i32, Vec3, f32, f32), f32)>) -> Vec<Tour> {
+        self.foe_ways_of(g, foes).into_iter().map(|w| w.whole(|k, a, b, r, s| self.walk_kinds(k, a, b, r, s))).collect()
+    }
+
+    /// The ways `raid_tours` tells, each followed only as far as it is asked for (`FoeWay`)
+    fn foe_ways_of(&self, g: &Game, foes: Vec<((i32, Vec3, f32, f32), f32)>) -> Vec<FoeWay> {
         let ours = self.our_blocks();
         foes.into_iter()
             .map(|((id, from, reach, speed), out)| {
                 let Some(d) = self.def(id).filter(|_| speed > 0.0) else {
-                    return (0.0, vec![id], vec![(from, 0.0, reach, 0.0)]);
+                    return FoeWay::still(id, from, reach);
                 };
                 self.raid_tour(g, &ours, &[(id, 1.0)], (from, reach, speed), d.range_ground, out)
             })
@@ -4876,31 +5105,16 @@ impl Brain {
         (from, reach, speed): (Vec3, f32, f32),
         stand: f32,
         out: f32,
-    ) -> Tour {
+    ) -> FoeWay {
         let (mx, mz) = g.map_size();
-        let mut left: Vec<(Vec3, f32)> = ours
+        let left: Vec<(Vec3, f32)> = ours
             .iter()
             .map(|&(q, qd)| (q, kinds.iter().filter_map(|&(i, w)| self.def(i).map(|d| w * self.defs.dps(d, qd))).sum::<f32>(), qd))
             .filter(|q| q.1 > 0.0)
             // (a Solar closes under the fire: `Def::kill_secs`)
             .map(|(q, dps, qd)| (q, qd.kill_secs(qd.health, dps)))
             .collect();
-        let (mut at, mut t, mut r) = (from, out, reach);
-        let mut legs = Vec::new();
-        while speed > 0.0 && (t - out) * speed <= mx.hypot(mz) {
-            let next = left.iter().enumerate().min_by(|a, b| at.d2(&a.1.0).total_cmp(&at.d2(&b.1.0)).then(a.0.cmp(&b.0)));
-            let Some((i, &(q, kill))) = next else {
-                // nothing of ours left to go to: whatever goes up is next
-                legs.push((at, t, r, f32::INFINITY));
-                break;
-            };
-            let gap = at.d2(&q);
-            legs.push((at, t, r, gap));
-            t += self.walk_kinds(&kinds.iter().map(|k| k.0).collect::<Vec<_>>(), at, q, r, speed) + kill;
-            (at, r) = (q, stand);
-            left.swap_remove(i);
-        }
-        (speed, kinds.iter().map(|k| k.0).collect(), legs)
+        FoeWay::new(kinds.iter().map(|k| k.0).collect(), speed, (from, out, reach), left, stand, mx.hypot(mz))
     }
 
     /// seconds for a raid of `kinds` (def ids) at `speed` from `from` into `reach` of `to`, over the ground (`walk_group`)

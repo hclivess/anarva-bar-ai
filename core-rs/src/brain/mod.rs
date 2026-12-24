@@ -824,6 +824,8 @@ pub struct Brain {
     pub spacing_kept: BTreeMap<i32, (f32, usize)>,
     /// The way of each foe in sight through our buildings (`raid_tours`), one for all the spots weighed in an update
     pub tour_cache: memo::Memo<(u32, u32), std::rc::Rc<Vec<econ::Tour>>>,
+    /// the way of each foe we see, or saw go, for those spots, each followed as far as a spot had to know (`FoeWay`)
+    pub foe_ways: memo::Memo<(), std::rc::Rc<Vec<econ::FoeWay>>>,
     /// what set the last `turn_in`'s time, for the pick's note (`rw=`): the foe's kind, the stop, where it stood, its time there and how it came
     pub turn_hit: std::cell::RefCell<String>,
     /// How a raid comes to each of our buildings, by the raid's reach (`raid_ways`), kept as the behind cache is
@@ -2042,6 +2044,7 @@ impl Brain {
             raid_side: memo::Memo::new("raid_side", memo::Forget::Frame),
             raid_by_base: memo::Memo::new("raid_by_base", memo::Forget::Frame),
             tour_cache: memo::Memo::new("tour_cache", memo::Forget::Update),
+            foe_ways: memo::Memo::new("foe_ways", memo::Forget::Update),
             turn_hit: Default::default(),
             raid_way_cache: memo::Memo::new("raid_way_cache", memo::Forget::Never),
             behind_cache: memo::Memo::new("behind_cache", memo::Forget::Never),
