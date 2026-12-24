@@ -227,6 +227,23 @@ class Calls(unittest.TestCase):
         self.assertEqual(of(30000, 5001), (35001, 1800, 1))
         self.assertEqual(of(30000, 5000), (35000, 1800, 0))
 
+    def test_every_count_of_the_core_is_in_the_total(self):
+        """A kept plan's walks read as `plan.leg` were in no total: v1a80 read 232,646 with 12,365 more beside it
+        (2026-12-24). Whatever `Brain::tally` counts is in it, by any name"""
+        import calls_gate
+        names, unread = calls_gate.counts()
+        self.assertIn("ask.walk", names)
+        self.assertEqual(unread, [], "a count whose name the gate can't read is in no total")
+        for k in names:
+            self.assertEqual(calls_gate.doors(calls_gate.read(f"f=1800 jobs ms/calls: {k}=0/35001 {k}@tower=0/35001\n")),
+                             (35001, 1800, 1), k)
+
+    def test_a_new_count_is_found_and_timed_work_is_not_one(self):
+        import calls_gate
+        src = 'fn tally(&self, name: &str) {} self.tally("plan.leg"); self.time_part("plans", t); // self.tally("old")\n self.tally(by);'
+        self.assertEqual(calls_gate.tallied(src), ({"plan.leg"}, ["by"]))
+        self.assertEqual(calls_gate.doors(calls_gate.read("f=1800 jobs ms/calls: plans=9/99999\n")), (0, 1800, 0))
+
     def test_a_losing_late_game_is_judged_too(self):
         """v1a80 alone hid the hunt's 38,564 walks a minute at v1a94's 38:00"""
         import calls_gate

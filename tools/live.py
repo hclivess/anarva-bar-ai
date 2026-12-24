@@ -2333,12 +2333,12 @@ def churn(L, g00):
         for k, c in ps:
             if c and k.startswith("ask.walk@"):
                 add("walkers", int(f) - 1, k[9:], c)
-            elif c and k.startswith("ask.") and "@" not in k:
-                add("kinds", int(f) - 1, k[4:], c)
-            elif c and not k.startswith("ask."):
+            elif c and is_question(k) and "@" not in k:
+                add("kinds", int(f) - 1, k.removeprefix("ask."), c)
+            elif c and not is_question(k):
                 add("parts", int(f) - 1, k, c)
-        add("over", int(f) - 1, "questions", sum(c >= 390 for k, c in ps if k.startswith("ask.")))
-        add("over", int(f) - 1, "other work", sum(c >= 390 for k, c in ps if not k.startswith("ask.")))
+        add("over", int(f) - 1, "questions", sum(c >= 390 for k, c in ps if is_question(k)))
+        add("over", int(f) - 1, "other work", sum(c >= 390 for k, c in ps if not is_question(k)))
     import stop_gates
     recent, top = {}, {}
     for f, u, what in stop_gates.orders_of(g00)[0] or ():
@@ -2414,7 +2414,7 @@ def decisions(text, cfg):
     # those about walking distance, then who asked most walks. `ask.walk@X` is `ask.walk` split by asker, never added to it
     asks = []
     for g in L.all(r"\[ANV-TIME\] f=(\d+) jobs ms/calls: ([^\n]*)", "ANV-TIME"):
-        ps = [(k, int(c)) for k, c in re.findall(r"(\S+?)=\d+/(\d+)", g[1]) if k.startswith("ask.")]
+        ps = [(k, int(c)) for k, c in re.findall(r"(\S+?)=\d+/(\d+)", g[1]) if is_question(k)]
         if ps:
             who = sorted(((c, k.split("@", 1)[1]) for k, c in ps if k.startswith("ask.walk@")), reverse=True)[:3]
             asks.append([int(g[0]) / 30 - 60, sum(c for k, c in ps if "@" not in k), dict(ps).get("ask.walk", 0),
@@ -2553,8 +2553,9 @@ def loglines(run, tag):
 # perf_check's limits on calls a game minute (tools/perf_check.py): any one part under 390 (`PART_MAX`; owner, 2026-12-22), all
 # parts together 35,000 a game minute (`ALL_MAX`; owner, 2026-12-10, 250 a second)
 # +20% (the owner, 2026-12-14), then to 35,000 (owner, 2026-12-15: "move it form 18000 to 35000"). Read from there, so
-# the page and the gate can't differ
+# the page and the gate can't differ; so too which counts are questions (`calls_gate.is_question`)
 import game_files  # noqa: E402
+from calls_gate import is_question  # noqa: E402
 from perf_check import ALL_MAX, PART_MAX  # noqa: E402
 
 

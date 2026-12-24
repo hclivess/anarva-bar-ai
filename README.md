@@ -1352,8 +1352,9 @@ is not committed (what was tested is then not what goes out) and a commit whose 
 2026-12-24 main stood for minutes on commits that didn't, as one line had been tested but never committed.
 
 #### `calls_gate.py`: nothing 390 times a game minute, on a late game
-Replays v1a80's tape to 31:11 and v1a94's to 41:55 through the current code. Fails when the questions at all doors together
-(`ask.*`) pass `perf_check.ALL_MAX` in a minute, and on every part or inner question at `perf_check.PART_MAX`
+Replays v1a80's tape to 31:11 and v1a94's to 41:55 through the current code. Fails when all questions together
+pass `perf_check.ALL_MAX` in a minute (every count `Brain::tally` makes, by any name, read from the core's source:
+`is_question`, which the live page uses too), and on every part or inner question at `perf_check.PART_MAX`
 in any minute, worst first, with its peak minute, how many minutes were at the limit and the total. `--log <file>` reads
 a log already replayed. `gate.py` runs it before the memory game: the older checks came after a won game, and were
 never reached by a version that lost it.

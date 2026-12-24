@@ -23,6 +23,36 @@ import perf_check  # noqa: E402
 # which recorded games it is read on, a tool setting: long tapes of the game version now played, one crowded, one losing late
 GAMES = [("runs/v1a80/g00:0", "31:11"), ("runs/v1a94/g00:0", "41:55")]
 SHOWN = 40
+BRAIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "core-rs", "src")
+
+
+def tallied(src):
+    """(every count's name in `src`, the calls of `Brain::tally` whose name can't be read there)"""
+    calls = re.findall(r"(?<!fn )\btally\(\s*([^)]*)\)", re.sub(r"//[^\n]*", "", src))
+    named = [re.fullmatch(r'"([^"]+)",?\s*', c) for c in calls]
+    return {m.group(1) for m in named if m}, [c for c, m in zip(calls, named) if not m]
+
+
+def counts():
+    """`tallied` over the whole core: the total's own list, so a new count is in it the day it is written"""
+    src = []
+    for d, _, fs in os.walk(BRAIN):
+        for f in sorted(fs):
+            if f.endswith(".rs"):
+                with open(os.path.join(d, f), encoding="utf-8") as h:
+                    src.append(h.read())
+    return tallied("\n".join(src))
+
+
+COUNTED = counts()[0]
+
+
+def is_question(k):
+    """Whether a part of the `[ANV-TIME] jobs` line is a question, or a door's share by who asked: whatever the core counts
+    with `Brain::tally`, and every `ask.*` (a log of an older core has names this one dropped). Told by the name `ask.`
+    alone, a kept plan's walks read as `plan.leg` left the total: v1a80 read 232,646 in its worst minute with 12,365 more
+    counted beside it (2026-12-24)"""
+    return k.startswith("ask.") or k.split("@", 1)[0] in COUNTED
 
 
 def read(text):
@@ -43,8 +73,9 @@ def over(parts):
 
 def doors(parts):
     """(most questions at all the doors together in one minute, that minute's frame, minutes over `ALL_MAX`): a door's own
-    count (`ask.walk`), without its shares by who asked (`ask.walk@tower`), which it holds already"""
-    sums = {f: sum(n for _, n, k in ps if k.startswith("ask.") and "@" not in k) for f, ps in parts.items()}
+    count (`ask.walk`), without its shares by who asked (`ask.walk@tower`), which it holds already. Which parts are
+    questions: `is_question`"""
+    sums = {f: sum(n for _, n, k in ps if is_question(k) and "@" not in k) for f, ps in parts.items()}
     peak, at = max(((n, f) for f, n in sums.items()), default=(0, 0))
     return peak, at, sum(n > perf_check.ALL_MAX for n in sums.values())
 
