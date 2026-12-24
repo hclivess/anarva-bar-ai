@@ -752,6 +752,8 @@ pub struct Brain {
     /// when the first can be at a place, kept over one slow pass (`est::arrive`): their armed units, our guards, their
     /// builders
     pub arrivals: std::cell::RefCell<[Option<(i32, std::rc::Rc<est::arrive::Arrivals>)>; 4]>,
+    /// who is first at the fields of wrecks a lab's constructors are weighed by, by the piece of ground (`reclaim_fills`)
+    pub field_firsts: std::cell::RefCell<est::arrive::Firsts>,
     /// the owner's hard rules broken (`cause`; 2026-12-12), the game ends on any: work done for no engine event
     /// (`[ANV-UNBOUND]`), an engine question outside the one world read (`[ANV-READER]`), an order outside the one
     /// decision round (`[ANV-DECIDER]`)
@@ -1978,6 +1980,7 @@ impl Brain {
             remarks: Default::default(),
             home_walks: Default::default(),
             arrivals: Default::default(),
+            field_firsts: Default::default(),
             com_covers: Default::default(),
             breaches: Default::default(),
             // the first pass answers the engine's init, under which the brain is made (`engine::start`)

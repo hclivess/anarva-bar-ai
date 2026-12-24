@@ -100,6 +100,33 @@ fn first_of(k: &Walkers, co: &Coarse, w: usize, h: usize, p: Vec3) -> f32 {
     len.max(gap(near)) / k.speed
 }
 
+/// Who is first at a field of wrecks, kept by the piece of ground it lies in for the time a decision stands
+/// (`REDECIDE_FRAMES`). The arrival search tells the pieces apart and nothing finer, so every kind of constructor weighed
+/// reads one answer: each asked for itself at its own middle of the same fields, 12 kinds came to 331,334 questions in
+/// 42 minutes and 17,285 in the worst one (v1a94, Pinewood Derby, minute 35); by the piece, 11,327 and 371, and 4% of the
+/// answers another than asked anew. For what a lab's constructor is worth alone: the builder that walks to a wreck asks
+/// at its own place and time (`Brain::reclaim_best`)
+#[derive(Default)]
+pub struct Firsts {
+    /// the piece: (the frame asked, their first's seconds, our first guard's where it was asked)
+    kept: std::collections::BTreeMap<(i32, i32), (i32, f32, Option<f32>)>,
+}
+
+impl Firsts {
+    /// Whether a foe is at `p` within `by` seconds and before our guards: `foe` asked once a piece, `ours` only where a
+    /// foe could be in time. Answers past their time are let go, so what is kept is the fields weighed lately
+    fn theirs(&mut self, now: i32, p: Vec3, by: f32, foe: impl FnOnce() -> f32, ours: impl FnOnce() -> f32) -> bool {
+        let at = crate::brain::ground::area_of(&p);
+        let stands = |f: i32| now - f < crate::brain::army::REDECIDE_FRAMES;
+        if !self.kept.get(&at).is_some_and(|k| stands(k.0)) {
+            self.kept.retain(|_, k| stands(k.0));
+            self.kept.insert(at, (now, foe(), None));
+        }
+        let Some(k) = self.kept.get_mut(&at) else { return false };
+        k.1 <= by && *k.2.get_or_insert_with(ours) >= k.1
+    }
+}
+
 /// The lesser of two answers, each with the least it can be: the one that can be less is asked first, the other only where it
 /// could still be under it (`Brain::come_first`)
 fn first_of_two(a: (f32, impl FnOnce() -> f32), b: (f32, impl FnOnce() -> f32)) -> f32 {
@@ -182,6 +209,12 @@ impl Brain {
     /// The armed enemies we know as one arrival map (`foe_reach`)
     fn foes_now(&self, g: &Game) -> Rc<Arrivals> {
         self.arrivals(0, || Arrivals::new(self.foes_reaching(g).into_iter().filter_map(|f| self.def(f.3).map(|d| (f.0, f.1, f.2, d)))))
+    }
+
+    /// Whether a foe takes the field at `p` from a worker done there in `by` seconds, our guards not there before it
+    /// (`Firsts`)
+    pub(crate) fn field_lost(&self, g: &Game, p: Vec3, by: f32) -> bool {
+        self.field_firsts.borrow_mut().theirs(g.frame, p, by, || self.foe_reach(g, p), || self.our_guard_reach(p))
     }
 
     /// The least `foe_reach` can be at `p`, by the line: says where it need not be asked, as its answer would change nothing
@@ -283,6 +316,38 @@ mod arrive_tests {
         let g = Ground::new(slope, W, &[], [(1, m)].into_iter().collect());
         let c = Rc::new(g.coarse(1, 2 * BLOCK).expect("the bot's pieces"));
         (g, c)
+    }
+
+    /// Twelve kinds weighing 40 fields of one piece each ask 40 times, not 480, and a field no foe reaches in time asks
+    /// nothing of our guards
+    #[test]
+    fn a_field_is_asked_once_for_every_kind() {
+        let (mut foe, mut ours) = (0, 0);
+        let mut f = Firsts::default();
+        for kind in 0..12 {
+            for i in 0..40 {
+                let p = at(512.0 * i as f32 + kind as f32, 100.0);
+                let far = i % 2 == 0;
+                let lost = f.theirs(kind, p, 60.0, || { foe += 1; if far { 500.0 } else { 20.0 } }, || { ours += 1; 90.0 });
+                assert_eq!(lost, !far);
+            }
+        }
+        assert_eq!((foe, ours), (40, 20));
+    }
+
+    /// The opposite case: a foe that comes is seen once the answer's time is over, a field our guards reach first stays
+    /// ours, a slower worker is told of the foe a quicker one is done before, and what is past is let go
+    #[test]
+    fn a_kept_answer_ends_and_judges_each_worker() {
+        let life = crate::brain::army::REDECIDE_FRAMES;
+        let mut f = Firsts::default();
+        assert!(!f.theirs(0, at(10.0, 10.0), 60.0, || f32::INFINITY, || 0.0));
+        assert!(f.theirs(life, at(10.0, 10.0), 60.0, || 5.0, || 30.0), "a foe is there now");
+        assert!(!f.theirs(2 * life, at(10.0, 10.0), 60.0, || 5.0, || 2.0), "our guards are first");
+        assert!(!f.theirs(3 * life, at(10.0, 10.0), 30.0, || 45.0, || 90.0), "done before it comes");
+        assert!(f.theirs(3 * life, at(20.0, 10.0), 60.0, || 0.0, || 90.0), "the slower one is caught");
+        f.theirs(9 * life, at(5000.0, 10.0), 60.0, || 0.0, || 0.0);
+        assert_eq!(f.kept.len(), 1);
     }
 
     // A place on the test ground

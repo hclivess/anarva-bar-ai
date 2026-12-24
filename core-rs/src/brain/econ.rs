@@ -13688,8 +13688,8 @@ impl Brain {
             // a foe there before the work ends takes the worker, not the wreck, unless our fighters cover the wreck before
             // it comes: it meets our guns first, as their builders do in the deny test (rez02: 262 of 270 wrecks out for
             // a foe, the field our army held among them; 3 raises a game)
-            let foe = self.foe_reach(g, p);
-            if foe <= build + walk + work && self.our_guard_reach(p) >= foe {
+            // (asked once a piece of ground for every kind weighed, `est::arrive::Firsts`)
+            if self.field_lost(g, p, build + walk + work) {
                 out(3);
                 continue;
             }
