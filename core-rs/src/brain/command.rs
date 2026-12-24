@@ -10,6 +10,7 @@
 //! `[HARNESS] STOP apart`; a real game and the install by `tools/stop_gates.py` apart).
 
 use super::econ::Pick;
+use super::est::walk::nearest_of;
 use super::{Brain, FPS};
 use crate::game::{Game, Handed, Vec3};
 use crate::world::Job;
@@ -36,6 +37,29 @@ pub(crate) enum Work {
 /// jobs by it, so a builder goes where its time buys the most for the side (e224, one decision over all builders)
 fn rate(j: &Pick) -> f32 {
     j.value / j.busy.max(1.0 / FPS)
+}
+
+/// The job worth most a second to a builder where it stands, and the seconds it takes: of equals the last, none that no
+/// way leads to. `pay`: what each is worth, its seconds to build, and the least its walk can take (the line); `walk(i)`
+/// the seconds of the walk itself. Worth over the least seconds is the most a job can come to, so they are walked to from
+/// the most down and the rest are left once none can beat the best one walked to: the same job as walking to them all,
+/// which `Brain::split` did for every builder of the crew each time one was free again (v1a80 replayed: 7,216 walks in
+/// its worst minute, 58,211 to 31:11)
+fn best_paid(pay: &[(f32, f32, f32)], walk: impl Fn(usize) -> f32) -> Option<(usize, f32)> {
+    let last = pay.len().checked_sub(1)?;
+    // (the least of what is lost a second, for `nearest_of`; no way is past every one that has one)
+    let owed = |i: usize, busy: f32| if busy.is_finite() { -(pay[i].0 / busy.max(1.0 / FPS)) } else { f32::INFINITY };
+    let took = vec![std::cell::Cell::new(f32::INFINITY); pay.len()];
+    let (owes, n) = nearest_of(
+        pay.len(),
+        |n| owed(last - n, pay[last - n].2 + pay[last - n].1),
+        |n| {
+            let i = last - n;
+            took[i].set(walk(i) + pay[i].1);
+            owed(i, took[i].get())
+        },
+    )?;
+    (owes < f32::INFINITY).then(|| (last - n, took[last - n].get()))
 }
 
 /// What command gave one unit to do
@@ -457,19 +481,19 @@ impl Brain {
                 continue;
             };
             let list = offers.get(&u).map(|o| &o.jobs).or(held.get(&u)).unwrap_or(&empty);
-            let best = list
-                .iter()
-                .filter(|j| j.value > 0.0)
-                .map(|j| (j, self.work(j)))
+            let mut open: Vec<(Vec3, Work)> = Vec::new();
+            let mut pay: Vec<(f32, f32, f32)> = Vec::new();
+            for j in list.iter().filter(|j| j.value > 0.0) {
+                let (k, Some(jd)) = (self.work(j), self.def(j.def)) else { continue };
                 // a need a busy builder's plan answers was in the prices of the free ones: it takes it from nobody
-                .filter(|(_, k)| !owner.contains_key(k) && (offers.contains_key(&u) || matches!(k, Work::Site(..))))
-                .filter_map(|(j, k)| {
-                    let busy = self.travel_line_secs(d, at, j.pos) + self.def(j.def)?.build_time / d.build_speed;
-                    busy.is_finite().then_some((j.value / busy.max(1.0 / FPS), busy, j.pos, k))
-                })
-                .max_by(|a, b| a.0.total_cmp(&b.0));
-            match best {
-                Some((_, busy, pos, k)) => {
+                if !owner.contains_key(&k) && (offers.contains_key(&u) || matches!(k, Work::Site(..))) {
+                    open.push((j.pos, k));
+                    pay.push((j.value, jd.build_time / d.build_speed, self.line_own(d, at, j.pos, d.build_distance)));
+                }
+            }
+            // the one worth most a second, walked to from the one that could be worth most by its line (`best_paid`)
+            match best_paid(&pay, |i| self.travel_line_secs(d, at, open[i].0)).map(|(i, busy)| (open.swap_remove(i), busy)) {
+                Some(((pos, k), busy)) => {
                     owner.insert(k, u);
                     crew[w] = (u, t + busy.max(1.0 / FPS), pos);
                 }
@@ -742,6 +766,57 @@ fn high_low(on: &[([f32; 2], bool, bool)], budget: [f32; 2]) -> (Vec<bool>, [f32
         })
         .collect();
     (lows, used)
+}
+
+#[cfg(test)]
+mod best_paid_tests {
+    use super::*;
+    use std::cell::Cell;
+
+    /// The way `Brain::split` picked before: every job walked to, the last of the equal best
+    fn by_all(pay: &[(f32, f32, f32)], walk: impl Fn(usize) -> f32) -> Option<(usize, f32)> {
+        (0..pay.len())
+            .filter_map(|i| {
+                let busy = walk(i) + pay[i].1;
+                busy.is_finite().then_some((pay[i].0 / busy.max(1.0 / FPS), i, busy))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|x| (x.1, x.2))
+    }
+
+    // The failure it holds off: every open job walked to for every builder of the crew at each of its turns, 58,211 walks
+    // to 31:11 of v1a80. 40 sites a walk apart, of two worths, some behind a cliff, some with no way: the same job, for
+    // a quarter of the walks
+    #[test]
+    fn the_split_walks_only_to_what_can_pay_most() {
+        let asked = Cell::new(0usize);
+        for c in 0..50usize {
+            let line = |i: usize| (i as f32 * 120.0 - c as f32 * 90.0).abs() / 40.0;
+            let walk = |i: usize| match i % 9 {
+                4 => f32::INFINITY,
+                7 => line(i) * 3.0,
+                _ => line(i) * 1.1,
+            };
+            let pay: Vec<(f32, f32, f32)> = (0..40).map(|i| (if i % 5 == 0 { 900.0 } else { 600.0 }, 20.0, line(i))).collect();
+            let got = best_paid(&pay, |i| {
+                asked.set(asked.get() + 1);
+                walk(i)
+            });
+            assert_eq!(got, by_all(&pay, walk), "builder {c}");
+        }
+        assert!(asked.get() < 2000 / 4, "{} walks of 2000", asked.get());
+    }
+
+    // The opposite: what the line favours is not taken where its walk pays less, a far job worth more is, the last of
+    // equals is, and none where no way leads to any
+    #[test]
+    fn the_nearest_by_the_line_is_not_what_pays_most() {
+        assert_eq!(best_paid(&[(100.0, 10.0, 0.0), (100.0, 10.0, 5.0)], |i| [50.0, 5.0][i]), Some((1, 15.0)));
+        assert_eq!(best_paid(&[(100.0, 10.0, 0.0), (1000.0, 10.0, 40.0)], |i| [0.0, 40.0][i]), Some((1, 50.0)));
+        assert_eq!(best_paid(&[(100.0, 10.0, 0.0), (100.0, 10.0, 0.0)], |_| 5.0), Some((1, 15.0)));
+        assert_eq!(best_paid(&[(100.0, 10.0, 0.0), (100.0, 10.0, 0.0)], |_| f32::INFINITY), None);
+        assert_eq!(best_paid(&[], |_| 0.0), None);
+    }
 }
 
 #[cfg(test)]
