@@ -8909,7 +8909,18 @@ impl Brain {
             let all_ours = standing + army_m;
             let mut rd_best: Vec<(f32, f32, Rd)> = Vec::new();
             if !same {
-                let places: Vec<(&crate::world::Own, &Def, bool, f32, f32)> = self
+                // (our walk to each asked at its first raider that could make it a meeting, not before one is there: every
+                // place of ours was walked to on each pass, 155,718 walks of v1a80 replayed to 31:11)
+                struct Place<'a> {
+                    o: &'a crate::world::Own,
+                    od: &'a Def,
+                    ours_com: bool,
+                    hp: f32,
+                    /// the length of the body's longest walk to it, and what losing it costs
+                    len: std::cell::OnceCell<f32>,
+                    worth: std::cell::OnceCell<f32>,
+                }
+                let places: Vec<Place> = self
                     .world
                     .own
                     .values()
@@ -8918,12 +8929,20 @@ impl Brain {
                         self.def(o.def)
                             .filter(|od| !od.mobile || (od.builder && !od.is_armed()) || ours_com)
                             .map(|od| {
-                                let t = self.walk_group(body_defs.iter().copied(), o.pos, c, 0.0, speed);
                                 let hp = if o.hp > 0.0 { o.hp } else { od.health };
-                                (o, od, ours_com, t, hp)
+                                Place { o, od, ours_com, hp, len: Default::default(), worth: Default::default() }
                             })
                     })
                     .collect();
+                // the body's seconds until a place is within `reach` of it (the group's walk at a speed of 1 is its length)
+                let ours_to = |p: &Place, reach: f32| -> f32 {
+                    let straight = p.o.pos.d2(&c);
+                    if straight <= reach {
+                        return 0.0;
+                    }
+                    let len = *p.len.get_or_init(|| self.walk_group(body_defs.iter().copied(), p.o.pos, c, 0.0, 1.0));
+                    crate::brain::est::walk::secs_over(len, straight, reach, speed)
+                };
                 let mut dps_of: crate::det::HashMap<(i32, i32), f32> = Default::default();
                 for e in self
                     .world
@@ -8961,20 +8980,42 @@ impl Brain {
                     // that order: once the best a place could be worth can't pass the raider's runner-up, nor can any
                     // after it, and their guards are not worked out. In the places' own order the runner-up rose late
                     // and `rd.guard` ran 26,515 times a game minute (v1a01 replayed, 22:00: 31 a pass, 841 passes)
-                    let mut cands = Vec::new();
-                    for (pi, &(o, od, ours_com, t, hp)) in places.iter().enumerate() {
-                        let dps = *dps_of
-                            .entry((d.id, od.id))
-                            .or_insert_with(|| self.defs.dps(d, od));
+                    // - and so are the walks: a place's save on the raider's straight line there is never under its save on
+                    // the walk, so the places are walked to from the greatest of those down (`by_walk`), and the raider's way
+                    // is asked of none that can't pass the runner-up. Each raider was walked to every place of ours, three
+                    // times over (v1a80 replayed to 31:11: 120,099 walks, 22,762 in one minute)
+                    // the raider itself is ours too only if it can't run: slower than us, or it must stand to kill
+                    let catch = if d.speed < speed { d.value(self.defs.e_per_m) } else { 0.0 };
+                    let dps_at: Vec<(f32, f32)> = places
+                        .iter()
+                        .map(|p| {
+                            let dps = *dps_of.entry((d.id, p.od.id)).or_insert_with(|| self.defs.dps(d, p.od));
+                            // (a finished Solar closes under the fire: `Def::kill_secs`; met in time where it was given up before)
+                            (dps, if p.o.done { p.od.kill_secs(p.hp, dps) } else { p.hp / dps })
+                        })
+                        .collect();
+                    let worth_of = |p: &Place| *p.worth.get_or_init(|| self.building_worth(p.od, &p.o.pos));
+                    // what each place walked to came to: our travel, the raider's time to kill it, the share of the disc, the loss
+                    let read: std::cell::RefCell<crate::det::HashMap<usize, (f32, f32, f32, f32)>> = Default::default();
+                    let most = |pi: usize| -> f32 {
+                        let p = &places[pi];
+                        let (dps, falls) = dps_at[pi];
                         if dps <= 0.0 {
-                            continue;
+                            return f32::INFINITY;
                         }
-                        // (a finished Solar closes under the fire: `Def::kill_secs`; met in time where it was given up before)
-                        let falls = if o.done { od.kill_secs(hp, dps) } else { hp / dps };
-                        let t_kill = self.walk_own(d, e.pos, o.pos, d.range_ground) + falls;
-                        if t >= t_kill {
-                            continue;
+                        // the commander's loss is at most the game (below)
+                        let lost = if p.ours_com { all_ours + p.od.value(self.defs.e_per_m) } else { worth_of(p) };
+                        let soonest = self.line_own(d, e.pos, p.o.pos, d.range_ground) + falls;
+                        -(lost + catch) / soonest.max(1.0 / FPS)
+                    };
+                    // INFINITY for a place that is no meeting, which the walk over them never hands out
+                    let save = |pi: usize| -> f32 {
+                        let &Place { o, od, ours_com, hp, .. } = &places[pi];
+                        let (dps, falls) = dps_at[pi];
+                        if dps <= 0.0 {
+                            return f32::INFINITY;
                         }
+                        let t = ours_to(&places[pi], 0.0);
                         // a raider met at the building (not hunted where it is: unseen, or faster than us) is met there the tick
                         // waiting longer would leave the body too late - its walk into reach from the nearest place it may be,
                         // against ours, a decision tick for each side's step between looks. Sent at once, every raider 40 s out
@@ -8985,18 +9026,20 @@ impl Brain {
                         // (the next look is the army's next round, `REDECIDE_FRAMES` on)
                         let wait_s = (REDECIDE_FRAMES + 2 * super::SLOW) as f32 / FPS;
                         let hunted = d.speed < speed && (e.los || e.radar);
-                        if !hunted && !ours_com && t + wait_s < self.walk_own(d, o.pos, e.pos, d.range_ground + u) {
-                            continue;
+                        // (on the line first: a raider that far off waits whatever its way is)
+                        if !hunted && !ours_com && t + wait_s < self.line_own(d, o.pos, e.pos, d.range_ground + u) {
+                            return f32::INFINITY;
+                        }
+                        let straight = e.pos.d2(&o.pos);
+                        let len = if straight <= d.range_ground { straight } else { self.walk_len(d, e.pos, o.pos) };
+                        let way = |reach: f32| crate::brain::est::walk::secs_over(len, straight, reach, d.speed);
+                        let t_kill = way(d.range_ground) + falls;
+                        if t >= t_kill || !hunted && !ours_com && t + wait_s < way(d.range_ground + u) {
+                            return f32::INFINITY;
                         }
                         // the share of where it may be from which it reaches the building by the time we arrive
                         let reach = d.range_ground + d.speed * t;
                         let w = if u > reach { (reach / u).powi(2) } else { 1.0 };
-                        // the raider itself is ours too only if it can't run: slower than us, or it must stand to kill
-                        let catch = if d.speed < speed {
-                            d.value(self.defs.e_per_m)
-                        } else {
-                            0.0
-                        };
                         // the army is held there until the raider could have killed it (t_kill, past our arrival): that is the
                         // time the save takes, not our travel alone - over the travel a building the army already stands at was
                         // worth any attack's metal per second (rs051: ratio 1.43 and 14 units, intercept at our own extractors
@@ -9008,13 +9051,13 @@ impl Brain {
                         // place; it beat Grunts alone at 2:43)
                         let lost = if ours_com {
                             let _t = super::econ::TimeOnDrop::new(self, "rd.com");
-                            let walk = self.walk_own(d, e.pos, o.pos, d.range_ground);
+                            let walk = way(d.range_ground);
                             let them = guard(o.pos, walk);
                             // the commander's post, likewise, the tick waiting longer would leave the body too late: the raiders'
                             // walk and their time on its hp (vs95 f=25207: 8 posts at (1154,4066) for Thuds `t_raider=42`,
                             // `t_back=19`, the commander's time to die 117-124 s)
                             if t + wait_s < walk + hp / them.dps.max(dps) {
-                                continue;
+                                return f32::INFINITY;
                             }
                             let mine = self.force_of(&[(od.id, 1.0)], &[(d.id, 1.0)]).strength();
                             let ts = them.strength();
@@ -9035,32 +9078,34 @@ impl Brain {
                                 game * (1.0 - (ts_wo / ts.max(f32::EPSILON)).powi(2)).max(0.0)
                             }
                         } else {
-                            self.building_worth(od, &o.pos)
+                            worth_of(&places[pi])
                         };
                         // what the save is worth at best, our army keeping all of itself: a pair that can't pass the
                         // raider's runner-up even so changes nothing below, and its guard is not worked out
-                        let ub = (lost + catch) * w / t_kill.max(1.0 / FPS);
-                        cands.push((ub, pi, o, od, ours_com, t, t_kill, dps, w, catch, lost));
-                    }
-                    cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-                    for (ub, _, o, od, ours_com, t, t_kill, dps, w, catch, lost) in cands {
-                        if top.is_some_and(|(_, v2, _)| ub <= v2) {
-                            break;
+                        read.borrow_mut().insert(pi, (t, t_kill, w, lost));
+                        -(lost + catch) * w / t_kill.max(1.0 / FPS)
+                    };
+                    by_walk(places.len(), most, save, |ub, pi| {
+                        if !ub.is_finite() || top.is_some_and(|(_, v2, _)| -ub <= v2) {
+                            return false;
                         }
+                        let &Place { o, od, ours_com, .. } = &places[pi];
+                        let Some((t, t_kill, w, lost)) = read.borrow().get(&pi).copied() else { return true };
+                        let dps = dps_at[pi].0;
                         // they walk toward the save only once they know of it: when the raider at the building first
                         // sees ours coming, its sight short of our walk there - as the post below counts it. From our
                         // first step, their whole army read as arriving at every extractor of ours and no save paid:
                         // v1a01 12:00-19:00, 16 extractors killed by single Grunts and Blitzes in our sight, never
                         // targeted, 248 `defend` ticks with `front ... army=3000-6400` at each against ours=4539 (their
                         // army 4675 metal, ours 4608: harness f=27000)
-                        let react = self.walk_group(body_defs.iter().copied(), o.pos, c, d.los, speed);
+                        let react = ours_to(&places[pi], d.los);
                         let gs = *gs_at.entry((o.id, d.id)).or_insert_with(|| {
                             let _t = super::econ::TimeOnDrop::new(self, "rd.guard");
                             guard_react(o.pos, t, react, None).strength()
                         });
                         let keep = 1.0 - (gs / ours.strength().max(f32::EPSILON)).powi(2);
                         if keep <= 0.0 {
-                            continue;
+                            return true;
                         }
                         // a building our towers and commander hold against what can meet them there needs no army, and its
                         // save is no reason to cover the raider: picked as its best meeting place, the post went out `n=0`
@@ -9079,7 +9124,7 @@ impl Brain {
                                 }
                             });
                             if held > 0.0 && held > gs {
-                                continue;
+                                return true;
                             }
                         }
                         // less what the body loses winning there, by the square law as an attack counts it (`loss`
@@ -9093,7 +9138,7 @@ impl Brain {
                         // held the army in intercept and so kept it from ever looking at their side (rs056: corfav#6110 unseen,
                         // v=0.0, 162 of 283 target changes; n_att=0 all game - no building of theirs was ever seen)
                         if v <= 0.0 {
-                            continue;
+                            return true;
                         }
                         // the raider's best place (its first at the highest value) and the value of its next: what the passes
                         // below compare, as the walk over every pair did
@@ -9106,7 +9151,8 @@ impl Brain {
                             Some((v1, v2, _)) => top = Some((v, v1.max(v2), pair)),
                             None => top = Some((v, 0.0, pair)),
                         }
-                    }
+                        true
+                    });
                     if let Some(t) = top {
                         rd_best.push(t);
                     }
