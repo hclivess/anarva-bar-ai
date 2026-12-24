@@ -1086,7 +1086,8 @@ def dress(run, got, gates=None):
     over = {"runs": names, "maps": {r: mapname(r) for r in names}, "outcomes": {r: outcome(r) for r in names},
             "live": [r for r in names if not r.startswith("sim/") and playing(r)]}
     if D.get("status") != "no log":
-        over.update(version=version(run), notes=notes(run), gates=gates or gates_kept(run))
+        over.update(version=version(run), notes=notes(run), gates=gates or gates_kept(run),
+                    measured=question_counts.load())   # the replayed counts: a new one works no finished game out again
         if D["status"] in ("live", "silent"):
             over["status"] = "live" if playing(run) else "silent"
     was = _DRESSED.get(run)
@@ -2290,6 +2291,20 @@ DECIDED = (("carried out", "a job given"), ("outvalued", "another job worth more
            ("more thrown", "more thrown away than short"), ("no job for it", "no job for it"), ("no decision left", "nothing left to decide"))
 
 
+def asked_by(L):
+    """[minute's end frame, the parts with their calls, the names among them that are questions] of every `[ANV-TIME] jobs`
+    line. A question is told by the log itself (`question_counts.asked_names`) as well as by the core's own list: a log of
+    another version than the checkout's holds kinds the list doesn't know, and the page left them out (owner, 2026-12-24:
+    "reflect all the hidden questions on the site" / "leave nothing out")"""
+    got = [(int(f), jobs) for f, jobs in L.all(r"\[ANV-TIME\] f=(\d+) jobs ms/calls: ([^\n]*)", "ANV-TIME")]
+    names = set().union(*(question_counts.asked_names(jobs) for _, jobs in got)) if got else set()
+    out = []
+    for f, jobs in got:
+        ps = [(k, int(c)) for k, c in re.findall(r"(\S+?)=\d+/(\d+)", jobs)]
+        out.append((f, ps, {k for k, _ in ps if k.split("@", 1)[0] in names or is_question(k)}))
+    return out
+
+
 def churn(L, g00):
     """The work done over again, by game minute, for the page's charts (owner, 2026-12-23: "Just like questions per
     minute, make sure that every other possible part of the churn is well charted on that site"). Every list is
@@ -2327,18 +2342,30 @@ def churn(L, g00):
             add("rounds", f, "rounds")
     for f, mode in L.all(r"\[ANV-STANCE\] f=(\d+) squad=\S+ n=\d+ at=\S+ (\w+)", "ANV-STANCE"):
         add("squads", f, mode)
-    for f, jobs in L.all(r"\[ANV-TIME\] f=(\d+) jobs ms/calls: ([^\n]*)", "ANV-TIME"):
-        # the line is written at the minute's end. `ask.<kind>@<who>` splits `ask.<kind>`, so each chart reads one of the two
-        ps = [(k, int(c)) for k, c in re.findall(r"(\S+?)=\d+/(\d+)", jobs)]
+    # every kind and every asker of the game, none left out: [kind, who ("" for the kind itself), all, worst minute's, that
+    # minute, minutes at the limit]; the distance checks a minute (`dist`), which only a version that counts them logs:
+    # without them the page says "not counted", never 0
+    asked, dist = {}, []
+    for f, ps, names in asked_by(L):
+        # the line is written at the minute's end. `<kind>@<who>` splits `<kind>`, so each chart reads one of the two
         for k, c in ps:
-            if c and k.startswith("ask.walk@"):
-                add("walkers", int(f) - 1, k[9:], c)
-            elif c and is_question(k) and "@" not in k:
-                add("kinds", int(f) - 1, k.removeprefix("ask."), c)
-            elif c and not is_question(k):
-                add("parts", int(f) - 1, k, c)
-        add("over", int(f) - 1, "questions", sum(c >= 390 for k, c in ps if is_question(k)))
-        add("over", int(f) - 1, "other work", sum(c >= 390 for k, c in ps if not is_question(k)))
+            kind, _, who = k.removeprefix("ask.").partition("@")
+            if k == "distance":
+                dist.append([(f - 1) // 1800, c])
+            elif c and k in names:
+                a = asked.setdefault((kind, who if "@" in k else ""), [0, 0, 0, 0])
+                a[0] += c
+                a[3] += c >= PART_MAX
+                if c > a[1]:
+                    a[1:3] = [c, (f - 1) // 1800]
+                if "@" not in k:
+                    add("kinds", f - 1, kind, c)
+                else:
+                    add("askers", f - 1, kind + " @ " + who, c)
+            elif c:
+                add("parts", f - 1, k, c)
+        add("over", f - 1, "questions", sum(c >= PART_MAX for k, c in ps if k in names))
+        add("over", f - 1, "other work", sum(c >= PART_MAX for k, c in ps if k not in names))
     import stop_gates
     recent, top = {}, {}
     for f, u, what in stop_gates.orders_of(g00)[0] or ():
@@ -2348,7 +2375,7 @@ def churn(L, g00):
             while f - q[0] >= stop_gates.CHURN_FRAMES:
                 q.pop(0)
             top[f // 1800] = max(top.get(f // 1800, 0), len(q))
-    rows = {k: [] for k in ("back", "plans", "decided", "wasted", "rounds", "squads", "kinds", "walkers", "parts", "over")}
+    rows = {k: [] for k in ("back", "plans", "decided", "wasted", "rounds", "squads", "kinds", "askers", "parts", "over")}
     for k, by in out.items():
         # a chart shows a handful of names: the game's largest are kept, the rest are one
         total = {}
@@ -2362,6 +2389,8 @@ def churn(L, g00):
                 what = what if what in keep else "other"
                 c[what] = c.get(what, 0) + n
             rows[k].append([t, c])
+    rows["asked"] = sorted(([k, w, *a] for (k, w), a in asked.items()), key=lambda r: -r[2])
+    rows["dist"] = dist
     rows["one"] = [[t, {"orders": n}] for t, n in sorted(top.items())]
     rows["slow"] = [[(int(f) - 1) // 1800, int(w), int(o)] for f, w, o in
                     L.all(r"\[ANV-TIME\] f=(\d+) ms per minute: [^\n]*? worst=(\d+) over=(\d+)", "ANV-TIME")]
@@ -2413,11 +2442,11 @@ def decisions(text, cfg):
     # questions per minute to the live website too, so I can track it on the replays"): the minute's start, all of them,
     # those about walking distance, then who asked most walks. `ask.walk@X` is `ask.walk` split by asker, never added to it
     asks = []
-    for g in L.all(r"\[ANV-TIME\] f=(\d+) jobs ms/calls: ([^\n]*)", "ANV-TIME"):
-        ps = [(k, int(c)) for k, c in re.findall(r"(\S+?)=\d+/(\d+)", g[1]) if is_question(k)]
+    for f, ps, asked in asked_by(L):
+        ps = [(k, c) for k, c in ps if k in asked]
         if ps:
             who = sorted(((c, k.split("@", 1)[1]) for k, c in ps if k.startswith("ask.walk@")), reverse=True)[:3]
-            asks.append([int(g[0]) / 30 - 60, sum(c for k, c in ps if "@" not in k), dict(ps).get("ask.walk", 0),
+            asks.append([f / 30 - 60, sum(c for k, c in ps if "@" not in k), dict(ps).get("ask.walk", 0),
                          [[k, c] for c, k in who]])
     # queries and events a game minute (owner, 2026-12-08: "the most important chart should be queries per minute" /
     # "another chart: events per minute"): `[ANV-RATE]`; before it was logged, the offline `[ANV-ASK]` count of a sim
@@ -2555,6 +2584,7 @@ def loglines(run, tag):
 # +20% (the owner, 2026-12-14), then to 35,000 (owner, 2026-12-15: "move it form 18000 to 35000"). Read from there, so
 # the page and the gate can't differ; so too which counts are questions (`calls_gate.is_question`)
 import game_files  # noqa: E402
+import question_counts  # noqa: E402
 from calls_gate import is_question  # noqa: E402
 from perf_check import ALL_MAX, PART_MAX  # noqa: E402
 

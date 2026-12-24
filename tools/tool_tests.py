@@ -585,7 +585,7 @@ class LivePage(unittest.TestCase):
 
     # what tools and agents read: these paths and fields stay
 
-    FIELDS = ("anarvas army armyd asks built busy checkrows checks churn dmg euse fac flags flee gates hasmap issues live map maps names notes of "
+    FIELDS = ("anarvas army armyd asks built busy checkrows checks churn dmg euse fac flags flee gates hasmap issues live map maps measured names notes of "
               "outcomes picks plan pts rate result run runs scouts sides stances stand starts statsrc status story swing tape think "
               "tiers topics totals turbines uframe units version wind winners wtiers deaths").split()
 
@@ -621,9 +621,43 @@ class LivePage(unittest.TestCase):
         self.assertEqual(got["decided"], [[1, {"a job given": 3}]])
         self.assertEqual(got["wasted"], [[1, {"same building decided again": 1, "never begun": 1}]])
         self.assertEqual(got["rounds"], [[1, {"rounds": 1}]])
-        self.assertEqual((got["kinds"], got["walkers"]), ([[1, {"walk": 400}]], [[1, {"econ": 400}]]))
+        self.assertEqual((got["kinds"], got["askers"]), ([[1, {"walk": 400}]], [[1, {"walk @ econ": 400}]]))
         self.assertEqual(got["over"], [[1, {"questions": 2, "other work": 1}]])
         self.assertEqual(got["slow"], [[1, 44, 2]])
+
+    def test_every_counted_question_is_shown_and_distance_checks_never_read_as_none(self):
+        """The owner, 2026-12-24: "reflect all the hidden questions on the site" / "leave nothing out". A kind this
+        checkout's core has no name for (`new.kind`, told by its asker beside it) is a question with its asker, a part of
+        our work without one (`army`) is not, and the distance checks are shown as counted; a log without them says nothing
+        of them rather than 0."""
+        self.play("v5")
+        self.put(self.path("v5", "infolog.txt"), "[ANV-TIME] f=3600 jobs ms/calls: army=9/50 new.kind=0/900 "
+                 "new.kind@tower=0/600 new.kind@-=0/300 distance=0/39895840\n", "a")
+        got = self.seen("v5")
+        self.assertEqual(got["churn"]["asked"], [["new.kind", "", 900, 900, 1, 1], ["new.kind", "tower", 600, 600, 1, 1],
+                                                 ["new.kind", "-", 300, 300, 1, 0]])
+        self.assertEqual(got["churn"]["dist"], [[1, 39895840]])
+        self.assertEqual(got["asks"], [[60.0, 900, 0, []]])
+        self.assertEqual([k for _, by in got["churn"]["parts"] for k in by], ["army"])
+        self.play("v6")
+        self.put(self.path("v6", "infolog.txt"), "[ANV-TIME] f=3600 jobs ms/calls: army=9/50\n", "a")
+        self.assertEqual(self.seen("v6")["churn"]["dist"], [])
+
+    def test_a_replayed_count_keeps_every_number_and_only_the_last_askers(self):
+        """tools/question_counts.py, which the page's measured part is drawn from: what is not listed one by one is summed,
+        a version told again replaces itself, and a trace cut short is refused, not kept as a low count"""
+        import question_counts as q
+        text = "[ANV-TIME] f=1800 jobs ms/calls: x=0/5 new.kind=0/7 new.kind@-=0/7 distance=0/%d\n[TRACE] all n=7 again=2 " \
+               "askers=1\n[TRACE] n=7 again=2 worst=7@0 new.kind a.rs:1 in=- for=-\n[DISTANCE] all n=%d lines=2\n"
+        lines = "".join("[DISTANCE] n=%d worst=1@0 a.rs:%d in=-\n" % (n, n) for n in range(1, q.SHOWN + 3))
+        got = q.read(text % (903, 903) + lines + "[PART] n=9 runs=3 in=jobs>lab\n")
+        self.assertEqual((got["min"], got["distances"], got["questions"]), ([[903, 7]], 903, 7))
+        self.assertEqual((got["lines"]["more"], got["lines"]["rest"], got["lines"]["top"][0]), (2, 3, ["a.rs:42", 42]))
+        self.assertEqual((got["kinds"]["top"], got["parts"]["top"]), ([["new.kind a.rs:1", 7, 2]], [["jobs>lab", 9, 3]]))
+        kept = q.add(q.add(q.add([], "a", "1", {"g": dict(got)}), "b", "2", {"g": dict(got)}), "b", "3", {"g": dict(got)})
+        self.assertEqual([(v["version"], v["commit"], "lines" in v["games"]["g"]) for v in kept], [("a", "1", False), ("b", "3", True)])
+        with self.assertRaises(SystemExit):
+            q.read("[ANV-TIME] f=1800 jobs ms/calls: x=0/5\n")
 
     def test_the_api_keeps_its_paths_and_fields(self):
         run = self.play("g1")

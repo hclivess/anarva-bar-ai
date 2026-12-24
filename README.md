@@ -972,7 +972,11 @@ and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
 
 *Churn* charts all the work Anarvā does over again, by game minute (owner, 2026-12-23: "Just like questions per minute, make
 sure that every other possible part of the churn is well charted on that site"; `/api/view/churn`, all from the log, so
-every game that logged a part shows it): the questions by kind and by who asks for walks (`[ANV-TIME] jobs`), units turned back
+every game that logged a part shows it): the questions by kind and by who asks (`[ANV-TIME] jobs`; a question is any name
+that log tells with its asker, `name@who`, so kinds of another version than the checkout's are shown too), the distance checks
+where the version counted them (`churn.dist`; else the page says they were not counted), every kind and every asker in a table
+with none left out (`churn.asked`: kind, who, all, worst minute's, that minute, minutes at 390), what replays of two games
+measured (`/api/view/measured`, from `docs/question_counts.json`, `tools/question_counts.py`), units turned back
 (`[ANV-DITHER]`), new orders to army groups (`[ANV-STANCE]`), orders that came to nothing (`[ANV-ORDER]`: never begun, refused,
 shot down unfinished; `[ANV-DECIDE]`: one building decided twice), builder plans worked out again and why (`[ANV-PLAN]`), what
 builder decisions came to, rounds of command (`[ANV-COMMAND]`), the most orders to one unit in 60 s (the churn gate's count;
@@ -1359,6 +1363,14 @@ jobs`) stay on the wall clock, since a cycle read at every part's entry and exit
 `python -I tools/push_main.py` pushes the commit checked out where it is run. It refuses a tree with a tracked file that
 is not committed (what was tested is then not what goes out) and a commit whose core or examples don't compile. On
 2026-12-24 main stood for minutes on commits that didn't, as one line had been tested but never committed.
+
+#### `question_counts.py`: what replays measured, kept for the live page
+
+`python -I tools/question_counts.py <version> <commit> v1a80=<trace> v1a94=<trace>` reads the output of `decide --trace` on two
+real games and writes `docs/question_counts.json`: distance checks and named questions of every game minute, the totals, and for
+the last version the lines, decisions and kinds that asked (40 of each, the rest summed). The page's *Distance checks measured by
+replaying two games* is drawn from it, on every game, because no game played so far logs its distance checks. It can't see
+distances worked out by hand in the code past `Vec3::d2`. Told again after every cut.
 
 #### `calls_gate.py`: nothing 390 times a game minute, on a late game
 Replays v1a80's tape to 31:11 and v1a94's to 41:55 through the current code. Fails when all questions together

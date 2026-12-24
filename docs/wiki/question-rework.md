@@ -106,6 +106,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | 40a2219 near7 | a raid finds its next building from the nearest (`Left`), instead of measuring all that are left at each step |
 | 40a2219 sight1 | what ours see is kept as a grid of 64-elmo squares (`sight.rs`), changed only where a unit crosses a square, instead of every unit against every place |
 | ef1a539 near8 | metal spots, extractors, sight, defenders at a post, jammer hits and parked enemies are looked up in squares, the search ending once nothing further can change the answer |
+| e9df05f near10 | each fact measured once: a building's edges against its neighbours, lost extractors, starts that are one, an attack's cover, tour guards |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -120,6 +121,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near7 | 231,381,378 | 25,518,362 | 114,020,599 | 5,546,933 |
 | sight1 | 155,930,246 | 17,388,547 | 51,575,685 | 2,805,161 |
 | near8 | 108,384,556 | 13,300,984 | 46,234,537 | 2,456,835 |
+| near10 | 92,990,439 | 10,741,047 | 37,448,017 | 2,288,279 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -131,8 +133,10 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near7 | 2,322,714 | | 1,924,494 | |
 | sight1 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
 | near8 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
+| near10 | 2,302,417 | 998,784 | 1,895,161 | 808,218 |
 
-The limit is 35,000 a minute. After near8 31 of 31 minutes of v1a80 and 40 of 41 of v1a94 are still over it.
+The limit is 35,000 a minute. After near10 31 of 31 minutes of v1a80 and 40 of 41 of v1a94 are still over it.
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with near10's askers by line and by decision.
 
 The largest askers of distances after near8, in millions (lines of ef1a539):
 

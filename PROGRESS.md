@@ -100,8 +100,8 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
 
 - **The counts told until now were wrong.** Only named questions were counted. With every distance counted, two real games
   replayed (v1a80 on Comet Catcher Remake, v1a94 on Pinewood Derby) measured 327.6 and 150.8 million, up to 39.9 million in
-  a minute. Now 108.4 and 46.2 million (231.4 and 114.0, then 155.9 and 51.6 on the way), the worst minute 13.3 million.
-  The limit is 35,000, and 31 of 31 and 40 of 41 minutes are over it. On a branch, not installed, not played. All steps,
+  a minute. Now 93.0 and 37.4 million (231.4 and 114.0, 155.9 and 51.6, 108.4 and 46.2 on the way), the worst minute 10.7
+  million. The limit is 35,000, and 31 of 31 and 40 of 41 minutes are over it. On a branch, not installed, not played. All steps,
   tables and gaps: [question-rework.md](docs/wiki/question-rework.md).
 - **What the distances are measured for, by decision** (`[PART]`, v1a80 replayed to 31:11; an inner part is counted in the
   outer one too). The builders' job list 40.2 million in 679 runs, 59,248 a run; in it the pricing of labs 22.0 million
@@ -112,7 +112,16 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
   before and after a step, which is the same however much is rewritten. It now counts the squares written.
 - **A test that proves less than its commit says.** `a_search_that_stops_early_answers_as_a_full_one` was seen failing with
   `past` and `reached` broken, not with `nearest_in` broken: measuring on past the first answer still passed. The message
-  of ef1a539 claims all three. To be tightened.
+  of ef1a539 claims all three. Tightened in e9df05f: each is counted by itself, and seen failing broken.
+- **Each fact measured once** (near10, e9df05f, same branch, not installed): a building's edges against its neighbours, what
+  killed our extractors, whether two starts are one, an attack's cover in one pass. The builders' job list fell from 40.2 to
+  31.8 million on v1a80 and from 14.5 to 11.6 on v1a94. Tried and hardly worth it: tour guards split into standing and
+  walking, 7.0 to 6.9 million. The new site-order test passed with its sorting removed until it also asked from the other side.
+  Such cuts bring 1.1 to 1.4 times less each; the limit needs decisions that run only when something they read has changed.
+- **The page shows them** (owner: "are those 40 milion questions docunented on the page?"; they were not). *Churn* on the live
+  page now has every kind of question with every asker, and the distance checks of five versions replayed. It also left out
+  kinds this checkout has no name for. A game whose version didn't count its distance checks says so. Still missing: distances
+  worked out by hand in the code, and any count in an installed version.
 - **An advanced lab as a held aim** (`[ANV-LABAIM]`, same branch): set, kept until it stands or an event ends it. In replays
   it acts: v1a80 set 9:16, stood 13:08; v1a94 set 8:06, lost its site 9:10, stood only 26:24. Open: the site is still lost
   to other buildings, the old lab rules it replaces are still in, and it has no gate. Why it was needed: on Angel Crossing
