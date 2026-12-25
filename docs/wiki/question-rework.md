@@ -115,6 +115,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | eff42d2 sites3 | where a radar goes, which spots are open and how far our base reaches worked out once for the side; the nearest site first |
 | 0a9ffd5 undone2 | a job's danger weighed only while the job is still worth something |
 | 2ff97cc walks1 | a walk length kept with the thing it belongs to |
+| 39c2755 turn1 | each stop of a raid measured once |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -138,6 +139,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | sites3 | 75,279,250 | 7,412,787 | 33,901,868 | 2,090,022 |
 | undone2 | 73,578,920 | 6,757,561 | 30,356,829 | 1,982,896 |
 | walks1 | 73,166,584 | 6,731,909 | 30,113,248 | 1,968,600 |
+| turn1 | 67,761,062 | 6,352,912 | 29,153,764 | 1,915,704 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -158,10 +160,40 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | sites3 | 1,758,401 | 673,840 | 1,286,869 | 396,036 |
 | undone2 | 1,689,592 | 651,962 | 1,156,656 | 356,100 |
 | walks1 | 1,478,365 | 491,159 | 1,075,617 | 282,590 |
+| turn1 | 1,458,946 | 472,176 | 1,065,228 | 272,636 |
 
-The limit is 35,000 a minute. After walks1 the distances break it in 31 of 31 minutes of
+The limit is 35,000 a minute. After turn1 the distances break it in 31 of 31 minutes of
 v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 19 and 3 (near11: 22 and 26).
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with walks1's askers by line and by decision.
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with turn1's askers by line and by decision.
+
+**turn1: each stop of a raid is measured once** (`brain/econ.rs` `turn_in`, `may_yet_be_first`, `pass_in`).
+
+- **Decision changed: none.** To say when a raid gets to a place, every known way of theirs is followed stop by stop, and the
+  distance from a stop to the place was measured up to four times: for the bound, for the reach, and at both ends of the
+  pass. It is now measured once and handed on to the next stop.
+- **Who reads it:** every price that asks when a raid gets there: extractor spots, towers, held places, builders' jobs.
+- **Showing case:** v1a80, 73.05 to 67.76 million distances (7% fewer). **Opposite case:** a raider part way to its next stop
+  stands nowhere we measured, so there it is measured again.
+- v1a94: 30.08 to 29.15 million (3% fewer). Named questions hardly move, 1.3% and 1.0% fewer than walks1, from two small cuts
+  (how far ours is from a place is measured once for all their units that ask; a helper's reach is not measured twice).
+- **The orders are identical** to walks1's in both replays (9,330 and 9,204).
+- 341 tests pass. The hand-over from stop to stop has no test of its own; the identical orders are its only check.
+- 37 lines in and 34 out in `core-rs`. Not played, not installed.
+- **Still far over the limit:** the distances break 35,000 in the same 31 of 31 and 40 of 41 minutes.
+
+**Two ideas that turned out wrong (2026-12-25), not to be tried again:**
+
+- **Price a metal spot as if it were safe first, and skip its danger when even that doesn't pay** (ceil1, never committed). It
+  skipped almost none, because nearly every spot pays when it is safe: the holds read for spots went from 68,306 to 68,285 in
+  v1a80, and the runs from 27,380 to 27,385. It was built before counting how many spots it could skip; a counter would have
+  shown it in one replay.
+- **Forget only the places near the news instead of every hold.** Read from the code, not measured: every hold reads all our
+  fighters and their whole raid, so news anywhere touches nearly every hold.
+
+Named questions a game minute after turn1 (minute:thousands). Over 35,000: 18 of 31 minutes in v1a80, 3 of 41 in v1a94.
+
+- v1a80: 1:101 2:4 3:6 4:14 5:12 6:7 7:10 8:5 9:9 10:11 11:20 12:30 13:46 14:60 15:36 16:33 17:52 18:50 19:31 20:59 21:90 22:70 23:66 24:62 25:86 26:63 27:71 28:68 29:71 30:85 31:93
+- v1a94: 1:142 2:7 3:6 4:10 5:26 6:13 7:26 8:11 9:15 10:24 11:22 12:23 13:37 14:25 15:22 16:13 17:12 18:9 19:16 20:13 21:22 22:15 23:28 24:18 25:20 26:12 27:30 28:14 29:25 30:17 31:11 32:21 33:23 34:26 35:29 36:29 37:31 38:27 39:24 40:32 41:70
 
 **walks1: a walk length is kept with the thing it belongs to** (`est/walk.rs` `over_line`, `spot_row`, `trip_to`).
 

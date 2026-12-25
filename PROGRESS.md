@@ -113,6 +113,12 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
 - **A test that proves less than its commit says.** `a_search_that_stops_early_answers_as_a_full_one` was seen failing with
   `past` and `reached` broken, not with `nearest_in` broken: measuring on past the first answer still passed. The message
   of ef1a539 claims all three. Tightened in e9df05f: each is counted by itself, and seen failing broken.
+- **Each stop of a raid is measured once** (turn1, 39c2755, branch `strip-questions`, not installed). The distance from a
+  raid's stop to a place was measured up to four times. Distances 7% fewer in v1a80 (67.8 million) and 3% in v1a94 (29.2
+  million), orders identical in both; named questions 1,458,946 and 1,065,228, over 35,000 in 18 of 31 and 3 of 41 minutes.
+  341 tests pass; the hand-over has no test of its own. Not played. Two ideas were found wrong on the way: pricing a spot as if
+  safe first skips almost none, and forgetting only the places near the news would save little (read from the code, not
+  measured). Both in [question-rework.md](docs/wiki/question-rework.md).
 - **A walk length is kept with the thing it belongs to** (walks1, 2ff97cc, branch `strip-questions`, not installed). A lab's
   trips to the metal spots, a raid's next stop, a radar's warning and a helper's trip were measured and then asked again.
   Named questions 12.5% fewer in v1a80 (1,478,365) and 7% in v1a94 (1,075,617), orders identical in both; over 35,000 in 19
