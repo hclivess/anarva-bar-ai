@@ -374,7 +374,9 @@ impl Brain {
                 let (eyes_v, eyes_note) = self.eye_info(d, left, h, eco.p_m);
                 // - and what our allies would order of it, in the lab time our own metal leaves (`asked_of`): at the price
                 // our own output is at, and later by the time to its first unit
-                let asked = self.asked_of(d, (dm - flow).max(0.0) * left) * (-(tt + tb) / h.max(f32::EPSILON)).exp();
+                // (what our own output there gains over our other labs is what an ally's constructor takes the place of)
+                let ours = ((made - kept) / eco.p_m.max(1.0), flow * left);
+                let asked = self.asked_of(d, (dm - flow).max(0.0) * left, ours) * (-(tt + tb) / h.max(f32::EPSILON)).exp();
                 let made = made + asked * eco.p_m.max(1.0);
                 let v = made + eyes_v - kept - cost_left - e_bought;
                 // - and a lab like one we have is one way to put that metal into the same units: build power at the one we

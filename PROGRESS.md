@@ -7,13 +7,38 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: one advanced lab paid for by the whole team (v1a112's fault; not yet seen in a real game)
+
+Owner: "no resource pooling for the advanced lab? still no cooperation?" In v1a112 the allies paid 414 (T0), 29 (T2) and 430
+(T1) metal for advanced constructors, and none came. Two causes:
+- **The lab's value left the allies' orders out.** They counted only for lab time our own metal left idle, and our own metal
+  filled it (T0 8:24: `free=14.4 disp=4.8 dm=19.2 asked=0`). Now an ally's order also takes the place of our own output there
+  where it is worth more a metal (`team::wished`). Orders worth less than our own output still count for nothing.
+- **They were paid from leftovers.** Every ten seconds a team sent what its own builders had left in the store, about 10
+  metal. The debt is now a job among our own, ranked by the same worth (`team::debt`, `priorities`), and while it is among the
+  work that runs first it is paid each second, from the order on, so also while the lab is still a frame (`Brain::pay_on`).
+
+Replay of v1a112 to 12:00, before / after, of the notes on the advanced lab: allies' orders counted as nothing T0 10 of 26 /
+1 of 32, T1 10 of 22 / 1 of 41, T2 8 of 21 / 3 of 22; the lab worth building T0 6 / 8, T1 3 / 6, T2 4 / 13.
+A replay can't show the payments, since the metal sent is the recording's. Two new tests, 20 team tests pass; the new ones were
+not run on the old code (their functions are new or changed their arguments). Not run: the full tests, the gate, `perf_check`.
+Still open: the lab's own frame is paid by its holder, helped only by what allies pay ahead for their orders.
+
+**From v1a112's spectator** (`docs/spectator/v1a112.md`), not fixed yet:
+- Advanced lab: 7 orders by three teams, none before 16:22; T1's stood 243 s after its order, told 347 s.
+- All four teams opened with a Vehicle Plant. v1a109, before the opening fix, did too on this map, so the fix isn't shown.
+- Our own fire and Commander blasts killed 28 of our units (about 6,827 metal, logged without a name). T3's Commander shot its
+  own only Vehicle Plant at 10:02 while Grunts attacked it; T3 had no lab for its last 14 minutes, and its metal store was full.
+  T1's Commander blast took our only advanced lab, its Vehicle Plant and six more (3,951).
+- 65 Construction Vehicles lost, 55 on extractor trips. Janus and Blitz went in small groups into Pounders, Thugs and Guards.
+
 ## 2026-12-25: v1a112 lost at 24:19; a spot an ally "would take" was worth nothing and stood empty
 
 Angel Crossing 1.5.1, four Armada against four Cortex BARb hard_aggressive, code 3420176 (page: `docs/spectator/v1a112.md`,
 written by the spectator). Extractors ours / theirs: 23/20 at 5:00, 33/30 at 10:00, 21/52 at 15:00, 7/59 at 20:00 (v1a109,
 the same map and sides: 20/22, 26/34, 15 min 20/55, 10/70). Ahead to 10:00, then lost: 80,143 metal of ours, among it
-Janus 43 of 43 (10,320), Blitz 85 of 85 (9,350), Construction Vehicles 65 of 65 (8,775), all four Commanders. No advanced
-lab of ours ever stood. 19,775 of the metal has no named killer.
+Janus 43 of 43 (10,320), Blitz 85 of 85 (9,350), Construction Vehicles 65 of 65 (8,775), all four Commanders. One advanced
+lab of ours stood: T1's, from 22:24 to 23:38, and it made nothing (this page said none ever stood: wrong). 19,775 of the metal has no named killer.
 
 **The fault fixed here is v1a111's** (it was not in v1a112's code). A free spot on an ally's side counted for us only to
 the second the ally was forecast to take it (`ally_takes`). v1a111 team 3 at 2:11: `ally=44`, own build done in 146 s, so

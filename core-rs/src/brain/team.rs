@@ -67,18 +67,35 @@ pub fn wishes(ally: i32, team: i32, frame: i32) -> Vec<f64> {
 }
 
 /// What a lab gains our allies by the constructors they `wish` for (worth, metal), in the metal of lab time (`room`) our
-/// own metal leaves it: the ones worth the most for that time first, the last in part
-pub fn wished(wish: &[(f32, f32)], room: f32) -> f32 {
+/// own metal leaves it: the ones worth the most for that time first, the last in part. Past that room they take the place
+/// of what we would make there ourselves (`ours`: what it gains us over our other labs, and its metal), as far as they are
+/// worth more a metal than that: they pay for theirs, and our metal goes back to our labs. Given only the time left over,
+/// three allies' constructors counted for nothing whenever our own metal filled the lab: v1a112 (4v4, Angel Crossing) T0
+/// 8:24 `free=14.4 disp=4.8 dm=19.2 asked=0`, our own output worth 0.34 a metal and theirs 1.2 to 5.6, and no team ordered
+/// an advanced lab before 16:22
+pub fn wished(wish: &[(f32, f32)], room: f32, ours: (f32, f32)) -> f32 {
     let mut by: Vec<(f32, f32)> = wish.iter().copied().filter(|w| w.0 > 0.0 && w.1 > 0.0).collect();
     by.sort_by(|a, b| (b.0 / b.1).total_cmp(&(a.0 / a.1)));
     let mut room = room.max(0.0);
+    let mut held = ours.1.max(0.0);
+    let each = if held > 0.0 { (ours.0 / held).max(0.0) } else { 0.0 };
     let mut sum = 0.0;
     for (worth, metal) in by {
-        let part = (room / metal).min(1.0);
-        sum += worth * part;
-        room -= metal * part;
+        let left = metal.min(room);
+        room -= left;
+        let over = if worth / metal > each { (metal - left).min(held) } else { 0.0 };
+        held -= over;
+        sum += worth * (left + over) / metal - each * over;
     }
     sum
+}
+
+/// An order's debt as a job: its key as `priorities` ranks one (worth per metal, its cost counted, over the share still to
+/// pay), and the metal and energy it draws a second to be paid when the lab's told wait is over, one decision round at least
+pub fn debt(o: &Order, left: [f32; 2], price: [f32; 2], frame: i32) -> (f32, [f32; 2]) {
+    let share = (0..2).map(|r| left[r] / price[r].max(1.0)).fold(0.0, f32::max).clamp(f32::EPSILON, 1.0);
+    let secs = (o.wait - (frame - o.frame) as f32 / FPS).max(army::REDECIDE_FRAMES as f32 / FPS);
+    ((1.0 + o.worth) / share, [left[0] / secs, left[1] / secs])
 }
 
 /// A lab as its team tells it to its allies
@@ -460,15 +477,15 @@ impl Brain {
     }
 
     /// What a lab `d` of ours gains our allies, whose constructors it makes in the lab time worth `room` metal that our own
-    /// metal leaves idle; they pay for them. Weighed for us alone, a team's Advanced Vehicle Plant stood 2,000-14,000
+    /// metal leaves idle, and in the time of our own output `ours` where that is worth less (`wished`); they pay for them. Weighed for us alone, a team's Advanced Vehicle Plant stood 2,000-14,000
     /// below nothing from 1:43 to 11:42 in v1a109 (4v4, Angel Crossing), each of the four teams finding the same, and the
     /// side's extractors went 26 against 34 at 10:00 to 20 against 55 with one upgraded all game. With one there or
     /// coming, an ally orders there and a second is worth nothing to them
-    pub fn asked_of(&self, d: &Def, room: f32) -> f32 {
+    pub fn asked_of(&self, d: &Def, room: f32, ours: (f32, f32)) -> f32 {
         if !self.tier_above(d) || self.ally_above() {
             return 0.0;
         }
-        wished(&self.ally_wishes, room)
+        wished(&self.ally_wishes, room, ours)
     }
 
     /// Asks an ally's lab of a tier above ours for the constructor that gains us the most over its cost. In v1a96 (4v4,
@@ -543,6 +560,8 @@ impl Brain {
         if was.is_some() {
             return;
         }
+        // a new debt is ranked with our own work at once (`priorities`)
+        self.prio_due = crate::cause::now();
         g.log(&format!(
             "[ANV-TEAM] f={} buy {} from={} lab=#{} net={net:.0} worth={worth:.2} wait={:.0}",
             g.frame, self.def(def).map_or("?", |d| d.name.as_str()), l.team, l.lab, l.wait
@@ -553,24 +572,54 @@ impl Brain {
     /// ally's stores have room. Owner, 2026-12-25: "they can send metal to each other" / "that's the usual practice". Paid
     /// only once begun, the price came in 14-244 metal at a time (v1a105) while the lab's own team stood on an empty store.
     /// A lab that passes the order over gets no more. Whether anything was sent
-    fn pay(&mut self, g: &Game, eco: &econ::Eco) -> bool {
+    fn pay(&mut self, g: &Game, have: [f32; 2]) -> bool {
         if self.bought.is_some_and(|o| self.ally_labs.iter().any(|l| passed_over(&o, l, g.frame))) {
             return false;
         }
         let Some((to, mut left)) = self.owed else { return false };
-        let Some(room) = self.ally_labs.iter().find(|l| l.team == to).map(|l| l.room) else { return false };
-        let have = [eco.m_cur, eco.e_cur];
+        let Some(at) = self.ally_labs.iter().position(|l| l.team == to) else { return false };
         let mut sent = false;
         for (r, res) in [g.res_m, g.res_e].into_iter().enumerate() {
-            let x = left[r].min(have[r]).min(room[r]).max(0.0);
+            let x = left[r].min(have[r]).min(self.ally_labs[at].room[r]).max(0.0);
             if x >= 1.0 && g.send_resource(res, x, to) {
                 left[r] -= x;
+                // (its stores fill with it until they are read again)
+                self.ally_labs[at].room[r] -= x;
                 sent = true;
                 g.log(&format!("[ANV-TEAM] f={} pay {}={x:.0} to={to} left={:.0}", g.frame, ["m", "e"][r], left[r]));
             }
         }
         self.owed = left.iter().any(|&x| x >= 1.0).then_some((to, left));
+        if self.owed.is_none() && self.paying.take().is_some() {
+            // paid off: what it held back goes to our own work again
+            self.prio_due = crate::cause::now();
+        }
         sent
+    }
+
+    /// What we owe an ally's lab, as a job among our own: its worth per metal over the share still to pay and what it draws
+    /// a second to be paid when the lab is done (`debt`). None without an order
+    pub(crate) fn debt_now(&self, frame: i32) -> Option<(f32, [f32; 2], i32)> {
+        let (o, (_, left)) = (self.bought?, self.owed?);
+        let d = self.def(o.def)?;
+        let (key, draw) = debt(&o, left, [d.cost_m, d.cost_e], frame);
+        Some((key, draw, o.holder))
+    }
+
+    /// Sends the ally's lab this second's part of what we owe it, while the debt is among the work that runs first
+    /// (`priorities`). Only paid from the store once in ten seconds, it found what our own builders had left there: 414, 29
+    /// and 430 metal were all three teams of v1a112 ever paid, and no advanced constructor came
+    pub(crate) fn pay_on(&mut self, g: &Game) {
+        let Some(draw) = self.paying else { return };
+        let secs = self.paid_at.map_or(1.0, |f| (g.frame - f) as f32 / FPS);
+        if secs < 1.0 {
+            return;
+        }
+        self.paid_at = Some(g.frame);
+        // (a pause since the last part is no debt of its own: at most one round's worth)
+        let secs = secs.min(army::REDECIDE_FRAMES as f32 / FPS);
+        let have = [g.current(g.res_m).min(draw[0] * secs), g.current(g.res_e).min(draw[1] * secs)];
+        self.pay(g, have);
     }
 
     /// Hands constructor `u`, just finished in our lab `lab`, to the ally it was built for; whether it went. A team that
@@ -693,7 +742,7 @@ impl Brain {
         self.tell_wish(g, &eco);
         self.buy(g, &eco);
         // what pays an ally's lab this round is not given away as well
-        if self.pay(g, &eco) || eco.spare.iter().all(|&x| x < 1.0) {
+        if self.pay(g, [eco.m_cur, eco.e_cur]) || eco.spare.iter().all(|&x| x < 1.0) {
             return;
         }
         let (ally, team, frame) = (g.ally, g.team, g.frame);
@@ -735,14 +784,39 @@ mod team_tests {
     /// v1a109's advanced lab: three allies wish for constructors, and an idle lab counts all of them
     #[test]
     fn a_lab_counts_what_its_allies_would_order() {
-        assert_eq!(wished(&[(3000.0, 500.0), (2000.0, 500.0), (0.0, 0.0)], 2000.0), 5000.0);
+        assert_eq!(wished(&[(3000.0, 500.0), (2000.0, 500.0), (0.0, 0.0)], 2000.0, (0.0, 0.0)), 5000.0);
+    }
+
+    /// v1a112 T0 8:24: our own metal fills the lab (19.2 a second over 269 s) at 0.34 a metal, and three allies' orders worth
+    /// more take its place. Ones worth less than ours take nothing, and none is counted past the lab's time
+    #[test]
+    fn an_allys_order_takes_the_place_of_our_own_worse_output() {
+        let own = (1739.0, 19.2 * 269.0);
+        let wish = [(3374.0, 1100.0), (2801.0, 500.0), (303.0, 250.0)];
+        let got = wished(&wish, 0.0, own);
+        // (the third, at 1.2 a metal, is worth more than ours too)
+        assert!((got - (6478.0 - 1739.0 / own.1 * 1850.0)).abs() < 1.0, "{got}");
+        assert_eq!(wished(&[(100.0, 1000.0)], 0.0, own), 0.0);
+        assert!((wished(&[(2000.0, 1000.0)], 0.0, (0.0, 500.0)) - 1000.0).abs() < 0.01);
+    }
+
+    /// A debt is paid over the lab's told wait, ranks by what the constructor is worth, and higher the less is left; past the
+    /// wait it is due within a round. One worth little ranks below our own extractor (3.3 a metal)
+    #[test]
+    fn a_debt_is_paid_by_the_time_the_lab_is_done() {
+        let o = Order { worth: 5.0, wait: 200.0, frame: 0, ..order_of(1, 0.5) };
+        let (key, draw) = debt(&o, [500.0, 6000.0], [500.0, 6000.0], 0);
+        assert!((key - 6.0).abs() < 0.01 && (draw[0] - 2.5).abs() < 0.01 && (draw[1] - 30.0).abs() < 0.01);
+        assert!((debt(&o, [250.0, 3000.0], [500.0, 6000.0], 3000).0 - 12.0).abs() < 0.01);
+        assert!((debt(&o, [500.0, 6000.0], [500.0, 6000.0], 9000).1[0] - 50.0).abs() < 0.01);
+        assert!(debt(&Order { worth: 0.1, ..o }, [500.0, 6000.0], [500.0, 6000.0], 0).0 < 3.3);
     }
 
     /// The opposite: a lab our own metal keeps busy has no time for them, and one with time for one takes the best
     #[test]
     fn a_lab_with_no_time_left_gains_the_allies_nothing() {
-        assert_eq!(wished(&[(3000.0, 500.0)], 0.0), 0.0);
-        assert_eq!(wished(&[(2000.0, 500.0), (3000.0, 500.0)], 750.0), 4000.0);
+        assert_eq!(wished(&[(3000.0, 500.0)], 0.0, (0.0, 0.0)), 0.0);
+        assert_eq!(wished(&[(2000.0, 500.0), (3000.0, 500.0)], 750.0, (0.0, 0.0)), 4000.0);
     }
 
     /// Each ally's last word counts, never our own, and none after its team has gone silent

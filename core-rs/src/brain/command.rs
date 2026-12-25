@@ -335,6 +335,13 @@ impl Brain {
             work.push((o.id, def, at));
         }
         self.coming = coming;
+        // - what we owe an ally's lab for the constructor it builds us is a job like ours, ranked by the same worth (`debt`):
+        //   paid from what our own work left, it never was (v1a112, `pay_on`). No unit works on it (-1)
+        let debt = self.debt_now(g.frame);
+        if let Some((key, draw, to)) = debt {
+            on.push((key, draw, -1, "pay"));
+            work.push((-1, self.bought.map_or(0, |o| o.def), i64::from(to)));
+        }
         // decided when the work under way changes: a frame or a lab's unit begun or finished, a builder given other work. A
         // unit on the work it had keeps high until its end or until work worth more needs its place, and one on low is
         // raised once its draw fits (`high_low`). The store moving alone switches nobody back and forth:
@@ -352,11 +359,21 @@ impl Brain {
         }
         on.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(&b.2)));
         let asked: Vec<([f32; 2], bool, f32)> =
-            on.iter().map(|(k, d, u, _)| (*d, kept.contains(u) && !self.low.contains(u), *k)).collect();
+            on.iter().map(|(k, d, u, _)| (*d, kept.contains(u) && if *u < 0 { self.paying.is_some() } else { !self.low.contains(u) }, *k)).collect();
         let (lows, used) = high_low(&asked, budget);
         self.high = on.iter().zip(&lows).filter(|(_, low)| !**low).map(|(o, _)| (o.2, o.1, o.0)).collect();
         let mut changed: Vec<String> = Vec::new();
-        for ((k, _, u, cmd), low) in on.iter().zip(lows) {
+        if debt.is_none() {
+            self.paying = None;
+        }
+        for ((k, d, u, cmd), low) in on.iter().zip(lows) {
+            if *u < 0 {
+                if low == self.paying.is_some() {
+                    changed.push(format!("pay{}{k:.2}", if low { "-" } else { "+" }));
+                }
+                self.paying = (!low).then_some(*d);
+                continue;
+            }
             if low == self.low.contains(u) {
                 continue;
             }

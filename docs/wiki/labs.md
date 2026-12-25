@@ -131,6 +131,12 @@ rs088, rs117, rs133, rs144), the standing lab's risk from `lab_held` (est/hold.r
 rs206), the commander's risk ([commander.md](commander.md)), and one site per lab, the other shown as
 `[other_site@x,z v= note]` (rs164, rs165).
 
+**One advanced lab for the team.** An ally's orders count in our lab's worth and in its frame's rank (`asked=`): for the lab
+time our metal leaves idle, and past that in place of our own output where they are worth more a metal (`team::wished`). A
+team that orders from an ally's lab, also one still being built, owes the constructor's price; that debt is ranked with its
+own jobs (`team::debt`, `Brain::priorities`) and paid each second while it is among the work that runs first
+(`Brain::pay_on`). v1a112: paid only from leftovers, 414, 29 and 430 metal, and no constructor came.
+
 **Note:** `[face=... frame= bp= free= owed= disp= kept= dm= left= eFree= made= stakes= us= en=]` (jobs/lab.rs:372).
 **Citations:** rs028, rs078, rs080, rs081, rs082, rs083, rs085, rs087, rs088, rs098, rs163, rs206, rs242, rs249, rs259.
 

@@ -1124,6 +1124,10 @@ pub struct Brain {
     /// the constructor we asked an ally's lab for, and the metal and energy still owed to its team
     pub bought: Option<team::Order>,
     pub owed: Option<(i32, [f32; 2])>,
+    /// what of it goes out a second while it is among the work that runs first (`Brain::priorities`), and when the last
+    /// part went (`Brain::pay_on`)
+    pub paying: Option<[f32; 2]>,
+    pub paid_at: Option<i32>,
     /// what was left to pay, to which team and for which kind, of an order taken back (`team::due`)
     pub part_paid: Option<(i32, i32, [f32; 2])>,
     /// lab -> (the unit it builds now, the frame its last unit was done or -1, the frames between a unit done and the
@@ -2188,6 +2192,8 @@ impl Brain {
             for_ally: BTreeMap::new(),
             bought: None,
             owed: None,
+            paying: None,
+            paid_at: None,
             part_paid: None,
             lab_gap: BTreeMap::new(),
             lab_prey: BTreeMap::new(),
@@ -3910,6 +3916,8 @@ impl Brain {
                 self.priorities(g);
             }
         }
+        // an ally's lab is paid as it builds, not once a round
+        self.pay_on(g);
         // what the pass's events changed for a new constructor's spots starts their next set now, not at the next pick
         // (`spot_news_read`)
         self.spot_news_read(g);
