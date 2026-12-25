@@ -119,6 +119,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | a17013b keep2 | four repeated measurings kept: extractor spots, walks to work, raid rows, the split's trips |
 | 7a3eae1 any1 | a hunt's "is anything of ours nearer" stops at the first found; its two askers named apart |
 | cfeedf2 arm1 | who answers a raid is looked for from the raid outwards |
+| 028f566 lens1 | each length measured once and handed to all who need it |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -146,6 +147,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | keep2 | 67,623,632 | 6,341,388 | 29,112,140 | 1,914,354 |
 | any1 | 66,736,067 | 6,133,490 | 28,996,318 | 1,909,879 |
 | arm1 | 66,676,089 | 6,131,159 | 28,971,045 | 1,909,434 |
+| lens1 | 66,444,438 | 6,117,185 | 28,869,238 | 1,907,275 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -170,10 +172,35 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | keep2 | 1,385,909 | 386,191 | 1,043,834 | 246,885 |
 | any1 | 1,382,809 | 383,330 | 1,031,080 | 235,825 |
 | arm1 | 1,357,549 | 372,111 | 1,024,815 | 234,958 |
+| lens1 | 1,218,060 | 249,395 | 978,221 | 186,810 |
 
-The limit is 35,000 a minute. After arm1 the distances break it in 31 of 31 minutes of
-v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 17 and 3 (near11: 22 and 26).
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with arm1's askers by line and by decision.
+The limit is 35,000 a minute. After lens1 the distances break it in 31 of 31 minutes of
+v1a80 and 39 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 17 and 2 (near11: 22 and 26).
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with lens1's askers by line and by decision.
+
+**lens1: each length measured once and handed to all who need it** (`trip_row`, `line_in`, `rows_turn` in `est/walk.rs`).
+
+- **Decision changed: none.** Counted by line, the repeats were spread thin, but many were one length asked again a few lines
+  further on. The rows of lengths kept with a place (keep2) were also let go too early: their clock was the units' updates,
+  which move on many times between two rounds. Now a row lasts as long as the army's decision (`REDECIDE_FRAMES`).
+- **Who reads a kept row now:** the first guard out of a lab (one length a lab, not one a kind), the scouts' two looks at the
+  same places, the raids' and attacks' unseen extractors (from their homes), and the towers (from where the builder stands).
+  Two places in `army.rs` measured one length twice in the same step and measure it once.
+- Named questions 1,357,549 to 1,218,060 in v1a80 (10.3% fewer) and 1,024,815 to 978,221 in v1a94 (4.5%); repeats 372,111 to
+  249,395 and 234,958 to 186,810. All distances only 0.3% and 0.4% fewer. The plan had said 6% and 5%.
+- The orders are identical to arm1's in both replays (9,330 and 9,204).
+- **When real ways are back** a kept length has to be one per move type, and go when a building closes or opens the way.
+- 346 tests pass, two of them new; each was seen failing without its part. 95 lines in and 26 out, tests included. Not
+  played, not installed.
+
+**grain1: coarser pieces for far fighters. Tried and taken out** (2026-12-25). The muster measures a length to each 256-elmo
+piece of ground our fighters stand on. Counted first, pieces of 256, 512, 768 and 1,024 elmos would need 145,183, 69,431,
+42,869 and 31,395 lengths in v1a80, and 22,542, 12,583, 8,319 and 6,571 in v1a94.
+
+- Built with coarser pieces for the far ones: v1a80 fell 1.2% (1,341,311), v1a94 **rose** 4.6% (1,072,402). The muster's own
+  line fell 12.6% in v1a80 and rose 12% in v1a94.
+- The lengths were a little different, so decisions changed (first at 11:12 and 2:40), and other decisions ask other
+  questions. A cut can only be judged cleanly when the answers stay the same.
 
 **arm1: who answers a raid is looked for from the raid outwards** (`Armed` in `brain/mod.rs`; `rescue_target` and `safety`
 in `brain/econ.rs`).

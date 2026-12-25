@@ -113,6 +113,10 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
 - **A test that proves less than its commit says.** `a_search_that_stops_early_answers_as_a_full_one` was seen failing with
   `past` and `reached` broken, not with `nearest_in` broken: measuring on past the first answer still passed. The message
   of ef1a539 claims all three. Tightened in e9df05f: each is counted by itself, and seen failing broken.
+- **Each length is measured once and handed to all who need it** (lens1, 028f566, branch `strip-questions`, not installed).
+  Named questions 10.3% fewer in v1a80 (1,218,060) and 4.5% in v1a94 (978,221); orders identical. 346 tests pass. Not played.
+  Before it, coarser ground pieces for far fighters (grain1) were tried and taken out: v1a94's questions rose 4.6% because
+  decisions changed. In [question-rework.md](docs/wiki/question-rework.md).
 - **Who answers a raid is looked for from the raid outwards** (arm1, cfeedf2, branch `strip-questions`, not installed). Named
   questions 1.8% fewer in v1a80 (1,357,549) and 0.6% in v1a94 (1,024,815); orders identical. Our longest range and fastest unit
   set how far it looks, so much is still measured. 344 tests pass. Not played. In
