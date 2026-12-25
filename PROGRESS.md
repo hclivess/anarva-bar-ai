@@ -113,6 +113,11 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
 - **A test that proves less than its commit says.** `a_search_that_stops_early_answers_as_a_full_one` was seen failing with
   `past` and `reached` broken, not with `nearest_in` broken: measuring on past the first answer still passed. The message
   of ef1a539 claims all three. Tightened in e9df05f: each is counted by itself, and seen failing broken.
+- **Four lengths measured again and again are kept** (keep2, a17013b, branch `strip-questions`, not installed). Named questions
+  5% fewer in v1a80 (1,385,909) and 2% in v1a94 (1,043,834), over 35,000 in 17 of 31 and 3 of 41 minutes; orders identical in
+  both. I forecast 105,000 fewer in v1a80 and got 73,000. 343 tests pass, two of them new. Not played. Counted on the way: a
+  shared job list alone would save 9% and 5%, so the first pricing of each job must get cheaper too. All in
+  [question-rework.md](docs/wiki/question-rework.md).
 - **Each stop of a raid is measured once** (turn1, 39c2755, branch `strip-questions`, not installed). The distance from a
   raid's stop to a place was measured up to four times. Distances 7% fewer in v1a80 (67.8 million) and 3% in v1a94 (29.2
   million), orders identical in both; named questions 1,458,946 and 1,065,228, over 35,000 in 18 of 31 and 3 of 41 minutes.

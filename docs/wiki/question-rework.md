@@ -116,6 +116,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | 0a9ffd5 undone2 | a job's danger weighed only while the job is still worth something |
 | 2ff97cc walks1 | a walk length kept with the thing it belongs to |
 | 39c2755 turn1 | each stop of a raid measured once |
+| a17013b keep2 | four repeated measurings kept: extractor spots, walks to work, raid rows, the split's trips |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -140,6 +141,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | undone2 | 73,578,920 | 6,757,561 | 30,356,829 | 1,982,896 |
 | walks1 | 73,166,584 | 6,731,909 | 30,113,248 | 1,968,600 |
 | turn1 | 67,761,062 | 6,352,912 | 29,153,764 | 1,915,704 |
+| keep2 | 67,623,632 | 6,341,388 | 29,112,140 | 1,914,354 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -161,10 +163,67 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | undone2 | 1,689,592 | 651,962 | 1,156,656 | 356,100 |
 | walks1 | 1,478,365 | 491,159 | 1,075,617 | 282,590 |
 | turn1 | 1,458,946 | 472,176 | 1,065,228 | 272,636 |
+| keep2 | 1,385,909 | 386,191 | 1,043,834 | 246,885 |
 
-The limit is 35,000 a minute. After turn1 the distances break it in 31 of 31 minutes of
+The limit is 35,000 a minute. After keep2 the distances break it in 31 of 31 minutes of
 v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 19 and 3 (near11: 22 and 26).
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with turn1's askers by line and by decision.
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with keep2's askers by line and by decision.
+
+**keep2: four lengths measured again and again are kept** (`brain/est/walk.rs`, `est/place.rs`, `command.rs`, `econ.rs`).
+
+- **Decision changed: none.** Each length is kept with the thing it belongs to and fetched as one question:
+  - `spots.of`: which metal spots an extractor stands on. Only a new extractor is looked up.
+  - `work.row`: a builder's walk to its work, for the economy forecast. Measured again when the builder or its work moved.
+  - `raid_row`: a raider's ground to our buildings. Kept while raiders stand there, no longer laid anew each round.
+  - `trip.row`: a crew member's trips when command splits the jobs. Fetched only once it has a job left to go to.
+- **Showing case:** v1a80, 1,458,946 to 1,385,909 named questions (5% fewer). **Opposite case:** a builder that has moved, or a
+  new extractor, is measured again at once.
+- v1a94: 1,065,228 to 1,043,834 (2% fewer). Distances hardly move (0.2% and 0.1% fewer).
+- **The forecast was too high:** about 105,000 fewer in v1a80, against 43,000 in the first build (keep1) and 73,000 now. The
+  split fetched 25,434 rows, 11,807 of them for crew with no job left open, and the raid rows were let go every round though
+  neither end of a length moves. keep2 cures both. The other 32,000 are the fetches themselves, now counted, and lengths
+  that were new and not repeats.
+- **The orders are identical** to turn1's in both replays (9,330 and 9,204).
+- 343 tests pass. `spots.of` and `work.row` have a test each, seen failing without the fix and with an answer kept too long. The
+  raid rows and the split's trips have none; the identical orders are their only check.
+- 209 lines in and 29 out in `core-rs`, tests included. Not played, not installed.
+- **When real ways are asked again**, a building that lands or goes must let go of the raid rows it changes. Straight lines
+  don't need it.
+
+**What a shared job list could save (2026-12-25), counted before building it** with a temporary counter in undone2's code. A
+builder's options are priced afresh for each builder. The repeats with unchanged inputs are what a list would save by itself:
+
+| | v1a80 | v1a94 |
+|---|---|---|
+| options priced (times / questions) | 9,111 / 313,525 | 9,967 / 143,931 |
+| of these, again with unchanged inputs | 5,699 / 107,860 | 5,358 / 36,882 |
+| danger checks (times / questions) | 4,234 / 83,508 | 2,130 / 70,539 |
+| of these, again with unchanged inputs | 1,675 / 25,922 | 820 / 18,093 |
+
+- **Together 134,000 and 55,000: 9% and 5% of all named questions.** The list alone does not get under the limit. The first
+  pricing costs more than the repeats: towers alone take 145,967 and 73,045 questions.
+
+**Who asks, by the outermost part (turn1, whole game):**
+
+| part | v1a80 | v1a94 |
+|---|---|---|
+| no part named (`-`) | 507,000 | 390,000 |
+| builders' jobs | 393,000 | 209,000 |
+| metal spots (`cv.spot`) | 235,000 | 38,000 |
+| hunts (`hunt.raider`) | 145,000 | 122,000 |
+| plans | 40,000 | |
+| wrecks (`reclaim.best`) | 14,000 | 106,000 |
+| start search (`start.walks`) | 29,000 | 95,000 |
+| scouts (`scout.spot`) | | 53,000 |
+
+- The largest group has no part named, which is a tracing gap. By function in v1a80 it is mostly `safety` 51,776, `split` 47,607,
+  `sim_state_ix` 47,183, `threat` 47,105, `opening` 43,707, `army_loop` 38,254 and `rescue_target` 30,079.
+- An empty cell was not among the parts read out, so it is not a zero.
+
+Named questions a game minute after keep2 (minute:thousands). Over 35,000: 17 of 31 minutes in v1a80, 3 of 41 in v1a94.
+
+- v1a80: 1:101 2:4 3:6 4:14 5:12 6:7 7:10 8:5 9:8 10:10 11:19 12:29 13:45 14:58 15:33 16:28 17:48 18:46 19:27 20:54 21:86 22:67 23:63 24:60 25:83 26:60 27:68 28:65 29:67 30:80 31:88
+- v1a94: 1:142 2:7 3:6 4:10 5:26 6:13 7:25 8:11 9:14 10:24 11:22 12:22 13:37 14:25 15:21 16:13 17:12 18:9 19:16 20:12 21:21 22:14 23:28 24:17 25:19 26:11 27:30 28:13 29:24 30:17 31:11 32:20 33:22 34:25 35:29 36:28 37:30 38:26 39:23 40:31 41:69
 
 **turn1: each stop of a raid is measured once** (`brain/econ.rs` `turn_in`, `may_yet_be_first`, `pass_in`).
 
