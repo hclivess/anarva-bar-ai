@@ -23,7 +23,7 @@ flowchart TD
   Towers --> Held
   Guard["a tower we would put beside it"] --> Held
   Held --> Retake["retake: when the army wins it back"]
-  Retake --> Kept["kept income, capped by spot_life"]
+  Retake --> Kept["kept income: as long as ours stand (mex_life), capped by spot_life"]
   Kept --> Jobs["extractor, tower and lab values"]
   Force --> Log["ANV-RAID every 30 s"]
   click Seen "#sight"
@@ -168,6 +168,17 @@ died. `spot_odds` then gives, under that mean life, two values:
 - the share of a builder standing there that meets the next raid.
 
 `kept` is capped by the first.
+
+### A spot we don't hold (`unheld_secs`, `mex_life`, econ.rs)
+
+Once a raider could be there, the part of the time we don't hold a spot is not lost at once. An extractor there is
+reckoned to stand `mex_life` seconds in the mean: the seconds all our extractors have stood this game over how many we
+lost, with one loss at the least. If winning the spot back brings more, that counts instead. Under their tower, or with
+their defenders there, nothing stands. The spot's own record (`spot_life`) still caps it. Read by a builder's extractor job
+(`mex.rs`) and by a new constructor's worth (`cv.spot`).
+
+Before c76bb1e the spot read as taken the second a raider could be there, and four teams finished no extractor from 1:29 to
+5:02 (v1a107). Over v1a96-107 one was lost per 1,889 s stood to 5:00, 947 s at 5-10 minutes, 626 s at 10-15.
 
 ## Towers: what lies behind a site (`raid_paths`, `raid_ways`)
 
