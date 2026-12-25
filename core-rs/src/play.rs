@@ -29,7 +29,7 @@
 //!     `Mod_getResurrectEnergyCostFactor` through the builders' flows (in use and pull, cut youngest first, as Recoil's
 //!     `UseEnergy`), and the unit standing up whole at the end;
 //!
-//! Not modelled, so not to be judged here (README, *play*): rocks and trees (only wrecks are features), the
+//! Not modelled, so not to be judged here (docs/wiki/models.md, *The world model*): rocks and trees (only wrecks are features), the
 //! curve of a turn (its time is) and the slowing at a path's bends, own units and ground in a shot's way, a
 //! barrel's rise and the turret speeds only a unit's script holds, units pushing each other, terrain slope at build sites, water, air, stockpiles, the commander's D-gun, transports.
 use std::cell::RefCell;
@@ -5615,7 +5615,7 @@ impl Play {
             // `attackeeDir = (attacker->GetErrorPos(allyteam) - damaged.pos).ANormalize()`). Named always, the brain heard
             // every shooter in the dark and the model never showed a commander shot from out of sight (owner's games,
             // 2026-12-06: three commanders stood still under `foes=0` fire until dead). The radar error of the position
-            // is not modelled (README, SCRIPT_SIGHT.md)
+            // is not modelled (docs/wiki/models.md, SCRIPT_SIGHT.md)
             let seen = self.units.get(&by).is_some_and(|b| self.visible(t, b).1);
             let dir = match (from, self.units.get(&e)) {
                 (Some(b), Some(x)) => crate::flank::normalize([b[0] - x.pos[0], b[1] - x.pos[1], b[2] - x.pos[2]]),

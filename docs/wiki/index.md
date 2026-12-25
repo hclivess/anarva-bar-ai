@@ -20,6 +20,17 @@ lines). The work is spread over frames by count, never by the clock, for the sam
 
 | Page | What it covers |
 |---|---|
+| [how-it-decides.md](how-it-decides.md) | The rules behind the decisions, and what they mean decision by decision |
+| [live-page.md](live-page.md) | Watching a game: what the live page shows, how it is served, its API |
+| [development.md](development.md) | The loop a change goes through, the lanes, real games |
+| [gates.md](gates.md) | Every gate with its numbers and reasons, the decision gate, the install gate |
+| [tools.md](tools.md) | Every tool, one section each |
+| [models.md](models.md) | The models (economy, world, ground, wind, flanking, unit scripts), how each is checked, the decision replay |
+| [replay-findings.md](replay-findings.md) | The replay analyzer, what it holds, and what top players' 1v1s say |
+| [background.md](background.md) | The name, where the core came from, questions and answers, earlier status |
+| [rules-history.md](rules-history.md) | The games, figures and quotes behind the working rules |
+| [decision-chain.md](decision-chain.md) | The chain of command: who orders which unit |
+| [stance.md](stance.md) | The army's stance |
 | [architecture.md](architecture.md) | The brain's four layers (facts, estimators, decisions, scheduler), `Memo` and its reasons to forget, the `same.py` check a restructure passes |
 | [init.md](init.md) | `Brain::new`: unit facts, metal spots, tidal sites, reachability, slope map, their likely start |
 | [start.md](start.md) | Choosing the start position in the start box |

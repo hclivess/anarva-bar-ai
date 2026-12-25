@@ -1,0 +1,56 @@
+# How it decides
+
+What the rules mean in practice, decision by decision. The full decision tree is in [index.md](index.md).
+
+Anarvā is one Rust library (`core-rs/`) that the engine loads as `SkirmishAI.dll` / `libSkirmishAI.so`. The engine
+interface (`ffi`, `game`, `engine`) reads unit and weapon facts from the game's own definitions at start (`defs.rs`)
+and the world each frame (`world.rs`); the decisions are in `brain/` (start, economy, construction sites, army). Every map the decisions walk
+is a fixed-seed hash map (`det.rs`), so the same game decides the same on every run and every machine: the standard
+map's random seed had made one tape give 318 different log lines in two runs (rs267). The
+rules (from [CLAUDE.md](../../CLAUDE.md)):
+
+- **No random numbers, no hand-picked constants.** A decision is a live comparison of value
+  (metal-equivalent over the planning horizon, minus risk), from measured game state and unit facts. The
+  only numbers allowed are game facts (frame rate, a unit's cost, range, speed), unit conversions and
+  guards against division by zero.
+- **Copy the reasoning behind what top players do, never their numbers.** Every strategic claim cites the
+  replays it rests on.
+
+Examples of what that means in practice:
+
+| Decision | How it is computed |
+|---|---|
+| Planning horizon | how long what we own keeps paying before the enemy can take it: the time they need to build a force worth all we own, plus the time to cross the map |
+| Which job a constructor takes | seconds until the job pays back at *shadow prices*: read from one count, the economy model's forecast of what the binding input lacks each second (the engine takes a build step only with both resources held, `CUnit::AddBuildPower`): metal is worth nothing while it overflows, energy is above the converter floor only while it binds, and a job without a yield (lab, turret) is paid from stock and then income |
+| How much energy | the energy needed to spend the metal we earn, at the energy/metal ratio of what our factories build. Converters' draw counts as surplus, not need |
+| How many constructors | enough to claim the unclaimed extractor spots within the horizon (walk + build per spot), and only while we are not weaker than the enemy army we know of |
+| Strength | each known enemy unit counted once, on the same Lanchester measure as ours: sqrt(dps × health). A commander's D-gun counts at most the target's health per shot, no faster than its reload or than the energy income pays for the shot (rs124: BARb's commander D-gunned our attack while it read as one tenth of its force) |
+| When to tech | the upgrades' return over the producer life measured in this game (each upgrade earns from when it stands, at all our build power) must beat what the same metal buys as army |
+| Reclaiming our own plants | only when a plant we can build now (not vent-bound) makes more energy per metal, and energy stays in surplus without it |
+| Faction | from the commander that actually spawned: a random side resolves only then. Before frame 0 (the start), a lobby's `Random` side is read as the engine drew it (`Game::team_side`), not from the script: the script still says `Random`, and the start was sent to (0,0) with no commander known (the owner's 7v7 on All That Glitters, 2026-12-10) |
+| Seeing them | an eye is a unit made to see (it moves and sees, no gun, builds nothing: its def's facts), sent each time it is made or stops to the point of their side looked at least lately per second of its flight (`[ANV-EYE]`), a look only when its flight is worth an order's share of the churn gate's minute (6 s), and a route of looks queued in one decision while the route's flight stays under 10 s (`then=` legs, `s=` seconds); the Air Plant searches one facing (its units fly, so it has no door) |
+| The Juno's pulse | a building whose hand-fired, stockpiled blast kills what the game marks killable by it (`customparams.juno_kill` or `mine`): a shot is worth the metal it kills of theirs, and for a radar or jammer the sight of our army it gave them, less ours in the blast; fired by an attack order at the place, when one is worth its shot's metal and energy (`[ANV-PULSE]`); what a shot hit is not aimed at again until seen (`eyes::pulsed`), built when its blasts over the horizon beat its cost (job kind `pulse`) |
+| The anti-nuke | a building whose weapon stops shots in flight over the ground it guards (`WeaponDef_getInterceptor`, `getCoverageRange`): worth what of ours their nukes would kill over the horizon and it stops, less its cost and the missiles the game stocks it with by itself (job kind `antinuke`). Their nukes known (`Brain::nukes_known`): every unit of theirs seen, on radar or heard (a ghost) that carries a weapon an anti-nuke stops (`WeaponDef_getTargetable`), and a nuke that landed on ours with no launcher known counts as one (`[ANV-NUKE]`). Each launcher fires from now, one blast each stock time, each aimed where it kills the most of ours that no anti-nuke ready by then guards (the engine's falloff on what each has left). With a nuke known it rides in every decision (`with_threat`), never built as the least bad; with none it is weighed at its cost and no site is sought. v1a66: two Apocalypses (26:03, 29:49), blasts at 33:07 and 36:07 (35,605 metal, the Commander), no Citadel built; it was weighed only in the spending branch, last at 22:21 |
+| A jammer's cost to us | a jammer of theirs we know (its position and its def's radius) is charged with each loss of ours to a killer we neither see nor hear standing within its radius plus the killer's reach (`[ANV-JAM] f= <kind>#<id>@(x,z) hid <ours> killed by unseen #<id>: hid= known= worth= again=`); the attack, the raid and the Juno's pulse value it at that metal per second known, over the time they would take to put it back |
+| The opening | no fixed opening (owner, 2026-12-08: "remove static openings"): the start from the value of the spots it reaches (`choose_start`), a start our allies sent before us left to them, and every building the same live decision as later on (`decided`) |
+| An attack against a raid on our base | the attack is valued at the worse of their two answers: their army guards the target, or it raids our base while we are away (the square law's course of the raid, `Force::raided`). Against the raid, the attack also weighs turning back to meet it (`back=1` in `[ANV-ATT]`) and takes the better; priced as if our army never came back, their 8.8k raid read 116k-186k lost at home and our army 6.6 times theirs stood on defend (the gate game, 2026-12-11) |
+| Where a member stands in a fight | at its ground reach of the target (`form_up`); one that can't shoot ground (a Falcon) stands behind the deepest row that can, covering the body from their air. Placed at its reach of 0, the gate game's Falcons led each attack into their towers: 53 of 135 lost in 13:20-17:00 |
+| A gun heard, not seen | the shot's direction (the engine sends it seen or not) narrows the ghost to the line from the hit toward the gun, within its reach; a miss on that line starts the ghost again. Placed at the middle of its reach round the hit, Punishers 1,300 away read 400 away and the army attacked the empty middle for ten minutes |
+| Reclaiming wrecks | one area reclaim, never one order a wreck: over a paying job, the wrecks nearer than the map's own rocks and trees within the builder's reach (six single reclaims of 12-30 metal wrecks churned a Construction Vehicle, sim rb1c 15:59); with nothing that pays, the whole field short of the nearest armed foe's reach (a circle of the build reach held one wreck each time: 11 orders to a Resurrection Bot, the gate's game 2026-12-11) |
+| The enemy's tier | their tier is the floor of the `techlevel` of what we have seen of theirs; we go up once theirs is seen above ours (the forecast of what they could have spent unseen never closed in 30 real games, sim es23) (owner: "enemy going t2 and t3 are your greatest worries"; details in [builders.md](builders.md)) |
+
+Every builder choice is logged with its alternatives (`[ANV-PICK]` lines: the job taken and the best job
+of each other type, in seconds), so each economic decision can be read from the log.
+
+Every decision, page by page: [docs/wiki/index.md](index.md) (see [The decision tree](index.md)).
+
+## Team games: what one process shares
+
+The engine loads the library once per process: every Anarvā of a game runs on one thread in one copy of it. A fact of
+the map is made once and shared by all of them: a move type's pieces (`Ground::coarse`, kept by what they rest on:
+the ground's facts, the mover and where it stands, `SHARED`), and the start searches (`START_SEEN`). Each AI made its own
+pieces in the owner's 7v7 on All That Glitters (2026-12-10): 14 x 0.94 s on frame 1. The first AI of a side reasons
+where the other side starts from their box (`[ANV-THEIRSTART] ms`, each step's time); the box's reading had their
+commander alone (no fighters, no constructors), every place it did not walk to read as ours, and the search took 35 s
+before frame 0 (g7v7a replayed); with their fighters and constructors from the box's nearest point, 1.1 s, the same
+guess.

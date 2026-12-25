@@ -2,11 +2,12 @@
 
 Anarvā is a Rust library (`core-rs/`, built as `SkirmishAI.dll`) that plays through the engine's AI interface
 directly. Every decision is computed from the live game: no dice, no fixed timers, no hand-picked thresholds. What it
-does: [FEATURES.md](../FEATURES.md). Where it stands: [main README](../README.md). It doesn't beat BARb hard yet.
+does: [FEATURES.md](../FEATURES.md). Where it stands: [main README](../README.md). It wins some 1v1s against the built-in BARb AI and loses others.
 
 ## Install
 
-There is no release of the Rust core yet. Build it (`cd core-rs && cargo build --release`) and install it with
+Take the newest package from the [releases page](https://github.com/hclivess/anarva-bar-ai/releases) (Windows:
+`install.cmd`, Linux: `./install.sh`), or build it (`cd core-rs && cargo build --release`) and install it with
 `tools/install.ps1`, which copies `SkirmishAI.dll`, `AIInfo.lua` and `AIOptions.lua` to
 `data/AI/Skirmish/Anarva/stable/`. To list it in the lobby: create an empty `devmode.txt` in the BAR data folder,
 restart the lobby, open **Settings → Developer** and untick **simple AI list**. It appears as **"Anarva stable"**.

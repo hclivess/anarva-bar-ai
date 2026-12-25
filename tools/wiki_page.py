@@ -22,11 +22,13 @@ REPO = "https://github.com/hclivess/anarva-bar-ai/blob/main/"
 # the sidebar's sections: what the AI knows, what it values, what it builds, how it fights, and the pages about the
 # whole. A page not named here lands in the last section, so a new page is never missing.
 GROUPS = [
-    ("The whole", ["index", "frame-budget", "logs", "open-gaps"]),
+    ("The whole", ["index", "how-it-decides", "architecture", "decision-chain", "frame-budget", "logs", "open-gaps"]),
     ("Knowing the game", ["init", "start", "sight", "scouting"]),
     ("Valuing", ["valuation", "economy-sim", "raid-model"]),
     ("Building", ["commander", "builders", "order-search", "orders", "towers", "labs"]),
-    ("Fighting", ["army", "safety-retreat"]),
+    ("Fighting", ["army", "stance", "safety-retreat"]),
+    ("Working on it", ["development", "live-page", "gates", "tools", "models", "offline", "replay-findings"]),
+    ("History", ["background", "rules-history"]),
 ]
 
 
@@ -232,10 +234,16 @@ let seq = 0;
 async function show(n, mark) {
   if (!W.pages[n]) n = "index";
   const art = document.getElementById("page");
-  art.innerHTML = marked.parse(W.pages[n]);
+  // a page's links outside the wiki are relative to docs/wiki: pictures come from the repository's raw files
+  const out = p => new URL(p, "https://x/docs/wiki/").pathname.slice(1);
+  art.innerHTML = marked.parse(W.pages[n]).replace(/(<img[^>]*? src=")(\.\.\/[^"]+)"/g,
+    (_, a, p) => a + W.repo.replace("github.com", "raw.githubusercontent.com").replace("/blob/", "/") + out(p) + '"');
   for (const a of art.querySelectorAll("a[href]")) {
     const m = /^([\w-]+)\.md(#[\w-]*)?$/.exec(a.getAttribute("href"));
     if (m && W.pages[m[1]]) { a.href = "#" + m[1]; a.className = "page"; }
+    else if (/^\.\.\//.test(a.getAttribute("href"))) {
+      const [p, h] = a.getAttribute("href").split("#"); a.href = W.repo + out(p) + (h ? "#" + h : ""); a.target = "_blank"; a.rel = "noopener";
+    }
     else if (/^https?:/.test(a.getAttribute("href"))) { a.target = "_blank"; a.rel = "noopener"; }
   }
   linkSources(art);

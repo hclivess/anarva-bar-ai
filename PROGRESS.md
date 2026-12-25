@@ -6,6 +6,25 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: the README made short, its pictures drawn again
+
+- **Asked** (owner): the README and all its graphics updated, and made much less complex.
+- **The README went from 1,883 lines to about 300, 162 of them visible** (the gate list is folded away): what Anarvā is, how
+  good it is, install, how it decides, the live page, how it is developed, links.
+- **Nothing was dropped; it moved** to `docs/wiki/`: [how-it-decides](docs/wiki/how-it-decides.md),
+  [live-page](docs/wiki/live-page.md), [development](docs/wiki/development.md), [gates](docs/wiki/gates.md),
+  [tools](docs/wiki/tools.md), [models](docs/wiki/models.md), [replay-findings](docs/wiki/replay-findings.md),
+  [background](docs/wiki/background.md); the engine questions into [engine-questions](docs/wiki/engine-questions.md).
+- **Every gate stays listed in the README**, one plain line each; the numbers and the owner's words are in `gates.md`. The
+  test now asks for every gate in both.
+- **Pictures drawn again from today's data:** `live_page.gif`, `replay_research.gif`, `simulator.gif` and `winprob.png` (v1a95),
+  `our_game.gif` (v1a87), `replay_analyzer.gif` (replay 9ec6016b), and `units_timeline.png`, `top_killers.png`,
+  `winners_vs_losers.png`, `winprob_boost.png`, `heatmap_feast_of.gif` (109 top-player 1v1s).
+- **Removed:** the Comet Catcher build heatmap (3 winners only; Feast of Hades has 15) and the unused `_final.png` stills.
+- **What the new numbers say:** the simulator's error 30 s on is 466 metal and 922 energy on v1a95, against 175 and 378 on
+  v1a14, and its energy forecast is 684 too low on average. That is a forecast that misses, and is open.
+- **The drawing tools** read the run folder in `ANV_RUNS` if set, open the databases read-only and use the in-game names.
+- **Not done:** `docs/wiki/site.html`, the committed copy of the wiki page, was not built again.
 
 ## 2026-12-25: a real win on Angel Crossing, and the 4v4 goal
 

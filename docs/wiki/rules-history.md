@@ -20,7 +20,7 @@ compared with top players while it could not even pick its starting location.
 - **Ask what the player sees and why they act.** From the replays: what situation the player was in, what they
   wanted, what it bought them. Then make Anarvā see the same and decide from it (no constants, no tables, values
   from the live game: §2).
-- **Follow the process in [PROCESS.md](PROCESS.md)** every time (owner: "build a process"): 1. decisions;
+- **Follow the process in [PROCESS.md](../../PROCESS.md)** every time (owner: "build a process"): 1. decisions;
   2. conditions; 3. ranked gaps; 4. reason from replays; 5. decision; 6. verify.
 
 ### ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BARB
@@ -155,8 +155,8 @@ requirement" / "event-based wherever possible".
 ### THE QUESTION LAYER AND THE DECISION TAPE ARE OURS
 
 They were written with the Rust core (71aa2a5, 2026-12-01); nothing in them comes from BARb. Every query fault in them
-is ours to own; don't blame inherited code. Both are documented in the [README](README.md) (*Engine questions*, *The
-decision replay*) and [docs/wiki/engine-questions.md](docs/wiki/engine-questions.md) (the rule table, the checks). A
+is ours to own; don't blame inherited code. Both are documented in [models.md](models.md) (*The
+decision replay*) and [engine-questions.md](engine-questions.md) (the rule table, the checks). A
 change to either updates that section in the same step.
 
 - **Every fact has a named reason to be asked again**:
@@ -324,7 +324,7 @@ IMPROVEMENT ONLY THEN YOU CAN TEST."
 - **Cover script blindness when you meet it** (owner, 2026-11-26: "cover any gaps you may come in contact with -
   you already did 3 rounds, always finding more script blindness"). When a decision needs a fact the script can't
   see, expose it then (an engine callback in `core-rs/src/game.rs`, a unit fact in `core-rs/src/defs.rs`) instead of
-  estimating it from a proxy, and record it in [SCRIPT_SIGHT.md](SCRIPT_SIGHT.md) (exposed and still-blind lists).
+  estimating it from a proxy, and record it in [SCRIPT_SIGHT.md](../../SCRIPT_SIGHT.md) (exposed and still-blind lists).
   Every decision logs its inputs, so a blind input shows up as a `0` or `-` in the log.
 
 ### 1. Every strategic claim is verified against replays
@@ -344,7 +344,7 @@ IMPROVEMENT ONLY THEN YOU CAN TEST."
 - **Keep the library broad; let the categories emerge.**
   - Download top-player replays across configurations: 1v1, 2v2, 3v3, 4v4, 8v8, FFA, humans vs bots.
   - Do not hand-write categories or style labels. Describe each player-game by measured features and cluster them, with
-    the number of clusters chosen by fit (see [REPLAYS.md](REPLAYS.md)).
+    the number of clusters chosen by fit (see [REPLAYS.md](../../REPLAYS.md)).
   - A finding holds for the cluster whose replays show it. It does not carry over to another unless the replays show
     that too. Example: commanders stand 2000-3000 out all game in team games, but not in 1v1.
 - The replay analyzer runs at all times until every library replay is in `runs/replays.db` (`tools/replay_db.py run`).
@@ -355,7 +355,7 @@ IMPROVEMENT ONLY THEN YOU CAN TEST."
   - `tools/analyze_replays.py`: economy curves.
   - `tools/analyze_comm.py`: commander behaviour.
   - `tools/replay_view.py` over `tools/replaylib.py`: the deep capture (every order, queue, state, position and shot,
-    the vision and the ground; `build`, `compare`, `unit`, `fights`; see [REPLAYS.md](REPLAYS.md)).
+    the vision and the ground; `build`, `compare`, `unit`, `fights`; see [REPLAYS.md](../../REPLAYS.md)).
 
   Extend the analyzer widget (`tools/replay_harness/LuaUI/Widgets/zz_replay_analyzer.lua`) when a claim needs data it
   doesn't log yet.
@@ -396,7 +396,7 @@ is a decision nobody made.
   ratios, caps, fudge factors, hand-tuned weights, magic distances, inherited BARb config curves.
 - Choices among equals are made by a systematic rule (the best value, the least travel time, the largest
   deficit against the target mix), never by chance.
-- The full inventory lives in [AUDIT.md](AUDIT.md): every random number and constant in the scripts, the
+- The full inventory lives in [AUDIT.md](../../AUDIT.md): every random number and constant in the scripts, the
   configs and the C++ core, what it decides and the computed replacement. Each one is replaced; the list is
   only allowed to shrink. New code that adds one is a bug.
 - Copy the reasoning behind a behaviour seen in replays, never the behaviour itself.
@@ -497,7 +497,7 @@ no gate names becomes a gate in the same step. Don't weaken a gate without the o
     `runs/concept_book.json`, and the next is read against it: a part fallen silent, a number that changed its size,
     how many games in a row each fault has stood.
   - The faults standing longest are worked first, together with the largest by metal.
-- **Every game is assessed with [CHECKLIST.md](CHECKLIST.md)** (owner, 2026-11-25, #92: "Why don't you have a basic
+- **Every game is assessed with [CHECKLIST.md](../../CHECKLIST.md)** (owner, 2026-11-25, #92: "Why don't you have a basic
   checklist?"): `python tools/check_game.py runs/<batch>/gNN`. Overflow, stalls, army value, and whether the army
   moves and fights come before the score. A failure there is fixed before anything else.
 
@@ -597,7 +597,7 @@ owner asked to "consolidate the gates, tests and claude.md"; no gate and no limi
   - Each difference is classed as one of: in a player's sight or radar; inferable by a player (faction, start, clock,
     the income shown); or hidden from players too.
   - What a player would have and Anarva lacks is script blindness: expose it and record it in
-    [SCRIPT_SIGHT.md](SCRIPT_SIGHT.md).
+    [SCRIPT_SIGHT.md](../../SCRIPT_SIGHT.md).
 - **Compare like with like: fix the factions** (`--side0 Armada --side1 Cortex`). BARb draws its faction at random,
   and the matchup decides more than most changes do: the same start and build lost no extractor before minute 8
   against Armada, and lost 6-7 against Cortex's raiders (Canis, 2026-11-26). A comparison across random matchups
@@ -620,7 +620,7 @@ owner asked to "consolidate the gates, tests and claude.md"; no gate and no limi
   - A game that can't read the stop (hung in loading, before frame 0) is killed by its PID without asking (owner,
     2026-12-03: "you kill the fucking process stop asking me"). Kill its `spring-headless.exe` only, never the
     owner's BAR, and check the infolog's clock first.
-- Results and findings go into [PROGRESS.md](PROGRESS.md) and the issues. [FEATURES.md](FEATURES.md) is written by
+- Results and findings go into [PROGRESS.md](../../PROGRESS.md) and the issues. [FEATURES.md](../../FEATURES.md) is written by
   hand.
 - The 1v1 release gate: a release is tagged only when Anarvā wins its 1v1s against BARb hard.
 

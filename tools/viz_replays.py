@@ -3,7 +3,7 @@
 Animated GIF of the replay research: what 1v1 winners have by each minute (median and middle half, from
 runs/replays.db) next to one Anarva game (its [ANV-CHECK] lines), plus the winners' milestones.
 
-    python tools/viz_replays.py [--game runs/<batch>/gNN] [--out docs/replay_research.gif]
+    python tools/viz_replays.py [--game runs/<run>/g00] [--out docs/replay_research.gif]
 
 Pillow + numpy only (no matplotlib). Palette: the dataviz reference instance, light surface.
 """
@@ -17,7 +17,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DB = os.path.join(ROOT, "runs", "replays.db")
+RUNS = os.environ.get("ANV_RUNS") or os.path.join(ROOT, "runs")  # another tree's runs: ANV_RUNS=<path>
+DB = os.path.join(RUNS, "replays.db")
 
 SURFACE = (252, 252, 251)
 INK = (11, 11, 11)
@@ -34,8 +35,8 @@ MEASURES = [  # (title, db column, check-line key, unit)
     ("Factories", "facs", "fac", ""),
 ]
 MILESTONES = [  # (label, unit names): first appearance per winner, from the built table
-    ("lab", ["armlab", "corlab", "armvp", "corvp", "armap", "corap", "armhp", "corhp"]),
-    ("construction turret", ["armnanotc", "cornanotc"]),
+    ("lab", ["armlab", "corlab", "armvp", "corvp", "armap", "corap", "armhp", "corhp", "leglab", "legvp", "legap"]),
+    ("construction turret", ["armnanotc", "cornanotc", "legnanotc"]),
     ("T2 factory", ["armalab", "coralab", "armavp", "coravp", "armaap", "coraap", "armasy", "corasy"]),
     ("fusion", ["armfus", "corfus", "armckfus"]),
 ]
@@ -52,7 +53,7 @@ def font(size, bold=False):
 
 
 def winners():
-    db = sqlite3.connect(DB)
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     wins = db.execute("select t.replay_id, t.team from teams t join replays r on r.id=t.replay_id "
                       "where r.format='1v1' and r.status='done' and t.won=1").fetchall()
     W = set(wins)
@@ -118,22 +119,23 @@ def nice_step(v):
     return 10 * e
 
 
-def draw_frame(curves, ours, ms, n, mapname, upto, W=1200, H=820):
+def draw_frame(curves, ours, ms, n, mapname, run, upto, W=1200, H=820):
     img = Image.new("RGBA", (W, H), SURFACE + (255,))
     band = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    db = ImageDraw.Draw(band)
+    top = Image.new("RGBA", (W, H), (0, 0, 0, 0))  # the lines stand on the band, not under it
+    db, dt = ImageDraw.Draw(band), ImageDraw.Draw(top)
     f_title, f_sub, f_lab, f_small = font(26, True), font(16), font(15, True), font(13)
-    d.text((40, 22), "What 1v1 winners have by each minute, and where Anarvā stands", font=f_title, fill=INK)
-    d.text((40, 58), f"Median and middle half of {n} winning players (top-player 1v1 replays, runs/replays.db) "
-                     f"vs one Anarvā game against BARb hard{(' on ' + mapname) if mapname else ''}", font=f_sub, fill=INK2)
+    d.text((40, 22), "What winning players have by each minute, and where Anarvā stands", font=f_title, fill=INK)
+    d.text((40, 58), f"Median and middle half of {n} winning players (top-player 1v1 replays, all maps) "
+                     f"and one Anarvā game{(' on ' + mapname) if mapname else ''}", font=f_sub, fill=INK2)
     # legend (always present for >= 2 series)
     lx, ly = 40, 88
     d.rectangle([lx, ly + 6, lx + 26, ly + 14], fill=WIN)
     d.text((lx + 34, ly), "1v1 winners (median; band = middle half)", font=f_small, fill=INK2)
     lx2 = lx + 330
     d.line([lx2, ly + 10, lx2 + 26, ly + 10], fill=ANV, width=3)
-    d.text((lx2 + 34, ly), "Anarvā (latest test game)", font=f_small, fill=INK2)
+    d.text((lx2 + 34, ly), f"Anarvā (game {run})", font=f_small, fill=INK2)
     d.text((W - 160, 22), f"minute {upto}", font=f_title, fill=INK)
 
     cols, rows = 2, 2
@@ -169,20 +171,20 @@ def draw_frame(curves, ours, ms, n, mapname, upto, W=1200, H=820):
             db.polygon(pts_band, fill=WIN_BAND)
         pts = [(X(m), Y(med[m])) for m in range(upto + 1) if med[m] is not None]
         if len(pts) >= 2:
-            d.line(pts, fill=WIN, width=3, joint="curve")
+            dt.line(pts, fill=WIN, width=3, joint="curve")
         pa = [(X(m), Y(ourv[m])) for m in range(upto + 1) if ourv[m] is not None]
         if len(pa) >= 2:
-            d.line(pa, fill=ANV, width=3, joint="curve")
+            dt.line(pa, fill=ANV, width=3, joint="curve")
         for p, c in ((pts[-1] if pts else None, WIN), (pa[-1] if pa else None, ANV)):
             if p:
-                d.ellipse([p[0] - 5, p[1] - 5, p[0] + 5, p[1] + 5], fill=c, outline=SURFACE, width=2)
+                dt.ellipse([p[0] - 5, p[1] - 5, p[0] + 5, p[1] + 5], fill=c, outline=SURFACE, width=2)
         # direct labels with the current values (text in ink, mark carries identity)
         wv = med[upto] if med[upto] is not None else None
         av = ourv[upto] if ourv[upto] is not None else None
         tx = ax_r - 230
         d.text((tx, ax_t - 26), (f"winners {wv:,.0f}{unit}" if wv is not None else ""), font=f_small, fill=INK2)
         d.text((tx + 125, ax_t - 26), (f"Anarvā {av:,.0f}{unit}" if av is not None else "Anarvā -"), font=f_small, fill=INK2)
-    img = Image.alpha_composite(img, band)
+    img = Image.alpha_composite(Image.alpha_composite(img, band), top)
     d = ImageDraw.Draw(img)
     # milestone strip
     sy = H - 40
@@ -206,16 +208,16 @@ def draw_frame(curves, ours, ms, n, mapname, upto, W=1200, H=820):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--game", default=os.path.join(ROOT, "runs", "cmd_r33b", "g00"))
+    ap.add_argument("--game", required=True, help="the game's folder, runs/<run>/g00")
     ap.add_argument("--out", default=os.path.join(ROOT, "docs", "replay_research.gif"))
     a = ap.parse_args()
     curves, ms, n = winners()
     ours, mapname = anarva(a.game)
-    frames = [draw_frame(curves, ours, ms, n, mapname, m) for m in range(1, MAX_MIN + 1)]
+    run = os.path.basename(os.path.dirname(os.path.abspath(a.game)))
+    frames = [draw_frame(curves, ours, ms, n, mapname, run, m) for m in range(1, MAX_MIN + 1)]
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     durations = [500] * (len(frames) - 1) + [3500]
     frames[0].save(a.out, save_all=True, append_images=frames[1:], duration=durations, loop=0, optimize=True)
-    frames[-1].convert("RGB").save(a.out.replace(".gif", "_final.png"))
     print("wrote", a.out, len(frames), "frames;", os.path.getsize(a.out) // 1024, "KB")
 
 

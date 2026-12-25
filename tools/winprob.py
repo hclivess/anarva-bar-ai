@@ -21,19 +21,20 @@ import sys
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DB = os.path.join(ROOT, "runs", "replays.db")
-MODEL = os.path.join(ROOT, "runs", "winprob.json")
+RUNS = os.environ.get("ANV_RUNS") or os.path.join(ROOT, "runs")  # another tree's runs: ANV_RUNS=<path>
+DB = os.path.join(RUNS, "replays.db")
+MODEL = os.path.join(RUNS, "winprob.json")
 FEATURES = ["mex", "m_inc", "e_inc", "army", "facs", "builders"]
 # relative model: features both the replays and our test harness record for both players every minute
 REL = ["m_inc", "e_inc", "army"]
-REL_MODEL = os.path.join(ROOT, "runs", "winprob_rel.json")
+REL_MODEL = os.path.join(RUNS, "winprob_rel.json")
 LABELS = {"mex": "extractors", "m_inc": "metal income", "e_inc": "energy income", "army": "army", "facs": "factories",
           "builders": "constructors"}
 MINUTES = range(2, 17)
 
 
 def load():
-    db = sqlite3.connect(DB)
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     won = {(r, t): w for r, t, w in db.execute(
         "select t.replay_id, t.team, t.won from teams t join replays r on r.id=t.replay_id "
         "where r.format='1v1' and r.status='done'")}
@@ -109,7 +110,7 @@ def fit_relative():
     features - here the three the harness also logs for BARb."""
     from sklearn.linear_model import LogisticRegressionCV, LogisticRegression
     from sklearn.model_selection import GroupKFold, cross_val_score
-    db = sqlite3.connect(DB)
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     won = {(r, t): w for r, t, w in db.execute(
         "select t.replay_id, t.team, t.won from teams t join replays r on r.id=t.replay_id where r.format='1v1' and r.status='done'")}
     st = {}
@@ -214,11 +215,13 @@ def plot(game_dir, out=None):
             g = relative_gaps(minute, t[me], t[other])
             if g:
                 game.append((minute, g[0], g[2][0]))
+    games = sqlite3.connect(f"file:{DB}?mode=ro", uri=True).execute(
+        "select count(*) from replays where format='1v1' and status='done'").fetchone()[0]
     W, H = 1200, 470
     img = Image.new("RGB", (W, H), SURFACE)
     d = ImageDraw.Draw(img)
-    d.text((40, 22), "A win-probability model from the replays (measurement only; the AI never reads it)", font=font(24, True), fill=INK)
-    d.text((40, 56), "Logistic regression per minute on 107 top-player 1v1 games, regularisation by cross-validation. "
+    d.text((40, 22), "Who is winning? A model from the replays (for measuring only; the AI never reads it)", font=font(24, True), fill=INK)
+    d.text((40, 56), f"Logistic regression per minute on {games} top-player 1v1 games, regularisation by cross-validation. "
                      "AUC 0.5 = a coin flip, 1.0 = always right.", font=font(15), fill=INK2)
     pw, ph = 520, 300
     # left: AUC by minute
@@ -242,7 +245,7 @@ def plot(game_dir, out=None):
     # right: one game's win chance
     cx = 40 + pw + 80
     ax_l, ax_r = cx + 44, cx + pw
-    d.text((cx, cy), "Anarvā vs BARb hard, one game: win chance by minute", font=font(15, True), fill=INK)
+    d.text((cx, cy), f"Anarvā's win chance by minute, game {os.path.basename(os.path.dirname(os.path.abspath(game_dir)))}", font=font(15, True), fill=INK)
     for t in range(5):
         y = ax_b - (ax_b - ax_t) * t / 4
         d.line([ax_l, y, ax_r, y], fill=GRID, width=1)
@@ -280,7 +283,7 @@ def boosted(out_png=None):
     from sklearn.metrics import roc_auc_score
     from sklearn.inspection import permutation_importance
     from PIL import Image, ImageDraw, ImageFont
-    db = sqlite3.connect(DB)
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     won = {(r, t): w for r, t, w in db.execute(
         "select t.replay_id, t.team, t.won from teams t join replays r on r.id=t.replay_id where r.format='1v1' and r.status='done'")}
     st = {}
@@ -337,7 +340,8 @@ def boosted(out_png=None):
         yy = y0 + r * bh
         d.text((40, yy + 8), names[i], font=font(14), fill=INK)
         w = bw * max(0.0, imps[i]) / vmax
-        d.rounded_rectangle([x0, yy + 7, x0 + max(4, w), yy + bh - 7], radius=4, fill=BLUE)
+        if w >= 1:
+            d.rounded_rectangle([x0, yy + 7, x0 + max(4, w), yy + bh - 7], radius=4, fill=BLUE)
         d.text((x0 + w + 8, yy + 8), f"{imps[i]:+.3f} AUC", font=font(13), fill=INK2)
     img.save(out_png or os.path.join(ROOT, "docs", "winprob_boost.png"))
     print("wrote docs/winprob_boost.png")
