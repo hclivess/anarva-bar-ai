@@ -7,6 +7,37 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a115, Angel Crossing, lost at 21:20; the side's army counts the allies' fighters
+
+**v1a115** (Angel Crossing 1.5.1, 4 Armada Anarvā against 4 Cortex BARb hard_aggressive, code 49242d6): lost at 21:20. The
+same map and sides was lost at 24:18 in v1a112. 20 of 20 real 4v4s lost.
+
+| minute | 2 | 4 | 6 | 8 | 10 | 12 | 14 | 16 | 18 | 20 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| our extractors | 7 | 14 | 26 | 26 | 25 | 23 | 14 | 13 | 8 | 3 |
+| theirs | 11 | 22 | 24 | 28 | 32 | 41 | 53 | 62 | 65+1 | 70+5 |
+| metal killed | 26 | 163 | 600 | 1,344 | 3,885 | 4,241 | 6,913 | 10,537 | 12,109 | 16,011 |
+| metal lost | 0 | 323 | 2,135 | 5,664 | 10,666 | 16,024 | 25,001 | 31,643 | 39,852 | 50,860 |
+
+- Blitz 106 built, 106 lost (11,660 metal). Half of the 98 whose loss line could be read died within 68 s of being built.
+  Construction Vehicles 57 of 57 (7,695), all four Commanders (12:33, 18:08, 20:52, 21:19). Thugs killed 14,694.
+- No advanced lab stood. Two were ordered, at 6:46 (T2) and 7:40 (T1), and each builder was on another job 8-19 s later:
+  the allies' wishes summed in the price (`asked=`) went 13,292, 0, 6,222, 15,683 within minutes. Later orders (13:24 on)
+  were priced at 0. **Open, the next fault to fix.**
+- The builders' walk forecast on its first real game: 61.0 deaths told, 80 came, over 329 walks (`tools/way_close.py`). Too
+  hopeful where it says 0.05-0.10 (2.2 told, 10 came).
+
+**Fixed after it: one team's army was weighed against four.** `force_ctx` set the fighters of all four enemy teams against
+our own team's alone (sim lab5 T0: 96-1,173 of force against 12,212). It now adds our allies' standing fighters to our mix
+and force (`ally_mix`, `side_mix`). Everything that prices a fighter or a lab's split reads it: `force_value_t`,
+`split_value`, `our_raid_value`, `raid_value`, `army_exchange`, the lab choice. What allies' labs will add is not counted,
+nor do an army's own decisions to go or stay (`our_force`) or `lab_held` count them yet.
+
+- Tests: `side_mix_tests` 2 passed; with the old rule 1 failed. A 1v1 is unchanged (no allies, same mix).
+- v1a114 replayed to 16:00, old and new: 163 and 188 building orders over the four teams, extractors 55 and 56, advanced lab
+  orders 1 and 4 (all four T3's). A replay can't show whether fights go better.
+- Not run: full tests, `gate.py`, `perf_check`, a practice game.
+
 ## 2026-12-26: Pinewood Derby has 18 metal spots, 9 on our half
 
 A correction: my working notes said 36. The engine gives 18 (`[ANV-INIT] spots=18`, v1a114), and the two 1v1 replays there used 18

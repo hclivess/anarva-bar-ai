@@ -147,6 +147,8 @@ cap= made= budget= unplaced= bound= fs= fe= mix=name xN(dps= hp= c=),...]`.
   raid_value(d, n)`. The enemy answers with the same metal: it goes into whichever of their fighters (`their_fighters`,
   army.rs:1250) makes them strongest against our army with or without the new units; their existing force is taken against
   the army with the new units in it (rs078: area damage on a bigger clump).
+- `ally_mix`, `side_mix`: in a team game `force_ctx` adds the allies' standing fighters to our mix and force, as the enemy's
+  mix holds all their teams. While we have no fighter, theirs replace the guess of `our_mix`.
 - `force_ctx` (army.rs:1095): everything `force_value` reads that does not depend on the unit valued (both mixes, our force
   met, theirs, their fighters, the raid), once a frame. Each kind's dps against our mix is kept as two sums (`MixSum`,
   army.rs:175), so adding n of one kind changes one term (rs264: 950k calls a game minute froze the game).

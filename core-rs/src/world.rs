@@ -313,8 +313,8 @@ pub struct World {
     pub ally_new: Vec<(i32, Vec3, i32)>,
     /// an allied building went since the last look: the ground it stood on is open (`Brain::ground_seen`)
     pub ally_gone: bool,
-    /// our allies' mobile units, by id: known, so their kind is not asked again
-    pub ally_mob: std::collections::BTreeSet<i32>,
+    /// our allies' mobile units and their kinds, by id: known, so the kind is not asked again
+    pub ally_mob: BTreeMap<i32, i32>,
     /// each allied commander's place when first seen, its start: the spots nearer an ally's start than ours are its to
     /// take, as allies split the patches of a shared box by side (v2a02: both of ours planned the same patch, team 1's
     /// commander walked to (1872,1776) beside team 0's (1936,1760) site, 580 from its own start)
@@ -864,11 +864,11 @@ impl World {
                 stands
             });
             self.ally_face.retain(|id, _| fr.contains(id));
-            self.ally_mob.retain(|id| fr.contains(id));
+            self.ally_mob.retain(|id, _| fr.contains(id));
             self.ally_home.retain(|id, _| fr.contains(id));
             self.ally_team.retain(|id, _| fr.contains(id));
             for id in fr {
-                if self.ally_bld.contains_key(&id) || self.ally_mob.contains(&id) {
+                if self.ally_bld.contains_key(&id) || self.ally_mob.contains_key(&id) {
                     continue;
                 }
                 let d = g.unit_def(id);
@@ -891,7 +891,7 @@ impl World {
                     if defs.get(d).is_some_and(|x| x.commander) {
                         self.ally_home.insert(id, g.unit_pos(id));
                     }
-                    self.ally_mob.insert(id);
+                    self.ally_mob.insert(id, d);
                 }
             }
         }

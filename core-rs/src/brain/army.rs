@@ -384,6 +384,38 @@ fn way_back(out: f32, goal: Option<(f32, f32)>) -> f32 {
     goal.map_or(out, |(there, here)| (there - here).max(0.0).min(out))
 }
 
+/// The side's fighting mix: our own units and our allies'. While we have no fighter `own` is only what our labs could make
+/// (`guessed`), a stand-in for nothing to shoot at, so standing allies take its place.
+fn side_mix(own: Vec<(i32, f32)>, guessed: bool, allies: &[(i32, f32)]) -> Vec<(i32, f32)> {
+    if allies.is_empty() {
+        return own;
+    }
+    let mut m: BTreeMap<i32, f32> = if guessed { BTreeMap::new() } else { own.into_iter().collect() };
+    for &(k, n) in allies {
+        *m.entry(k).or_default() += n;
+    }
+    m.into_iter().collect()
+}
+
+#[cfg(test)]
+mod side_mix_tests {
+    use super::side_mix;
+
+    /// Four allied armies are one side's: a kind both hold is counted together, and a guess gives way to who stands.
+    #[test]
+    fn allies_fighters_stand_with_ours() {
+        assert_eq!(side_mix(vec![(1, 2.0)], false, &[(1, 3.0), (2, 4.0)]), vec![(1, 5.0), (2, 4.0)]);
+        assert_eq!(side_mix(vec![(7, 1.0)], true, &[(2, 4.0)]), vec![(2, 4.0)]);
+    }
+
+    /// Without allies (a 1v1, or none with a fighter yet) nothing changes, the guess included.
+    #[test]
+    fn alone_the_mix_is_our_own() {
+        assert_eq!(side_mix(vec![(1, 2.0)], false, &[]), vec![(1, 2.0)]);
+        assert_eq!(side_mix(vec![(7, 1.0)], true, &[]), vec![(7, 1.0)]);
+    }
+}
+
 #[cfg(test)]
 mod way_back_tests {
     use super::*;
@@ -998,6 +1030,18 @@ impl Brain {
                 }) {
                     m.insert(o, 1.0);
                 }
+            }
+        }
+        m.into_iter().collect()
+    }
+
+    /// Our allies' fighting units as (def, count), counted as the enemy's are (`enemy_mix`): armed, mobile, no builders.
+    /// As they stand now; what allies' labs add by the time the armies meet is not known and not counted.
+    fn ally_mix(&self) -> Vec<(i32, f32)> {
+        let mut m: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
+        for &k in self.world.ally_mob.values() {
+            if self.def(k).is_some_and(|d| d.is_armed() && !d.builder && d.mobile) {
+                *m.entry(k).or_default() += 1.0;
             }
         }
         m.into_iter().collect()
@@ -2912,8 +2956,13 @@ impl Brain {
             }
         }
         let them = self.enemy_mix();
-        let us = self.our_mix();
-        let ours = self.our_force_met();
+        // theirs are the armies of every enemy team we have seen, so ours are the whole side's: weighed against one team's
+        // alone, a 4v4 team read 12,212 of force against its own 96-1,173 (sim lab5 T0 to 20:00) and priced every fighter
+        // and lab as in a war it had lost
+        let allies = self.ally_mix();
+        let us = side_mix(self.our_mix(), self.army.members.is_empty(), &allies);
+        let (met, theirs) = (self.our_force_met(), self.force_of(&allies, &them));
+        let ours = Force { dps: met.dps + theirs.dps, hp: met.hp + theirs.hp };
         let en = self.enemy_force_vs(&us);
         let fighters = self.their_fighters();
         // each shell among all of ours standing together, whatever their kind (`dps_vs_now`)
