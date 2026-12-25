@@ -114,6 +114,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | 6e32fe5 tfight | a tower site's fight kept until the raid, our fighters in time or the towers beside it are others |
 | eff42d2 sites3 | where a radar goes, which spots are open and how far our base reaches worked out once for the side; the nearest site first |
 | 0a9ffd5 undone2 | a job's danger weighed only while the job is still worth something |
+| 2ff97cc walks1 | a walk length kept with the thing it belongs to |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -136,6 +137,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | tfight | 80,913,788 | 8,965,774 | 35,090,607 | 2,113,872 |
 | sites3 | 75,279,250 | 7,412,787 | 33,901,868 | 2,090,022 |
 | undone2 | 73,578,920 | 6,757,561 | 30,356,829 | 1,982,896 |
+| walks1 | 73,166,584 | 6,731,909 | 30,113,248 | 1,968,600 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -155,10 +157,36 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | tfight | 1,750,638 | 672,637 | 1,288,393 | 397,560 |
 | sites3 | 1,758,401 | 673,840 | 1,286,869 | 396,036 |
 | undone2 | 1,689,592 | 651,962 | 1,156,656 | 356,100 |
+| walks1 | 1,478,365 | 491,159 | 1,075,617 | 282,590 |
 
-The limit is 35,000 a minute. After undone2 the distances break it in 31 of 31 minutes of
-v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 21 and 4 (near11: 22 and 26).
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with undone2's askers by line and by decision.
+The limit is 35,000 a minute. After walks1 the distances break it in 31 of 31 minutes of
+v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 19 and 3 (near11: 22 and 26).
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with walks1's askers by line and by decision.
+
+**walks1: a walk length is kept with the thing it belongs to** (`est/walk.rs` `over_line`, `spot_row`, `trip_to`).
+
+- **Decision changed: none.** The same length was measured as a line and then asked again as a walk, which on this branch is
+  the same line. It is now measured once, in the decision it belongs to, and timed from there.
+- **Who reads it:** the metal spot a lab's next constructor would take (one row of trips a lab and constructor kind, read as
+  one question and measured again only when a builder is shut in or let out, `pen_gen`); builders shared out as helpers
+  (two jobs at one place are one trip); a raid turning to a place and going on to its next stop; a radar's warning time.
+- **Showing case:** v1a80, where all 30,027 walks from a lab to a spot were repeats, and 22,581 of the 23,595 walks of a raid
+  turning to a place. **Opposite case:** a raid of no known kind still does not come from out of its reach, and pens that
+  change have every trip measured again.
+- Named questions: v1a80 1,689,592 to 1,478,365 (12.5% fewer), v1a94 1,156,656 to 1,075,617 (7% fewer). Repeats 651,962 to
+  491,159 and 356,100 to 282,590. Distances 0.6% and 0.8% fewer. Over 35,000 in 19 of 31 and 3 of 41 minutes (21 and 4).
+- **The orders are identical** to undone2's in both replays (9,330 and 9,204).
+- 341 tests pass; two breaks (a raid of no known kind that comes all the same, a raid's way followed one stop too far) each
+  seen to fail one. The row and its renewal on `pen_gen` have no test of their own.
+- 139 lines in and 74 out in `core-rs`. Not played, not installed.
+- **To mind when real ways are back:** the exact length has to be asked at `over_line`, `trip_to` and the helpers' choice.
+- **Left:** the start of a working builder's next job (`econ.rs:2986`, 44,577, of them 36,660 repeats) stays for the kept job
+  record: a map keyed by places would only compare places instead of measuring them.
+
+Named questions a game minute after walks1 (minute:thousands). Over 35,000: 19 of 31 minutes in v1a80, 3 of 41 in v1a94.
+
+- v1a80: 1:101 2:4 3:6 4:14 5:12 6:7 7:10 8:5 9:9 10:11 11:20 12:30 13:46 14:60 15:36 16:34 17:56 18:53 19:35 20:61 21:91 22:70 23:67 24:62 25:86 26:63 27:71 28:68 29:71 30:85 31:94
+- v1a94: 1:142 2:7 3:6 4:10 5:26 6:13 7:26 8:11 9:15 10:24 11:22 12:23 13:37 14:25 15:22 16:13 17:12 18:9 19:16 20:13 21:22 22:15 23:28 24:18 25:20 26:12 27:30 28:14 29:25 30:18 31:11 32:21 33:23 34:26 35:30 36:29 37:31 38:28 39:26 40:34 41:72
 
 **undone2: a job's danger only while the job is worth something** (`econ.rs` `to_weigh`, `undone`, `Undoing`).
 

@@ -113,6 +113,11 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
 - **A test that proves less than its commit says.** `a_search_that_stops_early_answers_as_a_full_one` was seen failing with
   `past` and `reached` broken, not with `nearest_in` broken: measuring on past the first answer still passed. The message
   of ef1a539 claims all three. Tightened in e9df05f: each is counted by itself, and seen failing broken.
+- **A walk length is kept with the thing it belongs to** (walks1, 2ff97cc, branch `strip-questions`, not installed). A lab's
+  trips to the metal spots, a raid's next stop, a radar's warning and a helper's trip were measured and then asked again.
+  Named questions 12.5% fewer in v1a80 (1,478,365) and 7% in v1a94 (1,075,617), orders identical in both; over 35,000 in 19
+  of 31 and 3 of 41 minutes (21 and 4 before). 341 tests pass, two breaks each seen to fail one. Not played. How it works:
+  [question-rework.md](docs/wiki/question-rework.md).
 - **A job's danger is weighed only while the job is still worth something** (undone2, 0a9ffd5, branch `strip-questions`,
   not installed). Half the danger weighings in v1a80 and 77% in v1a94 were of jobs already worth nothing. Named questions 4%
   fewer in v1a80 (1,689,592) and 10% in v1a94 (1,156,656); over 35,000 in 21 of 31 and 4 of 41 minutes (21 and 10 before).
