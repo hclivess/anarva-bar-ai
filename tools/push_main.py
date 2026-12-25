@@ -29,7 +29,7 @@ def git(*a):
 
 def compiles():
     """Whether the core and its examples compile."""
-    return subprocess.run(["cargo", "check", "-q", "--release", "--lib", "--examples", "-j", "2"],
+    return subprocess.run(["cargo", "check", "-q", "--profile", "quick", "--lib", "--examples", "-j", "12"],
                           cwd=os.path.join(ROOT, "core-rs")).returncode == 0
 
 
