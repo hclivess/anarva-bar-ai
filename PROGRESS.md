@@ -7,6 +7,50 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: helpers for a team's first advanced lab (committed, not yet played), and v1a102 lost
+
+**v1a102, real 4v4, Salt Reef 1.1, 4 Armada against 4 Cortex (BARb hard_aggressive), d488053: LOST at 30:43.** Full
+account: [docs/spectator/v1a102.md](docs/spectator/v1a102.md).
+
+| Salt Reef 4v4 | extractors at 5:00, ours / theirs | army at 5:00 | metal/s at 5:00 | length |
+|---|---|---|---|---|
+| v1a96 | 19 / 25 | 1,163 / 2,873 | 38 / 58 | 28:35 |
+| v1a99 | 20 / 28 | 1,010 / 3,332 | 49 / 65 | about 29:43 |
+| v1a102 | 29 / 26 | 2,274 / 1,969 | 47 / 60 | 30:43 |
+
+- The metal spots shared out in turn (d488053) worked at the opening: the first game with more extractors than theirs at
+  5:00 (39 against 30 at 8:00). One game each, different factions: no verdict.
+- From 10:00 to 14:00 ours stayed at 36-38 while theirs went from 38 to 59 (64 at 15:00). 97 extractor orders were given
+  from 10:00 to 15:00 and 11 built. Traced (each order to the builder's next log line of note): 49 ended when the builder
+  was sent elsewhere, about 32-41 s in. In the seven of those read in full, five were called off on the way by a foe come near
+  (`[ANV-WALK] ... under a new foe`), one frame was killed, one waited 1,259 frames idle. **So it is the way there that
+  isn't held, not the orders that are missing.** Not fixed: raiders on the outer spots are to be cleared first.
+- Raiders near our spots were refused, not overlooked: 27,602 `no win` in those five minutes, 19,691 of them for 111 Grunts
+  (Grunts killed 34 of the 66 basic extractors lost). 61% of those refusals were for a Grunt with nine or more others within
+  600, and each team weighed it with its own 22-40 free fighters, never the four teams' together. **Next: one team plans
+  the fight for all and names the fighters.** To check with it: 1,311 refusals were for a Grunt with no other refused one near.
+- Largest faults by metal lost, overlapping (spectator): bases fallen one at a time 48.6k; light fighters 28.0k (183 of 183
+  Blitzes, 145 of 145 Pawns); energy buildings 18.4k; aircraft 15.0k; constructors 14.4k.
+- The shared advanced lab gave one advanced constructor to an ally in the game (18:04, 166 s against 20 s forecast); the
+  other allies built their own labs at 18:20, 18:52 and 24:56. Five advanced extractors of ours; theirs had 33 at 30:00.
+
+**Helpers for the first advanced lab.** The side's split gives a building to one builder, and another went to a lab's frame
+only when none of its own jobs paid. v1a102's was forecast with 630 of build power (`bp=630`); the seconds of it were 254,
+and one Construction Bot (80) did most of it in 347, 8:26-14:13.
+
+- **Now** (`assist_lab`, `sooner` in `jobs/nano.rs`): a builder weighs the frame of our first lab of a tier above beside its
+  next job. Worth: what the lab's own builder was given it for, a second of the horizon, times the seconds this builder
+  brings it sooner, less the danger; set against the seconds its own job waits. The metal limits it: a frame that takes
+  all we earn is brought no sooner by one builder more.
+- **Corrected:** I had said the lab was ordered at 6:56 and stood nearly alone for seven minutes. At 6:56 it was planned
+  behind an extractor's upgrade; its builder set out at 8:26.
+- **Tests** (`sooner_tests`): v1a102's frame gains over a minute from a second bot; the opposites, a lab taking all our metal
+  and a builder arriving too late, gain nothing. Three broken versions, each caught by one of them.
+- **Gate `slowlab`:** a team's first advanced lab not done by twice its forecast. It fires on v1a96, 97, 98, 99 and 100, and
+  passes v1a101 (over before the time was up) and v1a102.
+- **Not covered:** the metal a helped lab takes from other jobs is priced by its share only; labs of allies are not helped;
+  the old way to a frame when no job pays stays beside it.
+
 ## 2026-12-25: a plane shot down has a killer again (committed, not yet played)
 
 - **Found (v1a101, Pinewood Derby 4v4, Legion v Armada):** 111 of our aircraft were lost with no killer named (`by=-`), so

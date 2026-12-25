@@ -1117,6 +1117,29 @@ class SpotsShared(unittest.TestCase):
         self.assertEqual(self.fails((0, 0, 0), (0, 1, 3), (0, 1, 3)), [])
 
 
+class SlowLab(unittest.TestCase):
+    """The gate `slowlab` on v1a97's first advanced lab: 118 s forecast, done after 390."""
+
+    def fails(self, done, last=30000, secs=118.3):
+        """What `slowlab` tells of a lab sent for at frame 17434 and done at frame `done`, our last line at `last`"""
+        out = [f"[f=0017434] [ANV-GO] f=17434 u=11368 legaap@1368,1608 v=891 t={secs} @t2",
+               f"[f={last:07}] [ANV-SIM] f={last} @t2"]
+        if done:
+            out.insert(1, f"[f={done:07}] [ANV] built legaap t={done // 30}s @t2")
+        told = []
+        w = type("W", (), {"fail": lambda _, gate, secs, what, evidence: told.append((gate, secs))})()
+        stop_gates.slowlab(w, "\n".join(out))
+        return told
+
+    def test_a_lab_over_twice_its_forecast_is_told(self):
+        self.assertEqual(self.fails(29144), [("slowlab", 817)])
+        self.assertEqual(self.fails(None), [("slowlab", 817)])
+
+    def test_one_in_time_and_a_team_gone_before_pass(self):
+        self.assertEqual(self.fails(24000), [])
+        self.assertEqual(self.fails(None, last=20000), [])
+
+
 class AlliesHelp(unittest.TestCase):
     """The gate `deserted` on v1a98's 16:00-17:00: team 1's base fell beside three allies' armies."""
 

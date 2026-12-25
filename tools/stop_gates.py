@@ -226,7 +226,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "slowlab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -855,6 +855,7 @@ def check(path, mapname=MAP, back=False):
     bombed(w, text)
     unshared(w, text)
     deserted(w, text)
+    slowlab(w, text)
     nomex(w, text)
     loner(w, text)
     lean(w, text)
@@ -1036,6 +1037,32 @@ def nomex(w, text):
                        f"team {t} has never had one; team {rich} held {before[rich]} a minute before")
                 return
         before = now
+
+
+ADVGO = re.compile(r"\[ANV-GO\] f=(\d+) u=\d+ ((?:arm|cor|leg)a(?:lab|vp|ap|sy))@\S+ v=\S+ t=([\d.]+)[^\n]*?(?: @t(\d+))?\r?$", re.M)
+ADVDONE = re.compile(r"\[f=(\d+)\][^\n]*\[ANV\] built (?:arm|cor|leg)a(?:lab|vp|ap|sy) t=[^\n]*?(?: @t(\d+))?\r?$", re.M)
+TEAMLAST = re.compile(r"\[f=(\d+)\][^\n]*\[ANV-SIM\][^\n]*?(?: @t(\d+))?\r?$", re.M)
+
+
+def slowlab(w, text):
+    """`slowlab`: a team's first advanced lab was not done, nor any other of its, by twice the seconds forecast when its
+    builder was first sent (within half to twice is a forecast that holds: CLAUDE.md, *Central thesis*). v1a97: 118 s
+    forecast at 9:41, done after 390; v1a99's team 0: 235 s, done after 1,074; v1a98's team 1: 295 s, never done. v1a102's
+    first (254 s, done after 347) passes. A team gone before the time was up isn't judged"""
+    first, done, last = {}, {}, {}
+    for f, name, secs, t in ADVGO.findall(text):
+        first.setdefault(t, (int(f), name, float(secs)))
+    for f, t in ADVDONE.findall(text):
+        done.setdefault(t, int(f))
+    for f, t in TEAMLAST.findall(text):
+        last[t] = int(f)
+    for t, (f, name, secs) in sorted(first.items(), key=lambda x: x[1][0] + 60 * x[1][2]):
+        due = f + int(60 * secs)
+        if last.get(t, 0) > due and done.get(t, due + 1) > due:
+            took = f"done after {(done[t] - f) // 30} s" if t in done else "never done"
+            w.fail("slowlab", due // 30, "a first advanced lab took over twice its forecast",
+                   f"team {t or 0}'s {name}, sent for at {f // 1800}:{f // 30 % 60:02}: {secs:.0f} s forecast, {took}")
+            return
 
 
 def deserted(w, text):

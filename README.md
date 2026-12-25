@@ -202,6 +202,7 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `misjudged` | a fight expected to pay off lost more than it killed |
 | `overrated` | all such fights together lost more than they killed |
 | `unshared` | one of our teams had no metal or energy, two looks running, beside an ally whose store was full |
+| `slowlab` | a team's first advanced lab isn't done by twice the time forecast when its builder was sent |
 | `nomex` | one of our teams has never had an extractor a minute after an ally of ours held two or more |
 | `deserted` | one of our teams lost most of its base within a minute while an ally's army stayed away, or came too late |
 | `loner` | one of our teams built its own advanced lab after an ally had begun one, and never asked an ally for a constructor |

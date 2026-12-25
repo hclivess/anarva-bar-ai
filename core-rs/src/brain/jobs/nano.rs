@@ -10,11 +10,13 @@ use crate::game::{Game, Vec3};
 /// A builder's help at a lab of ours (`Brain::assist_lab`)
 pub(crate) struct LabHelp {
     pub lab: i32,
-    /// the constructor in the yard it finishes, the help over with it; none: the lab is helped for as long as it stays
+    /// the constructor in the yard it finishes, or the lab itself while it is a frame, the help over with it; none: the
+    /// lab is helped for as long as it stays
     pub unit: Option<i32>,
-    /// a constructor's help, in the yard or given the lab and not begun (`Brain::lab_given`): the lab is guarded for one
-    /// not begun, its frame having no id yet
-    pub ctor: bool,
+    /// a help that ends by itself, so the job it goes before is put off and not given up: a constructor in the yard, one
+    /// given the lab and not begun (`Brain::lab_given`: the lab is guarded, its frame having no id yet), or a lab's own
+    /// frame (`sooner`)
+    pub ends: bool,
     /// what it is worth, and how far that is over what it costs the job done instead
     pub v: f32,
     pub over: f32,
@@ -152,6 +154,57 @@ impl CrewWith {
 /// 0, so it is not asked for. A best the store does not pay stands behind any help it does, whatever that is worth
 fn beaten(best: Option<(f32, f32)>, v: f32) -> bool {
     best.is_some_and(|(short, over)| short <= 0.0 && over >= v)
+}
+
+/// The metal a second a build drawing `draw` is paid beside `others`, on `inc` a second: all of it while the income covers
+/// both, else its share by draw, as the engine deals a shortage out (Recoil `AddBuildPower`)
+fn paid(draw: f32, others: f32, inc: f32) -> f32 {
+    draw * (inc / (draw + others).max(f32::EPSILON)).min(1.0)
+}
+
+/// What a builder brings a frame others are building, `left` metal still to go in: (the seconds it is done sooner, the
+/// seconds the builder is on it), none when the frame is done before it gets there. `crew` and `mine` are the metal a second
+/// drawn by those on it and by this builder, `others` what else we spend with this builder's own job left out, `own` that
+/// job's draw, `inc` what comes in, `tt` the walk.
+/// The metal limits it: a frame that takes all we earn already is paid no more by one builder more, and nothing is saved
+fn sooner(left: f32, crew: f32, mine: f32, others: f32, own: f32, inc: f32, tt: f32) -> Option<(f32, f32)> {
+    let before = paid(crew, others + own, inc);
+    let rest = left - before * tt;
+    if before <= 0.0 || rest <= 0.0 {
+        return None;
+    }
+    let with = rest / paid(crew + mine, others, inc).max(f32::EPSILON);
+    Some(((rest / before - with).max(0.0), with))
+}
+
+#[cfg(test)]
+mod sooner_tests {
+    use super::sooner;
+
+    /// the metal an Advanced Bot Lab takes a second from one Construction Bot: 2,600 metal, build time 25,000, power 80
+    const BOT: f32 = 2600.0 * 80.0 / 25000.0;
+
+    /// v1a102 at 10:00, Salt Reef 4v4: the frame at 0.16, one Construction Bot on it, 23 metal a second in, the energy
+    /// full; it was done 4:13 later. A second bot 15 s away saves more than a minute of that
+    #[test]
+    fn a_second_builder_brings_the_first_advanced_lab_sooner() {
+        let (saved, with) = sooner(2600.0 * 0.84, BOT, BOT, 7.0, 7.0, 23.0, 15.0).unwrap();
+        assert!(saved > 60.0, "{saved}");
+        assert!(with < 200.0, "{with}");
+    }
+
+    /// the opposite: the lab takes all we earn already, one more builder adds nothing
+    #[test]
+    fn a_lab_that_takes_all_the_metal_gains_nothing() {
+        let (saved, _) = sooner(2000.0, 30.0, BOT, 0.0, 0.0, 23.0, 0.0).unwrap();
+        assert!(saved < 0.01, "{saved}");
+    }
+
+    /// nor does one that gets there after it is done
+    #[test]
+    fn a_builder_too_far_away_brings_nothing() {
+        assert!(sooner(200.0, BOT, BOT, 0.0, 0.0, 23.0, 60.0).is_none());
+    }
 }
 
 impl Brain {
@@ -569,6 +622,7 @@ impl Brain {
     /// `lead` is the job it would do instead and `mine` the rest of its share, at what the whole side loses when it does not (`side_loss`). Two helps are weighed at each lab, and the one furthest over
     /// what it costs the lead is given:
     /// - the constructor in its yard finished sooner: over with that unit, so the lead is only put off by those seconds;
+    ///   (our first lab of a tier above, while still a frame, is finished sooner in the same way);
     /// - more of what the lab makes, as long as it stays: it is done in place of the lead.
     /// Neither is given where its draw would empty the energy store (`e_decide`, the side's one energy decision, as every build is asked).
     /// `finish_only`: only the first kind is weighed, for a builder following a plan, which waits for a unit finished but
@@ -621,6 +675,72 @@ impl Brain {
             })
         };
         let h = self.horizon(g).max(f32::EPSILON);
+        // the frame of our first lab of a tier above, done sooner. The split gives a building to one builder, and another
+        // went to a lab's frame only when none of its own jobs paid, while the lab was priced with every builder of ours on
+        // it (`job_lab`): in v1a102 (Salt Reef, 4v4) at `bp=630`, 254 s, and one Construction Bot did most of it in 347,
+        // 8:26-14:13; five of the six 4v4s before it had a first one over twice its forecast (the gate `slowlab`)
+        // - worth, a second, what the builder on it was given it for, over the horizon: the measure the job put off is
+        //   held to below. A frame nobody holds is a job of its own (`job_lab` resumes it)
+        // - only the first lab of its tier: any other building is one builder's (`spare_bp`)
+        for q in self.world.own.values().filter(|q| !q.done && q.id != bid) {
+            let Some(ldef) = self.def(q.def).filter(|d| self.tier_above(d) && d.build_time > 0.0) else {
+                continue;
+            };
+            let holds = |u: &crate::world::Own| matches!(u.job, crate::world::Job::Build { def, pos } if def == q.def && pos.d2(&q.pos) <= ldef.radius);
+            if holds(o) {
+                continue;
+            }
+            let Some(worth) = self.world.own.values().filter(|u| holds(u)).map(|u| u.worth.0).max_by(f32::total_cmp) else {
+                continue;
+            };
+            let tt = self.travel_secs(g, b, o.pos, q.pos);
+            if !tt.is_finite() {
+                continue;
+            }
+            // those on it or on their way there, this one left out: it is weighed again while it helps
+            let crew: f32 = self
+                .world
+                .own
+                .values()
+                .filter(|u| u.id != bid && (holds(u) || matches!(u.job, crate::world::Job::Assist(l) if l == q.id)))
+                .filter_map(|u| self.def(u.def))
+                .map(|d| d.build_speed)
+                .sum();
+            let per = ldef.cost_m / ldef.build_time;
+            let left = ldef.cost_m * (1.0 - q.progress.clamp(0.0, 1.0));
+            let others = (eco.spend_m - crew * per - o.spend).max(0.0);
+            // the store is spent over the seconds the frame still takes its crew
+            let inc = eco.m_inc + eco.m_cur * crew * per / left.max(f32::EPSILON);
+            let Some((saved, with)) = sooner(left, crew * per, b.build_speed * per, others, o.spend, inc, tt) else {
+                continue;
+            };
+            let v = worth / h * saved - self.help_risk(g, eco, bid, q.pos, with);
+            if v <= 0.0 || beaten(best.as_ref().map(|x| (x.short, x.over)), v) {
+                continue;
+            }
+            // paid by the energy store like any build, and set against the seconds the lead waits, as for a constructor below
+            let ue = ldef.cost_e / ldef.build_time * b.build_speed;
+            let short = self.e_decide(g, bid, q.def, tt, 0.0, with, ue * with, 0.0, false).map_or(0.0, |x| x.1);
+            let (side, taker) = puts_off_by(tt + with);
+            let puts_off = lead.map_or(0.0, |l| (l.value.max(0.0) / h * (tt + with)).min(side));
+            let help = LabHelp {
+                lab: q.id,
+                unit: Some(q.id),
+                ends: true,
+                v,
+                over: v - puts_off,
+                short,
+                secs: tt + with,
+                taker: taker.map(|(u, _)| u).filter(|u| *u != bid),
+                note: format!(
+                    "[frame={}#{} at={:.2} worth={worth:.0} bp={:.0}+{crew:.0} t={tt:.0}+{with:.0} saved={saved:.1} off={puts_off:.0} short={short:.0}]",
+                    ldef.name, q.id, q.progress, b.build_speed
+                ),
+            };
+            if best.as_ref().is_none_or(|x| (help.short <= 0.0, help.over) > (x.short <= 0.0, x.over)) {
+                best = Some(help);
+            }
+        }
         for q in self.world.own.values().filter(|q| q.done && q.id != bid) {
             let Some(ldef) = self.def(q.def).filter(|qd| qd.factory && qd.build_speed > 0.0) else {
                 continue;
@@ -749,7 +869,7 @@ impl Brain {
                     Some(LabHelp {
                         lab: q.id,
                         unit: uid,
-                        ctor: true,
+                        ends: true,
                         v,
                         over: v - puts_off,
                         short,
@@ -818,7 +938,7 @@ impl Brain {
                 LabHelp {
                     lab: q.id,
                     unit: None,
-                    ctor: false,
+                    ends: false,
                     v,
                     over: v - side,
                     short,

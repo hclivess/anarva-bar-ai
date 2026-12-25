@@ -4712,7 +4712,7 @@ impl Brain {
             if self.budget.cut() {
                 return false;
             }
-            if let Some(h) = help.as_ref().filter(|h| h.ctor && h.short <= 0.0 && h.over > 0.0) {
+            if let Some(h) = help.as_ref().filter(|h| h.ends && h.short <= 0.0 && h.over > 0.0) {
                 if let Some(p) = self.plans.get_mut(&bid) {
                     // the plan waits for it, as for the wrecks above
                     p.frame += (h.secs * FPS) as i32;
@@ -4781,7 +4781,7 @@ impl Brain {
         if self.budget.cut() {
             return;
         }
-        let Some(h) = help.filter(|h| h.ctor && h.short <= 0.0 && h.over > 0.0) else {
+        let Some(h) = help.filter(|h| h.ends && h.short <= 0.0 && h.over > 0.0) else {
             return;
         };
         // the job's order, held to the split, is never sent; its energy drawn this round and its claim are let go, and the
@@ -13056,7 +13056,7 @@ impl Brain {
             if let Some(help) = help {
                 // one that only finishes a constructor puts the job it was to do off by seconds, so it goes before a
                 // carried one too: the plan made while the store could not pay the help went on to its extractor
-                if help.short <= 0.0 && (!carried || help.ctor) && (lead.is_none() || help.over > 0.0) {
+                if help.short <= 0.0 && (!carried || help.ends) && (lead.is_none() || help.over > 0.0) {
                     self.give_help(g, bid, &help, lead);
                     self.search_end(bid, "assist");
                     return;
