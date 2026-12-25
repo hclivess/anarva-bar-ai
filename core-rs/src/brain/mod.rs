@@ -1122,6 +1122,8 @@ pub struct Brain {
     /// the constructor we asked an ally's lab for, and the metal and energy still owed to its team
     pub bought: Option<team::Order>,
     pub owed: Option<(i32, [f32; 2])>,
+    /// what was left to pay, to which team and for which kind, of an order taken back (`team::due`)
+    pub part_paid: Option<(i32, i32, [f32; 2])>,
     /// lab -> (the unit it builds now, the frame its last unit was done or -1, the frames between a unit done and the
     /// next begun summed, how many): the lab's gap between units, measured from its own units' events (`on_created`,
     /// `on_finished`); the economy model draws a lab and its helpers only while a unit is under way (`sim_state_ix`).
@@ -2183,6 +2185,7 @@ impl Brain {
             for_ally: BTreeMap::new(),
             bought: None,
             owed: None,
+            part_paid: None,
             lab_gap: BTreeMap::new(),
             lab_prey: BTreeMap::new(),
             help_end: BTreeMap::new(),

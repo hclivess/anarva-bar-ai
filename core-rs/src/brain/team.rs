@@ -162,6 +162,13 @@ pub fn price_left(was: Option<&Order>, owed: Option<(i32, [f32; 2])>, o: &Order,
     if was.is_some_and(|w| (w.holder, w.def) == (o.holder, o.def)) { owed } else { Some((o.holder, price)) }
 }
 
+/// What a constructor asked for anew costs us: what was left to pay of the same one of the same team when we took its
+/// order back (`kept`: team, kind, left), as what was sent stayed with that team. v1a107 team 3 had paid 86 metal by 7:13,
+/// took its order back and owed the whole 580 again at 9:09
+pub fn due(kept: Option<(i32, i32, [f32; 2])>, holder: i32, def: i32, price: [f32; 2]) -> [f32; 2] {
+    kept.filter(|k| (k.0, k.1) == (holder, def)).map_or(price, |k| k.2)
+}
+
 /// How many constructors are worth buying of an ally's lab: each one's gain (`stream`, the first the best) over its cost
 /// `cost`, while `metal` and `energy` pay for it. Gives what they add, and the metal and energy they take
 pub fn worth_buying(stream: &[f32], cost: f32, each: [f32; 2], metal: f32, energy: f32) -> (f32, f32, f32) {
@@ -412,9 +419,10 @@ impl Brain {
         }
         let Some((net, worth, l, def)) = best.filter(|b| b.1 > 0.0) else {
             // nothing there is worth its cost any more: an order not begun is taken back
-            if self.bought.take().is_some() {
+            if let Some(o) = self.bought.take() {
                 order_over(g.ally, g.team);
-                self.owed = None;
+                // what was sent for it counts when it is asked for again (`due`)
+                self.part_paid = Some((o.holder, o.def, self.owed.take().map_or([0.0; 2], |x| x.1)));
             }
             return;
         };
@@ -422,8 +430,9 @@ impl Brain {
         let (frame, wait) = was.map_or((g.frame, l.wait), |o| (o.frame, o.wait));
         let o = Order { ally: g.ally, buyer: g.team, holder: l.team, lab: l.lab, def, worth, frame: g.frame, wait, begun: false };
         ask_for(o);
-        let price = self.def(def).map_or([0.0; 2], |d| [d.cost_m, d.cost_e]);
+        let price = due(self.part_paid, l.team, def, self.def(def).map_or([0.0; 2], |d| [d.cost_m, d.cost_e]));
         self.owed = price_left(self.bought.as_ref(), self.owed, &o, price);
+        self.part_paid = self.part_paid.filter(|k| (k.0, k.1) != (l.team, def));
         self.bought = Some(Order { frame, ..o });
         if was.is_some() {
             return;
@@ -798,5 +807,16 @@ mod team_tests {
         assert_eq!(price_left(Some(&early), None, &order_of(1, 0.5), price), None, "paid off");
         let other = Order { holder: 3, ..order_of(1, 0.5) };
         assert_eq!(price_left(Some(&early), left, &other, price), Some((3, price)));
+    }
+
+    /// An order taken back and asked again owes what was left of it (v1a107 team 3: 86 paid, then 580 owed anew). The
+    /// opposite: another team, or another constructor, is owed whole
+    #[test]
+    fn what_was_sent_for_an_order_taken_back_counts() {
+        let (price, left) = ([580.0, 6600.0], [494.0, 1000.0]);
+        assert_eq!(due(Some((2, 7, left)), 2, 7, price), left);
+        assert_eq!(due(Some((2, 7, left)), 3, 7, price), price);
+        assert_eq!(due(Some((2, 7, left)), 2, 8, price), price);
+        assert_eq!(due(None, 2, 7, price), price);
     }
 }
