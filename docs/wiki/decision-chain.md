@@ -100,4 +100,14 @@ the end of an economy round each writes down what its jobs lack of metal and ene
 more is worth to it. A team whose forecast never touches part of its store sends that to the ally with the highest price
 (`Brain::share`, `[ANV-TEAM] send`), at most once a decision round. The amount comes off the ally's need at once, so two
 allies don't fill the same gap, and a need ends with the seconds it was forecast for. The gate is `unshared`, the closing
-tool `share_close.py`. Not shared yet: the advanced lab, constructors, transports, claims on metal spots, calls for help.
+tool `share_close.py`.
+
+**Raiders at an ally's base** are hunted as ours are (`raid_ground(true)`): the first team to go tells the others
+(`team::hunting`), and they leave that raider to it. Ours are met first as before. The gate is `deserted`, the closing tool
+`help_close.py`.
+
+**Metal spots**: a team tells its allies which spot each builder is sent to (`team::going`). The one that set out first keeps
+it; the others' plans let the spot go (`its next site taken by an ally's builder`). A builder not done by its own forecast
+holds it no longer.
+
+Not shared yet: the advanced lab, constructors, transports.

@@ -1,10 +1,56 @@
 # Anarvā — progress log
 
-**Goal:** first win **100% of 1v1** games against BARb hard, then one Anarvā beats **6 BARb (hard)** on **all
-map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays is the top players' replays
+**Goal** (owner, 2026-12-25): win real **4v4s against BARb hard_aggressive** on the maps that are hard for us (Salt Reef,
+Angel Crossing, Pinewood Derby), our allied teams sharing one advanced lab, its constructors and transports, and putting
+their metal into advanced extractors first. No 4v4 is won yet. The yardstick for *how* it plays is the top players' replays
 (`runs/replays.db`, see [REPLAYS.md](REPLAYS.md)), not BARb. The reasoning is in [STRATEGY.md](STRATEGY.md)
 and [TACTICS.md](TACTICS.md).
 
+
+## 2026-12-25: allies help a falling ally and don't walk to the same metal spot
+
+Owner: "fix the game between runs" / "cooperate". Both are answers to v1a98 (below).
+
+- **Raiders at an ally's base are hunted as ours are.** The hunt counted only our own buildings as ground we hold, so a raider
+  in an ally's base was nobody's work. Now an ally's buildings count. The first team to go tells the others, and they leave
+  that raider to it. Asked from the log: v1a96, v1a97 and v1a98 sent help to an ally **0 times**.
+- **A metal spot belongs to the team whose builder set out first.** Allies saw each other's extractors only once begun. Now
+  each builder's trip is told, with the time it was forecast to be done by; after that the spot is free again.
+- **An order without an answer wakes the round, once.** Team 0's Commander stood 66 s on a spot team 3 had taken: its idle
+  waited for the order's answer, the answer is read only in a round, and nothing started one until an enemy scout came by.
+  Now the first update after the slowest order's delay starts it.
+- **Tests:** 320 Rust tests; the three new ones each fail with their fix broken. They ask the rules; that the hunt and the
+  extractor list read them is shown by a game, not by a test. New gate `deserted` and closing tool `help_close.py`: it tells
+  v1a98 (17:00) and v1a97 (14:00), and passes v1a96, whose team fell slower than half its base a minute. The gate `unshared`
+  is stricter: a store is full when it has no room until the next decision round, no longer the next second.
+- **The start-up check (e2e) failed on the version before**, 77475d4: a replayed game parted at line 490. What our allies
+  need was read outside the world read, so the replay didn't know it. Now read inside.
+- **Practice game** (help1_ac, Angel Crossing 4v4, 20 minutes, seed 1): team 0 sent 28 hunts to allies' bases, 23 of the 30
+  raiders hunted died, the middle one after 91 s; two builders turned to another job when an ally took their spot. Team 3's base fell all the same.
+- **The Pinewood practice game stopped at f=150**: BARb asks what an ally has in store before it shares, and the practice
+  world had no answer. It now answers as the engine does (-1 for a team that is no ally). Not replayed yet.
+- **Juno, looked at and not changed.** Owner: "simpleDefenderAI uses juno, you can check its code for inspiration". It
+  (`ai_simpleai.lua`) picks one at random among all turrets and fires with a plain attack order at the ground under the
+  nearest enemy in range, the order we also send since 2026-12-24. Ours builds none: in v1a96-98 a shot is priced at 407
+  and the best target at 26 to 367. The price counts energy in full while we throw energy away.
+- **Not known yet:** whether help comes in time, and whether it costs the helper its own base.
+
+## 2026-12-25: v1a98, four against four on Pinewood Derby, lost at 27:05
+
+Four Armada against four BARb hard_aggressive Cortex, 77475d4 ([page](docs/spectator/v1a98.md)). Income was level from 6:00
+to 12:00, our army two thirds of theirs. Faults by metal lost:
+
+1. **Bases fought alone, 8,100 metal of Commanders and the game.** Team 1 fell at 16:01-17:48, three allies 7-20 s away with
+   about 6,000 metal of army. It called 57 times for help, to nobody. Fixed above.
+2. **Builders, about 4,325:** 32 lost.
+3. **Kinds bought again after dying without killing:** Blitz 37 of 37 (4,070), Banshee 29 of 29 (3,915, 12 of them in 24 s
+   over team 1's fallen base), Mace 30 of 30 (3,900). Open.
+4. **Team 0's opening:** one extractor and no lab until 8:00, about 1,000 metal idle from 1:52. The Commander's 66 s are fixed
+   above. Open: the first lab was planned behind a far tidal generator, and it gave 982 metal away at 4:06 with no lab yet.
+5. **No advanced extractor in any team, one advanced lab at 20:55.** 15 extractors built, 15 lost, 5 of them to Grunts. The
+   shared advanced lab is the next step.
+
+Sharing: 5,354 metal in 23 gifts, 3 metal thrown away; 3,191 of it only after team 1's Commander was dead.
 
 ## 2026-12-25: allied teams send each other metal and energy
 

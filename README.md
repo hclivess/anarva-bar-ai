@@ -202,6 +202,7 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `misjudged` | a fight expected to pay off lost more than it killed |
 | `overrated` | all such fights together lost more than they killed |
 | `unshared` | one of our teams had no metal or energy, two looks running, beside an ally whose store was full |
+| `deserted` | one of our teams lost most of its base within a minute while an ally's army stayed away |
 | `bombed` | two or more bomber runs together lost more metal than they took |
 | `unclosed` | a fight was never compared with its forecast |
 | `marched` | a main-army attack expected to pay off lost more than it destroyed |

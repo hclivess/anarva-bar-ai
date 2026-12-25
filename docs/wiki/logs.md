@@ -70,7 +70,7 @@ flowchart LR
 | `[ANV-FAC] idle` | econ.rs:7986 | `<lab> #lid pM= m=cur+inc/s e=cur+inc/s build_e= \| <its picks>`: once when it stops, again when its best pick changes | [labs.md](labs.md) |
 | `[ANV] built` | mod.rs:2914 | `<name> t=<s>`, each finished unit | |
 | `[ANV] lost` | mod.rs (`on_destroyed`) | `<name> t=<s> by=<killer> at=(x,z) f= u= kid=<killer id> since=<frame first known, -1 never>`, each finished unit of ours killed (`lost frame`: unfinished) | `fight_close.py`, `stop_gates.py` |
-| `[ANV] killed` | mod.rs (`on_enemy_destroyed`) | `<name> t=<s> at=(x,z) f=`, each unit of theirs killed | `fight_close.py` |
+| `[ANV] killed` | mod.rs (`on_enemy_destroyed`) | `<name> t=<s> at=(x,z) f= u=<id>`, each unit of theirs killed | `fight_close.py`, `help_close.py` |
 | `[ANV-STANCE]` | army.rs (an attack opened, `att_open`) | `f= squad=#k n= at=(x,z) strike to=(x,z) #target rate= gain= walk=s fight=s ours= theirs= lost= killed=`: the fight the army sets out on, with the forecast the attack book opens on (`ours`/`theirs` the strengths weighed, the guard there `gs`) | `fight_close.py`, `misjudged`, `overrated`, `live.py`, `stances.py` |
 | `[ANV-SENT]` | army.rs (beside `[ANV-STANCE]`) | `f= squad=#k members=a,b,..`: who went on it, so its forecast is closed with what they lost | `fight_close.py`, `misjudged`, `unclosed` |
 
@@ -154,6 +154,7 @@ flowchart LR
 | `[ANV-RAIDP] on` | army.rs | `n= at (x,z) spot (x,z): odds= party=`: the party goes on though something that beats it may be there; told at each higher chance | [army.md](army.md) |
 | `[ANV-RAIDB]` | army.rs (`raid_close`) | `party of n weighed worth= loss=: took= lost=; all so far …`: a party set against what it did; every party sent should have one (`unclosed` gate), one that died to the last unit has none yet | [army.md](army.md) |
 | `[ANV-TEAM] send` | team.rs (`share`) | `m=` or `e=` amount, `to=` the ally's team, `price=` what one more is worth to it, `ours=` to us, `lack=` what its jobs still miss, `spare=` what ours never touch: metal or energy sent to an ally. Closed by `share_close.py` |
+| `[ANV-TEAM] help` | army.rs (`hunt`) | `#id kind at (x,z) n=`: fighters sent against a raider at an ally's buildings, told once a raider. Closed by `help_close.py` |
 | `[ANV-BOMB] send` | bomb.rs (`bomb_run`) | `<building>#id at (x,z) n= members= worth= loss= lost_out= hp= pass= rate=`: a bomber run and its forecast in metal; `lost_out` = bombers lost before the drop | [army.md](army.md) |
 | `[ANV-BOMB] end` | bomb.rs (`bomb_close`) | `#id gone= left=x/n … value= known= unseen= rate=`: the run closed. `value` = one bomber's metal, `known` = damage the known guns account for, `unseen` = damage they don't, `rate` = what every later run adds per second of flight | [army.md](army.md) |
 | `[ANV-BOMB] wait` | bomb.rs | `wing= targets= guns= unseen= short=`: why no run went; `short=#id need=` = a target that pays with more bombers, `none` = no number pays | [army.md](army.md) |

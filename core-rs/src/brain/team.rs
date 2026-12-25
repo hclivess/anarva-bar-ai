@@ -21,11 +21,50 @@ pub struct Need {
 thread_local! {
     /// The last need of each of our AIs. The engine calls them all from its simulation thread
     static NEEDS: std::cell::RefCell<Vec<Need>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The raiders each of our AIs hunts: ally side, team, frame told, their ids
+    static HUNTS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<i32>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The metal spots the builders of our AIs are sent to
+    static TRIPS: std::cell::RefCell<Vec<SpotTrip>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The needs of one game end with its last AI: the library outlives a game
+/// A builder of ours on its way to put up an extractor
+#[derive(Clone, Copy, Debug)]
+pub struct SpotTrip {
+    pub ally: i32,
+    pub team: i32,
+    pub bid: i32,
+    /// the frame it was sent, and the one its walk and build were forecast to be done by
+    pub from: i32,
+    pub until: i32,
+    pub at: Vec3,
+}
+
+/// Tells our allies that a builder is sent to an extractor. Its trip before that one is over
+pub fn going(trip: SpotTrip) {
+    TRIPS.with(|t| {
+        let mut t = t.borrow_mut();
+        t.retain(|x| (x.ally, x.team, x.bid) != (trip.ally, trip.team, trip.bid) && x.from <= trip.from);
+        t.push(trip);
+    });
+}
+
+/// The spots `team`'s allies are on their way to, x and z of each. A builder not done by its own forecast holds no spot
+/// any longer: it died with its team, or is stuck. Its extractor's frame, once begun, is seen as any building of theirs
+pub fn trips(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+    TRIPS.with(|t| {
+        t.borrow()
+            .iter()
+            .filter(|x| x.ally == ally && x.team != team && x.from <= frame && frame <= x.until)
+            .flat_map(|x| [x.at.x as f64, x.at.z as f64])
+            .collect()
+    })
+}
+
+/// The needs and hunts of one game end with its last AI: the library outlives a game
 pub fn forget() {
     NEEDS.with(|n| n.borrow_mut().clear());
+    HUNTS.with(|h| h.borrow_mut().clear());
+    TRIPS.with(|t| t.borrow_mut().clear());
 }
 
 impl Need {
@@ -36,6 +75,35 @@ impl Need {
         let ahead: f32 = self.gap[r].iter().skip(past).sum();
         (ahead.min(self.room[r]) - self.sent[r]).max(0.0)
     }
+}
+
+/// Tells our allies which raiders we hunt now, at each hunt round and each economy round
+pub fn hunting(g: &Game, raiders: std::collections::BTreeSet<i32>) {
+    HUNTS.with(|h| {
+        let mut h = h.borrow_mut();
+        h.retain(|x| (x.0, x.1) != (g.ally, g.team) && x.2 <= g.frame);
+        h.push((g.ally, g.team, g.frame, raiders.into_iter().collect()));
+    });
+}
+
+/// The raiders `team`'s allies hunt, as told within the last decision round: a team that died tells no more, and what it
+/// hunted is anyone's again
+pub fn hunted(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+    HUNTS.with(|h| {
+        h.borrow()
+            .iter()
+            .filter(|x| x.0 == ally && x.1 != team && (0..=army::REDECIDE_FRAMES).contains(&(frame - x.2)))
+            .flat_map(|x| x.3.iter().map(|&e| e as f64))
+            .collect()
+    })
+}
+
+/// The raiders our allies hunt, read as part of the world read as their starts are (`engine.rs`)
+pub fn hunted_by_allies(g: &Game) -> std::collections::BTreeSet<i32> {
+    let _reader = crate::cause::Reader::new();
+    let (ally, team, frame) = (g.ally, g.team, g.frame);
+    let v = crate::tape::shared(g.id, &format!("Anv_allyHunts {ally}"), || hunted(ally, team, frame));
+    v.into_iter().map(|e| e as i32).collect()
 }
 
 /// The needs of `team`'s allies as numbers, five a team: its number, then price and lack of metal and of energy. A need
@@ -72,6 +140,39 @@ pub fn gift(spare: f32, ours: f32, allies: &[(i32, f32, f32)]) -> Option<(i32, f
 }
 
 impl Brain {
+    /// The spots our allies' builders are on their way to (`ally_trips`), read once a world read, after our own trips given
+    /// up are taken off. One we were on our way to ourselves is ours: no trip of an ally stood there when we set out, so
+    /// it set out after us. In v1a98 (4v4, Pinewood Derby) team 3's Commander set out for a spot at 0:21 and team 0's for
+    /// the same one at 0:46, which stood there until 1:52 with nothing to build
+    pub fn read_trips(&mut self, g: &Game) {
+        if self.world.ally_home.is_empty() {
+            return;
+        }
+        let (ally, team, frame) = (g.ally, g.team, g.frame);
+        let mine: Vec<(i32, Vec3)> =
+            self.claims.iter().filter(|c| self.def(c.0).is_some_and(|d| d.is_mex())).map(|c| (c.2, c.1)).collect();
+        TRIPS.with(|t| {
+            t.borrow_mut().retain(|x| (x.ally, x.team) != (ally, team) || mine.iter().any(|m| m.0 == x.bid && m.1.d2(&x.at) < 1.0))
+        });
+        let seen = {
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyTrips {ally}"), || trips(ally, team, frame))
+        };
+        let r = g.extractor_radius();
+        self.ally_trips = seen
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| Vec3 { x: c[0] as f32, y: 0.0, z: c[1] as f32 })
+            .filter(|p| !mine.iter().any(|m| m.1.d2(p) < r))
+            .collect();
+    }
+
+    /// Whether an ally's builder is on its way to the metal spot at `p`
+    pub fn ally_going(&self, g: &Game, p: &Vec3) -> bool {
+        self.ally_trips.iter().any(|q| p.d2(q) < g.extractor_radius())
+    }
+
     /// Tells our allies what we lack, then sends each of metal and energy that our own jobs never touch to the ally who
     /// gets the most from it. Asked at the end of an economy round, so it is weighed on the plan just made; what was sent
     /// is written off the ally's need at once, so two allies don't fill the same gap. One look a decision round
@@ -94,12 +195,18 @@ impl Brain {
             n.retain(|x| (x.ally, x.team) != (g.ally, g.team) && x.frame <= g.frame);
             n.push(mine);
         });
+        hunting(g, self.army.hunt.values().copied().collect());
         if self.shared_at.is_some_and(|f| g.frame - f < army::REDECIDE_FRAMES) || eco.spare.iter().all(|&x| x < 1.0) {
             return;
         }
         self.shared_at = Some(g.frame);
         let (ally, team, frame) = (g.ally, g.team, g.frame);
-        let seen = crate::tape::shared(g.id, &format!("Anv_allyNeeds {ally}"), || needs(ally, team, frame));
+        // read as the allies' starts are, inside a world read: outside one, the replay told it as a question asked out of
+        // turn and parted from the game (the check game of 77475d4)
+        let seen = {
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyNeeds {ally}"), || needs(ally, team, frame))
+        };
         for (r, (res, ours)) in [(g.res_m, eco.p_m), (g.res_e, eco.p_e)].into_iter().enumerate() {
             let allies: Vec<(i32, f32, f32)> = seen
                 .as_chunks::<5>()
@@ -145,6 +252,37 @@ mod team_tests {
         assert_eq!(spare(&[900.0, 910.0], 900.0, 0.0, false), 0.0);
         assert_eq!(spare(&[900.0, 900.0], 900.0, 60.0, false), 60.0, "what is thrown away is no one's");
         assert_eq!(gift(500.0, 3.0, &[(2, 3.0, 300.0)]), None);
+    }
+
+    // v1a97: team 3 razed while team 0's fighters stood free. The first to go tells the others; a hunt not told again
+    // within a round, as when its team died, holds no one back, and no team reads its own or the enemy's
+    #[test]
+    fn a_raider_one_ally_hunts_is_left_to_it_while_it_does() {
+        forget();
+        HUNTS.with(|h| h.borrow_mut().push((0, 1, 900, vec![77, 78])));
+        assert_eq!(hunted(0, 0, 900), [77.0, 78.0]);
+        assert_eq!(hunted(0, 0, 900 + army::REDECIDE_FRAMES), [77.0, 78.0]);
+        assert!(hunted(0, 0, 901 + army::REDECIDE_FRAMES).is_empty(), "its team fell");
+        assert!(hunted(0, 1, 900).is_empty() && hunted(1, 5, 900).is_empty());
+        assert!(hunted(0, 0, 899).is_empty(), "told in a later frame: an earlier game's");
+        forget();
+        assert!(hunted(0, 0, 900).is_empty());
+    }
+
+    // v1a98 (4v4, Pinewood Derby): team 3's Commander set out at f=632 for the spot team 0's was sent to at f=1381. Its
+    // allies read the trip while it can still be on its way, and no longer: a Commander dead or stuck holds no spot
+    #[test]
+    fn a_spot_an_ally_walks_to_is_its_own_until_it_should_be_done() {
+        forget();
+        let trip = |bid, from, until, x| SpotTrip { ally: 0, team: 3, bid, from, until, at: Vec3 { x, y: 80.0, z: 2608.0 } };
+        going(trip(9, 632, 1600, 240.0));
+        assert_eq!(trips(0, 0, 1381), [240.0, 2608.0]);
+        assert!(trips(0, 0, 1601).is_empty(), "late by its own forecast");
+        assert!(trips(0, 3, 1381).is_empty() && trips(1, 5, 1381).is_empty(), "its own, or the enemy's");
+        going(trip(9, 1400, 2000, 900.0));
+        assert_eq!(trips(0, 0, 1500), [900.0, 2608.0], "sent elsewhere, the first spot is free");
+        forget();
+        assert!(trips(0, 0, 1500).is_empty());
     }
 
     // a need is met once, and ends with the seconds it was forecast for (a team that died asks for nothing)

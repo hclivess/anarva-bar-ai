@@ -535,6 +535,20 @@ impl Force {
     }
 }
 
+/// Whether `p` is ground held by the buildings `ours`: nearer one of them than any of `theirs` known; with none of theirs
+/// known, nearer one of ours than their base or on our half; with none of ours, on our half
+fn holds(p: Vec3, home: Vec3, enemy_home: Vec3, ours: &[Vec3], theirs: &[Vec3]) -> bool {
+    let near = |at: &[Vec3]| at.iter().map(|q| q.d2(&p)).fold(f32::INFINITY, f32::min);
+    let half = p.d2(&home) < p.d2(&enemy_home);
+    if ours.is_empty() {
+        half
+    } else if theirs.is_empty() {
+        half || near(ours) < p.d2(&enemy_home)
+    } else {
+        near(ours) < near(theirs)
+    }
+}
+
 /// Our share of what is fought over when two forces meet: the square law's strength ratio squared, as the share of
 /// the total (a force twice as strong ends the fight with sqrt(3)/2 of itself; the other with nothing).
 pub fn share(ours: f32, theirs: f32) -> f32 {
@@ -777,6 +791,24 @@ pub(crate) fn best_start(gain: &[f32], line: impl Fn(usize) -> f32, walk: impl F
         |k| rate(n - 1 - k, walk(n - 1 - k)),
     )
     .map(|x| n - 1 - x.1)
+}
+
+#[cfg(test)]
+mod holds_tests {
+    use super::{Vec3, holds};
+
+    // v1a98 (4v4, Pinewood Derby), 17:00: raiders in team 1's base, nearer the enemy's start than team 2's and with none of
+    // team 2's buildings by it. It is ground to hunt on only when the allies' buildings are counted, and only by them
+    #[test]
+    fn an_allys_base_is_ground_we_hold_when_it_is_counted() {
+        let at = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
+        let (home, enemy_home) = (at(300.0, 4800.0), at(5900.0, 800.0));
+        let (ours, ally, theirs) = ([at(500.0, 4700.0)], at(3300.0, 900.0), [at(4300.0, 900.0)]);
+        let raider = at(3400.0, 1000.0);
+        assert!(!holds(raider, home, enemy_home, &ours, &theirs));
+        assert!(holds(raider, home, enemy_home, &[ours[0], ally], &theirs));
+        assert!(!holds(at(4200.0, 900.0), home, enemy_home, &[ours[0], ally], &theirs), "by their own building");
+    }
 }
 
 #[cfg(test)]
@@ -3003,36 +3035,32 @@ impl Brain {
     /// lab counts as the raid on us (`raid_ctx`). Read as the half our base is on, the Incisor #1351 killed our
     /// extractors and Construction Vehicles past the middle (x 4533-5432 against the line at 4083) and was never
     /// hunted, 7 kills in 86 s, while the army attacked a Light Laser Tower (sim sg_v1a42 f=26252-27903). The buildings
-    /// are listed once per ask, each place then weighed against them
-    fn held_ground(&self) -> impl Fn(Vec3) -> bool + use<> {
+    /// are listed once per ask, each place then weighed against them.
+    ///
+    /// `allies`: ground our allies' buildings hold counts too (`held_places`)
+    fn held_ground(&self, allies: bool) -> impl Fn(Vec3) -> bool + use<> {
         let (home, enemy_home) = (self.home, self.enemy_home);
         // our buildings, and the sites our builders are taking: a spot we build on is ground we hold, its foe met there by
         // our units as at a building standing. Left out, a raider at a far extractor our Construction Vehicle walked to was
         // "home" (`raider home`, no hunter due: `met=0.00`), the builder was turned from it to the next spot, and from
         // that one, four times in 26-60 s with nothing built (sims gr4 #1133 f=19219-20993, gs2 #1700, gs3 #2491: the
         // `unfinished` stops at 11:39, 15:18, 12:39; owner, 2026-12-15: "address raids with units instead of running away")
-        let ours: Vec<Vec3> = self
-            .world
-            .own
-            .values()
-            .filter_map(|o| match &o.job {
-                crate::world::Job::Build { pos, .. } => Some(*pos),
-                _ => self.def(o.def).is_some_and(|d| !d.mobile).then_some(o.pos),
-            })
-            .collect();
+        let ours = self.held_places(allies);
         let theirs: Vec<Vec3> =
             self.world.enemies.values().filter(|e| self.def(e.def).is_some_and(|d| !d.mobile)).map(|e| e.pos).collect();
-        move |p: Vec3| {
-            let near = |at: &[Vec3]| at.iter().map(|q| q.d2(&p)).fold(f32::INFINITY, f32::min);
-            let half = p.d2(&home) < p.d2(&enemy_home);
-            if ours.is_empty() {
-                half
-            } else if theirs.is_empty() {
-                half || near(&ours) < p.d2(&enemy_home)
-            } else {
-                near(&ours) < near(&theirs)
-            }
-        }
+        move |p: Vec3| holds(p, home, enemy_home, &ours, &theirs)
+    }
+
+    /// Where our buildings and our builders' sites stand, and with `allies` our allies' buildings: the ground a raider of
+    /// theirs is hunted on. Our own alone, an ally's base fell while we watched: v1a97 (4v4, Angel Crossing), team 3
+    /// razed by small groups from 3:00 to 18:00 while teams 0 and 2 had 50-150 units each, their hunts reading none of
+    /// those raiders; v1a96's team 1 the same, 24,592 metal
+    fn held_places(&self, allies: bool) -> Vec<Vec3> {
+        let own = self.world.own.values().filter_map(|o| match &o.job {
+            crate::world::Job::Build { pos, .. } => Some(*pos),
+            _ => self.def(o.def).is_some_and(|d| !d.mobile).then_some(o.pos),
+        });
+        own.chain(self.world.ally_bld.values().filter(|_| allies).map(|b| b.1)).collect()
     }
 
     /// Whether an armed unit of theirs at `p`, moving `v` a frame with reach `range`, is raiding us: on ground we hold
@@ -3042,17 +3070,11 @@ impl Brain {
     /// and 14 of the 22 raiders to 12:00 after their first shot (`raid_stop.py`; the same-map winners met 35-48% before
     /// harm, we 32%; owner, 2026-12-21: "you react way too late to the starting raids... you should react once you see the
     /// blip not once your mex is starting to die")
-    fn raid_ground(&self) -> impl Fn(Vec3, Vec3, f32) -> bool + use<> {
-        let held = self.held_ground();
-        let ours: Vec<Vec3> = self
-            .world
-            .own
-            .values()
-            .filter_map(|o| match &o.job {
-                crate::world::Job::Build { pos, .. } => Some(*pos),
-                _ => self.def(o.def).is_some_and(|d| !d.mobile).then_some(o.pos),
-            })
-            .collect();
+    ///
+    /// `allies`: raiding an ally of ours counts too (`held_places`)
+    fn raid_ground(&self, allies: bool) -> impl Fn(Vec3, Vec3, f32) -> bool + use<> {
+        let held = self.held_ground(allies);
+        let ours = self.held_places(allies);
         move |p: Vec3, v: Vec3, range: f32| {
             if held(p) {
                 return true;
@@ -3080,7 +3102,8 @@ impl Brain {
     /// forecast.
     fn raid_ctx(&self) -> Option<RaidCtx> {
         let (home, enemy_home) = (self.home, self.enemy_home);
-        let held = self.held_ground();
+        // our own ground only: a raid on an ally counted by every lab of the team would be built against four times over
+        let held = self.held_ground(false);
         let mut inv: BTreeMap<i32, f32> = BTreeMap::new();
         for e in self
             .world
@@ -3349,9 +3372,24 @@ impl Brain {
         let stake_eco = self.eco(g);
         let (home, enemy_home) = (self.home, self.enemy_home);
         let ours_side = move |p: Vec3| p.d2(&home) < p.d2(&enemy_home);
-        let held = self.held_ground();
-        // a raider is one on ground we hold or walking onto it (`raid_ground`): hunted from its first blip
-        let come = self.raid_ground();
+        let held = self.held_ground(true);
+        // a raider is one on ground we or our allies hold or walking onto it (`raid_ground`): hunted from its first blip
+        let come = self.raid_ground(true);
+        // one that comes at an ally's buildings and not at ours is the first of us's to hunt whose fighters win there: a
+        // raider an ally already hunts is left to it, or four teams would run after one Tick
+        let ours_come = self.raid_ground(false);
+        let at_ally: BTreeSet<i32> = self
+            .world
+            .enemies
+            .iter()
+            .filter(|(_, e)| (e.los || e.radar) && self.def(e.def).is_some_and(|d| d.mobile && !d.flies))
+            .filter(|(_, e)| {
+                let reach = self.reach_of(e.def);
+                come(e.pos, e.vel, reach) && !ours_come(e.pos, e.vel, reach)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        let ally_has: BTreeSet<i32> = if at_ally.is_empty() { BTreeSet::new() } else { super::team::hunted_by_allies(g) };
         // - and a foe firing on ours stands on ground we hold, wherever it is: the ground under our army in a fight is
         //   ours as much as a building's, and one shooting it is no raider gone home. Read by the buildings alone, the
         //   28 sent at Goliath #6818 at (4161,2829), in the middle of our attack on (3872,3552), were all called off 5 s
@@ -3529,6 +3567,7 @@ impl Brain {
                     .map(|d| (id, e.pos, d))
             })
             .filter(|(id, _, _)| !self.army.hunt.values().any(|h| h == id))
+            .filter(|(id, _, _)| !(at_ally.contains(id) && ally_has.contains(id)))
             .collect();
         // Weighed largest first: the raider with the most of their armed units at it, its pack, as the hunt's fight there
         // is priced (`price`: every armed one of theirs whose reach and run covers the meeting). In the order of their ids,
@@ -3777,6 +3816,13 @@ impl Brain {
                     let kill = if o.done { od.kill_secs(hp, dps) } else { hp / dps };
                     (dps > 0.0).then_some((kill, v, o.pos, dark))
                 })
+                // an ally's building is worth to the team what ours is; its health isn't read, so it counts as whole
+                .chain(self.world.ally_bld.values().filter_map(|&(d, at)| {
+                    let od = self.def(d)?;
+                    let dps = self.defs.dps(rd, od);
+                    let dark = if od.shut.is_some() { (-od.upkeep_e).max(0.0) / ev } else { 0.0 };
+                    (dps > 0.0).then(|| (od.kill_secs(od.health, dps), od.value(ev), at, dark))
+                }))
                 .collect())
             };
             // which of them it gets to, left alone: a building in the reach of armed ones of ours that beat it and what goes
@@ -3798,6 +3844,8 @@ impl Brain {
                     .values()
                     .filter(|o| o.done)
                     .filter_map(|o| self.def(o.def).filter(|d| d.is_armed()).map(|d| (o.pos, d)))
+                    // an ally's turrets stop a raider as ours do
+                    .chain(self.world.ally_bld.values().filter_map(|&(d, at)| self.def(d).filter(|d| d.is_armed()).map(|d| (at, d))))
                     .collect();
                 let pack: Vec<(i32, f32)> = super::econ::merge_kinds(
                     &armed
@@ -4300,7 +4348,7 @@ impl Brain {
                 free.retain(|x| !hs.contains(&x.0));
             } else {
                 let v = self.world.enemies.get(&rid).map_or(Vec3::default(), |e| e.vel);
-                if rd.is_armed() && (free.is_empty() || top > 0 && want == 0) && come(rpos, v, self.reach_of(rd.id)) {
+                if rd.is_armed() && (free.is_empty() || top > 0 && want == 0) && ours_come(rpos, v, self.reach_of(rd.id)) {
                     if let Some(to) = left_alone(true).last().filter(|s| s.0 .4 == Held::Open).map(|s| s.1) {
                         let who = super::remarks::Raider { id: rid, pos: rpos, reach: self.world.reach(rid, rd) + rd.speed * (2 * super::SLOW) as f32 / FPS, to };
                         beyond.push((who, rd.id));
@@ -4331,7 +4379,17 @@ impl Brain {
         for (_, e) in &new {
             self.army.hunt_saw.insert(*e, (f, seen_now.clone()));
         }
+        // what goes to an ally's help, told once a raider: whom, with how many (`tools/help_close.py` closes it)
+        for e in new.iter().map(|x| x.1).filter(|e| at_ally.contains(e) && !was.values().any(|w| w == e)).collect::<BTreeSet<i32>>() {
+            if let Some(x) = self.world.enemies.get(&e) {
+                g.log(&format!(
+                    "[ANV-TEAM] f={f} help #{e} {} at ({:.0},{:.0}) n={}",
+                    self.def(x.def).map_or("?", |d| &d.name), x.pos.x, x.pos.z, new.iter().filter(|n| n.1 == e).count()
+                ));
+            }
+        }
         self.army.hunt.extend(new);
+        super::team::hunting(g, self.army.hunt.values().copied().collect());
         {
             let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
             self.army.hunt_saw.retain(|e, _| on.contains(e));
@@ -6896,7 +6954,7 @@ impl Brain {
         if self.army.sighted.is_empty() {
             return self.army.raid_new;
         }
-        let come = self.raid_ground();
+        let come = self.raid_ground(true);
         let new = std::mem::take(&mut self.army.sighted).into_iter().any(|id| {
             self.world.enemies.get(&id).is_some_and(|e| {
                 (e.los || e.radar)
@@ -7958,7 +8016,7 @@ impl Brain {
             // their fighters already standing on ground we hold (`held_ground`), in sight or on radar: a raid made, not
             // one our leaving invites, so it razes while the body is away whatever they would choose (`in_raid` below)
             let in_raid = {
-                let held = self.held_ground();
+                let held = self.held_ground(false);
                 let set: Vec<(i32, f32)> = self
                     .world
                     .enemies

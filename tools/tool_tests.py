@@ -22,6 +22,7 @@ import fight_close  # noqa: E402
 import gates  # noqa: E402
 import hold_check  # noqa: E402
 import bomb_close  # noqa: E402
+import help_close  # noqa: E402
 import share_close  # noqa: E402
 import stop_gates  # noqa: E402
 
@@ -1021,6 +1022,7 @@ class AlliesShare(unittest.TestCase):
 
     def test_a_team_left_empty_beside_a_full_ally_is_told(self):
         self.assertEqual(self.fails((0, 649), (3, 650)), [("unshared", 120)])
+        self.assertEqual(self.fails((0, 600), (5, 590)), [("unshared", 120)], "full before its next round")
 
     def test_one_look_or_an_ally_with_room_passes(self):
         self.assertEqual(self.fails((0, 649), (200, 650), (0, 650)), [])
@@ -1031,6 +1033,44 @@ class AlliesShare(unittest.TestCase):
         gift = "[ANV-TEAM] f=1900 send m=400 to=3 price=5.00 ours=1.00 lack=500 spare=400 ~team.rs:1 @t2"
         self.assertEqual([s["x"] for s in share_close.regrets(self.log((400, 0), (0, 300)) + "\n" + gift)], [400])
         self.assertEqual(share_close.regrets(self.log((400, 0), (90, 300)) + "\n" + gift), [])
+
+
+class AlliesHelp(unittest.TestCase):
+    """The gate `deserted` on v1a98's 16:00-17:00: team 1's base fell beside three allies' armies."""
+
+    def log(self, *extra, army=2545, kept=315):
+        """Two of our teams and one of BARb's at two looks; team 1 goes from 1,381 metal of buildings to `kept`"""
+        out = ["[ANV-SIM] f=150 @t1", "[ANV-SIM] f=150 @t2",
+               "[ANV-GO] f=900 u=5 armmex@3300,900 v=1 t=5 @t1", "[ANV-GO] f=900 u=6 armmex@500,4700 v=1 t=5 @t2"]
+        for f, one in ((28800, 1381), (30600, kept)):
+            for team, a, s in ((1, 0, one), (2, army, 3454), (5, 9000, 9000)):
+                out.append(f"[HARNESS] stats f={f} dead=false team={team} units=9 army_m={a} static_m={s} m_inc=8.0 e_inc=90")
+        return "\n".join(out + list(extra))
+
+    def fails(self, text):
+        """What `deserted` tells of it"""
+        told = []
+        w = type("W", (), {"fail": lambda _, gate, secs, what, evidence: told.append((gate, secs))})()
+        stop_gates.deserted(w, text)
+        return told
+
+    def test_a_base_that_falls_beside_an_allys_army_is_told(self):
+        self.assertEqual(self.fails(self.log()), [("deserted", 1020)])
+        far = "[ANV-TEAM] f=29000 help #9 corak at (510,4690) n=2 ~army.rs:1 @t1"
+        self.assertEqual(self.fails(self.log(far)), [("deserted", 1020)], "help for another team is not help for this one")
+
+    def test_help_sent_a_small_army_or_a_small_loss_passes(self):
+        came = "[ANV-TEAM] f=29000 help #9 corak at (3310,950) n=2 ~army.rs:1 @t2"
+        self.assertEqual(self.fails(self.log(came)), [])
+        self.assertEqual(self.fails(self.log(army=300)), [])
+        self.assertEqual(self.fails(self.log(kept=900)), [])
+
+    def test_a_raider_helped_against_is_closed_by_its_death(self):
+        came = "[ANV-TEAM] f=29000 help #9 corak at (3310,950) n=2 ~army.rs:1 @t2"
+        dead = "[ANV] killed corak t=970s at=(3300,900) f=29120 u=9 ~mod.rs:1 @t2"
+        h, = help_close.helps(self.log(came, dead))
+        self.assertEqual((h["by"], h["to"], h["died"]), (2, 1, 29120))
+        self.assertIsNone(help_close.helps(self.log(came))[0]["died"])
 
 
 class GatesToldOnce(unittest.TestCase):

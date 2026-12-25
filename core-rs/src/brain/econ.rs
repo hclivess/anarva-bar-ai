@@ -3221,6 +3221,8 @@ impl Brain {
                 .map(|e| e.pos)
                 // and our allies': a spot under anyone else's extractor is not ours to build on
                 .chain(self.world.ally_bld.values().filter(|a| is_mex(a.0)).map(|a| a.1))
+                // and one an ally's builder is on its way to
+                .chain(self.ally_trips.iter().copied())
                 .collect(),
         };
         if !self.world.ally_home.is_empty() {
@@ -4506,6 +4508,9 @@ impl Brain {
                 Some("its next site out of reach".to_string())
             } else if self.claims.iter().any(|c| c.2 != bid && c.0 == j.def && c.1.d2(&j.pos) <= foot) {
                 Some("its next site taken by another builder".to_string())
+            } else if self.def(j.def).is_some_and(|d| d.is_mex()) && self.ally_going(g, &j.pos) {
+                // an ally's builder set out for it first (v1a98: the two Commanders sent to one spot)
+                Some("its next site taken by an ally's builder".to_string())
             } else if *safe && foe < j.busy {
                 Some(format!(
                     "a fighter of theirs reaches the next site in {foe:.0} s, before the job is done in {:.0} s",
@@ -4922,11 +4927,12 @@ impl Brain {
                 // ground range, not the reach the world keeps: by that the Flak and the Slasher (corsent, corah) still came first
                 // to 336 (sim shot66)
                 let foes: Vec<_> = self.foes_armed(g).into_iter().filter(|f| self.def(f.0).is_some_and(|d| d.range_ground > 0.0)).map(|f| (f, 0.0)).collect();
-                let mut ways = self.foe_ways_of(g, foes);
+                let blocks = self.our_blocks();
+                let mut ways = self.foe_ways_of(g, &blocks, foes);
                 // one gone from sight counts while its tour can still be true (`tour_failed`)
                 let gone = self.foes_gone(g);
                 let since: Vec<f32> = gone.iter().map(|x| x.1).collect();
-                for (way, out) in self.foe_ways_of(g, gone).into_iter().zip(since) {
+                for (way, out) in self.foe_ways_of(g, &blocks, gone).into_iter().zip(since) {
                     let seen = g.frame + (out * FPS) as i32;
                     let stood = |at: Vec3| self.world.own.values().any(|o| o.born <= seen && o.pos.x == at.x && o.pos.z == at.z);
                     // (only the stops it has left by now can fail it)
@@ -5154,18 +5160,18 @@ impl Brain {
     /// as long as the foe takes to kill what stands there. Followed until it could have crossed the whole map: past that a
     /// raid from their base, which every spot is weighed against anyway, has come too
     pub(crate) fn raid_tours(&self, g: &Game, foes: Vec<((i32, Vec3, f32, f32), f32)>) -> Vec<Tour> {
-        self.foe_ways_of(g, foes).into_iter().map(|w| w.whole(|k, a, b, r, s| self.walk_kinds(k, a, b, r, s))).collect()
+        let blocks = &self.team_blocks();
+        self.foe_ways_of(g, blocks, foes).into_iter().map(|w| w.whole(|k, a, b, r, s| self.walk_kinds(k, a, b, r, s))).collect()
     }
 
     /// The ways `raid_tours` tells, each followed only as far as it is asked for (`FoeWay`)
-    fn foe_ways_of(&self, g: &Game, foes: Vec<((i32, Vec3, f32, f32), f32)>) -> Vec<FoeWay> {
-        let ours = self.our_blocks();
+    fn foe_ways_of(&self, g: &Game, blocks: &[(Vec3, &Def)], foes: Vec<((i32, Vec3, f32, f32), f32)>) -> Vec<FoeWay> {
         foes.into_iter()
             .map(|((id, from, reach, speed), out)| {
                 let Some(d) = self.def(id).filter(|_| speed > 0.0) else {
                     return FoeWay::still(id, from, reach);
                 };
-                self.raid_tour(g, &ours, &[(id, 1.0)], (from, reach, speed), d.range_ground, out)
+                self.raid_tour(g, blocks, &[(id, 1.0)], (from, reach, speed), d.range_ground, out)
             })
             .collect()
     }
@@ -5173,6 +5179,13 @@ impl Brain {
     /// our buildings, frames too: what a raid goes from one to the next of (`raid_tour`)
     fn our_blocks(&self) -> Vec<(Vec3, &Def)> {
         self.world.own.values().filter_map(|o| self.def(o.def).filter(|d| !d.mobile).map(|d| (o.pos, d))).collect()
+    }
+
+    /// Our allies' buildings beside ours: what a raider the army weighs hunting may go for (`hunt`)
+    fn team_blocks(&self) -> Vec<(Vec3, &Def)> {
+        let mut all = self.our_blocks();
+        all.extend(self.world.ally_bld.values().filter_map(|&(d, at)| self.def(d).map(|d| (at, d))));
+        all
     }
 
     /// The way of one raider (`raid_tours`): what it is as shares of the kinds it can be (one kind for a foe we see,
@@ -13616,6 +13629,11 @@ impl Brain {
         self.order_watch
             .push((bid, g.frame, j.def, j.pos, false, 0));
         self.claims.push((j.def, j.pos, bid));
+        // an extractor's spot is told to our allies for as long as the walk and the build were forecast to take
+        if ret == 0 && self.def(j.def).is_some_and(|d| d.is_mex()) {
+            let until = g.frame + (j.busy * FPS).ceil() as i32;
+            super::team::going(super::team::SpotTrip { ally: g.ally, team: g.team, bid, from: g.frame, until, at: j.pos });
+        }
         // a kept lab site under the claimed building is no site: the claim takes that ground as a building put up does
         // (`forget_ground`). Kept, the Advanced Bot Lab's site was given out at (1608,2696) 44 frames after an Advanced
         // Vehicle Plant was claimed there, and the two builders were sent to one ground (the gate's game in memory,

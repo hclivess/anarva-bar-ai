@@ -542,6 +542,12 @@ line says how we knew the foes met on the trips priced far too low: seen, on rad
 closes another version's forecasts (a `decide` replay) against the same truth. `python -I tools/com_close.py runs/v1a89
 [more runs]`; in the overview.
 
+### `help_close.py`: who helped a falling ally, and who fell alone
+
+`python -I tools/help_close.py runs/<run>`: each raider at an ally's base that a team sent fighters to (`[ANV-TEAM] help`),
+whose base it was (the nearest site ordered), and when it died (`[ANV] killed … u=`); then the minutes a team fell while an
+ally's army stayed away (the gate `deserted`).
+
 ### `share_close.py`: what our allied teams sent each other
 
 `python -I tools/share_close.py runs/<run>`: metal and energy each team gave and got (`[ANV-TEAM] send`); the gifts whose

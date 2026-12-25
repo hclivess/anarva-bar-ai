@@ -185,6 +185,7 @@ import bomb_close  # noqa: E402
 import composition  # noqa: E402
 import fight_close  # noqa: E402
 import raid_stop  # noqa: E402
+import help_close  # noqa: E402
 import share_close  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -223,7 +224,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -848,6 +849,7 @@ def check(path, mapname=MAP, back=False):
     raids_closed(w, text)
     bombed(w, text)
     unshared(w, text)
+    deserted(w, text)
     lean(w, text)
     asking(w, text)
     dud(w, text, os.path.dirname(path))
@@ -992,6 +994,16 @@ def unshared(w, text):
                    f"{'metal' if r == 'm' else 'energy'}: team {poor} empty beside team {rich}, two looks running")
             return
         last[r] = f
+
+
+def deserted(w, text):
+    """`deserted`: within a minute one of our teams lost more metal in buildings than it kept, while an ally's army was worth
+    more than what fell and no ally sent fighters there (`help_close.py`). v1a98: team 1 lost 1,066 of 1,381 at 17:00,
+    7-20 s from three allies' 6,000 metal of army; v1a97's team 3 at 14:00 and team 1 at 17:00"""
+    for f, t, lost, kept, ally, army in help_close.deserted(text):
+        w.fail("deserted", f // 30, "a team of ours fell while its allies' army stayed away",
+               f"team {t} lost {lost} metal of buildings and kept {kept}; team {ally} had an army of {army}, no help sent")
+        return
 
 
 def bombed(w, text):

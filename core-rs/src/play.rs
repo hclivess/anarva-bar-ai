@@ -6229,6 +6229,19 @@ impl Play {
             "Economy_getPull" => n(self.teams[t].pull[res().min(1)] as f64),
             "Economy_getStorage" => n(self.storage(team)[res().min(1)] as f64),
             "Economy_getExcess" => n(0.0),
+            // an ally's store, as BARb reads it before it shares; the engine answers -1 of a team that is no ally.
+            // Without it a practice 4v4 on Pinewood Derby stopped at f=150 (sim help1_pw, `STOP unanswered`)
+            "Game_getTeamResourceCurrent" | "Game_getTeamResourceStorage" => {
+                let of = args.first().copied().unwrap_or(-1.0) as i32;
+                let r = (args.get(1).copied().unwrap_or(0.0) as usize).min(1);
+                if of < 0 || of as usize >= self.teams.len() || self.ally.get(of as usize) != self.ally.get(t) {
+                    n(-1.0)
+                } else if name == "Game_getTeamResourceCurrent" {
+                    n(self.teams[of as usize].cur[r] as f64)
+                } else {
+                    n(self.storage(of)[r] as f64)
+                }
+            }
             // the starts our allies sent before us (`engine::start`, the live AIs' shared list): every team of the asked
             // allyteam whose start is in, as x, z pairs. Answered empty, both allies of a 2v1 chose (1958,1378) and the
             // second's Vehicle Plant order there sat refused for 8.6 min (sim m2v1a)
@@ -6244,6 +6257,16 @@ impl Play {
             // what our allied AIs lack: they run in this process as in a game
             "shared" if key.starts_with("Anv_allyNeeds ") => {
                 let v = crate::brain::team::needs(self.ally.get(t).copied().unwrap_or(-1), team, self.frame);
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
+            }
+            // the raiders our allied AIs hunt
+            "shared" if key.starts_with("Anv_allyHunts ") => {
+                let v = crate::brain::team::hunted(self.ally.get(t).copied().unwrap_or(-1), team, self.frame);
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
+            }
+            // the spots our allied AIs' builders walk to
+            "shared" if key.starts_with("Anv_allyTrips ") => {
+                let v = crate::brain::team::trips(self.ally.get(t).copied().unwrap_or(-1), team, self.frame);
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
             }
             "shared" => n(0.0),

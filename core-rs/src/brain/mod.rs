@@ -325,6 +325,26 @@ pub(crate) fn clumps(units: &[(Vec3, i32)]) -> Vec<(Vec3, i32, u32)> {
     out
 }
 
+/// Whether an order sent at `sent` has just become later than the slowest one yet: true at one update of each order, the
+/// first past it
+fn overdue(frame: i32, sent: i32, slowest: i32) -> bool {
+    let late = frame - sent - slowest;
+    (1..=SLOW).contains(&late)
+}
+
+#[cfg(test)]
+mod overdue_tests {
+    use super::{overdue, SLOW};
+
+    // v1a98, team 0: the extractor ordered at f=1381, its idle told at 1382, the slowest order yet 14 frames. Its pass came
+    // at f=3375. It is woken once, not before the order can have come and not again
+    #[test]
+    fn an_order_never_answered_wakes_one_pass() {
+        let woken: Vec<i32> = (1380..3375).filter(|f| f % SLOW == 0 && overdue(*f, 1381, 14)).collect();
+        assert_eq!(woken, [1410]);
+    }
+}
+
 #[cfg(test)]
 mod order_fate_tests {
     use super::*;
@@ -912,6 +932,8 @@ pub struct Brain {
     /// the seconds until an ally would take it: the same for every constructor and lab site, found once instead of on
     /// every walk
     pub cv_open: memo::Memo<i32, std::rc::Rc<Vec<(usize, f32, f32)>>>,
+    /// the metal spots our allies' builders are on their way to, at the last world read (`Brain::read_trips`)
+    pub ally_trips: Vec<Vec3>,
     /// when an ally would take each spot itself (`econ::ally_shares`), by the extractors and starts it was worked out for
     pub ally_spots: std::cell::RefCell<(Vec<(i32, i32)>, std::rc::Rc<Vec<f32>>)>,
     /// per frame: one more of a fighter def, at its own cost, against the army as seen this frame (`fighter_value`)
@@ -2071,6 +2093,7 @@ impl Brain {
             feats_frame: Default::default(),
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),
             ally_spots: Default::default(),
+            ally_trips: Vec::new(),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Update),
             lab_kind: Default::default(),
@@ -2875,8 +2898,13 @@ impl Brain {
         let f = g.frame;
         // an idle told while an order was on its way is told apart once that wait is over (`idle_late`, in the builders'
         // pass): the event not yet answered wakes the pass, with itself as the cause
+        // - and once more when the order is later than the slowest yet (`overdue`): whether a build order arrived is read
+        // in a pass alone, so where nothing else happened the wait had no end. The Commander of v1a98's team 0, idle at
+        // f=1382 on a spot an ally had taken, stood until a scout of theirs came by at f=3375
         if f % SLOW == 0 && !self.idle_kept.is_empty() {
-            if let Some(c) = self.idle_kept.iter().find(|(u, _)| !g.order_on_way(**u)).and_then(|(_, k)| k.1) {
+            let slowest = self.order_delay.max(g.order_delay.get());
+            let answer = |(u, k): &(&i32, &(i32, Option<crate::cause::Cause>))| !g.order_on_way(**u) || overdue(f, k.0, slowest);
+            if let Some(c) = self.idle_kept.iter().find(answer).and_then(|(_, k)| k.1) {
                 self.dirty = true;
                 self.econ_dirty = true;
                 self.event_news[NEWS_ECON].get_or_insert(c);
@@ -3132,6 +3160,7 @@ impl Brain {
         self.world.refresh(g, &self.defs, allies);
         crate::tape::scope_leave(prev);
         self.ground_seen(g);
+        self.read_trips(g);
         self.new_epoch(g, f);
         self.job_done("w.refresh", tw);
         let tw = std::time::Instant::now();
@@ -8446,7 +8475,7 @@ impl Brain {
         // reset of 12-19, eb31df2)
         if let Some(x) = self.world.enemies.get(&e) {
             if let Some(d) = self.def(x.def) {
-                g.log(&format!("[ANV] killed {} t={}s at=({:.0},{:.0}) f={}", d.name, g.frame / FPS as i32, x.pos.x, x.pos.z, g.frame));
+                g.log(&format!("[ANV] killed {} t={}s at=({:.0},{:.0}) f={} u={e}", d.name, g.frame / FPS as i32, x.pos.x, x.pos.z, g.frame));
             }
         }
         self.kill_said(g, e);

@@ -38,8 +38,9 @@ def empty(look):
 
 
 def full(look):
-    """Its next seconds of income have no room"""
-    return look[1] + look[0] >= look[2]
+    """The income until its next decision round (10 s, `REDECIDE_FRAMES`) has no room: until then it can give nothing. Read as
+    one second's income, v1a98's team 3 at 21:00 with 1,067 of 1,075 metal, beside team 2 with 5, was not full"""
+    return look[1] + 10 * look[0] >= look[2]
 
 
 def apart(text):
