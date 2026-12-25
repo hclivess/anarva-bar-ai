@@ -56,6 +56,7 @@ pub struct Order {
     pub ally: i32,
     pub buyer: i32,
     pub holder: i32,
+    /// 0 while its lab is still being built: whichever lab of the holder's makes `def` takes it
     pub lab: i32,
     pub def: i32,
     /// what it gains the buyer over its cost, at metal's face value: the scale the lab's own picks are weighed on
@@ -63,7 +64,7 @@ pub struct Order {
     pub frame: i32,
     /// the seconds its lab told us it would take to begin it, as we asked (the buyer's own note)
     pub wait: f32,
-    /// the lab has begun it: its price is owed from then on (the buyer's own note)
+    /// the lab has begun it: it is waited for until it comes or its lab is lost (the buyer's own note)
     pub begun: bool,
 }
 
@@ -119,30 +120,46 @@ pub fn orders(ally: i32, team: i32, frame: i32) -> Vec<f64> {
 
 /// The order lab `lab` takes before its own best pick, worth `own`: the ally's constructor worth the most, where it is
 /// worth more for its cost than what the lab would build for its own team. So a team that needs its next tank more keeps
-/// building tanks, and one whose lab has nothing better to do builds the whole side's constructors
-pub fn taken(orders: &[Order], lab: i32, own: f32) -> Option<Order> {
+/// building tanks, and one whose lab has nothing better to do builds the whole side's constructors.
+/// One asked for before the lab stood is any lab's that makes it (`options`): v1a106's shared Advanced Vehicle Plant had
+/// no order when it stood, was idle 16 frames later and began a jammer worth less than nothing; the first ally asked 42
+/// frames after it stood and waited 68 s behind that jammer, and the plant died before the constructor was done
+pub fn taken(orders: &[Order], lab: i32, options: &[i32], own: f32) -> Option<Order> {
     orders
         .iter()
-        .filter(|o| o.lab == lab && o.worth > own.max(0.0))
+        .filter(|o| (o.lab == lab || (o.lab == 0 && options.contains(&o.def))) && o.worth > own.max(0.0))
         .max_by(|a, b| a.worth.total_cmp(&b.worth).then(b.buyer.cmp(&a.buyer)))
         .copied()
 }
 
 /// An ally's lab that passes our order over: past the time it said it could begin, it builds for its own team still. Its
 /// constructors are no longer counted on, and a lab of our own is weighed without them. One busy with another ally's
-/// constructor is no such lab: ours comes after
+/// constructor is no such lab: ours comes after. Nor is one still being built: it passes nobody over
 pub fn passed_over(o: &Order, l: &AllyLab, frame: i32) -> bool {
-    !o.begun && o.lab == l.lab && l.making == -1 && (frame - o.frame) as f32 > o.wait * FPS + army::REDECIDE_FRAMES as f32
+    !o.begun && o.lab != 0 && o.lab == l.lab && l.making == -1 && (frame - o.frame) as f32 > o.wait * FPS + army::REDECIDE_FRAMES as f32
 }
 
-/// Whether the lab an order went to builds for its buyer now: the price is owed, and the order stands until it comes
-pub fn at_work(o: &Order, labs: &[AllyLab]) -> bool {
-    labs.iter().any(|l| l.lab == o.lab && l.making == o.buyer)
+/// The lab that builds order `o` for its buyer now, if one does: the order stands until it comes. One asked for before its
+/// lab stood is built by any lab of the holder's
+pub fn at_work(o: &Order, labs: &[AllyLab]) -> Option<i32> {
+    labs.iter()
+        .find(|l| l.lab != 0 && l.making == o.buyer && (l.lab == o.lab || (o.lab == 0 && l.team == o.holder)))
+        .map(|l| l.lab)
 }
 
-/// Whether order `o` is still waited for: its lab stands, and once begun, still builds it
+/// Whether order `o` is still waited for: its lab stands or is still being built, and once begun, still builds it
 pub fn stands(o: &Order, labs: &[AllyLab]) -> bool {
-    if o.begun { at_work(o, labs) } else { labs.iter().any(|l| l.lab == o.lab) }
+    if o.begun {
+        at_work(o, labs).is_some()
+    } else {
+        labs.iter().any(|l| l.lab == o.lab || (o.lab == 0 && l.team == o.holder))
+    }
+}
+
+/// What is owed for order `o` at `price`, metal and energy, after order `was` with `owed` left: the same constructor of the
+/// same team is paid for once, however often it is weighed again, and another is owed whole
+pub fn price_left(was: Option<&Order>, owed: Option<(i32, [f32; 2])>, o: &Order, price: [f32; 2]) -> Option<(i32, [f32; 2])> {
+    if was.is_some_and(|w| (w.holder, w.def) == (o.holder, o.def)) { owed } else { Some((o.holder, price)) }
 }
 
 /// How many constructors are worth buying of an ally's lab: each one's gain (`stream`, the first the best) over its cost
@@ -344,14 +361,14 @@ impl Brain {
     /// Asks an ally's lab of a tier above ours for the constructor that gains us the most over its cost. In v1a96 (4v4,
     /// Salt Reef) our four teams built five advanced labs and one of them ever upgraded an extractor: a lab costs what
     /// several advanced constructors do, and one lab makes them for the whole side. One is asked for at a time: the next
-    /// is weighed with the last one at work
+    /// is weighed with the last one at work. One is asked for as soon as an ally tells of a lab it is building, so the lab
+    /// has the order when it stands (`taken`), and its price is owed from the order on (`pay`)
     fn buy(&mut self, g: &Game, eco: &econ::Eco) {
         // whether the lab is at it is seen first. Seen after the weighing, a constructor half built was taken back, or
         // another asked for: no price was ever paid, and three of the eight came to a team that had ordered something
         // else by then (sim lab1_ac, f=21873, 22405 and 34533)
-        if let Some(o) = self.bought.filter(|o| !o.begun && at_work(o, &self.ally_labs)) {
-            self.owed = self.def(o.def).map(|d| (o.holder, [d.cost_m, d.cost_e]));
-            self.bought = Some(Order { begun: true, ..o });
+        if let Some((o, lab)) = self.bought.filter(|o| !o.begun).and_then(|o| at_work(&o, &self.ally_labs).map(|l| (o, l))) {
+            self.bought = Some(Order { begun: true, lab, ..o });
         }
         if let Some(o) = self.bought {
             let stands = stands(&o, &self.ally_labs);
@@ -367,14 +384,24 @@ impl Brain {
                 g.log(&format!("[ANV-TEAM] f={} lost order={} lab=#{}", g.frame, o.def, o.lab));
             }
         }
-        if self.owed.is_some() {
+        // the last one came and is not paid off: no next one before
+        if self.owed.is_some() && self.bought.is_none() {
             return;
         }
+        // one paid for in part is not left for another lab's: what was sent stays with the ally it went to. A lab that
+        // passes it over is left all the same
+        let paid = self.bought.filter(|o| {
+            let whole = self.def(o.def).map(|d| (o.holder, [d.cost_m, d.cost_e]));
+            self.owed != whole && !self.ally_labs.iter().any(|l| passed_over(o, l, g.frame))
+        });
         let face = econ::Eco { p_m: 1.0, ..eco.clone() };
         let mut best: Option<(f32, f32, AllyLab, i32)> = None;
-        for l in self.ally_labs.iter().filter(|l| l.lab != 0) {
+        for l in self.ally_labs.iter().filter(|l| paid.is_none_or(|o| o.holder == l.team)) {
             let Some(ld) = self.def(l.def).filter(|d| self.tier_above(d)) else { continue };
             for c in ld.options.iter().filter_map(|&o| self.def(o)).filter(|c| c.mobile && c.builder && !c.is_armed()) {
+                if paid.is_some_and(|o| o.def != c.id) {
+                    continue;
+                }
                 let first = |e: &econ::Eco| self.constructor_stream(g, e, ld, l.at, c, l.wait).first().copied().unwrap_or(0.0);
                 let net = first(eco) - eco.cost(c);
                 if net > best.as_ref().map_or(0.0, |b| b.0) {
@@ -387,6 +414,7 @@ impl Brain {
             // nothing there is worth its cost any more: an order not begun is taken back
             if self.bought.take().is_some() {
                 order_over(g.ally, g.team);
+                self.owed = None;
             }
             return;
         };
@@ -394,6 +422,8 @@ impl Brain {
         let (frame, wait) = was.map_or((g.frame, l.wait), |o| (o.frame, o.wait));
         let o = Order { ally: g.ally, buyer: g.team, holder: l.team, lab: l.lab, def, worth, frame: g.frame, wait, begun: false };
         ask_for(o);
+        let price = self.def(def).map_or([0.0; 2], |d| [d.cost_m, d.cost_e]);
+        self.owed = price_left(self.bought.as_ref(), self.owed, &o, price);
         self.bought = Some(Order { frame, ..o });
         if was.is_some() {
             return;
@@ -404,9 +434,14 @@ impl Brain {
         ));
     }
 
-    /// Pays an ally for the constructor its lab builds for us: from the moment it is begun, all we have of what is owed,
-    /// as far as the ally's stores have room. Never before: an order not taken costs nothing. Whether anything was sent
+    /// Pays an ally for the constructor its lab builds for us: from the order on, all we have of what is owed, as far as the
+    /// ally's stores have room. Owner, 2026-12-25: "they can send metal to each other" / "that's the usual practice". Paid
+    /// only once begun, the price came in 14-244 metal at a time (v1a105) while the lab's own team stood on an empty store.
+    /// A lab that passes the order over gets no more. Whether anything was sent
     fn pay(&mut self, g: &Game, eco: &econ::Eco) -> bool {
+        if self.bought.is_some_and(|o| self.ally_labs.iter().any(|l| passed_over(&o, l, g.frame))) {
+            return false;
+        }
         let Some((to, mut left)) = self.owed else { return false };
         let Some(room) = self.ally_labs.iter().find(|l| l.team == to).map(|l| l.room) else { return false };
         let have = [eco.m_cur, eco.e_cur];
@@ -443,13 +478,8 @@ impl Brain {
     pub fn received(&mut self, g: &Game, u: i32) {
         let def = g.unit_def(u);
         if self.bought.is_some_and(|o| o.def == def) {
-            let asked = self.bought.take().map_or(0, |o| {
-                // begun and finished between two looks at the lab: it is paid for now
-                if !o.begun {
-                    self.owed = self.def(def).map(|d| (o.holder, [d.cost_m, d.cost_e]));
-                }
-                o.frame
-            });
+            // (what is still owed for it is paid off after: `owed` stays)
+            let asked = self.bought.take().map_or(0, |o| o.frame);
             g.log(&format!(
                 "[ANV-TEAM] f={} got {} #{u} after={}",
                 g.frame, self.def(def).map_or("?", |d| d.name.as_str()), (g.frame - asked) / FPS as i32
@@ -691,19 +721,19 @@ mod team_tests {
     #[test]
     fn a_lab_makes_for_an_ally_only_what_beats_its_own() {
         let o = [order_of(3, 0.5), order_of(1, 0.8), order_of(0, 0.8)];
-        assert_eq!(taken(&o, 40, 0.3).map(|o| o.buyer), Some(0));
-        assert_eq!(taken(&o, 40, 0.8), None, "its own is worth as much");
-        assert_eq!(taken(&o, 41, 0.0), None, "another lab");
-        assert_eq!(taken(&[order_of(1, 0.0)], 40, -1.0), None, "a loss is made for no one");
+        assert_eq!(taken(&o, 40, &[9], 0.3).map(|o| o.buyer), Some(0));
+        assert_eq!(taken(&o, 40, &[9], 0.8), None, "its own is worth as much");
+        assert_eq!(taken(&o, 41, &[9], 0.0), None, "another lab");
+        assert_eq!(taken(&[order_of(1, 0.0)], 40, &[9], -1.0), None, "a loss is made for no one");
     }
 
     // an order is begun when its lab builds for its buyer, not for another ally or for itself, and in no other lab
     #[test]
     fn an_order_is_begun_when_its_lab_builds_for_its_buyer() {
-        assert!(at_work(&order_of(1, 0.5), &[lab_of(41, 900, 5.0, -1), lab_of(40, 900, 5.0, 1)]));
-        assert!(!at_work(&order_of(1, 0.5), &[lab_of(40, 900, 5.0, -1)]), "it builds for its own team");
-        assert!(!at_work(&order_of(1, 0.5), &[lab_of(40, 900, 5.0, 3)]), "it builds for another ally");
-        assert!(!at_work(&order_of(1, 0.5), &[lab_of(41, 900, 5.0, 1)]), "another lab");
+        assert_eq!(at_work(&order_of(1, 0.5), &[lab_of(41, 900, 5.0, -1), lab_of(40, 900, 5.0, 1)]), Some(40));
+        assert_eq!(at_work(&order_of(1, 0.5), &[lab_of(40, 900, 5.0, -1)]), None, "it builds for its own team");
+        assert_eq!(at_work(&order_of(1, 0.5), &[lab_of(40, 900, 5.0, 3)]), None, "it builds for another ally");
+        assert_eq!(at_work(&order_of(1, 0.5), &[lab_of(41, 900, 5.0, 1)]), None, "another lab");
     }
 
     // an order waits while its lab stands; one begun, while its lab still builds it: a constructor that died half built
@@ -737,5 +767,36 @@ mod team_tests {
         assert_eq!(worth_buying(&[2000.0, 900.0], 450.0, each, 500.0, 50000.0), (2000.0, 400.0, 6000.0), "metal for one");
         assert_eq!(worth_buying(&[2000.0, 900.0], 450.0, each, 5000.0, 5000.0), (0.0, 0.0, 0.0), "energy for none");
         assert_eq!(worth_buying(&[400.0], 450.0, each, 5000.0, 50000.0), (0.0, 0.0, 0.0), "it never pays");
+    }
+
+    /// An order given while its lab is still being built waits for it there, and the lab takes it the moment it stands: before
+    /// a unit of its own worth less, not before one worth more, and never one it can't build (v1a106, the plant idle at
+    /// f=24633 with the first order at f=24675)
+    #[test]
+    fn a_coming_lab_has_its_order_when_it_stands() {
+        let early = Order { lab: 0, ..order_of(1, 0.5) };
+        assert_eq!(taken(&[early], 40, &[7, 9], -8.0).map(|o| o.buyer), Some(1));
+        assert_eq!(taken(&[early], 40, &[7, 9], 0.8), None, "its own is worth more");
+        assert_eq!(taken(&[early], 40, &[7], -8.0), None, "it can't build it");
+        assert!(stands(&early, &[lab_of(0, 900, 60.0, -1)]), "still being built");
+        assert!(stands(&early, &[lab_of(40, 900, 5.0, -1)]), "it stands now");
+        assert!(!stands(&early, &[]), "it was lost before it stood");
+        assert!(!passed_over(&early, &lab_of(0, 9000, 60.0, -1), 9000), "late, and passing nobody over");
+        assert_eq!(at_work(&early, &[lab_of(40, 900, 5.0, 1)]), Some(40), "begun before it was weighed again");
+        assert_eq!(at_work(&early, &[lab_of(0, 900, 60.0, -1)]), None);
+    }
+
+    /// A constructor is owed for from its order on and paid for once: weighed again, or its lab standing at last, what is
+    /// left stays; asked of another team, that one is owed whole
+    #[test]
+    fn an_order_is_paid_for_once() {
+        let (early, price) = (Order { lab: 0, ..order_of(1, 0.5) }, [400.0, 6900.0]);
+        let owed = price_left(None, None, &early, price);
+        assert_eq!(owed, Some((2, price)), "from the order on");
+        let left = Some((2, [100.0, 5000.0]));
+        assert_eq!(price_left(Some(&early), left, &order_of(1, 0.5), price), left);
+        assert_eq!(price_left(Some(&early), None, &order_of(1, 0.5), price), None, "paid off");
+        let other = Order { holder: 3, ..order_of(1, 0.5) };
+        assert_eq!(price_left(Some(&early), left, &other, price), Some((3, price)));
     }
 }

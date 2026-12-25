@@ -15609,6 +15609,8 @@ impl Brain {
             }
             v
         };
+        // the units the energy pays for only where the work worth less gives way, asked again once their worth is known
+        let mut tight: Vec<(i32, f32)> = Vec::new();
         for &o in &lab.options {
             let Some(d) = self.def(o) else { continue };
             if !d.mobile {
@@ -15627,7 +15629,14 @@ impl Brain {
             // drew 700 with four turrets guarding it, and the store ran out at 12:46 (sim es10 f=22500)
             if let Some((at, short)) = lid.and_then(|_| {
                 let secs = d.build_time / power.max(f32::EPSILON);
-                self.e_decide(g, lid.unwrap_or(-1), d.id, from.unwrap_or(0.0), freed, secs, d.cost_e, energy_rate(d, g), false)
+                let at = (from.unwrap_or(0.0), freed, secs);
+                let short = self.e_decide(g, lid.unwrap_or(-1), d.id, at.0, freed, secs, d.cost_e, energy_rate(d, g), false)?;
+                // (could it be paid with all other work giving way: then its worth decides, below)
+                if self.e_unit(g, lid.unwrap_or(-1), d, at, f32::INFINITY, energy_rate(d, g), false).is_none() {
+                    tight.push((o, secs));
+                    return None;
+                }
+                Some(short)
             }) {
                 scout_note += &format!("{}@{at}s:{short:.0},", d.name);
                 self.lab_short.borrow_mut().push((o, short));
@@ -15806,6 +15815,18 @@ impl Brain {
                 p.0 * d.value(self.defs.e_per_m) / secs.max(1.0 / FPS)
             })
         };
+        // a unit the energy pays for only in the place of other work goes before the work worth less, never the rest
+        // (`e_unit`), at the worth `priorities` will rank it by
+        for (o, secs) in tight {
+            let Some((v, d)) = picks.iter().find(|p| p.1 == o).map(|p| p.0).zip(self.def(o)) else { continue };
+            let worth = faces.get(&o).copied().unwrap_or(v).max(0.0) + 1.0;
+            let at = (from.unwrap_or(0.0), freed, secs);
+            if let Some((t, short)) = self.e_unit(g, lid.unwrap_or(-1), d, at, worth, energy_rate(d, g), false) {
+                scout_note += &format!("{}@{t}s:{short:.0},", d.name);
+                self.lab_short.borrow_mut().push((o, short));
+                picks.retain(|p| p.1 != o);
+            }
+        }
         picks.sort_by(|a, b| pace(b).total_cmp(&pace(a)));
         scout_note += &format!(" rate=m{m_rate:.1}(paid={paid:.2})/e{e_rate:.0}/bp{power:.0}");
         // (each pick's pace, in the order taken: what put one kind before another)
@@ -15979,7 +16000,7 @@ impl Brain {
             // a constructor an ally asked for goes first where it is worth more for its cost than our own best (`taken`).
             // One at a time a lab: the unit behind the ally's is ours to choose
             let own = picks.first().map_or(0.0, |p| p.0);
-            let ally = super::team::taken(&self.ally_orders, lid, own).filter(|_| !ahead || !self.for_ally.contains_key(&lid));
+            let ally = super::team::taken(&self.ally_orders, lid, &lab.options, own).filter(|_| !ahead || !self.for_ally.contains_key(&lid));
             if let Some(o) = ally {
                 picks.insert(0, (o.worth, o.def, "ally"));
                 batches.remove(&o.def);
@@ -16114,7 +16135,8 @@ impl Brain {
                     (
                         g.frame,
                         def,
-                        faces.get(&def).copied().unwrap_or(v).max(0.0) + 1.0,
+                        // (an ally's at what it is worth to the ally: at our own worth for one more it built on low)
+                        if what == "ally" { v } else { faces.get(&def).copied().unwrap_or(v) }.max(0.0) + 1.0,
                     ),
                 );
                 // the unit begun is news to the frame's forecast: the next lab in this round reads its draw (`eco_read`

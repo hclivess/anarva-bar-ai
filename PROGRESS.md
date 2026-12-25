@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: allies order and pay before the shared lab stands; the energy decision lets a worthier unit go first
+
+**v1a106, real 4v4, Angel Crossing 1.5.1, 4 Armada against 4 Cortex (BARb hard_aggressive), db0b1d2: LOST at 26:20.** Full
+account: [docs/spectator/v1a106.md](docs/spectator/v1a106.md). Metal lost 95,899, killed 29,870. Largest faults (they overlap):
+fighters 44,321, buildings 31,723, the 25th minute alone 20,885 (one Commander's blast killed 24 of our own), builders 11,755.
+From 10:00 on 166 extractor orders, 23 built, 44 lost. No advanced constructor was ever finished, so the upgrade fix below was
+not tested. One wall of 464 squares (an Energy Converter at (1480,2184), 15:00), not explained. One ally sat on a full metal
+store for minutes beside two with none. 810 frames over 33 ms against 415 in v1a103; how much of that is the quick build is not
+measured.
+
+**Why the shared lab gave nothing, two causes, both changed:**
+
+- **It had no order when it stood.** T3's Advanced Vehicle Plant was idle 16 frames after it stood and began a jammer worth less
+  than nothing; the first ally asked 42 frames after it stood and waited 68 s behind it. Now an ally asks as soon as it is told
+  of a coming lab, the lab takes the order when it stands (`taken`, `Order.lab` 0), and builds it at what it is worth to the
+  ally. The price is sent from the order on, not from the first piece built (`buy`, `price_left`, `pay`). Owner: "they can send
+  metal to each other" / "that's the usual practice". A lab that passes the order over, or is lost, gets no more.
+- **The energy decision refused it.** T2's plant had its Advanced Construction Vehicle refused 211 times in 4 minutes, 67-400
+  energy short, beside a Janus and a jammer worth less, with up to 3,316 metal in store. Now a short unit is asked again with the
+  energy of the running work worth less, which goes on low for it; only what that work still has to draw counts (`e_unit`,
+  `gives_way`).
+
+Checked: the three new tests fail without the changes and pass with them; the comment gate passes. Not checked: the full tests,
+`gate.py`, any replay. The next real game judges it.
+
+**Found, not fixed: an attack's forecast is closed against too many kills.** `did_of` sums what the attacking *kinds* killed
+anywhere on the map while the attack lasted; the losses are those of the units sent only. So attacks read better than they were.
+The same sums, metal with energy converted into it, were called plain "metal" in chat until 2faaacc took the figures out (owner,
+2026-12-25: "when you were chatting metal cost in the past, your calculations were wrong").
+
 ## 2026-12-25: fast prototyping, extractor upgrades keep their build power, fewer walled-in buildings
 
 **How we work changed.** Owner: "Aren't you spending too much time on tests or on compilation?" / "I need fast prototyping."

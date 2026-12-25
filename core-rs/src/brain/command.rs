@@ -142,7 +142,10 @@ impl Brain {
                     let fight = self.world.own.get(&lab).and_then(|o| self.def(o.def).map(|l| self.fight_bp(at, l))).unwrap_or(0.0);
                     let secs = d.build_time / (power + fight).max(f32::EPSILON);
                     let rate = super::econ::energy_rate(d, g);
-                    if let Some((t, short)) = self.e_decide(g, lab, def, from, freed, secs, d.cost_e, rate, true) {
+                    // (what this unit was picked at, as `priorities` will rank it: the work it goes before gives its energy)
+                    let slots = [self.fac_next.get(&lab), self.fac_order.get(&lab)];
+                    let worth = slots.into_iter().flatten().find(|s| (s.0, s.1) == (g.frame, def)).map_or(0.0, |s| s.2);
+                    if let Some((t, short)) = self.e_unit(g, lab, d, (from, freed, secs), worth, rate, true) {
                         g.log(&format!("[ANV-EWAIT] f={} lab #{lab} {} held by the energy decision: {short:.0} short at {t} s [from={from:.0} power={power:.0} fight={fight:.0} secs={secs:.1} e={:.0}]", g.frame, d.name, d.cost_e));
                         continue;
                     }
@@ -200,6 +203,81 @@ impl Brain {
         !self.pick_queue.is_empty()
     }
 
+    /// What builder or lab `o` works on, for `priorities` and `e_unit`: the kind, how far it is built (none where nothing
+    /// stands yet) and its worth per metal
+    fn work_target(&self, o: &crate::world::Own) -> Option<(i32, Option<f32>, f32)> {
+        // what one builder works on: the unfinished building at its job's site, the frame or builder it helps, or a lab's unit
+        let frame_at = |def: i32, pos: Vec3| {
+            let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+            self.world.own.values().find(|q| !q.done && q.def == def && q.pos.d2(&pos) <= foot).map(|q| q.progress)
+        };
+        // a lab's unit: as far as it is built on the pad, none before it is begun
+        let on_pad = |lab: i32| -> Option<(i32, Option<f32>, f32)> {
+            let f = self.fac_order.get(&lab)?;
+            let l = self.world.own.get(&lab)?;
+            let foot = self.def(l.def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+            let on = self.world.own.values().find(|q| !q.done && q.def == f.1 && q.pos.d2(&l.pos) <= foot).map(|q| q.progress);
+            Some((f.1, on, f.2))
+        };
+        match o.job {
+            // (a frame's worth per metal is the best of the builders on it: a helper's own is only the seconds it saves)
+            Job::Build { def, pos } => {
+                let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+                let vpm = self
+                    .world
+                    .own
+                    .values()
+                    .filter(|w| matches!(w.job, Job::Build { def: e, pos: p } if e == def && p.d2(&pos) <= foot))
+                    .map(|w| w.vpm)
+                    .fold(o.vpm, f32::max);
+                Some((def, frame_at(def, pos), vpm))
+            }
+            Job::Assist(t) => {
+                let q = self.world.own.get(&t)?;
+                if !q.done {
+                    // its value per metal is the one its builder was given it for
+                    let by = self.world.own.values().find(|w| matches!(w.job, Job::Build { def, pos } if def == q.def && pos.d2(&q.pos) <= (self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32))));
+                    return Some((q.def, Some(q.progress), by.map_or(1.0, |w| w.vpm)));
+                }
+                match q.job {
+                    Job::Build { def, pos } => Some((def, frame_at(def, pos), q.vpm)),
+                    _ => on_pad(t),
+                }
+            }
+            // (a lab's: the unit on its pad, as far as it is built)
+            _ => on_pad(o.id),
+        }
+    }
+
+    /// THE ENERGY DECISION FOR A LAB'S UNIT (`e_decide`), its draw `at` = from when, what it frees a second and over how many
+    /// seconds, at `worth` per metal: short on the forecast, it is asked again with the energy of the running work worth
+    /// less, which `priorities` puts on low for it. v1a106: the team's one Advanced Vehicle Plant had an Advanced
+    /// Construction Vehicle refused 211 times in 4 minutes, 67-400 energy short, beside a Janus and a jammer worth less, with
+    /// up to 3,316 metal in store, and died without one. A unit worth less than what runs waits as before
+    pub(crate) fn e_unit(&self, g: &Game, lab: i32, d: &crate::defs::Def, at: (f32, f32, f32), worth: f32, rate: f32, book: bool) -> Option<(usize, f32)> {
+        let (from, freed, secs) = at;
+        let short = self.e_decide(g, lab, d.id, from, freed, secs, d.cost_e, rate, book)?;
+        // one row a frame: its builders' draws together against what it still takes
+        let mut work: BTreeMap<(i32, u32), (f32, f32, f32)> = BTreeMap::new();
+        for o in self.world.own.values().filter(|o| o.done && o.id != lab && !matches!(o.job, Job::Assist(t) if t == lab)) {
+            if !matches!(self.commander(o.id), "job" | "lab") {
+                continue;
+            }
+            let Some(b) = self.def(o.def).filter(|b| b.build_speed > 0.0) else { continue };
+            let Some((def, Some(done), vpm)) = self.work_target(o) else { continue };
+            let Some(w) = self.def(def) else { continue };
+            let left = (1.0 - done.clamp(0.0, 1.0)).max(f32::EPSILON);
+            let row = work.entry((def, (vpm / left).to_bits())).or_insert((vpm / left, 0.0, w.cost_e * left));
+            row.1 += w.cost_e * b.build_speed / w.build_time.max(f32::EPSILON);
+        }
+        let work: Vec<_> = work.into_values().collect();
+        let given = gives_way(&work, worth, from, secs);
+        if given <= 0.0 {
+            return Some(short);
+        }
+        self.e_decide(g, lab, d.id, from, freed + given, secs, d.cost_e, rate, book)
+    }
+
     /// Which builders and labs build first when we are short: BAR's high/low switch (`unit_builder_priority.lua`). A low
     /// one builds only from what the high ones leave; with every one high, a shortage slows every job alike. Liduric
     /// finished a nano in 10-13 s, a Solar in 13-15 s and an Advanced Solar in 14-15 s. Ours took 79-87 s, 33-42 s and
@@ -228,50 +306,6 @@ impl Brain {
             g.income(g.res_m) + g.current(g.res_m) / h,
             g.income(g.res_e) + g.current(g.res_e) / h,
         ];
-        // what one builder works on: the unfinished building at its job's site, the frame or builder it helps, or a lab's unit
-        let frame_at = |def: i32, pos: Vec3| {
-            let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
-            self.world.own.values().find(|q| !q.done && q.def == def && q.pos.d2(&pos) <= foot).map(|q| q.progress)
-        };
-        // a lab's unit: as far as it is built on the pad, none before it is begun
-        let on_pad = |lab: i32| -> Option<(i32, Option<f32>, f32)> {
-            let f = self.fac_order.get(&lab)?;
-            let l = self.world.own.get(&lab)?;
-            let foot = self.def(l.def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
-            let on = self.world.own.values().find(|q| !q.done && q.def == f.1 && q.pos.d2(&l.pos) <= foot).map(|q| q.progress);
-            Some((f.1, on, f.2))
-        };
-        // (the kind, how far it is built or none where nothing stands yet, its worth per metal)
-        let target = |o: &crate::world::Own| -> Option<(i32, Option<f32>, f32)> {
-            match o.job {
-                // (a frame's worth per metal is the best of the builders on it: a helper's own is only the seconds it saves)
-                Job::Build { def, pos } => {
-                    let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
-                    let vpm = self
-                        .world
-                        .own
-                        .values()
-                        .filter(|w| matches!(w.job, Job::Build { def: e, pos: p } if e == def && p.d2(&pos) <= foot))
-                        .map(|w| w.vpm)
-                        .fold(o.vpm, f32::max);
-                    Some((def, frame_at(def, pos), vpm))
-                }
-                Job::Assist(t) => {
-                    let q = self.world.own.get(&t)?;
-                    if !q.done {
-                        // its value per metal is the one its builder was given it for
-                        let by = self.world.own.values().find(|w| matches!(w.job, Job::Build { def, pos } if def == q.def && pos.d2(&q.pos) <= (self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32))));
-                        return Some((q.def, Some(q.progress), by.map_or(1.0, |w| w.vpm)));
-                    }
-                    match q.job {
-                        Job::Build { def, pos } => Some((def, frame_at(def, pos), q.vpm)),
-                        _ => on_pad(t),
-                    }
-                }
-                // (a lab's: the unit on its pad, as far as it is built)
-                _ => on_pad(o.id),
-            }
-        };
         // (key, draw, unit, its commander)
         let mut on: Vec<(f32, [f32; 2], i32, &'static str)> = Vec::new();
         let mut work: Vec<(i32, i32, i64)> = Vec::new();
@@ -283,7 +317,7 @@ impl Brain {
                 continue;
             }
             let Some(b) = self.def(o.def).filter(|b| b.build_speed > 0.0) else { continue };
-            let Some((def, done, vpm)) = target(o) else { continue };
+            let Some((def, done, vpm)) = self.work_target(o) else { continue };
             let Some(d) = self.def(def) else { continue };
             let rate = b.build_speed / d.build_time.max(f32::EPSILON);
             let draw = [d.cost_m * rate, d.cost_e * rate];
@@ -766,6 +800,14 @@ pub(crate) fn fits(used: [f32; 2], d: [f32; 2], budget: [f32; 2]) -> bool {
     (0..2).all(|r| used[r] + d[r] <= budget[r])
 }
 
+/// The energy a second that running work gives up over the `secs` from `from` on to a unit worth `worth` per metal: of each
+/// (its worth, its draw a second, the energy it still takes), that of the ones worth less, and no more than each has left
+/// by then (`Brain::e_unit`)
+fn gives_way(work: &[(f32, f32, f32)], worth: f32, from: f32, secs: f32) -> f32 {
+    let secs = secs.max(f32::EPSILON);
+    work.iter().filter(|w| w.0 < worth).map(|w| (w.2 - w.1 * from).max(0.0).min(w.1 * secs) / secs).sum()
+}
+
 /// Who builds on low, of the builders and labs in the order of their worth (`Brain::priorities`): (its full draw, whether
 /// it is high on the work it had, its worth per metal). Also what the high ones draw together.
 /// - One on high keeps it while nothing worth more needs its place, and its draw is taken first.
@@ -913,5 +955,22 @@ mod high_low_tests {
         assert_eq!(high_low(&equal, [20.0, 634.0]).0, [true, false]);
         let dear = [(MEX, true, 9.0), (SOLAR, false, 3.0), (MEX, true, 1.0)];
         assert_eq!(high_low(&dear, [19.0, 634.0]).0, [false, true, false]);
+    }
+}
+
+#[cfg(test)]
+mod gives_way_tests {
+    use super::gives_way;
+
+    /// A Janus at 110 energy a second worth 3 gives way to a constructor worth 12, not to one worth 2; one nearly done
+    /// gives only what it would still have taken, and one done before the unit begins gives nothing (v1a106 f=36555)
+    #[test]
+    fn only_work_worth_less_gives_its_energy() {
+        let janus = (3.0, 110.0, 5000.0);
+        assert_eq!(gives_way(&[janus], 12.0, 0.0, 20.0), 110.0);
+        assert_eq!(gives_way(&[janus], 2.0, 0.0, 20.0), 0.0, "what runs is worth more");
+        assert_eq!(gives_way(&[(3.0, 110.0, 200.0)], 12.0, 0.0, 20.0), 10.0, "nearly done");
+        assert_eq!(gives_way(&[(3.0, 110.0, 200.0)], 12.0, 6.0, 20.0), 0.0, "done by then");
+        assert_eq!(gives_way(&[janus, (20.0, 300.0, 9000.0)], 12.0, 0.0, 20.0), 110.0);
     }
 }
