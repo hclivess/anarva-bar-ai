@@ -7,6 +7,41 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: most builders die on walks where no danger was told
+
+Measured over the builders sent to extractors in the 4v4s v1a110 to v1a114:
+
+- With no danger told, 147 died and 311 extractors were built. 105 of the 147 died on the walk, 27 at the spot, 15 long after.
+- Built against died by minute: 94/5 to 5:00, 76/22 to 10:00, 34/32 to 15:00, 43/24 to 20:00, 64/64 after.
+- Deaths per 1,000 s walked: 1.3 to 5:00, 5.5 to 10:00, 9.5 to 15:00; by game 5.1 (v1a113) to 17.7 (v1a111).
+- Of 626 walks 256 ended in death; the known foes told 132 of them (log loss 1.00; one fixed chance for all: 0.68). With the
+  rate of deaths a second walked learnt during the game added: 231 told and 0.58 when all allied teams learn together, 212 and
+  0.63 when each learns from its own dead.
+- **Disproved:** weighing deaths by how near they were, or by how deep towards the enemy, forecasts no better than the plain rate
+  of the side (0.585 to 0.605), though ground past 45% of the way is about twice as deadly.
+
+**Changed:** each team counts the seconds its builders walk to jobs and those that die on the way, ground and air apart. All
+allies read the sum (`Anv_allyWalks`, `Brain::read_walks`). The chance to die on a walk of that length takes its share of the job
+and the builder, for building jobs and for a wreck's reclaim. The Commander's way keeps its own price (`com_risk_rel`). The rate
+is 0 until a builder has died. `[ANV-WAY]` closes each walk, `tools/way_close.py` sums them.
+
+Replayed with a fixed rate (older tapes hold no shared count, so the real rise of the rate is not replayed):
+
+| Game, team | deaths per 1,000 s | extractor first picks | different spots |
+|---|---|---|---|
+| v1a113 T0 to 14:00 | 2.5 / 5.1 (the whole game's) | 54 → 58 / 38 | 40 → 41 / 35 |
+| v1a113 T1 to 14:00 | 2.5 / 5.1 | 34 → 38 / 35 | 28 → 30 / 28 |
+| v1a114 T1 to 9:00 | 13 | 8 → 8 | not counted |
+| v1a114 T0 to 9:00 | 6 | 10 → 10 | 5 → 5 |
+
+**It does not keep builders off the deadly spot by itself.** v1a114 T0's trips to (4400,960) are now told 44 to 56% likely to end in
+death and are worth about half (5:32: 1,988 to 987), but they stay the best job: what else the builder could do is worth
+less. What is missing is something that makes the way safer, such as fighters going with it.
+
+With no deaths the picks are the same as before, line for line. **Not checked:** the whole test set, `gate.py`, `perf_check`, a
+real game. A fall in extractors in the next games is the first thing to look for. No gate over `[ANV-WAY]` yet: its limit needs a
+real game's numbers.
+
 ## 2026-12-25: a job past certain death was still the best job; v1a114 lost at 20:55
 
 v1a114, Pinewood Derby, 4 Legion Anarvā against 4 Armada BARb hard_aggressive, code 3b9ab52 (the pooled advanced lab): lost at 20:55

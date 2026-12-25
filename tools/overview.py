@@ -126,6 +126,8 @@ def steps(run):
          PY + [t("claim_close.py"), os.path.join("runs", run)], ROOT, None),
         ("gone_close", "how long each extractor our raids killed was forecast to stay gone against how long it did (a real "
          "game needs its capture)", PY + [t("gone_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("way_close", "how many builders were told to die on their way, and how many did",
+         PY + [t("way_close.py"), os.path.join("runs", run)], ROOT, None),
         ("help_close", "raiders at an ally's base our teams went to help against, and who fell alone beside an ally's army",
          PY + [t("help_close.py"), os.path.join("runs", run)], ROOT, None),
         ("lab_close", "constructors our teams bought of an ally's advanced lab, and labs built where an ally's could serve",

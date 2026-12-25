@@ -937,6 +937,11 @@ pub struct Brain {
     pub cv_open: memo::Memo<i32, std::rc::Rc<Vec<(usize, f32, f32)>>>,
     /// the metal spots our allies' builders are on their way to, at the last world read (`Brain::read_trips`)
     pub ally_trips: Vec<Vec3>,
+    /// how often our side's builders die on their way, a second walked: on the ground, in the air (`read_walks`)
+    pub way_rate: [f32; 2],
+    /// the builders on their way to a job: since which frame, the walk's seconds, where to, the chance told that it dies
+    /// (`sets_out`, `walk_over`)
+    pub walking: BTreeMap<i32, (i32, f32, Vec3, f32)>,
     /// when an ally would take each spot itself (`econ::ally_shares`), by the extractors and starts it was worked out for
     pub ally_spots: std::cell::RefCell<(Vec<(i32, i32)>, std::rc::Rc<Vec<f32>>)>,
     /// per frame: one more of a fighter def, at its own cost, against the army as seen this frame (`fighter_value`)
@@ -2118,6 +2123,8 @@ impl Brain {
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),
             ally_spots: Default::default(),
             ally_trips: Vec::new(),
+            way_rate: [0.0; 2],
+            walking: BTreeMap::new(),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Update),
             lab_kind: Default::default(),
@@ -3196,6 +3203,7 @@ impl Brain {
         crate::tape::scope_leave(prev);
         self.ground_seen(g);
         self.read_trips(g);
+        self.read_walks(g);
         self.new_epoch(g, f);
         self.job_done("w.refresh", tw);
         let tw = std::time::Instant::now();
@@ -6037,6 +6045,7 @@ impl Brain {
     /// enemy weighed again as a job (one we ate, one replaced by a stronger extractor or a frame left to decay is no
     /// loss), its builders' orders on a killed frame dropped, and its metal counted against the killer's kind (`did`)
     pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {
+        self.walk_over(g, u, true);
         self.turret_base.remove(&u);
         // our commander dead where that ends the game for our side: "gg", once (`Remarks::lost`). Not while an ally of ours
         // plays on, nor when it only turned into its next form (another commander of ours stands, or it can turn and nobody

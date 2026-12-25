@@ -549,6 +549,12 @@ closes another version's forecasts (a `decide` replay) against the same truth. `
 `python -I tools/mex_fate.py runs/<run>/g00/infolog.txt [to minute]`: per team the extractors built, those lost and to what, the
 builders lost and to what, and the spots ordered most often. Run by hand; it judges nothing.
 
+### `way_close.py`: how many builders were told to die on their way, and how many did
+
+`python -I tools/way_close.py runs/<run>`: every walk of a builder to a job (`[ANV-WAY]`), per team and by the chance told that
+it dies on the way: walks, seconds walked, deaths told, deaths that came. A walk broken off by a new job was told for its whole
+length and counts only the seconds walked, so a team that changes its mind often reads as told too many deaths.
+
 ### `help_close.py`: who helped a falling ally, and who fell alone
 
 `python -I tools/help_close.py runs/<run>`: each raider at an ally's base that a team sent fighters to (`[ANV-TEAM] help`),

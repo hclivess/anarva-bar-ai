@@ -26,6 +26,8 @@ thread_local! {
     static HUNTS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<i32>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The metal spots the builders of our AIs are sent to
     static TRIPS: std::cell::RefCell<Vec<SpotTrip>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// what each team's builders walked and lost on the way (`walks`): one entry a team
+    static WALKS: std::cell::RefCell<Vec<Walks>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The labs of each of our AIs, as last told
     static LABS: std::cell::RefCell<Vec<AllyLab>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The constructors our AIs asked an ally's lab for and have not got yet
@@ -260,6 +262,56 @@ pub struct SpotTrip {
     pub at: Vec3,
 }
 
+/// The seconds a side's builders of one team walked to their jobs and how many of them died on the way, on the ground
+/// ([0]) and in the air ([1])
+struct Walks {
+    ally: i32,
+    team: i32,
+    secs: [f64; 2],
+    died: [f64; 2],
+}
+
+/// A builder's walk is over: `secs` of it walked, `died` when it was killed before it came to its job
+fn walked(ally: i32, team: i32, air: bool, secs: f32, died: bool) {
+    WALKS.with(|w| {
+        let mut w = w.borrow_mut();
+        let i = w.iter().position(|x| (x.ally, x.team) == (ally, team)).unwrap_or_else(|| {
+            w.push(Walks { ally, team, secs: [0.0; 2], died: [0.0; 2] });
+            w.len() - 1
+        });
+        w[i].secs[air as usize] += secs as f64;
+        w[i].died[air as usize] += if died { 1.0 } else { 0.0 };
+    });
+}
+
+/// What the whole side's walks came to this game: seconds and deaths on the ground, seconds and deaths in the air
+pub fn walks(ally: i32) -> Vec<f64> {
+    WALKS.with(|w| {
+        let mut v = vec![0.0; 4];
+        for x in w.borrow().iter().filter(|x| x.ally == ally) {
+            for i in 0..2 {
+                v[2 * i] += x.secs[i];
+                v[2 * i + 1] += x.died[i];
+            }
+        }
+        v
+    })
+}
+
+/// The deaths a second of walking that `walks` tell, on the ground and in the air: none while nobody has walked
+fn death_rate(v: &[f64]) -> [f32; 2] {
+    let of = |i: usize| match (v.get(2 * i), v.get(2 * i + 1)) {
+        (Some(&s), Some(&d)) if s > 0.0 => (d / s) as f32,
+        _ => 0.0,
+    };
+    [of(0), of(1)]
+}
+
+/// The chance that a builder dies on a walk of `secs`, dying at `rate` a second
+pub(crate) fn dies_on_way(rate: f32, secs: f32) -> f32 {
+    if rate > 0.0 { 1.0 - (-rate * secs.max(0.0)).exp() } else { 0.0 }
+}
+
 /// Tells our allies that a builder is sent to an extractor. Its trip before that one is over
 pub fn going(trip: SpotTrip) {
     TRIPS.with(|t| {
@@ -286,6 +338,7 @@ pub fn forget() {
     NEEDS.with(|n| n.borrow_mut().clear());
     HUNTS.with(|h| h.borrow_mut().clear());
     TRIPS.with(|t| t.borrow_mut().clear());
+    WALKS.with(|w| w.borrow_mut().clear());
     LABS.with(|l| l.borrow_mut().clear());
     ORDERS.with(|o| o.borrow_mut().clear());
 }
@@ -703,6 +756,48 @@ impl Brain {
             .collect();
     }
 
+    /// How often our side's builders die on their way, a second walked, read once a world read (`way_rate`): four teams
+    /// learn it from each other's dead. Over the trips to extractors of v1a110 to v1a114 the foes we knew of told 132
+    /// deaths on the way where 256 happened; with this rate of the whole side 231 (log loss 1.00 to 0.58, 0.63 with each
+    /// team's own dead only)
+    pub fn read_walks(&mut self, g: &Game) {
+        let ally = g.ally;
+        let v = {
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyWalks {ally}"), || walks(ally))
+        };
+        self.way_rate = death_rate(&v);
+    }
+
+    /// Builder `u` sets out for a job at `to`: its walk before that one is over. The commander's is not counted: its health
+    /// is no other builder's, and its way has its own price (`com_risk_rel`)
+    pub fn sets_out(&mut self, g: &mut Game, u: i32, to: Vec3) {
+        self.walk_over(g, u, false);
+        let Some((at, def)) = self.world.own.get(&u).map(|o| (o.pos, o.def)) else { return };
+        let Some(b) = self.def(def).filter(|b| b.speed > 0.0 && !b.commander) else { return };
+        let (secs, air) = (self.travel_secs(g, b, at, to), b.flies);
+        if secs.is_finite() && secs > 0.0 {
+            self.walking.insert(u, (g.frame, secs, to, dies_on_way(self.way_rate[air as usize], secs)));
+        }
+    }
+
+    /// Builder `u`'s walk is over, by its next job or its death: the seconds walked are counted, and the death when it was
+    /// still out of reach of its job. One that came to its job and dies there is the site's to price (`exposure`), not
+    /// the way's. `[ANV-WAY]` closes what was told (`tools/way_close.py`)
+    pub fn walk_over(&mut self, g: &mut Game, u: i32, dead: bool) {
+        let Some((from, secs, to, told)) = self.walking.remove(&u) else { return };
+        let Some((at, def)) = self.world.own.get(&u).map(|o| (o.pos, o.def)) else { return };
+        let Some((reach, air)) = self.def(def).map(|b| (b.build_distance, b.flies)) else { return };
+        let gone = (g.frame - from) as f32 / FPS;
+        let died = dead && at.d2(&to) > reach;
+        let took = if died { gone } else { gone.min(secs) };
+        walked(g.ally, g.team, air, took, died);
+        g.log(&format!(
+            "[ANV-WAY] f={} u={u} from={from} secs={secs:.0} walked={took:.0} told={told:.3} died={}",
+            g.frame, died as i32
+        ));
+    }
+
     /// Whether an ally's builder is on its way to the metal spot at `p`
     pub fn ally_going(&self, g: &Game, p: &Vec3) -> bool {
         self.ally_trips.iter().any(|q| p.d2(q) < g.extractor_radius())
@@ -1023,5 +1118,25 @@ mod team_tests {
         assert_eq!(due(Some((2, 7, left)), 3, 7, price), price);
         assert_eq!(due(Some((2, 7, left)), 2, 8, price), price);
         assert_eq!(due(None, 2, 7, price), price);
+    }
+
+    /// v1a114, 7:35: four teams had lost builders one after another on the way to the same three spots, each priced as if
+    /// nobody dies. A side's dead are counted for all its teams and for no other side, a longer walk is the more
+    /// dangerous; before anybody died, and in the air when only walkers did, a walk costs nothing
+    #[test]
+    fn a_side_learns_the_way_from_all_its_dead() {
+        forget();
+        walked(0, 1, false, 100.0, false);
+        assert_eq!(dies_on_way(death_rate(&walks(0))[0], 121.0), 0.0);
+        walked(0, 1, false, 50.0, true);
+        walked(0, 3, false, 50.0, true);
+        walked(1, 5, false, 10.0, true);
+        let r = death_rate(&walks(0));
+        assert!((r[0] - 0.01).abs() < 1e-6 && r[1] == 0.0);
+        assert!((dies_on_way(r[0], 121.0) - 0.702).abs() < 0.001);
+        assert!(dies_on_way(r[0], 10.0) < 0.1);
+        assert_eq!(death_rate(&[]), [0.0, 0.0]);
+        forget();
+        assert_eq!(walks(0), vec![0.0; 4]);
     }
 }

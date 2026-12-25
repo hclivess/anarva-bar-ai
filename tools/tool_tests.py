@@ -1357,5 +1357,18 @@ class OldPracticeGamesArePruned(unittest.TestCase):
             self.assertEqual(names(3000), [])
 
 
+class WayClose(unittest.TestCase):
+    """`way_close`: the danger told of a builder's way against the builders that died on it"""
+
+    def test_told_and_died_are_set_side_by_side(self):
+        """A walk told as deadly whose builder died, one told as safe that arrived, and a line that is no closed walk"""
+        import way_close
+        log = ["x [ANV-WAY] f=13650 u=9 from=9962 secs=121 walked=90 told=0.700 died=1 @t2",
+               "x [ANV-WAY] f=300 u=4 from=0 secs=10 walked=10 told=0.000 died=0 @t0", "x [ANV-WALK] f=300 u=4 died=1"]
+        walks = way_close.read(log)
+        self.assertEqual(walks, [(2, 121.0, 90.0, 0.7, 1), (0, 10.0, 10.0, 0.0, 0)])
+        self.assertEqual(way_close.rows(walks)[-1], ("told 0.50-1.00", 1, 90.0, 0.7, 1))
+
+
 if __name__ == "__main__":
     unittest.main()

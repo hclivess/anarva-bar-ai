@@ -6887,7 +6887,23 @@ impl Brain {
                     p.face -= risk;
                     p.note.push_str(&format!("[way_met={risk:.0} share={met:.2}]"));
                 }
-                let tb = (p.busy - self.travel_secs(g, b, o.pos, p.pos)).max(0.0);
+                let tt = self.travel_secs(g, b, o.pos, p.pos);
+                // and the foes nobody saw: as often as our side's builders died on their way this game, by the seconds of
+                // this walk (`read_walks`). Over v1a110 to v1a114, 147 builders sent to extractors with no danger told
+                // died, 105 of them on the walk. Not when a job under way is asked what the foes in sight add to it
+                let unseen = if b.commander || self.foe_asked.get() {
+                    0.0
+                } else {
+                    super::team::dies_on_way(self.way_rate[b.flies as usize], tt)
+                };
+                if unseen > 0.0 {
+                    let risk = way_loss(unseen, stake, p.value);
+                    p.value -= risk;
+                    p.risk += risk;
+                    p.face -= risk;
+                    p.note.push_str(&format!("[way_unseen={risk:.0} share={unseen:.2}]"));
+                }
+                let tb = (p.busy - tt).max(0.0);
                 let (secs, dmg, n) = (w.0 + tb * w.2, w.1 + tb * w.3, w.4);
                 if dmg <= 0.0 {
                     continue;
@@ -13843,6 +13859,7 @@ impl Brain {
             self.drop_lab_sites(&on);
         }
         self.leave_claim.remove(&bid);
+        self.sets_out(g, bid, j.pos);
         let cost = self.def(j.def).map(|d| d.cost_m).unwrap_or(0.0);
         let worth = self
             .def(j.def)
@@ -14251,7 +14268,9 @@ impl Brain {
                         let (_, dmg, _, over, _) = self.route_fire(g, b, at, p);
                         let fire = ((dmg + over * (busy - tt)) / b.health.max(f32::EPSILON)).min(1.0);
                         // it dies once, of whichever of them
-                        let dies = |way: f32| stake * (1.0 - (1.0 - site.max(way)) * (1.0 - fire));
+                        // - the foes nobody saw among them, as on the way to a building job (`dies_on_way`)
+                        let unseen = if b.commander { 0.0 } else { super::team::dies_on_way(self.way_rate[b.flies as usize], tt) };
+                        let dies = |way: f32| stake * (1.0 - (1.0 - site.max(way)) * (1.0 - fire) * (1.0 - unseen));
                         // a wreck that the place alone makes worth less than the best found is out, whatever meets it on the
                         // way: the way is the dear part, and is looked at only for one that could still be the pick
                         if (v0 - dies(0.0)) / busy.max(f32::EPSILON) <= best_rate {
