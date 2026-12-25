@@ -929,6 +929,24 @@ class OneHeadlessGame(unittest.TestCase):
     """The short game after an install waits for a headless game of ours, never for the owner's own (2026-12-23: be33501
     could not be checked while the owner played)."""
 
+    def test_a_replay_is_never_built_from_edited_code(self):
+        """f9ea145's check said 9 of 10: its replay was built from a core-rs edited after the install"""
+        import subprocess
+        import tempfile
+        import e2e
+        with tempfile.TemporaryDirectory() as d:
+            git = lambda *a: subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *a], cwd=d, check=True,
+                                            capture_output=True)
+            git('init')
+            with open(os.path.join(d, 'a.rs'), 'w') as f:
+                f.write('1')
+            git('add', '.')
+            git('commit', '-m', 'a')
+            self.assertFalse(e2e.edited(d))
+            with open(os.path.join(d, 'a.rs'), 'w') as f:
+                f.write('2')
+            self.assertTrue(e2e.edited(d))
+
     def test_the_owners_game_is_no_reason_to_wait(self):
         import e2e
         self.assertFalse(e2e.engine_of_ours("\nBeyond-All-Reason.exe  17944 Console\nspring.exe  10512 Console\n"))

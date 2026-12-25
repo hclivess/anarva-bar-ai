@@ -96,10 +96,16 @@ def check(g, a):
     tsz = os.path.getsize(tape) if os.path.exists(tape) else 0
     put('record', dsz > 0 and tsz > 0, f'demo {dsz} bytes, tape {tsz} bytes')
     if tsz > 0:
-        r = subprocess.run(['cargo', 'run', '--release', '--locked', '--target-dir', 'target/tools3', '--example', 'decide',
-                            '--', os.path.relpath(g, os.path.join(ROOT, 'core-rs')), '--check'],
-                           cwd=os.path.join(ROOT, 'core-rs'), capture_output=True, text=True, encoding='utf-8',
-                           errors='replace')
+        core = os.path.abspath(a.core)
+        if edited(core):
+            put('replay', False, f'not judged: {core} has edits that are not committed, the installed AI does not; give '
+                '--core the core-rs of the checkout it was built from')
+            print(f'FAIL: {sum(o for _, o in res)} of {len(res)} checks ({g})')
+            return False
+        r = subprocess.run(['cargo', 'run', '--release', '--locked', '--target-dir',
+                            os.path.join(ROOT, 'core-rs', 'target', 'tools3'), '--example', 'decide',
+                            '--', os.path.abspath(g), '--check'],
+                           cwd=core, capture_output=True, text=True, encoding='utf-8', errors='replace')
         v = [l for l in r.stderr.split('\n') if l.startswith('check:') or l.startswith('  game:') or
              l.startswith('  replay:')]
         put('replay', any('the replay matches the game' in l for l in v), ' | '.join(v)[:300] or r.stderr[-300:])
@@ -108,6 +114,13 @@ def check(g, a):
     ok = all(o for _, o in res)
     print(f'{"PASS" if ok else "FAIL"}: {sum(o for _, o in res)} of {len(res)} checks ({g})')
     return ok
+
+
+def edited(core):
+    """Whether the code in this `core-rs` differs from its commit. The replay is built from it, and edited code parts from a
+    game the installed AI played: f9ea145 was told as 9 of 10 over a log line changed after the install (2026-12-25)."""
+    r = subprocess.run(['git', 'status', '--porcelain', '--', '.'], cwd=core, capture_output=True, text=True)
+    return r.returncode != 0 or bool(r.stdout.strip())
 
 
 def engine_of_ours(tasks):
@@ -123,6 +136,8 @@ def main():
     ap.add_argument('--game-minutes', type=float, default=6.0)
     ap.add_argument('--wall-minutes', type=float, default=20.0, help='wall-clock limit of the harness')
     ap.add_argument('--only-check', action='store_true')
+    ap.add_argument('--core', default=os.path.join(ROOT, 'core-rs'),
+                    help='the core-rs the installed AI was built from: the replay is built from it')
     a = ap.parse_args()
     g = os.path.join(a.out, 'g00') if os.path.isdir(os.path.join(a.out, 'g00')) or not a.only_check else a.out
     if not a.only_check:

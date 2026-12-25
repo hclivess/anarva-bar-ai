@@ -146,7 +146,7 @@ flowchart LR
 | `[ANV-EWAKE]` | mod.rs:2433 | `store= at=`: the energy store reached what a held plant was short, and the next round decides it again (`e_wake`) | [economy-sim.md](economy-sim.md) |
 | `[ANV-NUKE]` | mod.rs (`on_damaged`) | `weapon <id> landed on #u`: a nuke of theirs known by its blast, its launcher seen or not (`Brain::nuked`) | [architecture.md](architecture.md) |
 | `[ANV-HUNT] end` | army.rs:2977 | `#hunter on #raider <reason>` | [army.md](army.md) |
-| `[ANV-HUNT] left` | army.rs:3684 | `<name> #raider at (x,z) <why>`; `no win with k of n: ours A against B, N of theirs M metal` gives both sides' strength at the meeting and what of theirs it met | [army.md](army.md) |
+| `[ANV-HUNT] left` | army.rs:3684 | `<name> #raider at (x,z) <why>`; `no win with k of n: nearest n= t= us= them=` gives, of the sizes asked, the fight nearest to won: hunters, seconds to the meeting and both sides' strength there | [army.md](army.md) |
 | `[ANV-RAIDP] sent` | army.rs:2033 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at an extractor of theirs we know, its walk round their towers | [army.md](army.md) |
 | `[ANV-RAIDP] sent` note | army.rs | `t_c=` seconds the extractor is forecast to stay gone (their builder's walk and build time) | [raid-model.md](raid-model.md) |
 | `[ANV-CLAIM] f=` | mod.rs (`their_inc`) | `n= at=x,z,second;… eager= looked= taken=`: their extractors forecast, when their number changes | [raid-model.md](raid-model.md) |

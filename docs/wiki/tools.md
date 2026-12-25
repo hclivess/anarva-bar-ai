@@ -61,7 +61,8 @@ reached the cap, left no panic or error line, left its demo and tape, and its ta
 (`decide --check`: decisions and counts line for line; wall times are masked and `[ANV-TIME]`, `[ANV-SLOW]` and the start
 searches' `ms` lines left out, the clock being `perf_check`'s; a replayed order is counted as an order, as live). Exit
 status 0 only if all pass. `python -I tools/e2e.py runs/e2e001`; `--only-check` on a game
-already played.
+already played. The replay is built from `--core` (default: this checkout's `core-rs`): give the one the installed AI was
+built from. Code with uncommitted edits is refused, not judged.
 
 ## Assessing our games
 

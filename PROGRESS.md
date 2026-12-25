@@ -7,6 +7,55 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: v1a103 lost, and why raiders are left to eat our extractors
+
+**v1a103, real 4v4, Angel Crossing 1.5.1, 4 Cortex against 4 Legion (BARb hard_aggressive), f9ea145: LOST at 29:07**
+(v1a100 on this map: 20:31, other factions; one game each, no verdict). Full account:
+[docs/spectator/v1a103.md](docs/spectator/v1a103.md).
+
+| at | extractors, ours / theirs | advanced ones | army metal | metal/s |
+|---|---|---|---|---|
+| 5:00 | 18 / 25 | 0 / 0 | 1,984 / 2,570 | 64 / 58 |
+| 10:00 | 26 / 33 | 0 / 0 | 8,568 / 9,225 | 51 / 77 |
+| 15:00 | 15 / 44 | 0 / 0 | 9,181 / 18,978 | 29 / 105 |
+| 20:00 | 12 / 52 | 1 / 6 | 11,741 / 26,433 | 31 / 172 |
+| 25:00 | 7 / 42 | 1 / 23 | 7,193 / 40,975 | 23 / 298 |
+
+- Even on army at 10:00. From 10:00 to 14:00 our extractors fell from 26 to 15, largely to single raiders. From 8:00 to
+  16:00 hunts were refused 23,196 times as `no win`. Goblin #21434 was refused 242 times, took six extractors and was
+  never killed. 59 raiders were refused with no other near; 20 of them then destroyed 41 of our things (2,792 metal).
+- 83,433 metal lost. Largest faults, overlapping: T3's fall from 21:00 (about 38,000, with 8,041 of 8,050 metal unspent at
+  25:00, why is not traced); Pounders, 65 of 65 lost (14,300); constructors, all 65 lost (12,340).
+- Three teams began advanced labs of their own; no ally got an advanced constructor. Two advanced extractors, both lost.
+- Builders helped the first advanced labs (T0's took 320 s against 293 forecast, T3's 210 against 108). Not shown that
+  the helpers made them faster.
+
+**Fixed: the search for how many hunters to send** (`fewest_that_win`). It asked all of them first and gave up when that
+lost, though the nearest few could win before the raider's friends came. Now it asks all, half, a quarter and so on. The
+tests fail on the old search, and hold that a pack too strong at any size is still left. Same record replayed (v1a102, team
+1, to 15:00): hunts sent 17 to 43, `no win` 9,512 to 9,112. Those are replayed decisions, not results. Engine questions to
+16:00 of v1a103: team 0 about the same; team 1 up by some 5,600, about 350 a minute, as more units are given orders. Our own look-ups were
+not compared past the first minute, and both versions fail the asking gate there.
+
+**Found, not fixed yet: a hunt expects every foe that could come.** The remaining refusals count every armed foe that could
+reach the meeting in the 30-80 s until the hunters are there: 5,000-9,000 of strength for the one Goblin (335). Scored from
+the logs of v1a102 and v1a103 (the places of the raiders listed each 10 s stand for their army; those no longer listed
+later are left out, so this is a sample):
+
+| who is beside the raider 40 s later, by | right within half to twice | too few | too many |
+|---|---|---|---|
+| everyone who could come (as now) | 40% / 49% | 0% / 0% | 59% / 50% |
+| those beside it now | 75% / 72% | 7% / 12% | 16% / 14% |
+| the course each holds now | 46% / 41% | 50% / 56% | 3% / 1% |
+| beside it now, or by its course | 75% / 72% | 6% / 12% | 17% / 15% |
+
+It is the same at 20 and 60 s. An earlier trial in this direction (hk, in `hunt`'s comment) counted only what comes
+while the fight lasts, and lost more: so what stands at the meeting is to be counted as well as what goes with the raider.
+
+**The check after an install judged the wrong code.** `e2e.py` built its replay from the main folder, which I was already
+editing: f9ea145 was told as 9 of 10. Built from its own commit the replay matches line for line (2,343 of 2,343). It now
+takes `--core` and refuses to judge with edited code (tested).
+
 ## 2026-12-25: helpers for a team's first advanced lab (committed, not yet played), and v1a102 lost
 
 **v1a102, real 4v4, Salt Reef 1.1, 4 Armada against 4 Cortex (BARb hard_aggressive), d488053: LOST at 30:43.** Full
@@ -27,8 +76,8 @@ account: [docs/spectator/v1a102.md](docs/spectator/v1a102.md).
   isn't held, not the orders that are missing.** Not fixed: raiders on the outer spots are to be cleared first.
 - Raiders near our spots were refused, not overlooked: 27,602 `no win` in those five minutes, 19,691 of them for 111 Grunts
   (Grunts killed 34 of the 66 basic extractors lost). 61% of those refusals were for a Grunt with nine or more others within
-  600, and each team weighed it with its own 22-40 free fighters, never the four teams' together. **Next: one team plans
-  the fight for all and names the fighters.** To check with it: 1,311 refusals were for a Grunt with no other refused one near.
+  600, and each team weighed it with its own 22-40 free fighters, never the four teams' together. (Read then as missing
+  teamwork. Only part of it: the search and the forecast below refuse them first.)
 - Largest faults by metal lost, overlapping (spectator): bases fallen one at a time 48.6k; light fighters 28.0k (183 of 183
   Blitzes, 145 of 145 Pawns); energy buildings 18.4k; aircraft 15.0k; constructors 14.4k.
 - The shared advanced lab gave one advanced constructor to an ally in the game (18:04, 166 s against 20 s forecast); the

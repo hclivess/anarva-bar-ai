@@ -4002,6 +4002,8 @@ impl Brain {
             let chase = |cands: &Hunters, k: usize| -> Option<(f32, Vec3, f32)> {
                 run_down(cands, k).into_iter().chain(meet(cands, k)).min_by(|a, b| a.0.total_cmp(&b.0))
             };
+            // the fight nearest to won of those asked, for the log of a raider left: (us over them, hunters, seconds, us, them)
+            let nearest_won = std::cell::Cell::new((0.0f32, 0usize, 0.0f32, 0.0f32, 0.0f32));
             let wins = |cands: &Hunters, k: usize| -> bool {
                 let Some((t, at, _)) = chase(cands, k) else { return false };
                 let us = super::econ::merge_kinds(&cands[..k].iter().map(|p| (p.2.id, 1.0)).collect::<Vec<_>>());
@@ -4015,6 +4017,9 @@ impl Brain {
                     .collect();
                 let them = super::econ::merge_kinds(&them);
                 let (a, b) = fight(&us, &them);
+                if a / b.max(f32::EPSILON) > nearest_won.get().0 {
+                    nearest_won.set((a / b.max(f32::EPSILON), k, t, a, b));
+                }
                 a > b
             };
             // the most of a list that are all on it in time: a longer list's slowest is slower and its farthest farther, so
@@ -4031,22 +4036,8 @@ impl Brain {
                 }
                 lo
             };
-            // the fewest of a list that win, by halving up to the most that are on it in time; 0 when none does
-            let fewest = |cands: &Hunters, top: usize| -> usize {
-                if top == 0 || !wins(cands, top) {
-                    return 0;
-                }
-                let (mut lo, mut hi) = (1, top);
-                while lo < hi {
-                    let mid = (lo + hi) / 2;
-                    if wins(cands, mid) {
-                        hi = mid;
-                    } else {
-                        lo = mid + 1;
-                    }
-                }
-                hi
-            };
+            // The fewest of a list that win, among those on it in time; 0 when none found does (`fewest_that_win`)
+            let fewest = |cands: &Hunters, top: usize| -> usize { fewest_that_win(top, |k| wins(cands, k)) };
             // A raider that stands at our buildings to kill them is met there by whoever reaches the stop before it
             // leaves, faster than it or not: hunters only from the faster let a lone Incisor #3493 kill a Solar and two
             // frames at our outpost (2360,500) from f=27058 to f=27535 while 69 of 72 free stood by, slower than it
@@ -4069,7 +4060,10 @@ impl Brain {
                 _ if free.is_empty() => format!("no free of {}", self.army.members.len()),
                 _ if cands.is_empty() => format!("none faster of {}", free.len()),
                 _ if top == 0 => format!("not met, runs home first: gap={:.0} mid={to_mid0:.0}", cands[0].1.d2(&rpos)),
-                _ if want == 0 => format!("no win with {top} of {}", free.len()),
+                _ if want == 0 => {
+                    let (_, k, t, a, b) = nearest_won.get();
+                    format!("no win with {top} of {}: nearest n={k} t={t:.0} us={a:.0} them={b:.0}", free.len())
+                }
                 _ => String::new(),
             };
             // what a hunt by the first `k` of a list comes to: (saved, loss, seconds to the meeting, our strength, theirs,
@@ -4264,7 +4258,8 @@ impl Brain {
                         hi = mid;
                     }
                 }
-                lo
+                // more can also lose what fewer win (`fewest_that_win`), so the halving can end on a count worth less
+                if net(lo) >= net(want) { lo } else { want }
             };
             if let Some((saved, loss, t, a, b, at, until)) = (n > 0).then(|| price(cands, n)).flatten() {
                 if saved <= loss {
@@ -11238,6 +11233,28 @@ mod tests {
     }
 }
 
+/// The fewest of `top` hunters, nearest first, that win their fight; 0 when no size asked does. Asked of all of them, then
+/// of half, a quarter and so on to the nearest one, and from the first size that wins halved down to the fewest.
+/// More hunters are not always stronger: the meeting waits for the farthest of them, and every foe that can be there by
+/// then is counted against them. Asking only all of them refused Grunt #7021 131 times as it walked alone across our side
+/// (v1a102, 4v4, Salt Reef, 10:30-11:46), once as `no win with 39 of 39`
+fn fewest_that_win(top: usize, wins: impl Fn(usize) -> bool) -> usize {
+    let mut hi = top;
+    while hi > 0 && !wins(hi) {
+        hi /= 2;
+    }
+    let mut lo = 1;
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if wins(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    hi
+}
+
 /// Whether a hunt under way stands as it was weighed. With nothing new to it, it does. News waits until the hunt is
 /// `REDECIDE_FRAMES` old (owner, 2026-12-11: "you are allowed to redecide every 10 seconds max"), unless it changes the
 /// hunt's own fight: one of its hunters died (`lost`), or a foe it was not weighed with can be in the fight before then.
@@ -11516,5 +11533,31 @@ mod hunt_tests {
     #[test]
     fn a_dead_hunter_is_news() {
         assert!(!hunt_stands(90, &[], true));
+    }
+}
+
+#[cfg(test)]
+mod fewest_tests {
+    use super::fewest_that_win;
+
+    /// Grunt #7021's case: the nearest few are on it before its friends are, everyone together only after them
+    #[test]
+    fn the_nearest_few_go_where_waiting_for_all_would_lose() {
+        assert_eq!(fewest_that_win(39, |k| (3..=6).contains(&k)), 3);
+    }
+
+    /// The opposite: a pack that beats any number of ours is left, at every size asked
+    #[test]
+    fn a_pack_too_strong_at_any_size_is_left() {
+        assert_eq!(fewest_that_win(39, |_| false), 0);
+        assert_eq!(fewest_that_win(0, |_| true), 0);
+    }
+
+    /// The other opposite: where it takes many, as many go as it takes, and all where only all win
+    #[test]
+    fn as_many_go_as_it_takes() {
+        assert_eq!(fewest_that_win(39, |k| k >= 27), 27);
+        assert_eq!(fewest_that_win(39, |k| k >= 39), 39);
+        assert_eq!(fewest_that_win(39, |_| true), 1);
     }
 }
