@@ -6458,7 +6458,7 @@ impl Brain {
         // along: a shot's flight, through the air
         let flight = w.range / w.speed.max(f32::EPSILON);
         // each of ours the shot can catch, weighed at what it is worth standing (`dgun_worth`)
-        let mine: Vec<(Vec3, Vec3, i32, f32)> = self
+        let mine: Vec<(Vec3, Vec3, i32, f32, bool)> = self
             .world
             .own
             .values()
@@ -6471,8 +6471,16 @@ impl Brain {
             // was 597 of 804 questions a game minute the answer it had (gate03 replayed, 18:00, `Unit_getVel@update`)
             .map(|q| {
                 let moves = self.def(q.def).is_some_and(|d| d.mobile);
-                (q.pos, if moves { q.vel } else { Vec3::default() }, q.def, q.hp)
+                (q.pos, if moves { q.vel } else { Vec3::default() }, q.def, q.hp, q.done)
             })
+            .collect();
+        // our finished labs, for what one of them on the line would still make (`lab_brings`)
+        let labs: Vec<(i32, Vec3)> = self
+            .world
+            .own
+            .values()
+            .filter(|q| q.done && self.def(q.def).is_some_and(|d| d.factory))
+            .map(|q| (q.def, q.pos))
             .collect();
         let along = |q: Vec3, to: Vec3| -> f32 {
             let (dx, dz) = (to.x - com.pos.x, to.z - com.pos.z);
@@ -6504,17 +6512,28 @@ impl Brain {
             let saves = dgun_saves(&foes, com_hp, com_v, game, more, w.reload);
             let caught: Vec<(f32, f32, f32)> = mine
                 .iter()
-                .filter(|(p, v, def, _)| {
+                .filter(|(p, v, def, _, _)| {
                     let t = along(*p, e.pos) / w.speed.max(f32::EPSILON) * FPS; // along: a shot's flight, through the air
                     let r = r + body(*def);
                     path(*p, e.pos) <= r
                         || p.d2(&com.pos) <= r + muzzle
                         || path(Vec3::new(p.x + v.x * t, p.y, p.z + v.z * t), e.pos) <= r
                 })
-                .filter_map(|&(p, _, def, hp)| {
+                .filter_map(|&(p, _, def, hp, done)| {
                     let d = self.def(def)?;
                     let price = d.value(self.defs.e_per_m);
-                    Some((took(def, hp) / price.max(f32::EPSILON), price, self.mex_yield(d, &p)))
+                    // an extractor brings its metal, a lab what our income becomes in it. At its cost alone our only
+                    // Vehicle Plant was shot for one Grunt (`f=18075 at corak v=174 gain=800 ours=617`, v1a112) and no
+                    // lab stood there for the 14 minutes left; so died a plant in v1a107 and one in v1a113
+                    let brings = if d.factory && done {
+                        lab_brings(&labs, (def, p), |ls| {
+                            let ls: Vec<_> = ls.iter().map(|&(k, at)| (k, at, 0.0)).collect();
+                            self.shared_output(g, &eco, &ls, eco.m_inc, eco.e_inc, 0.0, self.h)
+                        }) / self.h.max(f32::EPSILON)
+                    } else {
+                        self.mex_yield(d, &p)
+                    };
+                    Some((took(def, hp) / price.max(f32::EPSILON), price, brings))
                 })
                 .collect();
             let gain = kills + saves;
@@ -8923,9 +8942,31 @@ pub(crate) fn dgun_worth(gain: f32, ours: &[(f32, f32, f32)], h: f32, cost: f32)
     (gain - lost - cost, lost)
 }
 
+/// What losing the lab `hit` takes from us: what `labs` make of our income together (`output`), less what the others make
+/// of it without that one. The only lab loses all of it, one of two alike nothing beyond its cost. Over the whole
+/// horizon, as an extractor's metal: of the labs our own Commanders shot in v1a102-113 none was built again there
+pub(crate) fn lab_brings(labs: &[(i32, Vec3)], hit: (i32, Vec3), output: impl Fn(&[(i32, Vec3)]) -> f32) -> f32 {
+    let rest: Vec<(i32, Vec3)> = labs.iter().filter(|l| l.0 != hit.0 || l.1.d2(&hit.1) > 1.0).copied().collect();
+    (output(labs) - output(&rest)).max(0.0)
+}
+
 #[cfg(test)]
 mod dgun_tests {
-    use super::{dgun_saves, dgun_worth, ComFoe};
+    use super::{dgun_saves, dgun_worth, lab_brings, ComFoe, Vec3};
+
+    /// v1a112 f=18075: a Grunt worth 800 to shoot, our only Vehicle Plant (617) on the line, 9.8 metal a second coming in.
+    /// The shot is not fired; it is with a second plant beside it, and to save a Commander worth far more
+    #[test]
+    fn our_only_lab_is_not_shot_for_one_grunt() {
+        let at = |x: f32| Vec3::new(x, 0.0, 2848.0);
+        let made = |ls: &[(i32, Vec3)]| if ls.is_empty() { 0.0 } else { 9.8 * 900.0 };
+        let shot = |gain: f32, labs: &[(i32, Vec3)]| {
+            dgun_worth(gain, &[(1.0, 617.0, lab_brings(labs, (1, at(3534.0)), made) / 900.0)], 900.0, COST).0
+        };
+        assert!(shot(800.0, &[(1, at(3534.0))]) < 0.0);
+        assert!(shot(800.0, &[(1, at(3534.0)), (1, at(3800.0))]) > 0.0);
+        assert!(shot(75443.0, &[(1, at(3534.0))]) > 0.0);
+    }
 
     /// A foe of `hp` under the commander's laser (187.5 a second on land), which one shot kills
     fn foe(hp: f32, dps: f32, hit: bool) -> ComFoe {
