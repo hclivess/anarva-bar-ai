@@ -362,3 +362,12 @@ weighing a lab of a higher tier than any it has adds the best of those orders, w
 build time left over its own flow (`Brain::asked_of`, `asked=` in the lab's note), later the longer the lab takes to stand. It
 adds nothing where an ally has or builds such a lab: orders go to that one (`buy`, `pay`). A lab short of energy is weighed
 with the energy buildings it needs and not struck out beforehand (`tier_options`).
+
+## A lab's rank for metal, and what a fighter's fire is worth
+
+- **Rank** (`lab_cost`, `lab_face`, jobs/lab.rs): the job's `face` is its value with metal at 1. Output, output kept from
+  other labs, the best alternative, sight and cost are all put at that price. `issue_job_as` turns it into value per metal, which
+  `priorities` and `work_target` (command.rs) rank by.
+- **Useful fire** (`useful_share`, army.rs, read by `force_value_t`): a kind that can't hurt all of theirs deals no more than the
+  health of what it can hurt, those we already have included. A Noctua keeps its worth against aircraft and has none against
+  ground units alone. A kind that hits everything is unchanged.

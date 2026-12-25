@@ -7,6 +7,40 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: v1a111 lost at 18:15; four Aircraft Plant openings, bought for a plane that only hits planes
+
+Pinewood Derby V1, four Legion against four Armada BARb hard_aggressive, code 8e4958a ([spectator](docs/spectator/v1a111.md)).
+One of our shortest 4v4s.
+
+- **Result:** lost 31,338 metal (plain metal cost), killed 8,563. Commanders died at 10:26 (T1), 15:05 (T0) and 18:10 (T3).
+- **Extractors ours/theirs:** 5:00 8/9, 10:00 7/9, 15:00 1/13. We built 10 in the whole game. The spot near (2320,1500) was
+  ordered about 22 times and never built: open.
+- **Army metal ours/theirs:** 5:00 860/2,841, 10:00 1,810/5,283.
+- **All four teams opened with an Aircraft Plant**; ground labs came at 3:56, 4:49, 6:15 and 8:23. Noctua 59 of 59 lost,
+  Mosquito 30 of 30. 2 of 108 1v1 winners and none of 12 4v4 winners in `runs/replays.db` opened that way.
+- **No advanced lab was ordered.** Allies' wishes counted in 91 of 113 notes, but its value never rose above 0: open.
+- **Last fixes seen in play:** no hunt was priced over 100,000 (2,116 in v1a110) and none of our buildings walled ground in or
+  shut a door. Raid defence is not shown to be better: 23 of 40 hunted raiders died, for 11 hunters.
+
+**The opening's cause.** The Noctua hits aircraft alone, but its fire was spent on the health of everything they had. At the first
+decision it was worth 4,116 against 3,304 for the best bot (Goblin). `useful_share` (army.rs) now counts a kind's fire only up to the health it can hurt.
+
+- **Replayed first decision, before and after** (v1a109, v1a110, v1a111; 11 of 12 teams logged a choice this way or in their
+  lab list): Pinewood T0, T1, T2 Aircraft Plant to Bot Lab; Salt Reef T2 Aircraft Plant to Vehicle Plant; the other
+  seven unchanged. Pinewood T3 replays as a Bot Lab with both versions, though in the game it opened with an Aircraft Plant:
+  the replay doesn't reproduce that one.
+- **Still open:** a second term adds about 890 to an Aircraft Plant for sight. Each team counts it alone, though allies share sight,
+  and the Aeolus, a transport, passes as the scout. Later Noctuas in a replay to 9:00: T0 9 to 7, T3 9 to 11, so the stream isn't
+  shown to be stopped.
+
+**A lab's place in the queue.** The value that ranks a lab under construction for metal charged its cost at the scarce price of
+metal, while the other jobs were ranked at 1. An advanced lab worth 59,739 ranked at 1.01-1.27 behind Pounders at 3.40 (v1a110 T0).
+`lab_cost` and `lab_face` (jobs/lab.rs) count both sides at 1. The replay of v1a110 T0 to 13:00 is identical before and
+after, as it never orders that lab, so only the unit tests support this one.
+
+**Checked:** `useful_share_tests` 2 and `lab_face_tests` 3 passed, comment gate PASS. The tests were not seen failing without
+the fixes. **Not run:** the whole test set, the gate, perf_check.
+
 ## 2026-12-25: v1a110 lost at 40:02; raiders in our base were left alone at a wrong price
 
 Salt Reef 1.1, four Cortex against four Armada BARb hard_aggressive, code 4a9f7ae. Our longest 4v4 so far (v1a105 35:07).

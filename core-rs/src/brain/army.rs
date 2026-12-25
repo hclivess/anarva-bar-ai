@@ -2582,9 +2582,10 @@ impl Brain {
             })
             .sum();
         // their metal goes into whichever of their fighters (`their_fighters`) does most against our army
+        // - with the health `d` can hurt of what they put it in (`useful`, below)
         let answer = |en: Force, dps: &dyn Fn(&Def, MixSum) -> f32| {
             if their_metal <= 0.0 {
-                return en;
+                return (en, 0.0);
             }
             let ev = self.defs.e_per_m;
             c.answer
@@ -2592,20 +2593,30 @@ impl Brain {
                 .filter_map(|&(i, m)| self.def(i).map(|r| (r, m)))
                 .map(|(r, m)| {
                     let k = their_metal / r.value(ev).max(f32::EPSILON);
-                    Force {
-                        dps: en.dps + k * dps(r, m),
-                        hp: en.hp + k * r.health,
-                    }
+                    let f = Force { dps: en.dps + k * dps(r, m), hp: en.hp + k * r.health };
+                    (f, if self.defs.dps(d, r) > 0.0 { k * r.health } else { 0.0 })
                 })
-                .max_by(|a, b| a.strength().total_cmp(&b.strength()))
-                .unwrap_or(en)
+                .max_by(|a, b| a.0.strength().total_cmp(&b.0.strength()))
+                .unwrap_or((en, 0.0))
         };
-        let met = answer(en_with, &|r, m| plus(r, m, 1.0));
+        let (met, hurt_new) = answer(en_with, &|r, m| plus(r, m, 1.0));
         // the enemy spends the metal either way: against our army with the new units, or against it without them
-        let base = answer(c.en, &|_, m: MixSum| m.rate());
+        let base = answer(c.en, &|_, m: MixSum| m.rate()).0;
         let lasts = (with.hp / met.dps.max(f32::EPSILON)).min(met.hp / with.dps.max(f32::EPSILON));
         // the share of the fight the new units live (`fire`, above): their fire and their health count for that share only
         let lives = if fire > 0.0 && lasts > 0.0 { (1.0 / fire / lasts).min(1.0) } else { 1.0 };
+        // - and only while something it can hurt is left (`useful_share`): `adds` is its fire on the targets it can hit,
+        // and the square law spent it on the health of all of theirs. The Noctua hits aircraft alone, yet counted 117 a
+        // second against Pawns and Blitzes (`armpw:0.47 armkam:0.23 armflash:0.17`, v1a111 f=5701 `fight=2833`), and
+        // before anything was seen 4,116 against the best bot's 3,304: all four teams opened with an Aircraft Plant
+        // and lost 59 of 59 Noctuas in 18:15. 2 of 108 1v1 winners and none of 12 4v4 winners opened with one
+        // (runs/replays.db). Past that it is harmless, they need not shoot it: its health counts for that share too
+        let hurt = hurt_new
+            + en_set
+                .iter()
+                .filter_map(|&(u, w, _, _)| self.def(u).filter(|a| self.defs.dps(d, a) > 0.0).map(|a| w * a.health))
+                .sum::<f32>();
+        let lives = lives * useful_share([w_old, n], adds, c.ours.dps, with.hp, met, hurt, lasts);
         let with = Force { dps: c.ours.dps + n * adds * lives, hp: c.ours.hp + n * d.health * lives };
         // what is fought over is two economies, each at its owner's home with its commander in the fight: our half is
         // ours by the share our army and our commander have against theirs, their half by the share our army has against
@@ -11664,5 +11675,48 @@ mod fewest_tests {
         assert_eq!(fewest_that_win(39, |k| k >= 27), 27);
         assert_eq!(fewest_that_win(39, |k| k >= 39), 39);
         assert_eq!(fewest_that_win(39, |_| true), 1);
+    }
+}
+
+/// The share of their fire that `n` more of a kind can use in a fight, beside the `old` of it there, each dealing `a` a second
+/// to the targets it can hurt: together they deal no more than those targets' health, `hurt`. The fight lasts `lasts`,
+/// or, where the kind can't hurt all of theirs, until the rest of our fire (`ours_dps` without the kind's own) is
+/// through the health it can't, or our health `us_hp` is gone. 1 for a kind that can hurt everything.
+fn useful_share([old, n]: [f32; 2], a: f32, ours_dps: f32, us_hp: f32, them: Force, hurt: f32, lasts: f32) -> f32 {
+    if n <= 0.0 || a <= 0.0 || hurt >= them.hp {
+        return 1.0;
+    }
+    let others = (ours_dps - old * a).max(f32::EPSILON);
+    let t = lasts.max(((them.hp - hurt) / others).min(us_hp / them.dps.max(f32::EPSILON)));
+    let deals = |k: f32| (k * a * t).min(hurt);
+    (deals(old + n) - deals(old)) / (n * a * t).max(f32::EPSILON)
+}
+
+#[cfg(test)]
+mod useful_share_tests {
+    use super::*;
+
+    /// v1a111 f=5701: Noctuas (117 a second, aircraft only) against an army of which a quarter is Banshees; and before
+    /// anything is seen, met by ground units alone: nothing to shoot, no force
+    #[test]
+    fn a_fighter_plane_counts_only_against_aircraft() {
+        let them = Force { dps: 400.0, hp: 8000.0 };
+        assert_eq!(useful_share([0.0, 10.0], 117.0, 300.0, 6000.0, them, 0.0, 10.0), 0.0);
+        let few = useful_share([0.0, 1.0], 117.0, 300.0, 6000.0, them, 2000.0, 10.0);
+        let many = useful_share([0.0, 20.0], 117.0, 300.0, 6000.0, them, 2000.0, 10.0);
+        assert!(few > 0.9, "the first one has Banshees to shoot all along: {few}");
+        assert!(many < 0.1, "twenty are through them at once: {many}");
+        // those we have already are through them: one more has nothing left
+        assert_eq!(useful_share([20.0, 1.0], 117.0, 2640.0, 6000.0, them, 2000.0, 10.0), 0.0);
+    }
+
+    /// A kind that can hurt all they have keeps its whole worth, however many there are; so does anti-air against an
+    /// army of aircraft alone
+    #[test]
+    fn a_kind_that_hits_everything_keeps_its_worth() {
+        let them = Force { dps: 400.0, hp: 8000.0 };
+        for n in [1.0, 20.0, 300.0] {
+            assert_eq!(useful_share([5.0, n], 90.0, 450.0, 6000.0, them, 8000.0, 3.0), 1.0);
+        }
     }
 }

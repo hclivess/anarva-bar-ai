@@ -215,7 +215,6 @@ impl Brain {
                 }
             };
             for (pos, done_part, lab_note) in sites {
-                let cost_left = eco.cost(d) * (1.0 - done_part);
                 let tt = self.travel_secs(g, b, o.pos, pos);
                 // built with the help of the construction turrets in reach (`spare_bp`: the free mobile builders are
                 // each given their own work by the same round, so they are not counted here)
@@ -360,12 +359,9 @@ impl Brain {
                 // were worth 1.7 of it a metal, an Advanced Bot Lab whose fighters are 2.5 a metal read v=12128 at 10:24 on
                 // 46 metal a second, its 2,600 metal at 1 (sim wm1 f=18738 `made=109792 kept=75341 pM=6.91`): it made no
                 // Advanced Construction Bot and our extractors stood at 11-12 from 6:00 to 15:00 against their 34
-                let kept_m = if disp > 0.0 && left > 0.0 { kept / (disp * left) } else { 0.0 };
-                let cost_left = cost_left
-                    + (kept_m - eco.p_m).max(0.0)
-                        * (d.cost_m - eco.spill_m).max(0.0)
-                        * (1.0 - done_part)
-                        * (disp / flow.max(f32::EPSILON)).min(1.0);
+                let kept_m = |kept: f32| if disp > 0.0 && left > 0.0 { kept / (disp * left) } else { 0.0 };
+                let moved_part = (disp / flow.max(f32::EPSILON)).min(1.0);
+                let cost_left = lab_cost(eco, d, done_part, kept_m(kept), moved_part);
                 // the moved metal leaves our lab only once the new one is done (tt + tb): until then our lab spends it,
                 // so both are valued over that same window, and with the same energy: the free energy is the
                 // economy's, which our lab draws as well as a new one (given to the new lab alone, it made more units
@@ -471,6 +467,11 @@ impl Brain {
                 // at face, metal at 1: the job's record prices pM (`worth / drawn` of the jobs under way), so a lab valued
                 // at pM fed pM itself (rs085: `pM=10.56` at 23:00 with metal stalled and 183 energy/s wasted, extractors
                 // at v=36404 and a converter at 154)
+                // - all of it at that price, what it costs and the turrets' way (`alt`) too, as `priorities` ranks the frame
+                // by it. With only what it makes at 1 and its cost still at pM, a lab was worth less at face the dearer metal
+                // was: the shared Advanced Vehicle Plant of v1a110's T0 (8:26, pM=6.69) read `v=59739 made=108051
+                // cost=17673`, its face nothing, and stood 1.01 a metal in the ranking, behind each fresh Pounder at 3.40, and
+                // took ten minutes for a forecast of 147 s
                 let fe = Eco {
                     p_m: 1.0,
                     ..eco.clone()
@@ -491,7 +492,8 @@ impl Brain {
                     } else {
                         0.0
                     };
-                    (made_f + asked + eyes_v - kept_f - cost_left).min(alt + eyes_v - cost_left)
+                    let cost_f = lab_cost(&fe, d, done_part, kept_m(kept_f), moved_part);
+                    lab_face(made_f + asked, kept_f, alt / eco.p_m, cost_f, eyes_v / eco.p_m)
                 } else {
                     v
                 };
@@ -541,6 +543,60 @@ impl Brain {
 /// extractor went behind the lab
 fn moved(dm: f32, free: f32, spend: f32, pays: f32) -> f32 {
     (dm - free).max(0.0).min(spend).min((pays - free).max(0.0))
+}
+
+/// What a lab still costs at the metal price of `eco`: its price less what its frame has (`done`), and for the part of its
+/// metal taken from our labs (`moved`), what they make of a metal (`kept_m`) where that is more than the price
+fn lab_cost(eco: &Eco, d: &Def, done: f32, kept_m: f32, moved: f32) -> f32 {
+    (eco.cost(d) + (kept_m - eco.p_m).max(0.0) * (d.cost_m - eco.spill_m).max(0.0) * moved) * (1.0 - done)
+}
+
+/// A lab's worth with metal at 1, every term at that price: what it makes over what our labs would (`kept`), or over the
+/// turrets that draw the same (`alt`) where that is less, with what its eyes show, less its cost
+fn lab_face(made: f32, kept: f32, alt: f32, cost: f32, eyes: f32) -> f32 {
+    (made - kept).min(alt) + eyes - cost
+}
+
+#[cfg(test)]
+mod lab_face_tests {
+    use super::*;
+
+    /// An Advanced Vehicle Plant: 2,600 metal, 16,000 energy
+    fn plant() -> Def {
+        Def { cost_m: 2600.0, cost_e: 16000.0, ..Default::default() }
+    }
+
+    /// The economy at a price of metal
+    fn at(p_m: f32) -> Eco {
+        Eco { p_m, p_e: 0.017, e_make: 0.017, ..Default::default() }
+    }
+
+    // v1a110 T0 8:26: made 108,051, kept 26,849 and alt 84,701 at pM 6.69. A fresh Pounder stood at 3.40 a metal
+    #[test]
+    fn a_shared_lab_stands_before_a_pounder_while_metal_is_dear() {
+        let cost = lab_cost(&at(1.0), &plant(), 0.0, 0.0, 1.0);
+        let face = lab_face(108051.0 / 6.69, 26849.0 / 6.69, 84701.0 / 6.69, cost, 0.0);
+        assert!((face + cost) / cost > 3.40, "{face}");
+        // its cost at the dear price, as it was: worth nothing
+        let dear = lab_cost(&at(6.69), &plant(), 0.0, 0.0, 1.0);
+        assert!(lab_face(108051.0 / 6.69, 26849.0 / 6.69, 84701.0 / 6.69, dear, 0.0) < 0.0);
+    }
+
+    // the opposite: a twin the turrets do the work of is worth nothing, however much it makes
+    #[test]
+    fn a_twin_the_turrets_replace_is_worth_nothing() {
+        let cost = lab_cost(&at(1.0), &plant(), 0.0, 0.0, 1.0);
+        assert!(lab_face(50000.0, 0.0, 800.0, cost, 0.0) < 0.0);
+    }
+
+    // and metal our labs make more of than its price is charged at what they make of it, a frame half built at half
+    #[test]
+    fn metal_taken_from_our_labs_costs_what_they_make_of_it() {
+        let (eco, d) = (at(1.0), plant());
+        let plain = lab_cost(&eco, &d, 0.0, 0.0, 1.0);
+        assert!((lab_cost(&eco, &d, 0.0, 2.5, 1.0) - plain - 1.5 * 2600.0).abs() < 1.0);
+        assert!((lab_cost(&eco, &d, 0.5, 0.0, 1.0) - plain / 2.0).abs() < 1.0);
+    }
 }
 
 #[cfg(test)]
