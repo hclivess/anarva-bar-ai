@@ -6,7 +6,8 @@
 //!
 //!     cargo run --release --example decide -- ../runs/rs167/g00 [--team 0] [--to 3:00] [--grep ANV-ORDER,ANV-FAC] [--check] [--orders FILE] [--asked FRAME]
 //!
-//! `--shared "KEY=a,b;..."` reads a shared fact (`tape::shared`) as given instead of from the tape.
+//! `--shared "KEY=a,b;KEY@frame=a,b;..."` (or `--shared @file`) reads a shared fact (`tape::shared`) as given instead of
+//! from the tape, from that frame on.
 //! `--to` stops at a game time (m:ss) or frame; `--grep` prints only lines holding one of the tags; `--check` sets the
 //! replay's log against the game's infolog and reports the first line where they part (the timing lines excepted).
 //! The tape is recorded when the game runs with `ANV_TAPE` (minutes) set, as tools/run_match.py does.
@@ -88,10 +89,19 @@ fn main() {
     };
     // `--shared "KEY=a,b,c;KEY2=..."`: a shared fact read as given instead of from the tape (`tape::shared`), e.g. the
     // allies' starts an AI saw (`Anv_allyStarts 0=5002,7635,3000,9000`)
-    for kv in opt("--shared").unwrap_or_default().split(';').filter(|s| !s.is_empty()) {
+    // - `KEY@frame=...` holds from that frame on, and `--shared @file` reads the lot from a file: what our other teams tell
+    // changes all game, and v1a114's holder of the shared lab was replayed on its allies' wishes of older code (66 where
+    // today's code wishes 6,181, T0 at 8:00)
+    let given = opt("--shared").unwrap_or_default();
+    let given = match given.strip_prefix('@') {
+        Some(p) => std::fs::read_to_string(p).expect("the file --shared names"),
+        None => given.to_string(),
+    };
+    for kv in given.split(';').map(str::trim).filter(|s| !s.is_empty()) {
         if let Some((k, v)) = kv.split_once('=') {
             let v: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-            tape::give_shared(id, k.trim(), v);
+            let (k, from) = k.trim().rsplit_once('@').map_or((k.trim(), 0), |(k, f)| (k, f.parse().expect("a frame after @")));
+            tape::give_shared(id, k, from, v);
         }
     }
     let (_, init_events) = tape::enter(id, 0);

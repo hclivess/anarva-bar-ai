@@ -7,6 +7,32 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: the allies' wishes for a shared advanced lab are back with the last two fixes
+
+Asked: at 5:00 of v1a114 (4v4, Pinewood Derby, Legion) nine extractors stood on our side, an upgrade was worth about
+3,957, and yet the three allies' wishes for advanced constructors, which the holder of the lab counts (`asked=`), read 19
+to 3,000 and often nothing. Why?
+
+- **Older code.** v1a114 ran 3b9ab52. The same moments replayed on ba1a47b wish for far more (converted value over cost):
+
+| | 5:00 | 6:00 | 8:00 | 10:00 |
+|---|---|---|---|---|
+| T0 real / now | 2,943 / 7,018 | 177 / 7,844 | 66 / 6,181 | 66 / 4,480 |
+| T2 real / now | 644 / 2,687 | 1,056 / 1,975 | 53 / 6,620 | 659 (spy bot) / 7,289 |
+
+  The builder's life read at its job (8032ab5) and the raid that comes as often as the game has shown (ba1a47b) are what
+  changed between the two; their shares were not told apart.
+- **The holder's replay never saw it.** A replay runs one team and reads what the others told from the tape, so every
+  holder was still priced on the old wishes. `decide --shared` now takes `KEY@frame=...` and `--shared @file`.
+- **With the four teams' present wishes given to each other**, to 16:00: advanced labs ordered 1 -> 7 over four separate
+  replays, first at 7:00 (T1) instead of 12:58 (T0); T3 10:10, T0 12:28, T2 14:40. Extractor orders 52 -> 57. The replays do
+  not see each other's labs, so this does not show that ONE lab is built, and the world on the tape does not answer our
+  orders. A real game has not been played on it.
+- **Corrected:** a wish worth nothing was never logged, so T3 first read as wishing 8,628 from 4:00 to 7:00 when it wished
+  nothing from 2:00 to 8:00. `[ANV-TEAM] wish` now logs the noughts too, with their reason.
+- **Still open:** T3 wishes nothing until 8:28; its best advanced constructor then gains 493 for a price of 529, its best
+  upgrade valued 311.
+
 ## 2026-12-25: a raid on a finished building was read as certain
 
 **Fault.** The price of every building but towers and extractors held a loss `up_risk`: the share of a raid there that we

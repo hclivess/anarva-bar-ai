@@ -93,7 +93,7 @@ struct Tape {
     queue_unit: Option<HashMap<u32, i32>>,
     pub asks: BTreeMap<i32, HashMap<(&'static str, &'static str), (u64, u64)>>,
     /// offline: shared facts given in place of the tape's (`decide --shared`): what the brain would decide had it seen them
-    given_shared: HashMap<String, Vec<f64>>,
+    given_shared: HashMap<String, Vec<(i32, Vec<f64>)>>,
 }
 
 thread_local! {
@@ -238,7 +238,7 @@ fn with<R>(id: c_int, f: impl FnOnce(&mut Tape) -> R) -> R {
 /// without it reads none); live it is `live()`, recorded when the tape runs.
 pub fn shared(id: c_int, key: &str, live: impl FnOnce() -> Vec<f64>) -> Vec<f64> {
     if TAPES.with(|t| t.borrow().get(&id).is_some_and(|t| t.offline)) {
-        if let Some(v) = with(id, |t| t.given_shared.get(key).cloned()) {
+        if let Some(v) = with(id, |t| t.given_shared.get(key).and_then(|v| given_at(v, t.frame))) {
             return v;
         }
         let (a, mut j) = answer(id, key, "shared");
@@ -260,11 +260,17 @@ pub fn shared(id: c_int, key: &str, live: impl FnOnce() -> Vec<f64>) -> Vec<f64>
     v
 }
 
-/// Offline: the shared fact `key` reads `v` instead of the tape's answer
-pub fn give_shared(id: c_int, key: &str, v: Vec<f64>) {
+/// Offline: from frame `from` on the shared fact `key` reads `v` instead of the tape's answer
+pub fn give_shared(id: c_int, key: &str, from: i32, v: Vec<f64>) {
     with(id, |t| {
-        t.given_shared.insert(key.to_string(), v);
+        t.given_shared.entry(key.to_string()).or_default().push((from, v));
     })
+}
+
+/// What was given for a shared fact at `frame`: the last one told by then. None before the first, where the tape's answer
+/// stands
+fn given_at(told: &[(i32, Vec<f64>)], frame: i32) -> Option<Vec<f64>> {
+    told.iter().filter(|x| x.0 <= frame).max_by_key(|x| x.0).map(|x| x.1.clone())
 }
 
 pub fn recording(id: c_int) -> bool {
@@ -1491,6 +1497,22 @@ unsafe extern "C" fn w_command(
                 a.get_n(&mut j) as c_int
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod shared_tests {
+    use super::given_at;
+
+    /// A shared fact given from a frame on holds from then to the next one given, and the tape stands before the first
+    #[test]
+    fn a_shared_fact_is_the_last_one_told() {
+        let told = [(600, vec![66.0]), (1200, vec![]), (900, vec![6181.0, 820.0])];
+        assert_eq!(given_at(&told, 599), None);
+        assert_eq!(given_at(&told, 600), Some(vec![66.0]));
+        assert_eq!(given_at(&told, 1199), Some(vec![6181.0, 820.0]));
+        // told as nothing is an answer, not a return to the tape's
+        assert_eq!(given_at(&told, 5000), Some(vec![]));
     }
 }
 

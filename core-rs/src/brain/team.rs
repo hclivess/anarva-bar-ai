@@ -581,11 +581,16 @@ impl Brain {
                 // 166, 12,900, 446 within 26 s and nothing said why
                 let why = self.cv_note.borrow().get(&(c.id, face.p_m == 1.0)).cloned().unwrap_or_default();
                 let gains: Vec<i32> = stream.iter().take(4).map(|x| *x as i32).collect();
-                (v - cost * m / c.cost_m.max(f32::EPSILON), m, c.id, format!("gains={gains:?} pM={:.2} con={why}", face.p_m))
+                let first = stream.first().copied().unwrap_or(0.0);
+                (v - cost * m / c.cost_m.max(f32::EPSILON), m, c.id, format!("gains={gains:?} pM={:.2} con={why}", face.p_m), first)
             })
-            .fold((0.0, 0.0, -1, String::new()), |a, x| if x.0 > a.0 { x } else { a });
+            // - the most worth, and of wishes worth nothing the one whose first job gains the most
+            .max_by(|a, b| a.0.total_cmp(&b.0).then(a.4.total_cmp(&b.4)))
+            .map_or((0.0, 0.0, -1, String::new()), |x| (x.0.max(0.0), x.1, x.2, x.3));
         wish(Wish { ally: g.ally, team: g.team, frame: g.frame, worth: best.0, metal: best.1 });
-        if best.0 > 0.0 {
+        // told at nothing too, unless no lab of the tier above can be wished for: logged only above nothing, v1a114's T3 read as
+        // wishing 8,628 from 4:00 to 7:00 when it may have wished nothing
+        if best.2 >= 0 {
             g.log(&format!(
                 "[ANV-TEAM] f={} wish {} worth={:.0} metal={:.0} allies={:?} {}",
                 g.frame, self.def(best.2).map_or("?", |d| d.name.as_str()), best.0, best.1, self.ally_wishes, best.3

@@ -335,6 +335,10 @@ Replays a game's decision tape through the brain: every pick, order, lab and ret
 code. See [The decision replay](models.md#the-decision-replay).
 `cargo run --release --example decide -- ../runs/rs167/g00 --to 3:00 --grep ANV-ORDER`
 
+`--shared "KEY=a,b;KEY@frame=a,b"` (or `--shared @file`) gives it what our other teams told instead of the tape's, from that
+frame on: a replay runs one team, so allies changed by new code are otherwise still read as they were.
+
+
 `--def <names>` prints the unit facts (speed, turn rate, pairwise dps) and, per pair, `reach/x`: the share of its life each fires on the other (`in_reach`) and the duel's exchange (`duel_exchange`), the two the lab's record is set against; `--labs armlab,armvp,armhp [--metal M] [--secs S]` prints
 what each lab is worth as the plan and the lab job read it (`lab_output_value`), and for every fighter it makes: units per
 minute (build power / build time), the count the metal and the time allow, its walk to the fights (`map_reach`), turn rate,
