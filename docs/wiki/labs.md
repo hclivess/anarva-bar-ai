@@ -74,7 +74,9 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
     the lab search (if none is clear, the lab is searched as any building is, `site`). Counted only as one blocked lane,
     the Bot Lab went up on a site dropped three times as walling (self145 f=24424).
   - Every building of ours that goes up walling ground in among what stands is logged `[ANV-WALL]` with its builder,
-    job, whether a plan held it, and what is shut in (`shut=<walker's width>:<squares>,...`). In-memory self146: no pocket at any minute to 15:00 in either team (self142: 7 at
+    job, whether a plan held it, and what is shut in (`shut=<walker's width>:<squares>,...`), whether the quick wall test sees it
+    (`quick=`) and the frame its builder got the job (`given=`). A Tidal Generator takes the nearest free stand in the
+    water that shuts nothing in (`water_stand`); an extractor stands on its spot and is not tested. In-memory self146: no pocket at any minute to 15:00 in either team (self142: 7 at
     12:00).
 - The labs are weighed before every other option in `jobs()`, so a lab's site is chosen first and the rest stay off it
   (sim op_site: a Solar on the lab's ground, and the order kept only the one worth more; every plan without a lab).

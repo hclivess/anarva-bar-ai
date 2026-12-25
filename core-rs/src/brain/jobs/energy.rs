@@ -20,12 +20,9 @@ impl Brain {
             let (at, radius) = match water {
                 // the nearest stand still free: the nearest one is taken by our first generator, and searched round
                 // it within one footprint the next found no site (rs219, rs220: one Tidal each all game, `nosite=armtide` in the picks after it)
-                Some(pts) => match pts
-                    .iter()
-                    .filter(|p| g.can_build_at(opt, **p, 0))
-                    .min_by(|a, b| a.d2(&o.pos).total_cmp(&b.d2(&o.pos)))
-                {
-                    Some(&p) => (p, (d.xsize.max(d.zsize) * 8) as f32),
+                // - and one that shuts no ground in (`water_stand`): our hovercraft and amphibious units go through the water
+                Some(pts) => match self.water_stand(g, opt, pts, o.pos) {
+                    Some(p) => (p, (d.xsize.max(d.zsize) * 8) as f32),
                     // stands not read yet: no answer, the pick goes on when they are
                     None if self.budget.cut() => return Then::NextOption,
                     None => {
@@ -74,7 +71,7 @@ impl Brain {
                     (self.home, b.build_distance + (d.xsize.max(d.zsize) * 8) as f32 + b.speed * alone)
                 }
             };
-            // a stand in the water is the site: the engine took the whole footprint there (`can_build_at` above). Its
+            // a stand in the water is the site: the engine took the whole footprint there and it walls nothing in (`water_stand`). Its
             // search round it kept the gap our labs' units need to pass between buildings, and next to our first
             // Tidal it found none in the pond all game (rs259 f=2550, rs261: `stand (1544,1064) buildable, the
             // engine's site search r=48 found none`, one Tidal each). No lane of ours runs through the pond (lanes

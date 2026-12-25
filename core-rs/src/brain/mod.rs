@@ -4978,12 +4978,14 @@ impl Brain {
                     .collect::<Vec<_>>()
                     .join(",");
                 g.log(&format!(
-                    "[ANV-WALL] f={} u={u} {} at ({:.0},{:.0}) walls ground in: builder={builder} job={job} plan={} shut={shut}",
+                    "[ANV-WALL] f={} u={u} {} at ({:.0},{:.0}) walls ground in: builder={builder} job={job} plan={} shut={shut} quick={} given={}",
                     g.frame,
                     d.name,
                     o.pos.x,
                     o.pos.z,
-                    self.plans.contains_key(&builder)
+                    self.plans.contains_key(&builder),
+                    self.quick_sees(&stand, &me, self.walkers(None)),
+                    self.world.own.get(&builder).map_or(0, |b| b.job_frame)
                 ));
             }
         }

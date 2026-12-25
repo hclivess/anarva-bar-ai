@@ -7,6 +7,38 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: v1a109 lost at 23:48; Tidal Generators were never asked about walls
+
+Angel Crossing 1.5.1, four Armada against four Cortex BARb hard_aggressive, code f13a56b. Spectator's page:
+`docs/spectator/v1a109.md`. Metal is plain metal cost. v1a106 (same map and factions, lost at 26:20) in brackets.
+
+- **Result:** lost 85,058 metal, killed 32,259. All four Commanders died (14:51, 22:41, 23:23, 23:42).
+- **Extractors ours/theirs:** 5:00 20/22 (22/21), 8:00 32/28 (33/27), 10:00 26/34 (24/32), 15:00 20/55 (23/48), 20:00 10/70
+  (13/65). None upgraded by our own order.
+- **f13a56b brought almost nothing:** 51 extractors finished to 10:00 (48), and it lost more on the way: 13 builders dead
+  on such trips (4), 22 builders lost on all work, 2,905 metal (7, 935). 71 trips were called off (49), 47 of them for
+  another extractor (22).
+- **Corrected:** I first told the owner 82 of these trips were built. `trip.py` gave one finished extractor to several open
+  trips. Its other counts, those of v1a107 and v1a108 below among them, are too high in the same way or unproven.
+- **The three largest faults:** fighters sent out one after another (183 Blitzes built, 183 lost, 20,130 metal, 163 of
+  them on our half; 35 of 35 Pincers, 7,000); builders (103 lost, 13,665 metal, every one of 59 Construction Vehicles);
+  extractors neither held nor replaced (287 orders, 81 built, 79 lost; 76 orders made 13 between 10:00 and 15:00).
+- **The shared advanced lab never stood.** First ordered at 15:41 after about 65 holds, mostly "energy short"; begun by
+  team 1 at 20:01, at 64% when lost at 23:42. Team 1 finished 6 Pincers and 4 Blitzes meanwhile. Team 2 paid team 0 523
+  metal for goods of a lab team 0 never had.
+- **Blitzes killed 16 extractors of ours.** The enemy is Cortex; probably our own wrecks brought back. Not proven.
+- **Seven buildings walled ground in:** three Tidal Generators of team 3, four extractors.
+- **Why the Tidal Generators did:** they took the nearest free stand in the water and never went through the site search,
+  so nothing asked about walls. At the order our own wall test already said they shut ground in.
+- **Fix** (`water_stand`, `nearest_clear`, site.rs): the nearest free stand that shuts nothing in. v1a109's team 3 replayed
+  to 9:35: all three walled orders are gone.
+- **Disproved:** that the ground changed after the order, and that a remembered site had missed an ally's new building
+  (that fix was replayed, changed no order, and was taken out).
+- **Left:** an extractor stands on its fixed spot and is never tested for walls; (3584,3536) and (7936,3168) still are.
+- `[ANV-WALL]` now also says whether the quick wall test sees the wall (`quick=`) and when the builder got its job (`given=`).
+- **Checked:** `water_stand_tests` (one of the two fails without the fix), the replay, the comment gate. **Not run:** the full
+  tests, the gate, `perf_check`, the added time of the wall test on water stands.
+
 ## 2026-12-25: v1a108 lost at 19:10; extractor trips are called off on the way
 
 Pinewood Derby, four Legion against four Cortex BARb hard_aggressive, code c76bb1e. Spectator's page:
@@ -16,7 +48,8 @@ Pinewood Derby, four Legion against four Cortex BARb hard_aggressive, code c76bb
 - **c76bb1e did not raise the count.** Extractors ours/theirs, v1a107 in brackets: 5:00 6/9 (7/9), 8:00 6/10 (6/10),
   10:00 3/10 (7/10), 15:00 2/14 (4/10). All five outer frames begun were shot.
 - **Most trips are called off on the way.** New extractors chosen to 10:00: v1a108 34, of them 7 built, 25 turned to
-  something else, 2 builders dead. v1a107 22, 6 built, 16 turned.
+  something else, 2 builders dead. v1a107 22, 6 built, 16 turned. (Counted with `trip.py`, found
+  wrong since: see v1a109.)
 - **What calls them off:** 9 of the 25 "walk stopped" under a newly seen foe; of 7 of them read line by line, 5 had
   `frame=0.00` (no frame stands), one a risk on its own, one the enemy's extractor there. The rest: replanned, or not traced.
 - **That forecast tells nothing apart** (v1a96-108, 350 trips that ended with a raider able to be there first, 237 built):
@@ -34,7 +67,7 @@ Pinewood Derby, four Legion against four Cortex BARb hard_aggressive, code c76bb
 - **v1a107's shared lab frame crawled, corrected:** its holder was team 0 (told as team 2 before: wrong). It had 1-2
   extractors, 4.0-5.9 metal/s made, a store near nothing, and the forecast of 461 s gave the frame that whole income.
   Meanwhile it finished 7 Pounders, 6 Valiants, 9 converters and more. Allies paid 491 metal of the 580 each ordered
-  constructor costs, 14 orders in 17 minutes. Two causes in `team.rs`, not fixed yet: `pay` sends only what stands in the
+  constructor costs, 14 orders in 17 minutes. Two causes in `team.rs`, the second fixed in 645fc17, the first open: `pay` sends only what stands in the
   store at that moment, about 10 metal, as our own jobs drain it first; and an order taken back and asked again owes its
   whole price anew, so what was paid is forgotten (team 3: 86 paid by 7:13, 580 owed again at 9:09).
   In v1a108 the frame was at 0.12 after 4:19 and shot; allies paid 97 metal and had no order for the coming lab.
@@ -71,7 +104,7 @@ plain metal cost, no energy converted in.
 - **Result:** lost 48,378 metal, killed 22,787. Extractors ours/theirs 7/9 at 5:00, 7/10 at 10:00, 4/10 at 15:00, 5/10 at
   20:00; 36 ordered, 13 built, 13 lost.
 - **The shared advanced lab** was ordered at 3:20 and stood at 20:19 (forecast 461 s, about 1,017 s taken; why its frame
-  crawled is not measured). Allies had ordered and paid before it stood, as f75e069 meant. It died at 23:13 with one
+  crawled: under v1a108). Allies had ordered and paid before it stood, as f75e069 meant. It died at 23:13 with one
   advanced constructor delivered. No extractor was upgraded.
 - **Energy:** holds on the advanced constructor 4 lines, longest 3 s (211 lines, 244 s in v1a106). All `[ANV-EWAIT]` lines:
   563 against 926. An earlier note of mine that they rose compared 563 with the 211 of one lab: wrong.

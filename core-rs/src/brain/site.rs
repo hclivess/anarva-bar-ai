@@ -699,6 +699,15 @@ fn dir(facing: i32) -> (f32, f32) {
     }
 }
 
+/// Of the stands `pts`, the nearest to `from` that takes the building (`takes`) and shuts no ground in (`walls`). The
+/// nearest free one alone was ordered, never asked about walls: three Tidal Generators of v1a109's T3, at (4312,1848),
+/// (4664,2408) and (4616,2280), each shut water or shore in that the wall test saw at the order
+pub fn nearest_clear(pts: &[Vec3], from: Vec3, takes: impl Fn(Vec3) -> bool, walls: impl Fn(Vec3) -> bool) -> Option<Vec3> {
+    let mut near: Vec<Vec3> = pts.to_vec();
+    near.sort_by(|a, b| a.d2(&from).total_cmp(&b.d2(&from)));
+    near.into_iter().find(|&p| takes(p) && !walls(p))
+}
+
 /// Where a kind's last ring walk (`Brain::site_in`) found its site, and the ground it walked: what was freed, the claims,
 /// the held lab sites and our builders then
 pub struct RingFrom {
@@ -1161,6 +1170,15 @@ impl Brain {
             })
     }
 
+    /// Whether the quick test (`may_shut`) lets the full one be asked for `new` among `stand`, for the log of a building that
+    /// walled ground in: false says the quick test missed it, true that the ground changed after its site was chosen
+    pub fn quick_sees(&self, stand: &[Block], new: &Block, walkers: Vec<Walker>) -> bool {
+        let walker = walkers.last().map_or(0, |k| k.w);
+        let groups = wall_groups(stand, walker);
+        let grounds = Grounds::new(stand.to_vec(), stand.len());
+        self.may_shut(&SiteGround { lanes: Vec::new(), groups, grounds, walkers, walker, lands: Default::default() }, new)
+    }
+
     /// Whether `new` shuts ground in among `gr`: among all of it, or among what stands alone. A pocket is laid to the
     /// building that closes it, so one a planned neighbour had already closed was nobody's: the Wind Turbine at (262,4936)
     /// passed beside a claim that was never built, and shut the ground in by itself (v1a105 f=46563, landed 47302; four of
@@ -1252,6 +1270,18 @@ impl Brain {
     pub fn walls_at(&self, g: &Game, def: i32, p: Vec3) -> bool {
         self.def(def).is_some_and(|d| {
             !d.mobile && self.shuts(&self.own_bodies(g), block(g, d, p, self.facing_for(def, p)), &self.walkers(Some(def)))
+        })
+    }
+
+    /// The stand in the water a generator of `def` goes up on: of `pts`, the nearest to `from` that the engine takes and
+    /// that shuts nothing in (`nearest_clear`). The walls are tested only from the first stand that is free
+    pub fn water_stand(&self, g: &Game, def: i32, pts: &[Vec3], from: Vec3) -> Option<Vec3> {
+        let d = self.def(def)?;
+        let sg = std::cell::OnceCell::new();
+        nearest_clear(pts, from, |p| g.can_build_at(def, p, 0), |p| {
+            let sg = sg.get_or_init(|| self.site_ground(g, def, d));
+            let b = block(g, d, p, 0);
+            self.may_shut(sg, &b) && self.shuts(&sg.grounds, b, &sg.walkers)
         })
     }
 
@@ -2122,6 +2152,29 @@ impl Brain {
             .iter()
             .find(|(p, _)| p.d2(&pos) < 1.0)
             .map_or_else(|| self.facing_to(pos), |&(_, f)| f)
+    }
+}
+
+#[cfg(test)]
+mod water_stand_tests {
+    use super::*;
+
+    /// Three stands in a row from the builder: a stand that would shut ground in, or that is taken, gives way to the next
+    #[test]
+    fn a_stand_that_shuts_ground_in_is_passed_over() {
+        let at = |x: f32| Vec3::new(x, 0.0, 0.0);
+        let pts = [at(300.0), at(100.0), at(200.0)];
+        assert_eq!(nearest_clear(&pts, at(0.0), |_| true, |p| p.x == 100.0).map(|p| p.x), Some(200.0));
+        assert_eq!(nearest_clear(&pts, at(0.0), |p| p.x != 200.0, |p| p.x == 100.0).map(|p| p.x), Some(300.0));
+        assert_eq!(nearest_clear(&pts, at(0.0), |_| true, |_| true).map(|p| p.x), None);
+    }
+
+    /// The opposite: a stand that shuts nothing in is taken where it is nearest, also right beside the last one (the
+    /// Hooked winner packed two, 1415ee)
+    #[test]
+    fn the_nearest_stand_that_walls_nothing_is_kept() {
+        let at = |x: f32| Vec3::new(x, 0.0, 0.0);
+        assert_eq!(nearest_clear(&[at(148.0), at(100.0)], at(0.0), |_| true, |_| false).map(|p| p.x), Some(100.0));
     }
 }
 
