@@ -7,6 +7,39 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: a constructor's life is read at its job, not over the whole map
+
+Owner, 2026-12-25: "looks like you cant beat barb 4v4". It is so: all 19 real 4v4s, v1a96 to v1a114, are lost.
+
+**Found.** From about 5:00 on, a constructor's best extractor upgrade was priced ever lower, and the advanced lab with it. The
+metal it brings was still counted at 2,000 to 5,500. What fell was how long our constructors live: one figure for the whole
+map (v1a114 T0: 738 s at 5:47, 539 at 7:15, 248 at 8:47, 176 at 11:21), so an upgrade inside our base was priced like a trip
+to the front.
+
+**Measured** over the extractor trips of v1a110 to v1a114, from the order to its end (died, and seconds per death):
+
+| minutes | nearest .30 of the way | .30 to .45 | beyond .45 |
+|---|---|---|---|
+| 0-15 | 7 of 133 trips, 415 s | 14 of 88, 169 s | 110 of 394, 92 s |
+| 15-60 | 91 of 596, 164 s | 37 of 324, 204 s | 41 of 132, 68 s |
+
+After 15:00 home is no longer safe, so "home is safe" would be a wrong rule.
+
+**Decided.** `Fates` (team.rs) books each builder job's seconds by how far out the job lies and each death where the builder
+fell; `builder_life` reads what happened no farther out than the job. Readers: each extractor spot a new constructor is
+weighed for (`weigh_spot`), its energy and reclaim jobs (at the lab), and through them the lab's pick, the advanced lab's
+price and the wish told to allies. It replaces the two records of builders' lives (`builder_dead_s`, `builder_dead_kind`).
+
+**Replayed**, v1a114's four teams to 16:00: the best spot after 4:40, median, T0 153 to 2,796, T1 -170 to 1,852, T2 319 to
+3,896, T3 1,491 to 1,706; worth something in 65 of 89 readings before, in all 89 now. An advanced lab is ordered by T0 at
+12:58 and by T3 at 13:28, by none before. A replay plays each team alone, so whether the second would have been left out for
+the first is not shown. Both are still late, and most of the lab's readings are still below nothing.
+
+**Checked:** `a_home_job_is_not_priced_by_deaths_at_the_front` passes, and fails with one life for the whole map; the other 21
+team tests pass. **Not checked:** the full tests, gate.py, perf_check, a real game. Known gaps: a job's seconds are booked only
+when it ends, each team learns from its own dead only, and the told life of a spot is neither logged nor closed against
+what came.
+
 ## 2026-12-25: three things that are not why the shared advanced lab reads below nothing
 
 v1a114 (4v4, Pinewood Derby, Legion v Armada, lost 20:55) priced an advanced lab again and again and never began one. Replays

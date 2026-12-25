@@ -939,6 +939,8 @@ pub struct Brain {
     pub ally_trips: Vec<Vec3>,
     /// how often our side's builders die on their way, a second walked: on the ground, in the air (`read_walks`)
     pub way_rate: [f32; 2],
+    /// how long our builders lived on their jobs, by how far out those were (`builder_life`)
+    pub fates: team::Fates,
     /// the builders on their way to a job: since which frame, the walk's seconds, where to, the chance told that it dies
     /// (`sets_out`, `walk_over`)
     pub walking: BTreeMap<i32, (i32, f32, Vec3, f32)>,
@@ -2124,6 +2126,7 @@ impl Brain {
             ally_spots: Default::default(),
             ally_trips: Vec::new(),
             way_rate: [0.0; 2],
+            fates: team::Fates::default(),
             walking: BTreeMap::new(),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Update),

@@ -1189,7 +1189,7 @@ pub struct SpotAsk {
     pub meet: f32,
     /// the lab's best fighter and what it costs
     pub fighter: Option<(i32, f32)>,
-    /// how long our constructors live, in seconds
+    /// how long our constructors live on jobs at the lab, in seconds
     pub life: f32,
     /// the metal/s our spending takes beyond the income, the store's room, and what an energy is worth in metal
     pub want: f32,
@@ -14698,31 +14698,10 @@ impl Brain {
         let meet = self.meet_secs();
         // `m` comes evenly over `span` seconds from `from` on; the part before the meeting is force, the rest is metal
         let build = cv.build_time / lab_bp.max(f32::EPSILON);
-        // how long our constructors live in this game: their seconds at risk (the dead ones' lives and the living ones'
-        // ages) over the deaths (the mean of an exponential life). A constructor gets its job's worth only if it lives
-        // to finish the job, and is lost in the meantime with the rest of that chance (rs047: 151 Construction Bots,
-        // 131 died to raiders in sight, each valued as if it lived the whole horizon)
-        // - and this kind's own life once one of it has died: what kills one kind passes another by (their Fighters
-        // shoot aircraft only). One life for all, the Air Plant kept making Construction Aircraft under three of their
-        // Fighters, `armca=15.505 life=276` while 29 constructors had died (owner's game 2026-12-19 f=27286; owner: "you
-        // keep building air constructors when there are 3 enemy fighter airplanes above your base")
-        let alive = |kind: Option<i32>| -> f32 {
-            self.world
-                .own
-                .values()
-                .filter(|o| {
-                    o.done
-                        && kind.is_none_or(|k| o.def == k)
-                        && self.def(o.def).is_some_and(|d| d.builder && d.mobile && !d.commander)
-                })
-                .map(|o| seconds(g.frame - o.born))
-                .sum()
-        };
-        let life = match self.world.builder_dead_kind.get(&cv.id).filter(|k| k.0 > 0) {
-            Some(&(n, s)) => (alive(Some(cv.id)) + s) / n as f32,
-            None if self.world.builder_dead > 0 => (alive(None) + self.world.builder_dead_s) / self.world.builder_dead as f32,
-            None => f32::INFINITY,
-        };
+        // how long one lives on the jobs at the lab. A constructor gets its job's worth only if it lives to finish the job, and
+        // is lost in the meantime with the rest of that chance (rs047: 151 Construction Bots, 131 died to raiders in sight,
+        // each valued as if it lived the whole horizon). Each spot has its own life, by how far out it lies (`weigh_spot`)
+        let life = self.builder_life(cv, &lab);
         let want = (eco.dem_m + draw - eco.m_inc).max(0.0);
         let room = (eco.m_sto - eco.m_cur).max(0.0);
         // energy at its face, as a builder's pick records it: the metal it lets our spending use while short, else the
@@ -14809,7 +14788,9 @@ impl Brain {
         let cv = self.def(a.cv)?;
         let ev = self.defs.e_per_m;
         let (whole, raider, ready) = raid;
-        let lives = |secs: f32| (-secs / a.life).exp();
+        // as long as our builders lived on jobs no farther out than this spot
+        let life = self.builder_life(cv, &self.spots[si].pos);
+        let lives = |secs: f32| (-secs / life).exp();
         let kept_at = |opt: i32, si: usize, face: bool| Self::spot_key(a, opt, si, face);
         let kept_key = |opt: i32, si: usize| kept_at(opt, si, a.p_m == 1.0);
         let lists = self.own_lists();

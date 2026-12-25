@@ -293,14 +293,8 @@ pub struct World {
     pub heard: std::collections::BTreeSet<i32>,
     /// own deaths: (def, where, frame, killer def or -1, frame it was begun, the part of it that was built: 1 when done)
     pub deaths: Vec<(i32, Vec3, i32, i32, i32, f32)>,
-    /// our mobile constructors (commander aside) that died: how many, and the seconds they had lived in all
+    /// how many of our mobile constructors (commander aside) died
     pub builder_dead: i32,
-    pub builder_dead_s: f32,
-    /// the same per kind: how many of each died and the seconds they had lived in all (bounded by the kinds we built).
-    /// One life for every kind read the Construction Aircraft as living as long as the Construction Vehicles while their
-    /// Fighters killed them over our base: the Air Plant made 25 of them to 15:40, 29 constructors dead by then (owner's
-    /// game 2026-12-19, `[ANV-FAC] f=28170 dead=29`, `[ANV-HITB] armfig ... hit armca` from 12:00)
-    pub builder_dead_kind: std::collections::BTreeMap<i32, (i32, f32)>,
     /// the enemies our army's posts and hunts are after, set by the Brain before the read its next round decides on, and
     /// empty at every other read: their places are read, never carried on (`refresh`)
     pub followed: std::collections::BTreeSet<i32>,
@@ -1007,10 +1001,6 @@ impl World {
                     }
                     if d.builder && d.mobile && !d.commander {
                         self.builder_dead += 1;
-                        self.builder_dead_s += (g.frame - o.born).max(0) as f32 / 30.0;
-                        let k = self.builder_dead_kind.entry(o.def).or_default();
-                        k.0 += 1;
-                        k.1 += (g.frame - o.born).max(0) as f32 / 30.0;
                     }
                 }
             }

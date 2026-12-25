@@ -307,6 +307,46 @@ fn death_rate(v: &[f64]) -> [f32; 2] {
     [of(0), of(1)]
 }
 
+/// How many bands the way from our start to theirs is counted in (`Fates`): how fine the record is, not what is decided
+const BANDS: usize = 20;
+
+/// What became of our builders by how far out they worked: the seconds they spent on jobs in each band of the way from our
+/// start to theirs, and the deaths in it, on the ground ([0]) and in the air ([1]). One life for the whole map priced an
+/// upgrade inside our base like a trip to the front: over v1a110 to v1a114 to 15:00 a builder died once in 350 s on jobs in
+/// the nearest .30 of the way and once in 85 s beyond .45, and v1a114's T0 read its home upgrade (208,2216) at 1,414 at
+/// 7:15 and at -292 at 11:21, its constructors' life down from 539 s to 176 s
+#[derive(Default)]
+pub struct Fates {
+    secs: [[f32; BANDS]; 2],
+    died: [[f32; BANDS]; 2],
+}
+
+impl Fates {
+    /// The band of a place `out` of the way from our start (0) to theirs (1)
+    fn band(out: f32) -> usize {
+        ((out.clamp(0.0, 1.0) * BANDS as f32) as usize).min(BANDS - 1)
+    }
+
+    /// A builder was `secs` on a job `out` of the way
+    pub fn worked(&mut self, air: bool, out: f32, secs: f32) {
+        self.secs[air as usize][Self::band(out)] += secs.max(0.0);
+    }
+
+    /// A builder died `out` of the way: counted where it fell, not where it was going, so aircraft shot over our base make
+    /// the jobs in it deadly too (owner's game 2026-12-19: Construction Aircraft made on under three of their Fighters)
+    pub fn fell(&mut self, air: bool, out: f32) {
+        self.died[air as usize][Self::band(out)] += 1.0;
+    }
+
+    /// How long a builder lives on jobs `out` of the way, in seconds: the time spent no farther out than that over the
+    /// deaths there. Without end while none has died there
+    pub fn life(&self, air: bool, out: f32) -> f32 {
+        let (i, to) = (air as usize, Self::band(out));
+        let died: f32 = self.died[i][..=to].iter().sum();
+        if died > 0.0 { (self.secs[i][..=to].iter().sum::<f32>() / died).max(f32::EPSILON) } else { f32::INFINITY }
+    }
+}
+
 /// The chance that a builder dies on a walk of `secs`, dying at `rate` a second
 pub(crate) fn dies_on_way(rate: f32, secs: f32) -> f32 {
     if rate > 0.0 { 1.0 - (-rate * secs.max(0.0)).exp() } else { 0.0 }
@@ -793,6 +833,12 @@ impl Brain {
         let Some((at, def)) = self.world.own.get(&u).map(|o| (o.pos, o.def)) else { return };
         let Some((reach, air)) = self.def(def).map(|b| (b.build_distance, b.flies)) else { return };
         let gone = (g.frame - from) as f32 / FPS;
+        // the whole job, walk and work, for how long a new constructor would live on one like it (`builder_life`)
+        let (job_out, fell_out) = (self.out_of(&to), self.out_of(&at));
+        self.fates.worked(air, job_out, gone);
+        if dead {
+            self.fates.fell(air, fell_out);
+        }
         let died = dead && at.d2(&to) > reach;
         let took = if died { gone } else { gone.min(secs) };
         walked(g.ally, g.team, air, took, died);
@@ -800,6 +846,17 @@ impl Brain {
             "[ANV-WAY] f={} u={u} from={from} secs={secs:.0} walked={took:.0} told={told:.3} died={}",
             g.frame, died as i32
         ));
+    }
+
+    /// How far `p` lies on the way from our start (0) to theirs (1)
+    fn out_of(&self, p: &Vec3) -> f32 {
+        let (ours, theirs) = (p.d2(&self.home), p.d2(&self.enemy_home));
+        ours / (ours + theirs).max(f32::EPSILON)
+    }
+
+    /// How long a builder like `d` lives on a job at `p`, by what became of ours no farther out than that (`Fates`)
+    pub fn builder_life(&self, d: &crate::defs::Def, p: &Vec3) -> f32 {
+        self.fates.life(d.flies, self.out_of(p))
     }
 
     /// Whether an ally's builder is on its way to the metal spot at `p`
@@ -879,6 +936,30 @@ impl Brain {
 #[cfg(test)]
 mod team_tests {
     use super::*;
+
+    /// Builders that die far out leave the jobs at home as safe as they were; those that die at home, wherever they were
+    /// going, make every job deadlier (v1a114 T0: the upgrade inside its own base priced at a front builder's life)
+    #[test]
+    fn a_home_job_is_not_priced_by_deaths_at_the_front() {
+        let mut f = Fates::default();
+        f.worked(false, 0.1, 700.0);
+        f.fell(false, 0.1);
+        for _ in 0..10 {
+            f.worked(false, 0.6, 80.0);
+            f.fell(false, 0.6);
+        }
+        assert_eq!(f.life(false, 0.1), 700.0);
+        assert!(f.life(false, 0.6) < 150.0, "far jobs stay deadly: {}", f.life(false, 0.6));
+        assert_eq!(f.life(true, 0.6), f32::INFINITY, "no aircraft has died");
+        // shot down over our base on the way to a far job: the home jobs are deadly for aircraft now
+        f.worked(true, 0.1, 100.0);
+        f.worked(true, 0.6, 30.0);
+        f.fell(true, 0.1);
+        assert_eq!(f.life(true, 0.1), 100.0);
+        // and more deaths at home shorten life there again
+        f.fell(false, 0.1);
+        assert_eq!(f.life(false, 0.1), 350.0);
+    }
 
     /// v1a109's advanced lab: three allies wish for constructors, and an idle lab counts all of them
     #[test]

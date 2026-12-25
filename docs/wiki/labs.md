@@ -243,6 +243,8 @@ Cached per frame by a hash of the economy (rs108). What one more constructor add
   made one Construction Bot at 0:42 and Peewees after (`armck=8.2` against `armpw=31`; sim dying1, metal 9/s at 3-6
   min). The inputs go on the lab line after the constructor (`[best= jobs= frees= spare= power= unspent= want= room=
   life= cost= spot=x,z:v= tt= kept=/ held= m= worth= lost=]`).
+  `life=` is how long our builders lived on jobs no farther out than the lab; each spot is weighed with its own, by how far
+  out it lies (`builder_life`, team.rs), which the note does not show.
 - **The map's reclaim** (2026-12-09, `reclaim_fills`, econ.rs:7594; owner: "flat map with a lot of metal spots =
   vehicles / varied terrain with a lot of reclaim = bots ... you need to read the map"): a constructor that can reclaim
   gets the map's rocks and trees as jobs beside the spots. The features are read once, from the first reclaim look that
