@@ -91,7 +91,7 @@ pub unsafe fn release(id: c_int) -> c_int {
 }
 
 /// The engine's event as numbers (what the brain reads of it): the tape keeps it so, and the replay gives it back so
-unsafe fn numbers(topic: c_int, data: *const c_void) -> Option<Vec<f64>> {
+pub unsafe fn numbers(topic: c_int, data: *const c_void) -> Option<Vec<f64>> {
     Some(match topic {
         EVENT_UPDATE => vec![(*(data as *const SUpdateEvent)).frame as f64],
         EVENT_UNIT_CREATED => {
@@ -116,8 +116,9 @@ unsafe fn numbers(topic: c_int, data: *const c_void) -> Option<Vec<f64>> {
             v
         }
         EVENT_UNIT_DESTROYED => {
+            // and what killed it: a plane shot down dies of its crash, named by this alone (`world::killer_of`)
             let e = &*(data as *const SUnitDestroyedEvent);
-            vec![e.unit as f64, e.attacker as f64]
+            vec![e.unit as f64, e.attacker as f64, e.weaponDefID as f64]
         }
         // both carry (unit, old team, new team)
         EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED => {
@@ -375,7 +376,12 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
             let dir = (n.len() >= 7).then(|| crate::game::Vec3::new(n[4] as f32, n[5] as f32, n[6] as f32));
             b.on_damaged(g, i(0), i(1), n.get(2).copied().unwrap_or(0.0) as f32, i(3), dir)
         }
-        EVENT_UNIT_DESTROYED => b.on_destroyed(g, i(0), i(1)),
+        EVENT_UNIT_DESTROYED => {
+            // a plane that crashed was killed by whoever shot it down. A tape from before the cause was kept names none
+            let last = b.world.own.get(&i(0)).map(|o| o.hit_by);
+            let by = crate::world::killer_of(i(1), n.get(2).map_or(0, |&c| c as i32), last);
+            b.on_destroyed(g, i(0), by)
+        }
         EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED => {
             // a unit that came to us is ours, finished
             if i(1) == g.team {

@@ -62,6 +62,8 @@ pub struct Own {
     pub progress: f32,
     /// frame the unit last took damage
     pub hit: i32,
+    /// who dealt that damage (-1: none yet, or a shooter not known): `hits` forgets it before a plane shot down lands
+    pub hit_by: i32,
     /// the hits it took lately: (frame, damage, attacker)
     pub hits: Vec<(i32, f32, i32)>,
     /// the hits lately from a shooter out of our sight and radar, placed where the shot came from: (frame, the nearest
@@ -378,6 +380,7 @@ impl World {
             mended: false, begun_by: -1,
             progress: if done { 1.0 } else { g.unit_progress(id) },
             hit: -1,
+            hit_by: -1,
             hits: Vec::new(),
             heard: Vec::new(),
             cloaked: false,
@@ -1096,6 +1099,7 @@ impl World {
         }
         if let Some(o) = self.own.get_mut(&id) {
             o.hit = f;
+            o.hit_by = attacker;
             o.hits.push((f, dmg, attacker));
             if self.enemies.contains_key(&attacker) {
                 self.fired_on.insert(attacker, f);
@@ -1121,6 +1125,51 @@ impl World {
 
     pub fn count(&self, def: i32) -> usize {
         self.own.values().filter(|o| o.def == def).count()
+    }
+}
+
+/// The engine's cause of a death by crash (`-CSolidObject::DAMAGE_AIRCRAFT_CRASHED`, SolidObject.h)
+pub const CRASHED: i32 = -8;
+
+/// Who killed a unit of ours: the `attacker` the engine names, and for a plane that crashed (`cause`) the one whose hit
+/// was its `last`. A plane shot down falls for 118 frames (median, 257 at most: v1a101) and takes no more damage
+/// (`CUnit::DoDamage`), then dies of the crash with nobody named (`ForcedKillUnit(nullptr, ..)`): 109 of the 111 planes
+/// v1a101 lost with no killer had one, and what they cost us against Crossbows and Whistlers was never counted
+/// (`Brain::did`). One eaten by its own side or blown up on order was not shot down, whatever hit it before
+pub fn killer_of(attacker: i32, cause: i32, last: Option<i32>) -> i32 {
+    if attacker < 0 && cause == CRASHED { last.unwrap_or(-1) } else { attacker }
+}
+
+/// The killer named for a plane shot down, and for no other death
+#[cfg(test)]
+mod killer_tests {
+    use super::{killer_of, CRASHED};
+
+    /// A Noctua shot down by Crossbow #14425 (v1a101): the crash names nobody, its last hit does
+    #[test]
+    fn a_plane_shot_down_was_killed_by_its_last_hit() {
+        assert_eq!(killer_of(-1, CRASHED, Some(14425)), 14425);
+    }
+
+    /// One reclaimed (-12), self-destructed (-10) or given away was not killed by an old hit; a crash after a hit from
+    /// nobody known names nobody; a killer the engine names stands
+    #[test]
+    fn no_other_death_is_blamed_on_an_old_hit() {
+        for cause in [0, -10, -12] {
+            assert_eq!(killer_of(-1, cause, Some(14425)), -1);
+        }
+        assert_eq!(killer_of(-1, CRASHED, Some(-1)), -1);
+        assert_eq!(killer_of(-1, CRASHED, None), -1);
+        assert_eq!(killer_of(7, CRASHED, Some(14425)), 7);
+    }
+
+    /// The engine's cause reaches us: the event is read with all three of its numbers
+    #[test]
+    fn the_cause_of_a_death_is_read() {
+        let e = crate::ffi::events::SUnitDestroyedEvent { unit: 4759, attacker: -1, weaponDefID: CRASHED };
+        // SAFETY: the event is of the topic's own type and outlives the call
+        let n = unsafe { crate::engine::numbers(crate::ffi::events::EVENT_UNIT_DESTROYED, &e as *const _ as *const std::os::raw::c_void) };
+        assert_eq!(n, Some(vec![4759.0, -1.0, -8.0]));
     }
 }
 

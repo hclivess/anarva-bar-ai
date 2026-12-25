@@ -7,6 +7,19 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: a plane shot down has a killer again (committed, not yet played)
+
+- **Found (v1a101, Pinewood Derby 4v4, Legion v Armada):** 111 of our aircraft were lost with no killer named (`by=-`), so
+  what kills them never reached `did`, and the labs went on buying them: 69 Noctuas and 19 Mosquitos, all lost.
+- **Cause, from the engine's source:** a plane shot down is first set falling and takes no more damage. On the ground it is
+  destroyed with no attacker and the cause -8 (`DAMAGE_AIRCRAFT_CRASHED`; HoverAirMoveType.cpp, StrafeAirMoveType.cpp). We
+  threw that cause away. The fall takes 118 frames (median, 257 at most); our list of hits is kept for 30.
+- **Now** (`killer_of`, world.rs): each unit keeps who hit it last, and a death by crashing is that one's. In v1a101 109 of the
+  111 had one, mostly Crossbow (at least 42) and Whistler (at least 16). Any other death without an attacker still names nobody.
+- **Not covered:** a shooter that died before the plane came down is no longer known, so that one still reads `by=-`.
+  Practice games send no cause, and old recordings hold none.
+- **Tests:** `killer_tests` (3). Each of three breakages fails one: as before, blaming every death, the cause not read. 334 pass.
+
 ## 2026-12-25: allied teams share the metal spots out; joined armies tried and set aside
 
 Owner: "i said that 4 teammates only built 3 of them on 20 minutes..." / "cooperate".
