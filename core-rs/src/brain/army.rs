@@ -303,9 +303,13 @@ pub struct Army {
     pub wing: BTreeSet<i32>,
     /// the run out: each bomber on it and the building it bombs
     pub bomb: BTreeMap<i32, i32>,
-    /// the run's forecast as it was sent: target, frame, worth, loss, bombers lost before the drop, the target's health,
-    /// a bomber's pass, how many went
-    pub bomb_sent: Option<(i32, i32, f32, f32, f32, f32, f32, usize)>,
+    /// the run as it was sent, with its forecast (`BombRun`)
+    pub bomb_sent: Option<super::bomb::BombRun>,
+    /// what the runs flown took beyond the guns known, read into the next run's forecast (`BombBook`)
+    pub bomb_book: super::bomb::BombBook,
+    /// every run each bomber kind could fly, as last weighed: the bombers it takes, what it nets, its seconds there and
+    /// back. The lab's price of a bomber (`bomb_value`); written whole at each weigh, so it never outgrows what is known
+    pub bomb_runs: BTreeMap<i32, Vec<(f32, f32, f32)>>,
     /// what the last weigh that sent no run saw: the wing at home and how many buildings and guns of theirs were known.
     /// Weighed again only when one of them changes
     pub bomb_key: Option<(Vec<i32>, usize, usize)>,
@@ -2138,7 +2142,9 @@ impl Brain {
         if let Some(v) = self.kept(&self.did_cache, &d.id) {
             return v;
         }
-        let v = self.did_parts_now(d);
+        // a bomber's record is its runs', already in what the next run costs (`BombBook`): weighed here too it would count
+        // every loss twice
+        let v = if self.is_bomber(d) { (1.0, Vec::new()) } else { self.did_parts_now(d) };
         self.did_cache.put(d.id, v.clone());
         v
     }
@@ -2396,6 +2402,11 @@ impl Brain {
     /// `force_value`, and how long the fight it weighs lasts: until the weaker side is gone, our army with the `n` added
     /// living `hp / their dps`, theirs `hp / our dps` (the square law's fight ends with the first side down)
     pub fn force_value_t(&self, d: &Def, n: f32, their_metal: f32) -> (f32, f32) {
+        // a bomber never fights in the army's line, it flies runs: it is worth the runs it makes possible, and nothing once
+        // none pays (v1a96: priced as a fighter while 7 of the 8 sent died)
+        if self.is_bomber(d) {
+            return (self.bomb_value(d, n), 0.0);
+        }
         let c = self.force_ctx();
         let w_old = c.us.iter().find(|p| p.0 == d.id).map_or(0.0, |p| p.1);
         let adds = self.dps_vs_k(d, w_old + n, &c.them);
@@ -6267,199 +6278,6 @@ impl Brain {
         if raider {
             self.raid_gather(g);
         }
-    }
-
-    /// Whether a unit is a bomber: it flies and every gun it fires is a bomb, released over what it hits
-    pub fn is_bomber(&self, d: &Def) -> bool {
-        let guns: Vec<_> = d.weapons.iter().filter(|w| !w.shield && !w.manual && !w.bogus).collect();
-        d.flies && !guns.is_empty() && guns.iter().all(|w| w.kind == "AircraftBomb")
-    }
-
-    /// The bombers go out as one run, sized to kill what they go for in one pass, never one at a time (owner, 2026-12-21:
-    /// "bombing runs that include several bombers instead of going out with one"). Before it, a bomber was the body's like
-    /// a Pawn, and the hunt and micro's joins took them one by one: sim ka_3 built 23 Thunders, all 23 died and they
-    /// killed nothing, the Thunder #11164 sent alone at f=53070 to a Sumo 2,600 off and shot down by a coraak at
-    /// (3507,2040) 14 s on. A player gathers the bombers and sends them together at a building worth the loss.
-    /// Weighed for each building of theirs we know the kind of and see or hold on radar (a unit walks off before a run
-    /// gets there):
-    /// - the bombers' pass: each one's bombs on it (a salvo's damage at its armour), nearest first;
-    /// - the guns on the way: every armed one of theirs known that can hit the bomber, for the time the straight flight
-    ///   (air flies straight) from where the wing stands is in its reach, there and back. Fire takes one bomber at a
-    ///   time, so the run loses that damage over a bomber's health, and those lost on the way out drop nothing;
-    /// - the run is the fewest nearest bombers whose drop (those left after the way out) takes the building's health;
-    /// - it pays: what its death takes from them (`kill_worth`) over the bombers lost, per second of the flight.
-    /// The best that pays and that the wing has the bombers for goes; none: the wing waits, and is weighed again when a
-    /// bomber joins or comes back, or a building or gun of theirs is new or gone (`bomb_key`).
-    /// The run ends when its target is gone or no bomber of it has an order left; `[ANV-BOMB]` logs the forecast at the
-    /// send and what came of it at the end, closed by `tools/bomb_close.py`
-    pub(crate) fn bomb_run(&mut self, g: &mut Game) {
-        let f = g.frame;
-        let ev = self.defs.e_per_m;
-        let wing: BTreeSet<i32> = self
-            .army
-            .members
-            .iter()
-            .copied()
-            .filter(|u| self.world.own.get(u).filter(|o| o.done).and_then(|o| self.def(o.def)).is_some_and(|d| self.is_bomber(d)))
-            .collect();
-        self.army.wing = wing;
-        let wing = self.army.wing.clone();
-        self.army.bomb.retain(|u, _| wing.contains(u));
-        // the run out: what came of it once its target is gone or its bombers stand
-        if let Some((t, sent, worth, loss, lost_out, hp, pass, n)) = self.army.bomb_sent {
-            let gone = !self.world.enemies.contains_key(&t);
-            let busy = self.army.bomb.keys().any(|&u| g.unit_order_count(u) > 0 || g.order_on_way(u));
-            if !gone && busy {
-                return;
-            }
-            let left = self.army.bomb.len();
-            g.log(&format!(
-                "[ANV-BOMB] f={f} end #{t} gone={gone} left={left}/{n} s={:.0} worth={worth:.0} loss={loss:.0} lost_out={lost_out:.2} hp={hp:.0} pass={pass:.0}",
-                (f - sent) as f32 / FPS
-            ));
-            // back where the wing waits: over their base a bomber with no order circles under their guns
-            let home = self.home;
-            for u in std::mem::take(&mut self.army.bomb).into_keys() {
-                if self.chain(g, u, "bomb") {
-                    g.move_to(u, home, 0);
-                }
-            }
-            self.army.bomb_sent = None;
-            self.army.bomb_key = None;
-        }
-        // the wing at home: every bomber of it with nothing to do
-        let mut free: Vec<(i32, Vec3, i32)> = wing
-            .iter()
-            .filter(|&&u| g.unit_order_count(u) == 0 && !g.order_on_way(u))
-            .filter_map(|u| self.world.own.get(u).map(|o| (o.id, o.pos, o.def)))
-            .collect();
-        if free.is_empty() {
-            return;
-        }
-        let (best, short, key) = {
-        let targets: Vec<(&crate::world::Enemy, &Def)> = self
-            .world
-            .enemies
-            .values()
-            .filter(|e| e.los || e.radar)
-            .filter_map(|e| self.def(e.def).filter(|d| !d.mobile).map(|d| (e, d)))
-            .collect();
-        let guns: Vec<(&crate::world::Enemy, &Def)> = self
-            .world
-            .enemies
-            .values()
-            .filter_map(|e| self.def(e.def).filter(|d| d.is_armed()).map(|d| (e, d)))
-            .filter(|(_, d)| free.iter().filter_map(|m| self.def(m.2)).any(|b| self.defs.range_vs(d, b) > 0.0))
-            .collect();
-        let key = (free.iter().map(|m| m.0).collect::<Vec<_>>(), targets.len(), guns.len());
-        if self.army.bomb_key.as_ref() == Some(&key) {
-            return;
-        }
-        let c = free.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, m| s.add(&m.1)).scale(1.0 / free.len() as f32);
-        // the fire one way from c to `at` on a bomber of kind b: each gun's dps for the time the line is in its reach
-        let fire = |b: &Def, at: Vec3| -> f32 {
-            let (dx, dz) = (at.x - c.x, at.z - c.z);
-            let len = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
-            guns.iter()
-                .map(|(e, d)| {
-                    let r = self.defs.range_vs(d, b);
-                    let along = ((e.pos.x - c.x) * dx + (e.pos.z - c.z) * dz) / len;
-                    let off2 = (e.pos.x - c.x).powi(2) + (e.pos.z - c.z).powi(2) - along * along;
-                    if r <= 0.0 || off2 >= r * r {
-                        return 0.0;
-                    }
-                    let half = (r * r - off2).sqrt();
-                    let chord = ((along + half).min(len) - (along - half).max(0.0)).max(0.0);
-                    // along: a bomber flies, the line is its way
-                    self.defs.dps(d, b) * chord / b.speed.max(f32::EPSILON)
-                })
-                .sum()
-        };
-        let their_bp = self.their_bp();
-        let mut best: Option<(f32, i32, Vec<i32>, f32, f32, f32, f32, f32)> = None;
-        let mut short: Option<(i32, usize)> = None;
-        for (e, d) in &targets {
-            let hp = self.world.enemy_hp(e, d);
-            free.sort_by(|a, b| a.1.d2(&e.pos).total_cmp(&b.1.d2(&e.pos)));
-            // the nearest bombers, one more at a time, until those left after the way out drop its health
-            let (mut dropped, mut lost_out, mut lost, mut cost, mut went) = (0.0f32, 0.0f32, 0.0f32, 0.0f32, Vec::new());
-            let mut pass = 0.0;
-            for m in &free {
-                let Some(b) = self.def(m.2) else { continue };
-                let p: f32 = b
-                    .weapons
-                    .iter()
-                    .filter(|w| w.kind == "AircraftBomb" && (w.only_target & d.category) != 0)
-                    .map(|w| w.damages.get(d.armor).copied().unwrap_or(0.0) * w.salvo.max(1.0))
-                    .sum();
-                if p <= 0.0 {
-                    continue;
-                }
-                let out = fire(b, e.pos) / b.health.max(f32::EPSILON);
-                went.push(m.0);
-                pass = p;
-                dropped += p;
-                lost_out += out;
-                lost += 2.0 * out;
-                cost = b.value(ev);
-                if dropped - lost_out.min(went.len() as f32) * p >= hp {
-                    break;
-                }
-            }
-            let n = went.len() as f32;
-            if went.is_empty() || dropped - lost_out.min(n) * pass < hp {
-                // the wing has too few for it: the most it would take, for the log
-                if short.is_none_or(|s| s.1 < free.len()) {
-                    short = Some((e.id, free.len()));
-                }
-                continue;
-            }
-            let worth = self.kill_worth(g, d, e.pos, their_bp);
-            let loss = lost.min(n) * cost;
-            let far = went.iter().filter_map(|u| self.world.own.get(u)).map(|o| o.pos.d2(&e.pos)).fold(0.0, f32::max);
-            let t = far / free.iter().filter_map(|m| self.def(m.2)).map(|b| b.speed).fold(f32::MAX, f32::min).max(f32::EPSILON);
-            let rate = (worth - loss) / t.max(1.0 / FPS);
-            if worth > loss && best.as_ref().is_none_or(|b| rate > b.0) {
-                best = Some((rate, e.id, went, worth, loss, lost_out.min(n), hp, pass));
-            }
-        }
-        (best, short, key)
-        };
-        let Some((rate, t, went, worth, loss, lost_out, hp, pass)) = best else {
-            self.army.bomb_key = Some(key.clone());
-            g.log(&format!(
-                "[ANV-BOMB] f={f} wait wing={} targets={} guns={} short={:?}: no run pays",
-                key.0.len(),
-                key.1,
-                key.2,
-                short
-            ));
-            return;
-        };
-        let name = self.world.enemies.get(&t).and_then(|e| self.def(e.def)).map_or("?", |d| d.name.as_str());
-        let at = self.world.enemies.get(&t).map_or(self.home, |e| e.pos);
-        g.log(&format!(
-            "[ANV-BOMB] f={f} send {name}#{t} at ({:.0},{:.0}) n={} members={} worth={worth:.0} loss={loss:.0} lost_out={lost_out:.2} hp={hp:.0} pass={pass:.0} rate={rate:.1}",
-            at.x,
-            at.z,
-            went.len(),
-            went.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",")
-        ));
-        {
-            // the run in chat: what it goes for (`Brain::chat`); what it expects to take is in the line above
-            let human = self.world.enemies.get(&t).and_then(|e| self.def(e.def)).map_or("unit", super::remarks::called);
-            let line = super::remarks::bombers(human, &super::remarks::place(at, g.map_size()));
-            self.chat(g, f, crate::game::Hear::Allies, &line);
-        }
-        let n = went.len();
-        for u in went {
-            if self.chain(g, u, "bomb") {
-                g.attack(u, t, 0);
-                self.army.bomb.insert(u, t);
-            }
-        }
-        self.army.bomb_sent = Some((t, f, worth, loss, lost_out, hp, pass, n));
-        self.army.bomb_key = None;
     }
 
     /// A hunter guards `b`: on a meeting, the building of ours the raider is due at, one order while it waits there; on a

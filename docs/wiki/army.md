@@ -647,6 +647,19 @@ turns back when that chance of what the party is worth is no less than the chanc
 Raiding members count as away for the body's posts (`leave`, `away`). Before (guessed spots): `present` = the share of
 their spots they hold sent 46 of 48 vs104 parties to ground with nothing on it.
 
+## Bomber runs (`brain/bomb.rs`)
+
+One place decides which building is bombed, by which kind, by how many, and what a lab's next bomber is worth.
+
+- **A run is priced for every size**: the fire on the way in and out is the run's one total, shared by the bombers, so a
+  bigger wing loses no more metal and drops more. The size taken is the one whose kill, less the bombers lost both ways, is
+  worth most.
+- **Every run is closed** against what happened. Damage the known guns don't account for goes into the book and is added to
+  every later run's forecast per second of flight. Runs that come home whole wash it out.
+- **What follows from it:** more bombers where that pays, another target, or none. A lab buys no bomber when no run pays.
+- **Not done:** fighters or gunships flying along; the book is one number for the whole map, not one per place; allies'
+  Anarvās don't share it.
+
 ## Their commander and ours in the army
 
 - Their commander is in every guard (it builds, but it is armed; rs117) and is an attack target worth all they own under

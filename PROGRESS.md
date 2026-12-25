@@ -6,6 +6,22 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: bombers learn from each run
+
+- **Asked** (owner): "you should have some feedback mechanism about bombing - and adjust unit composition and size as needed
+  if you choose to continue.. you cannot keep sending 3 bombers against aa the whole game".
+- **The fault:** v1a96 (4v4, lost) flew 7 runs, 6 of one bomber, and lost 7 of 8 bombers against 151 metal forecast; v1a95
+  lost 6 of 7. Every run was priced on the guns known, and a loss changed nothing in the next forecast.
+- **The change** (`brain/bomb.rs`): a run's losses beyond the known guns raise the next forecasts; the size, the target and
+  the lab's bombers follow from that. How it works: [army.md](docs/wiki/army.md) (*Bomber runs*).
+- **On v1a96's recording** (team 1, to 28:00): 4 runs before, 1 after. The first lone bomber took 584 damage from guns not
+  known (20.7 a second), and the run that died next was not sent. The replay drifts from the game after a different order,
+  so this shows the mechanism, not a better result.
+- **Tests:** 5 in Rust and 3 for the tools, the Rust ones each seen failing with its part broken.
+- **The closing tool** `bomb_close.py` crashed on every real game (it wanted `truth.txt`); it now closes them. **New gate**
+  `bombed`: two or more runs that together lost more metal than they took.
+- **Not done:** escorts; one book per place; sharing it between allied Anarvās. Not yet played in a real game.
+
 ## 2026-12-25: the README made short, its pictures drawn again
 
 - **Asked** (owner): the README and all its graphics updated, and made much less complex.
@@ -52,7 +68,7 @@ and [TACTICS.md](TACTICS.md).
   2. One ally with half our income fell alone at 17:35 while another stood by with an army of 4,200-4,400 metal.
   3. 84 of 84 Pounders lost, 18,480 metal.
   4. Five advanced labs and none shared, one Advanced Metal Extractor built against their 40.
-  5. Bombers sent one at a time, 7 of 8 runs lost whole.
+  5. Bombers sent one at a time, 6 of 7 runs lost whole (7 of 8 bombers).
 - **A metal spot on an ally's side is open to us until the ally would take it** (econ.rs `ally_shares`). It was closed all
   game. Its income now counts for `t * k / (n + 1)` seconds: `t` the time played, `n` the extractors that ally has on its
   side, `k` the spot's place in the row from its start. An ally that took `n` spots in the time played takes the next at

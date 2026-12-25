@@ -201,6 +201,7 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `priced` | a builder died where the risk was judged as nothing |
 | `misjudged` | a fight expected to pay off lost more than it killed |
 | `overrated` | all such fights together lost more than they killed |
+| `bombed` | two or more bomber runs together lost more metal than they took |
 | `unclosed` | a fight was never compared with its forecast |
 | `marched` | a main-army attack expected to pay off lost more than it destroyed |
 | `comp` | a part of the army is far smaller than any human winner's |

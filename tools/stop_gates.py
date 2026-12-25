@@ -181,6 +181,7 @@ import sqlite3
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bomb_close  # noqa: E402
 import composition  # noqa: E402
 import fight_close  # noqa: E402
 import raid_stop  # noqa: E402
@@ -221,7 +222,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -844,6 +845,7 @@ def check(path, mapname=MAP, back=False):
     priced(w, text, os.path.dirname(path))
     forecast(w, text)
     raids_closed(w, text)
+    bombed(w, text)
     lean(w, text)
     asking(w, text)
     dud(w, text, os.path.dirname(path))
@@ -974,6 +976,30 @@ def raids_closed(w, text):
                    f"f={out[0]} {out[1]}: no [ANV-RAIDB] before the next was sent at f={m.group(1)}")
             return
         out = m.group(1, 2)
+
+
+def bombed(w, text):
+    """`bombed`: a side's bomber runs, two or more, each forecast as a gain, together lost more metal in bombers than the
+    buildings gone were worth: bombers fed to guns the forecast never learned of (owner, 2026-12-25: "you cannot keep
+    sending 3 bombers against aa the whole game"). v1a96: 7 runs, 7 of 8 bombers lost. One run lost is how a gun is found,
+    and passes. Told of the run whose close put the runs behind for the last time; a game before `value=` was logged has
+    no metal to judge by."""
+    sides = {}
+    for r in bomb_close.runs(text):
+        if r["end"] is not None and r["value"] is not None:
+            sides.setdefault(r["team"], []).append(r)
+    for team, rs in sides.items():
+        took = paid = 0.0
+        behind = None
+        for r in rs:
+            took += r["worth"] if r["gone"] else 0.0
+            paid += r["lost"] * r["value"]
+            behind = (behind or r) if paid > took else None
+        if behind and len(rs) > 1:
+            w.fail("bombed", behind["end"] // 30, "the bombers' runs, each forecast as a gain, lost more than they took",
+                   f"{team} {len(rs)} runs: {sum(r['lost'] for r in rs)} of {sum(r['n'] for r in rs)} bombers lost, "
+                   f"{paid:.0f} metal, for {took:.0f} taken; {sum(r['loss'] for r in rs):.0f} forecast lost")
+            return
 
 
 def forecast(w, text):

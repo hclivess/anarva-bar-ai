@@ -21,6 +21,7 @@ import decision_gate  # noqa: E402
 import fight_close  # noqa: E402
 import gates  # noqa: E402
 import hold_check  # noqa: E402
+import bomb_close  # noqa: E402
 import stop_gates  # noqa: E402
 
 
@@ -970,6 +971,32 @@ class RaidsAreClosed(unittest.TestCase):
         self.assertEqual(self.fails("[ANV-RAIDP] f=300 sent n=2 of 9 to (1,2)", "[ANV-RAIDP] f=600 end: the party is dead",
                                     "[ANV-RAIDB] f=600 party of 2 weighed", "[ANV-RAIDP] f=700 none: free=1",
                                     "[ANV-RAIDP] f=900 sent n=1 of 9 to (3,4)"), [])
+
+
+class BombersLearn(unittest.TestCase):
+    """The gate `bombed` on v1a96's runs: bombers sent one after another into guns the forecast never learned of."""
+
+    def fails(self, *ends):
+        """What `bombed` tells of runs of one bomber of 226 metal at an extractor worth 61: each `end` is (gone, left)."""
+        told, lines = [], []
+        for i, (gone, left) in enumerate(ends):
+            lines.append(f"[ANV-BOMB] f={i * 900 + 300} send armmex#{i} at (1,2) n=1 members=9{i} worth=61 loss=2 lost_out=0.00 hp=169 pass=560 rate=2.1 @t0")
+            lines.append(f"[ANV-BOMB] f={i * 900 + 900} end #{i} gone={gone} left={left}/1 s=20 worth=61 loss=2 value=226 known=0 unseen=0 rate=0.0 @t0")
+        w = type("W", (), {"fail": lambda _, gate, secs, what, evidence: told.append((gate, secs))})()
+        stop_gates.bombed(w, "\n".join(lines))
+        return told
+
+    def test_bombers_fed_one_by_one_are_told(self):
+        self.assertEqual(self.fails(("true", 0), ("false", 0)), [("bombed", 30)])
+
+    def test_one_run_lost_or_runs_that_pay_pass(self):
+        self.assertEqual(self.fails(("false", 0)), [])
+        self.assertEqual(self.fails(*[("true", 1)] * 4, ("true", 0)), [])
+
+    def test_a_real_game_without_truth_closes(self):
+        r, = bomb_close.runs("[ANV-BOMB] f=300 send corllt#5 at (1,2) n=2 members=7,8 worth=102 loss=80 lost_out=0.17 hp=650 pass=560 rate=1.6 @t1\n"
+                             "[ANV-BOMB] f=900 end #5 gone=false left=0/2 s=20 worth=102 loss=80 lost_out=0.17 hp=650 pass=560 @t1")
+        self.assertEqual((r["lost"], r["gone"], r["value"]), (2, False, None))
 
 
 class GatesToldOnce(unittest.TestCase):

@@ -1,67 +1,87 @@
 """Close every bomber run's forecast against what happened (`[ANV-BOMB]`, `Brain::bomb_run`).
 
 A run is sent with its forecast: the building it bombs, its worth, the bombers' loss in metal, those lost before the drop,
-the building's health and one bomber's pass. This pairs each send with the truth of the game (truth.txt):
-- killed: the target died while the run was out, and by a bomber of the run;
-- lost: the run's bombers that died while it was out, against the forecast's loss over a bomber's value.
+the building's health and one bomber's pass. Its `end` line says whether the building is gone from what we know, how many
+bombers came through, one bomber's metal and the damage no known gun accounts for (`unseen=`). Both lines are the game's
+own, so a real game closes too; it crashed on every real game until 2026-12-25, wanting the memory games' truth.txt. Where
+that file is, the bombers' own kills are told besides (`by us`): a building can be gone by another's hand.
 
-Usage: python -I tools/bomb_close.py runs/sim/kd_0 [runs/sim/kd_1 ...]
+Usage: python -I tools/bomb_close.py runs/v1a96 [runs/sim/kd_1 ...]
 """
 import re
 import sys
 from pathlib import Path
 
-SEND = re.compile(r"\[ANV-BOMB\] f=(\d+) send (\S+)#(\d+) at \(([-\d]+),([-\d]+)\) n=(\d+) members=([\d,]+) worth=(\S+) loss=(\S+) lost_out=(\S+) hp=(\S+) pass=(\S+)")
-END = re.compile(r"\[ANV-BOMB\] f=(\d+) end #(\d+) gone=(\w+) left=(\d+)/(\d+)")
+LINE = re.compile(r"\[ANV-BOMB\] f=(\d+) (send|end) ([^\n]*)")
 
 
-def runs_of(arg):
-    p = Path(arg)
-    return [p / "g00"] if (p / "g00").is_dir() else [p]
+def num(rest, key):
+    """The number a line gives for `key=`, or None: older games lack `value=` and `unseen=`."""
+    m = re.search(rf"\b{key}=(-?[\d.]+)", rest)
+    return float(m.group(1)) if m else None
 
 
-def close(g):
-    log = (g / "infolog.txt").read_text(errors="replace")
-    sends = [m for m in SEND.finditer(log)]
-    ends = [m for m in END.finditer(log)]
-    dead = {}
-    for line in (g / "truth.txt").read_text(errors="replace").splitlines():
+def runs(text):
+    """Every run of a log as a dict, closed or still out (`end` None). A game of several Anarvās tags its lines `@t<team>`,
+    and each team has one run out at a time, so a run is closed by the next `end` of its team."""
+    out, open_ = [], {}
+    for m in LINE.finditer(text):
+        f, rest = int(m.group(1)), m.group(3)
+        tag = re.search(r"@(t\d+)", rest)
+        team = tag.group(1) if tag else ""
+        if m.group(2) == "send":
+            s = re.match(r"(\S+)#(\d+)", rest)
+            who = re.search(r"members=([\d,]+)", rest)
+            open_[team] = r = {"f": f, "team": team, "name": s.group(1), "target": int(s.group(2)), "n": int(num(rest, "n")),
+                               "members": [int(x) for x in who.group(1).split(",")], "worth": num(rest, "worth"),
+                               "loss": num(rest, "loss"), "end": None}
+            out.append(r)
+        elif team in open_:
+            r = open_.pop(team)
+            left = int(re.search(r"left=(\d+)/", rest).group(1))
+            r.update(end=f, gone="gone=true" in rest, lost=r["n"] - left, value=num(rest, "value"), unseen=num(rest, "unseen"))
+    return out
+
+
+def kills(g):
+    """Who the memory game's truth says died and by whom: unit -> (frame, killer). Empty for a real game."""
+    p, dead = g / "truth.txt", {}
+    for line in p.read_text(errors="replace").splitlines() if p.exists() else []:
         w = line.split()
         if w and w[0] == "dead" and len(w) >= 10:
-            dead[int(w[3])] = (int(w[1]), int(w[2]), w[4], int(w[7]) if w[7].lstrip("-").isdigit() else -1, int(w[8]) if w[8].lstrip("-").isdigit() else -1)
-    rows = []
-    for s in sends:
-        f0, t = int(s.group(1)), int(s.group(3))
-        members = [int(x) for x in s.group(7).split(",")]
-        end = next((e for e in ends if int(e.group(2)) == t and int(e.group(1)) >= f0), None)
-        f1 = int(end.group(1)) if end else 10**9
-        td = dead.get(t)
-        killed = td is not None and f0 <= td[0] <= f1 + 30 and td[4] in members
-        died = [u for u in members if u in dead and f0 <= dead[u][0] <= f1]
-        worth, loss, lost_out = float(s.group(8)), float(s.group(9)), float(s.group(10))
-        rows.append((f0, s.group(2), t, len(members), worth, loss, lost_out, killed, len(died), (f1 - f0) / 30 if end else None))
-    return rows
+            dead[int(w[3])] = (int(w[1]), int(w[8]) if w[8].lstrip("-").isdigit() else -1)
+    return dead
 
 
 def main(args):
     if not args:
         print(__doc__)
         return 2
-    tot = [0, 0, 0, 0.0, 0.0]
+    n = gone = lost = 0
+    took = paid = said = 0.0
     for a in args:
-        for g in runs_of(a):
-            rows = close(g)
-            print(f"{g}: {len(rows)} runs")
-            for f0, name, t, n, worth, loss, lost_out, killed, died, secs in rows:
-                m, s = divmod(f0 // 30, 60)
-                print(f"  {m}:{s:02d} {name}#{t} n={n} worth={worth:.0f} loss={loss:.0f} lost_out={lost_out:.2f} -> killed={killed} died={died}/{n} s={secs if secs is None else round(secs)}")
-                tot[0] += 1
-                tot[1] += killed
-                tot[2] += died
-                tot[3] += worth if killed else 0.0
-                tot[4] += worth
-    if tot[0]:
-        print(f"all: {tot[0]} runs, killed {tot[1]} ({tot[1] / tot[0]:.2f} of forecast kills), bombers lost {tot[2]}, worth taken {tot[3]:.0f} of {tot[4]:.0f}")
+        g = Path(a) / "g00" if (Path(a) / "g00").is_dir() else Path(a)
+        rows, dead = runs((g / "infolog.txt").read_text(encoding="utf8", errors="replace")), kills(g)
+        print(f"{g}: {len(rows)} runs")
+        for r in rows:
+            m, s = divmod(r["f"] // 30, 60)
+            head = f"  {m}:{s:02d} {r['team']} {r['name']}#{r['target']} n={r['n']} worth={r['worth']:.0f} loss={r['loss']:.0f} -> "
+            if r["end"] is None:
+                print(head + "still out at the end")
+                continue
+            td = dead.get(r["target"])
+            ours = f" by us={td is not None and r['f'] <= td[0] <= r['end'] + 30 and td[1] in r['members']}" if dead else ""
+            metal = "" if r["value"] is None else f" metal lost={r['lost'] * r['value']:.0f} unseen damage={r['unseen']:.0f}"
+            print(head + f"gone={r['gone']}{ours} lost={r['lost']}/{r['n']}{metal} s={(r['end'] - r['f']) // 30}")
+            n += 1
+            gone += r["gone"]
+            lost += r["lost"]
+            took += r["worth"] if r["gone"] else 0.0
+            paid += r["lost"] * (r["value"] or 0.0)
+            said += r["loss"]
+    if n:
+        print(f"all: {n} runs closed, {gone} targets gone (worth {took:.0f}), {lost} bombers lost ({paid:.0f} metal where the log "
+              f"has their value, {said:.0f} forecast)")
     return 0
 
 

@@ -153,6 +153,10 @@ flowchart LR
 | `[ANV-RAIDP] end` | army.rs:1764, 1652 | `n= at (x,z) spot (x,z): beaten where it stands\|the target is gone`, `odds=` the chance it is beaten there, `party=` what it is worth; `the party is dead` | [army.md](army.md) |
 | `[ANV-RAIDP] on` | army.rs | `n= at (x,z) spot (x,z): odds= party=`: the party goes on though something that beats it may be there; told at each higher chance | [army.md](army.md) |
 | `[ANV-RAIDB]` | army.rs (`raid_close`) | `party of n weighed worth= loss=: took= lost=; all so far …`: a party set against what it did; every party sent should have one (`unclosed` gate), one that died to the last unit has none yet | [army.md](army.md) |
+| `[ANV-BOMB] send` | bomb.rs (`bomb_run`) | `<building>#id at (x,z) n= members= worth= loss= lost_out= hp= pass= rate=`: a bomber run and its forecast in metal; `lost_out` = bombers lost before the drop | [army.md](army.md) |
+| `[ANV-BOMB] end` | bomb.rs (`bomb_close`) | `#id gone= left=x/n … value= known= unseen= rate=`: the run closed. `value` = one bomber's metal, `known` = damage the known guns account for, `unseen` = damage they don't, `rate` = what every later run adds per second of flight | [army.md](army.md) |
+| `[ANV-BOMB] wait` | bomb.rs | `wing= targets= guns= unseen= short=`: why no run went; `short=#id need=` = a target that pays with more bombers, `none` = no number pays | [army.md](army.md) |
+| the job note of an extractor | jobs/mex.rs | `open_m=` metal of the spots open to us; `ally=` seconds until an ally is forecast to take this spot (nearest ally's side) | [builders.md](builders.md) |
 | `[ANV-RAIDP] none` | army.rs:2057 | `free= towers= buildings= extractors= on spots= lost at= worth under loss= why: no search kept\|freed= gone= new=`: why no party went, and what changed since the last search | [army.md](army.md) |
 | `[ANV-RAIDP] killed` | mod.rs:4352 | `#id <name> at (x,z): the nearest member d off`: a building of theirs killed while a party was out | [army.md](army.md) |
 | `[ANV-WEDGED]` | army.rs:2241, 1852 | `#u <name> at (x,z) moved d of D (speed x delay) from (x,z), N short of (x,z)`; `#u free` | [army.md](army.md) |

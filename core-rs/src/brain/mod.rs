@@ -2,6 +2,7 @@
 //! equivalent over the horizon `H` (how long what we own keeps paying before the enemy can take it), per second of the
 //! actor's time - so a builder's extractor, a solar, a lab and a lab's constructor or raider are compared on one scale.
 pub mod army;
+pub mod bomb;
 pub mod budget;
 pub mod command;
 pub mod econ;

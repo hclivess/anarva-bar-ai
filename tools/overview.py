@@ -126,8 +126,8 @@ def steps(run):
          PY + [t("claim_close.py"), os.path.join("runs", run)], ROOT, None),
         ("gone_close", "how long each extractor our raids killed was forecast to stay gone against how long it did (a real "
          "game needs its capture)", PY + [t("gone_close.py"), os.path.join("runs", run)], ROOT, None),
-        ("bomb_close", "each bomber run: what it was forecast to kill and lose against what it did (needs truth.txt: "
-         "memory games)", PY + [t("bomb_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("bomb_close", "each bomber run: what it was forecast to kill and lose against what it did, "
+         "and the damage no known gun accounts for", PY + [t("bomb_close.py"), os.path.join("runs", run)], ROOT, None),
         ("trade", "the trade by metal: what each kind of ours lost and to what, what each kind of ours killed; frames lost "
          "counted apart (CLAUDE.md: rank the faults by metal lost)", PY + [t("trade.py"), g], ROOT, None),
         ("micro", "micro faults, ours beside the opponent's in the same game: damage turned into kills, fire taken unanswered "
@@ -155,7 +155,7 @@ def steps(run):
 
 
 # the tools that close a forecast against the in-memory world's truth.txt (a real game leaves none)
-NEEDS_TRUTH = {"walk_close", "pick_close", "finish_close", "claim_close", "bomb_close"}
+NEEDS_TRUTH = {"walk_close", "pick_close", "finish_close", "claim_close"}
 
 
 def main():

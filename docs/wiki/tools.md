@@ -547,7 +547,8 @@ closes another version's forecasts (a `decide` replay) against the same truth. `
 Run by nothing until 2026-12-22 (owner: "optimize and use all tests"); in the overview since. `finish_close.py`: a job's
 forecast seconds against when its building was done, by how many frames stood open beside it. `claim_close.py`: the
 extractors we forecast the other side to have (`[ANV-CLAIM]`) against those that stood, as precision and recall.
-`bomb_close.py`: each bomber run's kill and loss forecast (`[ANV-BOMB]`) against what it did. All need `truth.txt`.
+The two need `truth.txt`. `bomb_close.py`: each bomber run's kill and loss forecast (`[ANV-BOMB]`) against what it did,
+real games too, with the metal lost and the damage no known gun accounts for; the gate `bombed` reads it.
 
 ### `gone_close.py`: how long a raided extractor stays gone
 
