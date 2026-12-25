@@ -64,3 +64,16 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+# the harness's lines that tell a game's end: a side fell, (frame, team) of each team as the game was decided, its last lines
+END_LINES = (r"\[HARNESS\] side_fell f=(\d+)", r"\[HARNESS\] decided f=(\d+)[^\n]*? team=(\d+)", r"\[HARNESS\] final f=(\d+)")
+
+
+def game_end(fell, decided, final):
+    """(the frame the game was decided, else None; the frame it ended) from what `END_LINES` found. In a team game recorded
+    before `side_fell`, `decided` marks the first commander's death and says nothing of the end: v1a113 was shown lost at
+    16:23 of 42:26 (owner, 2026-12-25: "you cannot even count time")."""
+    frame = lambda found: int(found[0][0] if isinstance(found[0], tuple) else found[0])  # noqa: E731
+    dec = frame(decided) if decided and (fell or len({t for _, t in decided}) <= 2) else None
+    return dec, dec or (frame(final) if final else None)

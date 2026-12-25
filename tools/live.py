@@ -1190,9 +1190,9 @@ def _data(run):
     # the game ends when a team's last commander dies; the blast that follows destroys all that team had and is no
     # fight (owner, 2026-12-01: "endgame stats are broken because everything explodes when you kill commander"). The
     # harness logs `decided` at that moment (rs227 on); before that, a side wiped to nothing marks the blast
-    dec = text.all(r"\[HARNESS\] decided f=(\d+)", "HARNESS")
+    dec, ended = game_files.game_end(*(text.all(p, "HARNESS") for p in game_files.END_LINES))
     if dec:
-        rows = [p for p in rows if p["t"] * 30 <= int(dec[0][0])]
+        rows = [p for p in rows if p["t"] * 30 <= dec]
     else:
         while len(rows) > 1 and any(rows[-1][k]["army"] + rows[-1][k]["static"] == 0 for k in ("us", "them")):
             rows.pop()
@@ -1241,8 +1241,7 @@ def _data(run):
     result = None
     rm = text.all(r"\[HARNESS\] RESULT (winners=([\d,]*)|stopped|timeout)", "HARNESS")
     if rm:
-        fin = text.all(r"\[HARNESS\] (?:decided|final) f=(\d+)", "HARNESS")
-        when = f" {int(fin[0][0]) // 1800}:{int(fin[0][0]) // 30 % 60:02d}" if fin else ""
+        when = f" {ended // 1800}:{ended // 30 % 60:02d}" if ended else ""
         if rm[0][0].startswith("winners"):
             won = [x for x in rm[0][1].split(",") if x]
             mine = str(teams.get(0, {}).get("ally", 0))

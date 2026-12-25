@@ -482,6 +482,28 @@ class LegionIsPlayed(unittest.TestCase):
         self.assertEqual(self.script("Cortex", "Armada"), "")
 
 
+class GameEnd(unittest.TestCase):
+    """`game_files.game_end`: when a game ended, from the harness's lines"""
+
+    def end(self, log):
+        import re
+        import game_files
+        return game_files.game_end(*(re.findall(p, log) for p in game_files.END_LINES))
+
+    def log(self, tag, frame, teams):
+        return "".join(f"[HARNESS] {tag} f={frame} dead=false team={t} units=1\n" for t in range(teams))
+
+    def test_a_team_game_goes_on_after_the_first_commander(self):
+        """v1a113: T3's Commander died at 16:23 and the page said "Lost at 16:23" of a game lost at 42:26"""
+        self.assertEqual(self.end(self.log("decided", 29490, 8) + self.log("final", 76406, 8)), (None, 76406))
+
+    def test_the_last_commander_ends_it_before_the_blast(self):
+        """v1a95, a 1v1, and a team game whose harness tells the side's fall"""
+        self.assertEqual(self.end(self.log("decided", 47429, 2) + self.log("final", 47687, 2)), (47429, 47429))
+        fell = self.log("decided", 76300, 8) + "[HARNESS] side_fell f=76300 team=1\n" + self.log("final", 76406, 8)
+        self.assertEqual(self.end(fell), (76300, 76300))
+
+
 class LivePage(unittest.TestCase):
     """`live.py`: the page and the API over one small game, written into a folder of its own (100 game seconds, Legion
     against Cortex, on a map the library has no 1v1 of)"""

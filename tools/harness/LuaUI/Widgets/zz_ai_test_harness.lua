@@ -20,16 +20,21 @@ local killedM, lostM = {}, {}
 -- fight was worth, the count how many it took (owner, 2026-12-08: "units killed stats ... per count")
 local killedN, lostN = {}, {}
 local junoN = {}  -- radars and jammers each team's Junos destroyed (UnitDestroyed)
--- The game is decided when a team's last commander dies: BAR then blows up everything that team has, and those deaths are
+-- The game is decided when a side's last commander dies: BAR then blows up everything that side has, and those deaths are
 -- no kills (owner, 2026-12-01: "endgame stats are broken because everything explodes when you kill commander"; rs226: killed
 -- 8540 at 21:00, 11240 in the final line at 21:12, army and buildings 0). `decided` logs every team at that moment and the
 -- counters stop there; the final line repeats the frozen counters, its army and buildings are what the blast left.
+-- A side, not a team: in a 4v4 the allies play on after one team's commander. v1a113 was told lost at 16:23 and its counters
+-- stood still from there, while it was played to 42:26 (owner, 2026-12-25: "you cannot even count time"). `side_fell` says
+-- that the `decided` lines before it are by this rule; in team games without it they mark the first commander's death.
 local decided = false
 local logAll
 local function lastCommander(unitID, unitTeam)
-	for _, u in ipairs(Spring.GetTeamUnits(unitTeam) or {}) do
-		local d = UnitDefs[Spring.GetUnitDefID(u) or -1]
-		if u ~= unitID and d and d.customParams and d.customParams.iscommander then return false end
+	for _, team in ipairs(Spring.GetTeamList(select(6, Spring.GetTeamInfo(unitTeam, false))) or {unitTeam}) do
+		for _, u in ipairs(Spring.GetTeamUnits(team) or {}) do
+			local d = UnitDefs[Spring.GetUnitDefID(u) or -1]
+			if u ~= unitID and d and d.customParams and d.customParams.iscommander and not Spring.GetUnitIsDead(u) then return false end
+		end
 	end
 	return true
 end
@@ -55,6 +60,7 @@ function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerD
 	end
 	if ud.customParams and ud.customParams.iscommander and lastCommander(unitID, unitTeam) then
 		logAll("decided")
+		Spring.Echo(string.format("[HARNESS] side_fell f=%d team=%d", Spring.GetGameFrame(), unitTeam))
 		decided = true
 	end
 end

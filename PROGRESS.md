@@ -7,6 +7,50 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: a team game's end was told as its first Commander's death
+
+Owner, of the live page's "Lost at 16:23" on a 42:26 game: "you cannot even count time". The harness called a game decided when any
+one team's last Commander died. In a 4v4 the allies play on, so the page's result time, its charts and the harness's killed / lost
+counters all stopped at the first Commander of v1a96 to v1a113. Now a side has to lose its last Commander (`[HARNESS] side_fell`), and
+the page and `swing.py` take the end from one place (`game_files.game_end`): v1a113 42:26, v1a112 24:18, v1a110 40:02, v1a95 (a 1v1)
+unchanged at 26:20. The older team games' killed / lost counters stay cut in their records; v1a114 was already running and has them
+cut too. Tests: `GameEnd` in `tool_tests.py`. The harness's own change is seen in a game first in v1a115.
+
+## 2026-12-25: v1a113 lost at 42:26, our longest 4v4; our Commanders shot our own labs
+
+Salt Reef 1.1, 4 Cortex Anarvā v 4 Armada BARb hard_aggressive, code a3bfd2a (the pooling fix below was not in it yet).
+v1a110, the same map and sides, was lost at 40:02.
+
+| Minute | Extractors ours / theirs | of them advanced |
+|---|---|---|
+| 5 | 29 / 25 | 0 / 0 |
+| 10 | 40 / 42 | 0 / 0 |
+| 15 | 38 / 59 | 1 / 0 |
+| 20 | 28 / 66 | 11 / 11 |
+| 25 | 25 / 69 | 17 / 22 |
+| 30 | 29 / 68 | 24 / 43 |
+| 35 | 22 / 70 | 19 / 63 |
+| 40 | 19 / 76 | 17 / 70 |
+
+- **Better:** 24 advanced extractors stood at 30:00, the most in any 4v4 of ours. Allies paid T3's advanced lab 3,548, T2's
+  1,819, T0's 585 and T1's 325 metal, and constructors were handed over: 13 `gave` lines, among them T3's Advanced Construction
+  Bots to T2 at 11:50 (90 s after the order) and to T0 at 12:23 (146 s), and T0's Advanced Construction Vehicle to T2 at 17:56 (74 s).
+  Four advanced constructors reached an ally in the whole game; after its lab fell T3 ordered nine more and got none (spectator).
+- **Not better: one lab for the team.** Seven advanced labs were built: T3 9:51, T1 12:05, T0 15:49, T2 24:07 and 31:15, T0 34:01
+  and 39:00.
+- **Lost by metal** (357,035 in all): Pounder 57,200 (260 of 267 made died), builders 46,855 (212 of them), Quaker 31,200 (78 of 79), Tiger 23,460 (34 of 37), Advanced Construction Vehicle 22,040 (38 of 39, among the builders).
+- The spots were lost from 10:00 to 20:00 again (40 to 28), as in v1a112.
+
+**Fixed: our own only lab shot by our own Commander.** The D-gun's price took a lab of ours on the shot's line at its building cost
+alone (v1a112 T3 f=18075: `gain=800 ours=617` for one Grunt, and T3 had no lab for the last 14 minutes). Our Commanders killed five
+labs so in v1a102, v1a107, v1a112 and v1a113 (two); in the first three no lab was built there again, in v1a113 a lab of another kind
+75 s after the second. A lab now also counts what our income would have become in it over the horizon, less what our other labs would
+make of it (`lab_brings`, read by `dgun_worth` alone), as an extractor's metal already was. Replay of v1a112 T3 with it:
+the shot at f=18075 is not fired; the Commander shoots the same Grunt half a second later (f=18090, `ours=0`), the plant off the
+line. The new test fails without the change and holds the opposite cases (a second plant beside it, a gain of 75,443). Not run:
+the full tests, the gate, `perf_check`.
+Not covered: labs caught in a Commander's death blast, and shots of other units (26 `[ANV-OWNFIRE]` lines in v1a113). Everything else the spectator saw: `docs/spectator/v1a113.md`.
+
 ## 2026-12-25: one advanced lab paid for by the whole team (v1a112's fault; not yet seen in a real game)
 
 Owner: "no resource pooling for the advanced lab? still no cooperation?" In v1a112 the allies paid 414 (T0), 29 (T2) and 430

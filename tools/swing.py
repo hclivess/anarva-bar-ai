@@ -269,8 +269,10 @@ def main():
             print(f"BARb loaded: {', '.join(met) or 'none'}" + (f" - NOT the {want} asked: this game is no result against it" if want and met != [want] else ""))
             res = re.search(r"\[HARNESS\] RESULT winners=([\d,]*)", txt)
             # the end is when the last commander died (`decided`), before the blast that follows it; `final` in older games
-            fin = [int(x) for x in re.findall(r"\[HARNESS\] (?:decided|final) f=(\d+)", txt)]
-            when = f" at {fin[0] // 1800}:{fin[0] // 30 % 60:02d}" if fin else ""
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            import game_files
+            end_f = game_files.game_end(*(re.findall(p, txt) for p in game_files.END_LINES))[1]
+            when = f" at {end_f // 1800}:{end_f // 30 % 60:02d}" if end_f else ""
             # "even or ours" was false: the stop judges only the economy and the army together, so a game can end behind on
             # any stat without a stop (rs209: army 1912 vs 2760 at 20:00 printed "every stat even or ours"). Say what the
             # stop judged, then the last sample, every stat, with where we are behind
