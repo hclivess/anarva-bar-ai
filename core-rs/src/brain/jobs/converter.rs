@@ -98,7 +98,7 @@ impl Brain {
             // 15:00-30:00 with the metal store full (self47 f=40000s `room=4 convert:armmakr v=59 have=980`)
             let v = m * eco.p_m * left - eco.cost(d);
             let face = m * left - d.value(ev);
-            out.push(Pick { def: opt, pos, value: v, face, busy: tt + tb, what: "convert", note: format!("[over={over:.1} spill={spill:.1} have={have:.0} cap={cap:.0} m={m:.2} cost={:.0}m/{:.0}e tb={tb:.0}]", d.cost_m, d.cost_e), from: 0.0, pair: None, risk: 0.0 });
+            out.push(Pick { def: opt, pos, value: v, face, busy: tt + tb, what: "convert", note: format!("[over={over:.1} spill={spill:.1} have={have:.0} cap={cap:.0} m={m:.2} cost={:.0}m/{:.0}e tb={tb:.0}]", d.cost_m, d.cost_e), from: 0.0, pair: None, risk: 0.0, fight: None });
             return Then::NextOption;
         }
         Then::NextKind

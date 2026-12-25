@@ -65,7 +65,7 @@ impl Brain {
             note: format!("[thrown={thrown_m:.0}m/{thrown_e:.0}e kept={kept_m:.0}m/{kept_e:.0}e run={run:.0} ready={ready:.0}]"),
             from: 0.0,
             pair: None,
-            risk: 0.0,
+            risk: 0.0, fight: None,
         });
         Then::NextOption
     }

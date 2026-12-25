@@ -422,6 +422,7 @@ impl Brain {
                     from: 0.0,
                     pair: pair.as_ref().map(|p| (p.4.id, p.3, p.0, p.5)),
                     risk: risk + gain * (left - kept).max(0.0),
+                    fight: None,
                 });
             }
             // all a loss: the least bad, by the metal it keeps less its cost, stands for them until the spots' news (above)

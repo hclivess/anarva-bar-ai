@@ -378,7 +378,7 @@ impl Brain {
             if joinable {
                 // no second site while one going up takes this builder sooner: the turret after it is begun once it stands
                 if let Some(((v, face), busy, pos, note)) = join {
-                    out.push(Pick { def: opt, pos, value: v, face, busy, what: "nano", note, from: 0.0, pair: None, risk: 0.0 });
+                    out.push(Pick { def: opt, pos, value: v, face, busy, what: "nano", note, from: 0.0, pair: None, risk: 0.0, fight: None });
                 } else {
                     self.kind_why.borrow_mut().insert(opt, "joined".into());
                 }
@@ -446,7 +446,7 @@ impl Brain {
                     what: "nano",
                     note,
                     from: 0.0,
-                    pair: None, risk: 0.0,
+                    pair: None, risk: 0.0, fight: None,
                 });
             }
             // a construction turret is weighed by this kind alone: at its best lab or at none, the option is done with

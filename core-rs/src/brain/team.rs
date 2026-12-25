@@ -28,6 +28,8 @@ thread_local! {
     static TRIPS: std::cell::RefCell<Vec<SpotTrip>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what each team's builders walked and lost on the way (`walks`): one entry a team
     static WALKS: std::cell::RefCell<Vec<Walks>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// what raids took of each team's buildings (`est::hold::Raids::sums`): ally, team, the sums
+    static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The labs of each of our AIs, as last told
     static LABS: std::cell::RefCell<Vec<AllyLab>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The constructors our AIs asked an ally's lab for and have not got yet
@@ -298,6 +300,23 @@ pub fn walks(ally: i32) -> Vec<f64> {
     })
 }
 
+/// Team `team`'s sums of what raids took of its buildings, in the place of the last ones it told
+pub fn raids_are(ally: i32, team: i32, sums: [f64; 4]) {
+    RAIDS.with(|r| {
+        let mut r = r.borrow_mut();
+        r.retain(|x| (x.0, x.1) != (ally, team));
+        r.push((ally, team, sums));
+    });
+}
+
+/// The whole side's sums of what raids took of its buildings (`est::hold::Raids::stands`)
+pub fn raids(ally: i32) -> Vec<f64> {
+    RAIDS.with(|r| {
+        let r = r.borrow();
+        (0..4).map(|i| r.iter().filter(|x| x.0 == ally).map(|x| x.2[i]).sum()).collect()
+    })
+}
+
 /// The deaths a second of walking that `walks` tell, on the ground and in the air: none while nobody has walked
 fn death_rate(v: &[f64]) -> [f32; 2] {
     let of = |i: usize| match (v.get(2 * i), v.get(2 * i + 1)) {
@@ -379,6 +398,7 @@ pub fn forget() {
     HUNTS.with(|h| h.borrow_mut().clear());
     TRIPS.with(|t| t.borrow_mut().clear());
     WALKS.with(|w| w.borrow_mut().clear());
+    RAIDS.with(|r| r.borrow_mut().clear());
     LABS.with(|l| l.borrow_mut().clear());
     ORDERS.with(|o| o.borrow_mut().clear());
 }
@@ -811,6 +831,11 @@ impl Brain {
             crate::tape::shared(g.id, &format!("Anv_allyWalks {ally}"), || walks(ally))
         };
         self.way_rate = death_rate(&v);
+        // and how often raids take the side's buildings, learned from all four teams' together the same way
+        self.raids.side = {
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyRaids {ally}"), || raids(ally))
+        };
     }
 
     /// Builder `u` sets out for a job at `to`: its walk before that one is over. The commander's is not counted: its health

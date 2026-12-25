@@ -1994,6 +1994,9 @@ pub struct Pick {
     pub pair: Option<(i32, f32, f32, f32)>,
     /// what their raids and towers take off `value`: what a foe seen on the way is weighed by (`Brain::foe_undoes`)
     pub risk: f32,
+    /// the share of a raid on the finished building that we win (`lab_held`), kept to learn how often raids come (`Raids`).
+    /// None for a tower and an extractor: they are priced by their own raids, and their losses teach nothing here
+    pub fight: Option<f32>,
 }
 
 /// A draw set against the forecast's energy (`Brain::e_decide`): it begins `from` seconds ahead in the place of one of
@@ -4375,7 +4378,7 @@ impl Brain {
             g.frame, td.name, pos.x, pos.z, j.pos.x, j.pos.z
         ));
         let note = format!("[pair of mex@{:.0},{:.0}]", j.pos.x, j.pos.z);
-        Some((Pick { def: t, pos, value: extra, face: extra, busy: secs, what: "tower", note, from: 0.0, pair: None, risk: 0.0 }, safe))
+        Some((Pick { def: t, pos, value: extra, face: extra, busy: secs, what: "tower", note, from: 0.0, pair: None, risk: 0.0, fight: None }, safe))
     }
 
     /// Gives builder `bid` the next job of its kept plan while nothing the plan rests on changed: its unfinished frame
@@ -6804,11 +6807,23 @@ impl Brain {
             // of ours by them (rs206 f=4740: `convert:armmakr@2536,1464 v=9264 [frame_risk=1312 won=0.00]`), one
             // killed by a Grunt at 4:07, the pond's at 14:20. A tower is left out: its own fight is its value.
             if p.what != "tower" {
-                let up = if towered {
+                let fight = if towered {
                     0.0
                 } else {
                     self.lab_held(g, p.pos, pd, &raid, en_raid, whole, reach)
                 };
+                // - that is the fight if a raid comes, and it was read as the chance that the building stands: as their
+                // army grew every building of ours read as lost. Over v1a105 to v1a114 (ten real 4v4s, 1,523 buildings)
+                // .55 and .65 were told to stand for the next 600 s and .81 and .80 did; from 20:00 on .33 and .38, and
+                // .77 and .81 did. So raids come as often as this game has shown (`Raids`), and each one is this fight:
+                // .77 and .80 told, the squared miss down from .309 to .184 and .216
+                // - one we see on its way, or a tower of theirs over the place, is no chance: the fight in full
+                let up = if towered || turn < p.busy {
+                    fight
+                } else {
+                    self.raids.stands(g.frame, fight, h - p.busy)
+                };
+                p.fight = Some(fight);
                 // what its death costs us is what it cost us: metal the store was throwing away is no loss when the
                 // building made of it dies. At its face value, with the store full and no lab standing, every lab
                 // read below nothing and none was built for ten minutes, 20,834 metal thrown away (v1a35 f=23701:
@@ -6818,7 +6833,7 @@ impl Brain {
                 p.risk += lost_up;
                 p.face -= lost_up;
                 p.note
-                    .push_str(&format!("[up_risk={lost_up:.0} up={up:.2}]"));
+                    .push_str(&format!("[up_risk={lost_up:.0} up={up:.2} fight={fight:.2}]"));
             }
             // and the builder putting it up, as at an extractor: what comes for the frame comes for it, and it dies at its own
             // health, not the frame's (the commander's is com_risk below). Without it a Construction Bot was sent back to the
@@ -13841,6 +13856,7 @@ impl Brain {
         }
         let ret = if held { 0 } else { self.build_order(g, bid, j.def, j.pos) };
         self.held_walk.remove(&bid);
+        self.raids.ordered(bid, j.def, j.fight);
         // every job given leaves its line: a decision carried out is followed to its order by it (`tools/decision_gate.py`
         // outbid: v1a37, 58 of 281 carried out with nothing logged after, and no line could say whether an order went)
         g.log(&format!(

@@ -806,3 +806,116 @@ mod army_by_tests {
         assert_eq!(army_by(army, &[(160.0, 40.0, 1.0)], 160.0), 300.0);
     }
 }
+
+/// How often raids take our buildings, learned from this game. Each building was told, when it was ordered, the share of a
+/// raid there that we win (`Brain::lab_held`); a raid that comes takes it at the rest. So the seconds ours have stood, each
+/// at its own rest, are the losses there would have been with one raid a second, and the losses there were over them are
+/// the raids a second. Kept as sums, changed only when a building is finished or lost, and read over the whole side: a
+/// team loses 2 to 15 buildings by 16:00 (v1a114), too few to learn from alone
+#[derive(Default)]
+pub struct Raids {
+    /// each builder's last building ordered: its def and what a raid takes of it. Replaced by the builder's next one
+    told: std::collections::BTreeMap<i32, (i32, f64)>,
+    /// each building that stands: the frame it was finished and what a raid takes of it
+    stand: std::collections::BTreeMap<i32, (i32, f64)>,
+    /// over those that stand: the sum of what a raid takes, and of that times the frame each was finished
+    open: (f64, f64),
+    /// over those that are gone: their seconds at what a raid took
+    past: f64,
+    /// how many a raid took
+    lost: f64,
+    /// the sums of our whole side, as last read (`Brain::read_walks`)
+    pub side: Vec<f64>,
+}
+
+impl Raids {
+    /// Builder `bid` is sent to put up `def`, where we win `fight` of a raid (None: it was told none, and is left out)
+    pub fn ordered(&mut self, bid: i32, def: i32, fight: Option<f32>) {
+        match fight {
+            Some(f) => self.told.insert(bid, (def, (1.0 - f.clamp(0.0, 1.0)) as f64)),
+            None => self.told.remove(&bid),
+        };
+    }
+
+    /// Building `u`, a `def` begun by builder `by`, is finished. One we were told nothing of is left out of both sums
+    pub fn stood_up(&mut self, u: i32, by: i32, def: i32, frame: i32) {
+        if let Some(&(_, takes)) = self.told.get(&by).filter(|x| x.0 == def) {
+            if self.stand.insert(u, (frame, takes)).is_none() {
+                self.open = (self.open.0 + takes, self.open.1 + takes * frame as f64);
+            }
+        }
+    }
+
+    /// Building or builder `u` is gone, `raided` when it was destroyed. Answers whether the sums changed
+    pub fn gone(&mut self, u: i32, frame: i32, raided: bool) -> bool {
+        self.told.remove(&u);
+        let Some((from, takes)) = self.stand.remove(&u) else { return false };
+        self.open = (self.open.0 - takes, self.open.1 - takes * from as f64);
+        self.past += takes * seconds(frame - from) as f64;
+        self.lost += raided as i32 as f64;
+        true
+    }
+
+    /// This team's sums, as the whole side adds them up (`team::raids_are`)
+    pub fn sums(&self) -> [f64; 4] {
+        [self.open.0, self.open.1, self.past, self.lost]
+    }
+
+    /// The chance that a building still stands after `secs`, where we win `fight` of a raid. While none of ours was lost
+    /// the game has not shown how often raids come, and the first one is taken as coming: a Bot Lab 1,150 from home fell to
+    /// two Incisors at 2:32, a minute after it was done (rs163)
+    pub fn stands(&self, frame: i32, fight: f32, secs: f32) -> f32 {
+        let &[takes_up, from, past, lost] = self.side.as_slice() else { return fight };
+        let open = past + (takes_up * frame as f64 - from) / crate::brain::FPS as f64;
+        if lost <= 0.0 || open <= 0.0 {
+            return fight;
+        }
+        let takes = (1.0 - fight.clamp(0.0, 1.0)) as f64;
+        (-(lost / open) * takes * secs.max(0.0) as f64).exp() as f32
+    }
+}
+
+#[cfg(test)]
+mod raids_tests {
+    use super::Raids;
+
+    /// Ten buildings up at the start, each told that a raid there is lost, one of them shot after 600 s
+    fn one_of_ten() -> Raids {
+        let mut r = Raids::default();
+        for u in 0..10 {
+            r.ordered(100, 7, Some(0.0));
+            r.stood_up(u, 100, 7, 0);
+        }
+        r.gone(0, 18_000, true);
+        r.side = r.sums().to_vec();
+        r
+    }
+
+    /// v1a110 to v1a114 from 20:00 on: a building was told .33 to stand for the next 600 s, and .77 did. One lost in 6,000 s
+    /// stood is one lost in ten over 600 s, however large the army that could come
+    #[test]
+    fn a_raid_that_rarely_comes_is_not_a_building_lost() {
+        assert!((one_of_ten().stands(18_000, 0.0, 600.0) - (-0.1f32).exp()).abs() < 1e-3);
+    }
+
+    /// The opposite: before any loss the fight counts in full (rs163's lab far out), a place where we win the raid is safer than
+    /// one where we don't, and a side that loses its buildings fast reads them as lost
+    #[test]
+    fn a_place_we_do_not_hold_stays_dangerous() {
+        assert_eq!(Raids::default().stands(3_000, 0.1, 600.0), 0.1);
+        let r = one_of_ten();
+        assert!(r.stands(18_000, 0.9, 600.0) > r.stands(18_000, 0.0, 600.0));
+        let mut r = one_of_ten();
+        for u in 1..10 {
+            r.gone(u, 18_000, true);
+        }
+        r.side = r.sums().to_vec();
+        assert!(r.stands(18_000, 0.0, 600.0) < 0.4);
+        // one we took down ourselves is no raid's loss
+        let mut r = one_of_ten();
+        let before = r.stands(18_000, 0.0, 600.0);
+        r.gone(1, 18_000, false);
+        r.side = r.sums().to_vec();
+        assert!((r.stands(18_000, 0.0, 600.0) - before).abs() < 1e-6);
+    }
+}

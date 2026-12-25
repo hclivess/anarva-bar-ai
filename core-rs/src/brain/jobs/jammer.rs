@@ -86,7 +86,7 @@ impl Brain {
             what: "jammer",
             note: format!("[aimed={lost:.0} secs={secs:.0} left={left:.0} jams={}]", jams.len()),
             from: 0.0,
-            pair: None, risk: 0.0,
+            pair: None, risk: 0.0, fight: None,
         });
         Then::NextOption
     }

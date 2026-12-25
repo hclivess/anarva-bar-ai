@@ -141,7 +141,7 @@ impl Brain {
                 what: "energy",
                 note: format!("[er={er:.1} short={short:.1} spend_e={spend_e:.1} pE={:.3} bind={:.3} floor={:.3} left={left:.0} tt={tt:.0} tb={tb:.0} cost={:.0}]", eco.p_e, eco.p_e_bind, eco.e_floor, eco.cost(d)),
                 from: 0.0,
-                pair: None, risk: 0.0,
+                pair: None, risk: 0.0, fight: None,
             });
             // an energy building is weighed by this kind alone: priced (whatever its sign), the option is done with
             return Then::NextOption;

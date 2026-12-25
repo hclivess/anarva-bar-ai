@@ -538,7 +538,7 @@ impl Brain {
                     what: "lab",
                     note,
                     from: 0.0,
-                    pair: None, risk: 0.0,
+                    pair: None, risk: 0.0, fight: None,
                 });
             }
         }

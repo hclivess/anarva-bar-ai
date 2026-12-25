@@ -171,7 +171,7 @@ impl Brain {
             // (the commander's own list adds it once this round's risks are in, `Brain::jobs`)
             let trips = if b.commander { 0.0 } else { self.eye_trips(g, eco, pos, d.radar, left, &radars) };
             let (v, face) = eco.valued(|e| (lost / secs * left * answered + info + warns) * e.p_m - e.cost(d));
-            out.push(Pick { def: opt, pos, value: v + trips, face: face + trips, busy: tt + tb, what: "radar", note: format!("[warns={warns:.0} trips={trips:.0} lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from: 0.0, pair: None, risk: 0.0 });
+            out.push(Pick { def: opt, pos, value: v + trips, face: face + trips, busy: tt + tb, what: "radar", note: format!("[warns={warns:.0} trips={trips:.0} lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from: 0.0, pair: None, risk: 0.0, fight: None });
             return Then::NextOption;
         }
         Then::NextKind

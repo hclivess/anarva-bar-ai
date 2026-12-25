@@ -193,7 +193,7 @@ impl Brain {
                 from: 0.0,
                 pair: None,
                 // weighed at home, where no raid of theirs is seen on the way (as a radar is)
-                risk: 0.0,
+                risk: 0.0, fight: None,
             });
             // even all their blasts can kill does not pay its cost: logged at that value where the builder stands
             return Then::NextOption;
@@ -247,7 +247,7 @@ impl Brain {
             from: 0.0,
             pair: None,
             // weighed at home, where no raid of theirs is seen on the way (as a radar is)
-            risk: 0.0,
+            risk: 0.0, fight: None,
         });
         // no other kind weighs what guards against nukes
         Then::NextOption

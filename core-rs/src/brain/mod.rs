@@ -941,6 +941,8 @@ pub struct Brain {
     pub way_rate: [f32; 2],
     /// how long our builders lived on their jobs, by how far out those were (`builder_life`)
     pub fates: team::Fates,
+    /// how often raids take our buildings, against the fight each was told (`Raids::stands`)
+    pub raids: est::hold::Raids,
     /// the builders on their way to a job: since which frame, the walk's seconds, where to, the chance told that it dies
     /// (`sets_out`, `walk_over`)
     pub walking: BTreeMap<i32, (i32, f32, Vec3, f32)>,
@@ -2127,6 +2129,7 @@ impl Brain {
             ally_trips: Vec::new(),
             way_rate: [0.0; 2],
             fates: team::Fates::default(),
+            raids: Default::default(),
             walking: BTreeMap::new(),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Update),
@@ -5145,6 +5148,13 @@ impl Brain {
         let Some(d) = self.def(def).cloned() else {
             return;
         };
+        // a building stands open to raids from here on (`Raids`)
+        if !d.mobile {
+            if let Some(by) = self.world.own.get(&u).map(|o| o.begun_by) {
+                self.raids.stood_up(u, by, def, g.frame);
+                team::raids_are(g.ally, g.team, self.raids.sums());
+            }
+        }
         // a lab's unit done: its next one's gap starts here (`lab_gap`)
         if d.mobile {
             if let Some((lab, e)) = self.lab_gap.iter_mut().find(|e| e.1.0 == u) {
@@ -6280,7 +6290,13 @@ impl Brain {
             .then(|| self.world.own.get(&attacker).map(|a| (a.def, a.pos)))
             .flatten()
             .zip(self.world.own.get(&u).map(|o| o.pos));
-        if let Some(j) = self.world.own_destroyed(g, &self.defs, u, attacker) {
+        let fell = self.world.deaths.len();
+        let jam = self.world.own_destroyed(g, &self.defs, u, attacker);
+        // a building of ours is gone: a raid's loss where the world counts it among our deaths, else only its time ends
+        if self.raids.gone(u, g.frame, self.world.deaths.len() > fell) {
+            team::raids_are(g.ally, g.team, self.raids.sums());
+        }
+        if let Some(j) = jam {
             // the feedback of `hid_worth`: what a jammer of theirs hid, and what killing it is now worth
             if let Some((e, d)) = self.world.enemies.get(&j).and_then(|e| self.def(e.def).map(|d| (e, d))) {
                 g.log(&format!(

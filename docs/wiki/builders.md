@@ -383,7 +383,8 @@ have already moves no metal (rs242); what a lab moves is capped by income and st
    raid there we do not win; a frame under a tower of theirs is lost at once (rs083, rs088, rs117, rs133, rs143, rs144).
    Note `[frame_risk= won= back= again= tw=]`.
 4. **A lab's standing risk** (econ.rs:2541-2553): a lab done before the raid comes is kept at the share of the fight won
-   by what is there in time (`lab_held` est/hold.rs:293; rs163, rs164). Note `[up_risk= up=]`.
+   by what is there in time (`lab_held` est/hold.rs:293; rs163, rs164). Note `[up_risk= up= fight=]`:
+   `fight` is that share, `up` the chance that it stands, by how often raids took the side's buildings (`Raids`, est/hold.rs).
 5. **The builder's own risk** at the site, constructors (econ.rs:2559-2570; rs140). Note `[b_risk= b_won=]`.
 6. **The commander's risk** for every other job (`com_risk`, econ.rs:1221; applied econ.rs:2592-2612): the part of the
    trip and build an enemy can be there before the commander is back at cover, along the engine's path, at its

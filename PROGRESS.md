@@ -7,6 +7,46 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: a raid on a finished building was read as certain
+
+**Fault.** The price of every building but towers and extractors held a loss `up_risk`: the share of a raid there that we
+would lose (`lab_held`), as if that raid surely came. As their army grows, every building of ours reads as lost.
+Closed against what happened, building by building (chance told at the order that it stands 600 s, or to the game's end):
+
+| v1a110 to v1a114, 889 buildings | stood | told | with the raid rate |
+|---|---|---|---|
+| ordered 0-5 min | .90 | .85 | .85 |
+| 5-10 | .84 | .77 | .78 |
+| 10-15 | .78 | .59 | .69 |
+| 15-20 | .83 | .50 | .81 |
+| 20-60 | .77 | .33 | .76 |
+| all, squared miss | .81 | .55, .309 | .77, .184 |
+
+v1a105 to v1a109 (634 buildings, not used to choose the form): stood .80, told .65 (.309), raid rate .80 (.216).
+
+**Change.** Raids come as often as this game has shown (`Raids`, est/hold.rs): the side's losses, over the seconds its
+buildings stood, each at the share of a raid it would lose. The chance to stand is `exp(-rate x (1 - fight) x seconds)`.
+Read over all four teams (`Anv_allyRaids`), since one team loses only 2 to 15 buildings by 16:00. The fight still counts in
+full while the side has lost nothing (rs163's lab, killed at 2:32), under a tower of theirs, and against a raid on its way.
+The note reads `[up_risk= up= fight=]`: `up` the chance told, `fight` the share won.
+
+**Weighed and not taken:** the plain life of our buildings had the lower miss in both sets (.178, .179), but it can't see the
+place: at 800-1800 from home in v1a105 to v1a109 only .22 of nine stood, told .80 by it and .58 by the raid rate, which is
+still too hopeful there.
+
+**Effect in a replay of v1a114 to 16:00** (four teams, the side's record given as one loss in 900 s for the whole game, since
+a replay plays one team): orders 162 to 163, extractors 54 to 52, upgrades none in either, advanced labs 2 to 1. Median
+price of the advanced lab: T0 -15,462 to -11,588, T1 -17,250 to -6,734, T2 -13,861 unchanged, T3 -3,220 to -3,359. **So the danger is not
+what keeps the shared advanced lab below nothing.**
+
+**Tests:** `raids_tests`, 2 pass; with the old rule the first fails. The full tests, `gate.py`, `perf_check` and a real
+game have not been run on it. No gate closes `up` yet. The unfinished frame's raid (`frame_risk`) is still read as certain.
+
+**Tried before it and disproved: "the standing risk charges the building's price a second time".** Taking the price out
+once left the rebuilding unpaid: a building that falls and is built again costs its price once more, and the old sum has that
+right wherever the building is worth its cost. In the replay the advanced labs ordered went from 2 to 0 and Aircraft Plants from 2 to 8. Taken
+out; the patch is `runs/kept/lab_trial/stand_loss_disproved_2026-12-25.patch`.
+
 ## 2026-12-25: a constructor's life is read at its job, not over the whole map
 
 Owner, 2026-12-25: "looks like you cant beat barb 4v4". It is so: all 19 real 4v4s, v1a96 to v1a114, are lost.

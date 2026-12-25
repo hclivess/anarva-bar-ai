@@ -864,6 +864,7 @@ impl Brain {
                 // what their raid takes off it while it goes up, as every other job's risk: none was told, so a foe seen
                 // later was never read as adding any (`Brain::foe_undoes`)
                 pair: None, risk: guards * exp + lost,
+                fight: None,
             });
             // an armed option with ground reach is weighed by this kind alone: its best place priced, the option is done with
             return Then::NextOption;
@@ -996,7 +997,7 @@ impl Brain {
             note: format!("{note}]"),
             from: 0.0,
             pair: None,
-            risk: 0.0,
+            risk: 0.0, fight: None,
         });
         Then::NextOption
     }
