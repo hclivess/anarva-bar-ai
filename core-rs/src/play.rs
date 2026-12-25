@@ -6283,6 +6283,11 @@ impl Play {
                 let v = read(self.ally.get(t).copied().unwrap_or(-1), team, self.told_by());
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
             }
+            // the constructors our allied AIs would order of an advanced lab
+            "shared" if key.starts_with("Anv_allyWishes ") => {
+                let v = crate::brain::team::wishes(self.ally.get(t).copied().unwrap_or(-1), team, self.told_by());
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
+            }
             "shared" => n(0.0),
             // a hosted AI's start (BARb, `host.rs`): the callback, where ours sends `COMMAND_SEND_START_POS`
             "Game_sendStartPosition" => {

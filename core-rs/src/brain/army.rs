@@ -369,6 +369,72 @@ pub struct EnemyCtx {
     pub static_unseen_m: f32,
 }
 
+/// The kinds among `kinds` that do any damage to a raider, `dps` being one kind's against it, each asked once
+fn that_hurt(kinds: impl Iterator<Item = i32>, dps: impl Fn(i32) -> f32) -> std::collections::BTreeSet<i32> {
+    let mut all: std::collections::BTreeSet<i32> = kinds.collect();
+    all.retain(|&k| dps(k) > 0.0);
+    all
+}
+
+/// The seconds a hunt adds to a hunter's walk to where the body goes: from the meeting (`goal.0`) less from where it
+/// stands (`goal.1`), and never more than its walk out `out`, as it can come back the way it went. With no goal it walks
+/// back to where it stood. A meeting point the ground gives no way from read as a walk of a billion seconds: v1a110
+/// f=14107, two Rovers left at `away=517380832` with one hunter 17 s off, 2,796 hunts of that game over 100,000
+fn way_back(out: f32, goal: Option<(f32, f32)>) -> f32 {
+    goal.map_or(out, |(there, here)| (there - here).max(0.0).min(out))
+}
+
+#[cfg(test)]
+mod way_back_tests {
+    use super::*;
+
+    /// v1a110 T0: a Valiant (1) shoots only aircraft and can't hunt a Rover; a Rascal (2) can. Against a plane the
+    /// Valiant hunts and the Rascal doesn't
+    #[test]
+    fn only_who_can_hurt_a_raider_hunts_it() {
+        let hunters = |dps: fn(i32) -> f32| that_hurt([1, 2, 1].into_iter(), dps).into_iter().collect::<Vec<_>>();
+        assert_eq!(hunters(|k| if k == 2 { 40.0 } else { -0.0 }), vec![2]);
+        assert_eq!(hunters(|k| if k == 1 { 90.0 } else { 0.0 }), vec![1]);
+    }
+
+    /// v1a110 f=14107: no way found from the meeting point, though the hunter gets there in 17 s
+    #[test]
+    fn a_hunter_can_always_come_back_the_way_it_went() {
+        assert_eq!(way_back(17.0, Some((1.0e9, 20.0))), 17.0);
+    }
+
+    /// The opposite: a meeting off the body's way still costs its own detour, and one on the way costs none
+    #[test]
+    fn a_detour_costs_what_it_adds() {
+        assert_eq!(way_back(17.0, Some((30.0, 20.0))), 10.0);
+        assert_eq!(way_back(17.0, Some((10.0, 27.0))), 0.0);
+        assert_eq!(way_back(17.0, None), 17.0);
+    }
+}
+
+/// What a member worth `c` holds of a decision that brings `rate` a second by the `m` metal it takes to carry out: its
+/// metal's share, and nothing where there is no body to be a member of
+fn body_share(rate: f32, m: f32, c: f32) -> f32 {
+    if m > 0.0 { rate * c / m } else { 0.0 }
+}
+
+#[cfg(test)]
+mod body_share_tests {
+    use super::*;
+
+    /// v1a110's empty body: every fighter out on a post or a hunt, and each read as worth 10 billion at home
+    #[test]
+    fn a_member_of_no_body_holds_nothing() {
+        assert_eq!(body_share(20.0, 0.0, 147.0), 0.0);
+    }
+
+    /// The opposite, v1a26 39:23: a body that stands keeps its members, each by its metal
+    #[test]
+    fn a_member_of_a_standing_body_holds_its_share() {
+        assert_eq!(body_share(20.0, 1000.0, 100.0), 2.0);
+    }
+}
+
 /// `Brain::force_ctx`: the per-frame part of a unit's force value.
 pub struct ForceCtx {
     them: Vec<(i32, f32)>,
@@ -2149,7 +2215,7 @@ impl Brain {
     pub fn in_body(&self, d: &Def) -> f32 {
         let idle = self.fighter_value(d).max(0.0) / self.h.max(1.0 / FPS);
         let (rate, m) = self.army.body_rate;
-        idle.max(rate * d.value(self.defs.e_per_m) / m.max(f32::EPSILON))
+        idle.max(body_share(rate, m, d.value(self.defs.e_per_m)))
     }
 
     /// What a kind of ours has done against what they field now, in this game, over what the forecast expected of it:
@@ -3744,8 +3810,12 @@ impl Brain {
                 let Some(hs) = given.get(&rid) else { continue };
                 free.extend(free0.iter().filter(|x| hs.contains(&x.0)).copied());
             }
+            // only who can hurt it hunts it: an anti-air Valiant "won" against a Rover through an aircraft in its pack, and
+            // the hunt was to last until 0 damage a second had killed it (v1a110: 1,539 hunts to 15:00 at over 100,000)
+            let able_kinds = that_hurt(free.iter().map(|p| p.2.id), |k| self.def(k).map_or(0.0, |d| self.defs.dps(d, rd)));
+            let able: Vec<(i32, Vec3, &Def)> = free.iter().copied().filter(|p| able_kinds.contains(&p.2.id)).collect();
             // who may run it down from behind: the faster, nearest first
-            let mut fast: Vec<(i32, Vec3, &Def)> = free
+            let mut fast: Vec<(i32, Vec3, &Def)> = able
                 .iter()
                 .copied()
                 .filter(|(_, _, d)| d.speed > rd.speed)
@@ -4057,7 +4127,7 @@ impl Brain {
             // frames at our outpost (2360,500) from f=27058 to f=27535 while 69 of 72 free stood by, slower than it
             // (`no win with 3 of 72`, sim ts_v1a35, the `unfinished` stop at 15:18). Weighed as a second list, nearest
             // first, so a chase from behind keeps the faster ones' list; the one that wins with fewer is sent
-            let mut all: Vec<(i32, Vec3, &Def)> = if tour.is_some() { free.clone() } else { Vec::new() };
+            let mut all: Vec<(i32, Vec3, &Def)> = if tour.is_some() { able.clone() } else { Vec::new() };
             all.sort_by(|a, b| a.1.d2(&rpos).total_cmp(&b.1.d2(&rpos)));
             let (top_f, top_a) = (reach_k(&fast), reach_k(&all));
             let (want_f, want_a) = (fewest(&fast, top_f), fewest(&all, top_a));
@@ -4125,9 +4195,7 @@ impl Brain {
                 loss += picked
                     .iter()
                     .map(|p| {
-                        let back = goal.map_or(t, |gp| {
-                            (walk_to(p.2, at, gp, 0.0) - walk_to(p.2, p.1, gp, 0.0)).max(0.0)
-                        });
+                        let back = way_back(t, goal.map(|gp| (walk_to(p.2, at, gp, 0.0), walk_to(p.2, p.1, gp, 0.0))));
                         self.in_body(p.2) * (t + t_k0 + back)
                     })
                     .sum::<f32>();
@@ -10547,7 +10615,11 @@ impl Brain {
                     // alone, which against their whole army reads ~0 by the square law, so every unit went to a post, the body
                     // shrank, read weaker still and retreated again (v1a26 39:23: 136 units at six posts, 50 at one point,
                     // against `n=1` in the body on retreat; 43,498 metal lost in the next minute)
-                    ("defend" | "intercept" | "retreat", _) => (base_loss(self.h) / self.h.max(1.0 / FPS), army_m),
+                    // it holds off its own metal's worth of their army, no more: over our metal alone, the smaller the body
+                    // the more of the whole base each member read as holding, and with nobody in it 10 billion. v1a110 (4v4,
+                    // Salt Reef) 10:39-10:52: 344-1,173 metal at home against 10,861, four Pawns took five extractors in our
+                    // base and the hunts were refused at `away=1854-2885`; 12,714 hunts of the game on this price alone
+                    ("defend" | "intercept" | "retreat", _) => (base_loss(self.h) / self.h.max(1.0 / FPS), army_m.max(their_army_m)),
                     _ => (0.0, army_m),
                 };
                 // a retreat runs, each as fast as it can; a fight is taken in formation, every member at its place when the

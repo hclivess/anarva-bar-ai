@@ -30,6 +30,55 @@ thread_local! {
     static LABS: std::cell::RefCell<Vec<AllyLab>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The constructors our AIs asked an ally's lab for and have not got yet
     static ORDERS: std::cell::RefCell<Vec<Order>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// What each of our AIs would order of an ally's lab of the tier above, had an ally one
+    static WISHES: std::cell::RefCell<Vec<Wish>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The constructors a team would order of a lab of the tier above its own, no ally having one yet
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Wish {
+    pub ally: i32,
+    pub team: i32,
+    pub frame: i32,
+    /// what they gain that team over their cost, at metal's face value, and the metal they take of a lab's time
+    pub worth: f32,
+    pub metal: f32,
+}
+
+/// Tells our allies what `w.team` would order. What it told last is over
+fn wish(w: Wish) {
+    WISHES.with(|v| {
+        let mut v = v.borrow_mut();
+        v.retain(|x| (x.ally, x.team) != (w.ally, w.team) && x.frame <= w.frame);
+        v.push(w);
+    });
+}
+
+/// What `team`'s allies would order of a lab of the tier above as numbers, two a team: the worth and the metal. One told
+/// longer ago than two decision rounds is a team's that died
+pub fn wishes(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+    WISHES.with(|v| {
+        v.borrow()
+            .iter()
+            .filter(|x| x.ally == ally && x.team != team && x.frame <= frame && frame - x.frame <= 2 * army::REDECIDE_FRAMES)
+            .flat_map(|x| [f64::from(x.worth), f64::from(x.metal)])
+            .collect()
+    })
+}
+
+/// What a lab gains our allies by the constructors they `wish` for (worth, metal), in the metal of lab time (`room`) our
+/// own metal leaves it: the ones worth the most for that time first, the last in part
+pub fn wished(wish: &[(f32, f32)], room: f32) -> f32 {
+    let mut by: Vec<(f32, f32)> = wish.iter().copied().filter(|w| w.0 > 0.0 && w.1 > 0.0).collect();
+    by.sort_by(|a, b| (b.0 / b.1).total_cmp(&(a.0 / a.1)));
+    let mut room = room.max(0.0);
+    let mut sum = 0.0;
+    for (worth, metal) in by {
+        let part = (room / metal).min(1.0);
+        sum += worth * part;
+        room -= metal * part;
+    }
+    sum
 }
 
 /// A lab as its team tells it to its allies
@@ -323,13 +372,15 @@ impl Brain {
     /// a team that died tells no more, and its last word would stay
     fn read_labs(&mut self, g: &Game) {
         let (ally, team, frame) = (g.ally, g.team, g.frame);
-        let (l, o) = {
+        let (l, o, w) = {
             let _reader = crate::cause::Reader::new();
             (
                 crate::tape::shared(g.id, &format!("Anv_allyLabs {ally}"), || labs(ally, team, frame)),
                 crate::tape::shared(g.id, &format!("Anv_allyOrders {ally}"), || orders(ally, team, frame)),
+                crate::tape::shared(g.id, &format!("Anv_allyWishes {ally}"), || wishes(ally, team, frame)),
             )
         };
+        self.ally_wishes = w.as_chunks::<2>().0.iter().map(|c| (c[0] as f32, c[1] as f32)).collect();
         self.ally_labs = l
             .as_chunks::<10>()
             .0
@@ -363,6 +414,61 @@ impl Brain {
                 begun: false,
             })
             .collect();
+    }
+
+    /// Whether an ally has a lab of the tier above `d` is of, or is building one: its constructors are ordered there
+    fn ally_above(&self) -> bool {
+        self.ally_labs.iter().any(|l| self.def(l.def).is_some_and(|d| self.tier_above(d)))
+    }
+
+    /// Tells our allies what the constructors of a lab of the tier above would gain us, so whoever weighs such a lab counts
+    /// them (`asked_of`). The lab is any our builders can put up, its constructors walking from the nearest ally's base;
+    /// the metal is what comes in over the horizon. Nothing is wished for with such a lab of ours or an ally's there or coming
+    fn tell_wish(&self, g: &Game, eco: &econ::Eco) {
+        let h = self.horizon(g);
+        // (one of ours standing already: no lab is a tier above it, `tier_above`)
+        let labs: std::collections::BTreeSet<i32> = if self.ally_above() {
+            Default::default()
+        } else {
+            let of = |o: &crate::world::Own| self.def(o.def).filter(|d| o.done && d.builder && d.mobile);
+            self.world.own.values().filter_map(of).flat_map(|d| d.options.iter().copied()).collect()
+        };
+        // at metal's face value, as an order's worth is
+        let face = econ::Eco { p_m: eco.p_m.min(1.0), ..eco.clone() };
+        let far = self.world.ally_home.iter().filter(|x| *x.0 != g.team).map(|x| x.1.d2(&self.home)).fold(f32::INFINITY, f32::min);
+        let best = labs
+            .into_iter()
+            .filter_map(|l| self.def(l).filter(|d| d.factory && !d.mobile && self.tier_above(d)))
+            .flat_map(|l| l.options.iter().map(move |&o| (l, o)))
+            .filter_map(|(l, o)| self.def(o).filter(|c| c.mobile && c.builder && !c.is_armed() && c.speed > 0.0).map(|c| (l, c)))
+            .filter(|_| far.is_finite())
+            .map(|(l, c)| {
+                // along: from an ally's base to ours, for a lab not yet placed
+                let stream = self.constructor_stream(g, &face, l, self.home, c, far / c.speed);
+                let cost = c.value(self.defs.e_per_m);
+                let (v, m, _) = worth_buying(&stream, cost, [c.cost_m, c.cost_e], eco.m_inc * h, eco.e_inc * h);
+                (v - cost * m / c.cost_m.max(f32::EPSILON), m, c.id)
+            })
+            .fold((0.0, 0.0, -1), |a, x| if x.0 > a.0 { x } else { a });
+        wish(Wish { ally: g.ally, team: g.team, frame: g.frame, worth: best.0, metal: best.1 });
+        if best.0 > 0.0 {
+            g.log(&format!(
+                "[ANV-TEAM] f={} wish {} worth={:.0} metal={:.0} allies={:?}",
+                g.frame, self.def(best.2).map_or("?", |d| d.name.as_str()), best.0, best.1, self.ally_wishes
+            ));
+        }
+    }
+
+    /// What a lab `d` of ours gains our allies, whose constructors it makes in the lab time worth `room` metal that our own
+    /// metal leaves idle; they pay for them. Weighed for us alone, a team's Advanced Vehicle Plant stood 2,000-14,000
+    /// below nothing from 1:43 to 11:42 in v1a109 (4v4, Angel Crossing), each of the four teams finding the same, and the
+    /// side's extractors went 26 against 34 at 10:00 to 20 against 55 with one upgraded all game. With one there or
+    /// coming, an ally orders there and a second is worth nothing to them
+    pub fn asked_of(&self, d: &Def, room: f32) -> f32 {
+        if !self.tier_above(d) || self.ally_above() {
+            return 0.0;
+        }
+        wished(&self.ally_wishes, room)
     }
 
     /// Asks an ally's lab of a tier above ours for the constructor that gains us the most over its cost. In v1a96 (4v4,
@@ -584,6 +690,7 @@ impl Brain {
         }
         self.shared_at = Some(g.frame);
         self.read_labs(g);
+        self.tell_wish(g, &eco);
         self.buy(g, &eco);
         // what pays an ally's lab this round is not given away as well
         if self.pay(g, &eco) || eco.spare.iter().all(|&x| x < 1.0) {
@@ -624,6 +731,30 @@ impl Brain {
 #[cfg(test)]
 mod team_tests {
     use super::*;
+
+    /// v1a109's advanced lab: three allies wish for constructors, and an idle lab counts all of them
+    #[test]
+    fn a_lab_counts_what_its_allies_would_order() {
+        assert_eq!(wished(&[(3000.0, 500.0), (2000.0, 500.0), (0.0, 0.0)], 2000.0), 5000.0);
+    }
+
+    /// The opposite: a lab our own metal keeps busy has no time for them, and one with time for one takes the best
+    #[test]
+    fn a_lab_with_no_time_left_gains_the_allies_nothing() {
+        assert_eq!(wished(&[(3000.0, 500.0)], 0.0), 0.0);
+        assert_eq!(wished(&[(2000.0, 500.0), (3000.0, 500.0)], 750.0), 4000.0);
+    }
+
+    /// Each ally's last word counts, never our own, and none after its team has gone silent
+    #[test]
+    fn a_wish_is_told_to_the_others_and_ends() {
+        let w = |team, frame, worth| Wish { ally: 91, team, frame, worth, metal: 500.0 };
+        wish(w(1, 300, 10.0));
+        wish(w(2, 300, 20.0));
+        wish(w(2, 600, 30.0));
+        assert_eq!(wishes(91, 1, 600), vec![30.0, 500.0]);
+        assert_eq!(wishes(91, 3, 901), vec![30.0, 500.0]);
+    }
 
     // v1a97, 14:00: one team at 0 metal, its jobs short; the others hold 888, 862 and 650 that nothing of theirs uses
     #[test]

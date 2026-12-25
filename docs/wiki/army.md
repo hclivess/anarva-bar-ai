@@ -689,3 +689,11 @@ One place decides which building is bombed, by which kind, by how many, and what
 rs078, rs084, rs087, rs089-rs091, rs094, rs099, rs108, rs115, rs117, rs123-rs125, rs142, rs144, rs174, rs180, rs184,
 rs186-rs188, rs191, rs200, rs203, rs208-rs210, rs213, rs216-rs219, rs226-rs230, rs236, rs238-rs241, rs243, rs244, rs248,
 rs251-rs253, rs255, rs257-rs259, rs264, rs266.
+
+## What a hunt costs the army at home
+
+`Brain::hunt` refuses a raider when what stopping it saves is less than the hunt's fight and the hunters' time away (`away=`).
+Its hunters are only fighters that can hurt the raider (`that_hurt`). A hunter's time away is its walk out, the kill and the
+walk back, never longer than the walk out (`way_back`). A second of it costs the hunter's share of what the body at home holds
+off (`body_share`, over the larger of the two armies), nothing where there is no body. Before (v1a110) the emptier the base,
+the dearer each hunter, and 2,796 hunts were priced over 100,000.

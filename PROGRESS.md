@@ -7,6 +7,56 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: v1a110 lost at 40:02; raiders in our base were left alone at a wrong price
+
+Salt Reef 1.1, four Cortex against four Armada BARb hard_aggressive, code 4a9f7ae. Our longest 4v4 so far (v1a105 35:07).
+
+- **Result:** lost 209,413 metal (plain metal cost), 88,252 of it after 35:00. Commanders died at 18:28 (T3, Stout), 31:14
+  (T2) and 37:49 (T1); T0 was last.
+- **Extractors ours/theirs, basic and advanced:** 5:00 28/26, 10:00 42/40, **15:00 27/58**, 20:00 25/70, 25:00 21/77,
+  29:00 20/80.
+- **24 extractors lost from 10:00 to 15:00, 16 of them to Pawns (10) and Rovers (6)**, most inside our own base. One Rover
+  (#9956) killed three; stopping it was forecast to save 5 to 20.
+- **Advanced extractors:** 29 orders, 16 built (T0 8, T1 7, T2 1, T3 0). In v1a106 to v1a109 one in all.
+- **Not shared:** all four teams ordered their own Advanced Vehicle Plant (8:26, 9:39, 11:07, 11:49). T1's stood at 13:25, T2's
+  at 16:33, T0's at 18:46, T3's never. T0 ordered first, but `[ANV-PRIO]` ranked it lowest for ten minutes while T0 built 26
+  Pounders ([spectator](docs/spectator/v1a110.md)). One advanced constructor reached an ally (13:59).
+- **Largest losses:** Pounder 48,840 (222 of 224), Tzar 16,500 (10 of 11), Incisor 12,120 (101 of 101), Solar Collector 9,300
+  (62 of 79); 137 builders 25,325, 21 of them dead by 10:00, 12 of those to Falcons.
+
+**Why the raiders were left.** To 29:00, 58,859 hunts were refused as not worth it, 12,714 of them only for the hunters'
+time away from the army (`away=`), 2,796 at a price over 100,000. Three faults:
+
+1. A fighter's share of what the army at home holds off was divided by our own metal there: the emptier the base, the dearer
+   each fighter. Now over the larger of the two armies, and nothing where there is no body (`body_share`).
+2. The walk back to the army read as a billion seconds where the ground gave no way from the meeting point. It is now never
+   longer than the walk out, as a unit can come back the way it went (`way_back`). First I took fault 1 for the cause of the
+   billions; the replay disproved it (1,221 before, 1,194 after).
+3. Fighters that can't hurt the raider were sent after it: an anti-air Valiant "won" against a Rover through an aircraft in
+   its pack, and a hunt doing no damage never ends (1,539 prices over 100,000 left after 1 and 2). Now only who can hurt it
+   is one of its hunters (`that_hurt`).
+
+| v1a110's four teams replayed to 15:00 | before | 1 fixed | 1 and 2 | all three |
+|---|---|---|---|---|
+| hunts refused as not worth it | 23,359 | 20,273 | 20,555 | 15,578 |
+| of them for the time away alone | 6,425 | 2,967 | 3,371 | 4,565 (up again: hunts refused for more than one reason before) |
+| of them priced over 100,000 | 1,221 | 1,194 | 1,539 | 81 |
+
+A replay can't show how such a hunt ends, as the recorded units don't follow the new orders. The next real game does. Still
+open: `saved=` is far too low for a raider that goes on to kill (5 to 20 for three extractors), and about 50,000 hunt lines
+in 15 minutes, most of them the enemy's main army weighed one unit at a time.
+
+**The advanced lab** (same commit, first seen on v1a109):
+
+- A lab short of energy was struck out before it was weighed; it is now weighed with its energy (`tier_options`). Replayed on
+  v1a109 to 15:00, the `labs held: energy` lines went from 12, 7, 11 and 10 to none, but no lab was ordered: its own value was
+  below nothing (T2 3:52 v=-10,187).
+- That value left the allies out. Each team now tells what advanced constructors from an ally's lab would be worth to it
+  (`tell_wish`), and a lab counts those orders as far as its build time has room (`asked_of`); nothing where an ally has or
+  builds one. In v1a109's replay T1 asked for 31,493 on 4,400 metal at 2:24, T2 28,901. **Its effect is not measured:** teams
+  are replayed apart, so each read no allies (`asked=0`).
+- Not checked: the whole test set, the gate, `perf_check`. The three wish tests were not seen failing without the change.
+
 ## 2026-12-25: v1a109 lost at 23:48; Tidal Generators were never asked about walls
 
 Angel Crossing 1.5.1, four Armada against four Cortex BARb hard_aggressive, code f13a56b. Spectator's page:

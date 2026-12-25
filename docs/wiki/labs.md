@@ -354,3 +354,11 @@ flowchart TD
     click Look "#scouting"
     click Force "#army"
 ```
+
+## An advanced lab counts what allies would order
+
+Each team tells its allies what advanced constructors would be worth to it (`Brain::tell_wish`, `[ANV-TEAM] wish`). A team
+weighing a lab of a higher tier than any it has adds the best of those orders, worth per metal first, as far as the lab has
+build time left over its own flow (`Brain::asked_of`, `asked=` in the lab's note), later the longer the lab takes to stand. It
+adds nothing where an ally has or builds such a lab: orders go to that one (`buy`, `pay`). A lab short of energy is weighed
+with the energy buildings it needs and not struck out beforehand (`tier_options`).

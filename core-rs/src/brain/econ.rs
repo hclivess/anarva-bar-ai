@@ -5673,6 +5673,8 @@ impl Brain {
         // short ... thrown away ... energy 9424: spending: ...,armalab,...`): the metal store at 0 from 5:00 to 10:00,
         // the army 324 -> 174, the lab standing only at 9:06
         let mut held: (Vec<i32>, String) = (vec![], String::new());
+        // the ones paid in time and short of energy alone, and by how much
+        let mut late: (Vec<i32>, String) = (vec![], String::new());
         if ours > 0.0 && next.is_finite() {
             let theirs = self.world.enemies.values().filter_map(|e| self.def(e.def)).map(tier).fold(0.0, f32::max);
             // the seconds our lab takes to stand with every builder of ours on it, as a player puts the commander and
@@ -5794,7 +5796,10 @@ impl Brain {
                         with_threat(v),
                     ));
                 }
-                held = (up.clone(), format!("; tier-{next:.0} labs held: energy {short:.0} short at {t} s"));
+                // otherwise it stays among what the shortage below weighs, with the energy that pays it (`tier_options`)
+                if held.0.is_empty() {
+                    late = (up.clone(), format!("; tier-{next:.0} labs with their energy: {short:.0} short at {t} s"));
+                }
             }
             if due && stand < self.h && lab_e.is_none() {
                 let v: Vec<i32> = up.iter().copied().filter(|&i| self.def(i).is_some_and(|d| tier(d) == next)).collect();
@@ -5971,13 +5976,8 @@ impl Brain {
         } else {
             return None;
         };
-        let mut v = v;
-        let why = if v.iter().any(|i| held.0.contains(i)) {
-            v.retain(|i| !held.0.contains(i));
-            why + &held.1
-        } else {
-            why
-        };
+        let (v, was_held, was_late) = tier_options(v, &held.0, &late.0, || pick(&is_energy), thrown_e > 0.0);
+        let why = why + if was_held { &held.1 } else { "" } + if was_late { &late.1 } else { "" };
         if v.is_empty() {
             return None;
         }
@@ -17130,6 +17130,53 @@ mod fight_over_leave_tests {
     #[test]
     fn a_walk_into_their_army_is_left() {
         assert!(!fight_over_leave(276_857.0, 0.0, 0.0, 18_346.0));
+    }
+}
+
+/// What a builder weighs, of the options `v` that answer a shortage: without the next tier's labs that can't stand within
+/// the horizon (`held`), and with the energy producers beside one that only waits for energy (`late`), unless energy is
+/// thrown away (`thrown`: more of it is not what is lacked). The lab then goes behind what pays it (`e_late`), or not at
+/// all where other work is worth more. Gives the options, and whether a held and a late lab were among them.
+/// A late lab was struck out like a held one, so with metal short, the very time a player goes up for the better
+/// extractors, it was never weighed: v1a109, about 65 looks to 15:41 on 16-65 energy short, no advanced lab stood and
+/// 26 extractors against 34 at 10:00 became 20 against 55 at 15:00
+fn tier_options(mut v: Vec<i32>, held: &[i32], late: &[i32], energy: impl FnOnce() -> Vec<i32>, thrown: bool) -> (Vec<i32>, bool, bool) {
+    let was = v.len();
+    v.retain(|i| !held.contains(i));
+    let was_held = v.len() < was;
+    let was_late = v.iter().any(|i| late.contains(i));
+    if was_late && !thrown {
+        for e in energy() {
+            if !v.contains(&e) {
+                v.push(e);
+            }
+        }
+    }
+    (v, was_held, was_late)
+}
+
+#[cfg(test)]
+mod tier_option_tests {
+    use super::*;
+
+    const MEX: i32 = 1;
+    const LAB: i32 = 2;
+    const SOLAR: i32 = 3;
+
+    /// v1a109 9:35, metal short: the lab for the better extractors, 29 energy short, stays, with a Solar to pay it
+    #[test]
+    fn a_lab_short_of_energy_alone_is_weighed_with_its_energy() {
+        assert_eq!(tier_options(vec![MEX, LAB], &[], &[LAB], || vec![SOLAR], false), (vec![MEX, LAB, SOLAR], false, true));
+        // energy thrown away: no producer is added
+        assert_eq!(tier_options(vec![MEX, LAB], &[], &[LAB], || vec![SOLAR], true), (vec![MEX, LAB], false, true));
+    }
+
+    /// The opposite, v1a109 11:47: paid in 519 s against a horizon of 417, the lab stays out; and with no lab among the
+    /// options nothing is added to them
+    #[test]
+    fn a_lab_that_cannot_stand_in_time_stays_out() {
+        assert_eq!(tier_options(vec![MEX, LAB], &[LAB], &[], || vec![SOLAR], false), (vec![MEX], true, false));
+        assert_eq!(tier_options(vec![MEX], &[], &[LAB], || vec![SOLAR], false), (vec![MEX], false, false));
     }
 }
 

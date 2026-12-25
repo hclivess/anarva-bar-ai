@@ -1117,6 +1117,8 @@ pub struct Brain {
     /// Our allies' labs and what they ask of ours, as last read (`Brain::read_labs`)
     pub ally_labs: Vec<team::AllyLab>,
     pub ally_orders: Vec<team::Order>,
+    /// what each ally would order of a lab of the tier above, had one of us one: worth, metal (`asked_of`)
+    pub ally_wishes: Vec<(f32, f32)>,
     /// lab of ours -> the ally it builds a constructor for, and which (`team::taken`)
     pub for_ally: BTreeMap<i32, (i32, i32)>,
     /// the constructor we asked an ally's lab for, and the metal and energy still owed to its team
@@ -2182,6 +2184,7 @@ impl Brain {
             shared_at: None,
             ally_labs: Vec::new(),
             ally_orders: Vec::new(),
+            ally_wishes: Vec::new(),
             for_ally: BTreeMap::new(),
             bought: None,
             owed: None,

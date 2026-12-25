@@ -376,6 +376,10 @@ impl Brain {
                 // - and what its eyes show, if no lab of ours makes one yet (`eye_info`: v1a52 never saw their base, 26
                 // minutes of `bases=0/1`)
                 let (eyes_v, eyes_note) = self.eye_info(d, left, h, eco.p_m);
+                // - and what our allies would order of it, in the lab time our own metal leaves (`asked_of`): at the price
+                // our own output is at, and later by the time to its first unit
+                let asked = self.asked_of(d, (dm - flow).max(0.0) * left) * (-(tt + tb) / h.max(f32::EPSILON)).exp();
+                let made = made + asked * eco.p_m.max(1.0);
                 let v = made + eyes_v - kept - cost_left - e_bought;
                 // - and a lab like one we have is one way to put that metal into the same units: build power at the one we
                 // have is the other, a construction turret any builder of ours can put beside it (the same draw a unit of
@@ -487,7 +491,7 @@ impl Brain {
                     } else {
                         0.0
                     };
-                    (made_f + eyes_v - kept_f - cost_left).min(alt + eyes_v - cost_left)
+                    (made_f + asked + eyes_v - kept_f - cost_left).min(alt + eyes_v - cost_left)
                 } else {
                     v
                 };
@@ -511,7 +515,7 @@ impl Brain {
                         planned_e = (dm, de);
                     }
                 }
-                let note = format!("[{lab_note} frame={done_part:.2} alt={alt:.0} ours={ours_out:.0} tur={turret:.2} cost={cost_left:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}]", b.build_speed + spare, split_own, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                let note = format!("[{lab_note} asked={asked:.0} frame={done_part:.2} alt={alt:.0} ours={ours_out:.0} tur={turret:.2} cost={cost_left:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}]", b.build_speed + spare, split_own, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
                 out.push(Pick {
                     def: opt,
                     pos,
