@@ -7,6 +7,26 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a lab's unit is built at the pace its energy pays
+
+The shared Advanced Bot Lab of sim lab5 stood from 10:37 and made two Ballistas to 20:00 and no Advanced Construction Bot.
+
+- **Found:** the energy decision asked for a unit only at the power of the lab and all its helpers. With the commander and a
+  constructor on it (600 power) an Advanced Construction Bot took 6,900 energy in 19 s, 360 a second on 140-290 made, so 1,000-1,200
+  in store ran out after 3 s and it was refused, 407 times in the game. The forecast's arithmetic was right (84-354 energy
+  short, the median by kind). At the lab's own 200 power it takes 120 a second.
+- **Changed:** `e_unit` asks full help first, then the pace without the helpers the high/low switch can hold back (`yields`,
+  `paid_secs`). The order finds the fastest pace paid by halving and books that one. `priorities` already put helpers whose draw doesn't
+  fit on low. Construction Turrets are never switched, so theirs stays counted in full (sim es10).
+- **Practice game lab6** (lab5's setup and seed, one game): three Advanced Construction Bots, one each for T3 (15:09), T0 (16:13) and T1 (19:01),
+  and the first Advanced Metal Extractor at 17:43; lab5 had none. Energy refusals logged 25,623 -> 7,419. The advanced lab stood later, 14:15 against 10:37; why
+  is not looked into.
+- **Not helped:** extractors. The side had 8 at 5:00 and 5 at 20:00 (lab5 8 and 4), and built three more after 3:00.
+- **Builders lost to aircraft** (counted the same day, not fixed): lab4 8 of 21, lab5 14 of 38, v1a108 3/26, v1a109 4/74, v1a110 38/123,
+  v1a111 9/26, v1a112 4/83, v1a113 28/195, v1a114 4/37.
+- Run: the two new tests (`paid_secs_tests`; the first fails on the old rule), the comment gate. Not run: the full tests, `gate.py`,
+  `perf_check`, a real game.
+
 ## 2026-12-25, late: no advanced lab at a loss beside an ally's
 
 Practice 4v4s in memory on v1a114's Pinewood Derby tape, 4 Legion v 4 BARb `hard_aggressive`, 20 minutes, one seed each. They

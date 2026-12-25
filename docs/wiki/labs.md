@@ -382,3 +382,9 @@ with the energy buildings it needs and not struck out beforehand (`tier_options`
 - **Useful fire** (`useful_share`, army.rs, read by `force_value_t`): a kind that can't hurt all of theirs deals no more than the
   health of what it can hurt, those we already have included. A Noctua keeps its worth against aircraft and has none against
   ground units alone. A kind that hits everything is unchanged.
+
+**A unit's energy and its pace** (`Brain::e_unit`, `paid_secs`). A lab's unit is begun only where the forecast's energy pays it. It is asked
+first with every helper on it; short, the running work worth less gives up its energy (`gives_way`); still short, it is asked at a slower pace,
+down to the lab's power without the helpers the high/low switch can hold back. Construction Turrets are never switched and always count.
+Refused even then, the unit waits (`[ANV-EWAIT]`). Until 2026-12-26 only full help was asked, and sim lab5's shared advanced
+lab stood idle for ten minutes.

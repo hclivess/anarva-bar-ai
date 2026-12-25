@@ -253,10 +253,15 @@ impl Brain {
     /// seconds, at `worth` per metal: short on the forecast, it is asked again with the energy of the running work worth
     /// less, which `priorities` puts on low for it. v1a106: the team's one Advanced Vehicle Plant had an Advanced
     /// Construction Vehicle refused 211 times in 4 minutes, 67-400 energy short, beside a Janus and a jammer worth less, with
-    /// up to 3,316 metal in store, and died without one. A unit worth less than what runs waits as before
+    /// up to 3,316 metal in store, and died without one. A unit worth less than what runs waits as before.
+    /// Short with every helper on it, it is asked at the pace its energy pays (`paid_secs`), down to the lab's power with
+    /// the help the switch can't hold back (`yields`): `priorities` puts the helpers whose draw doesn't fit on low. Asked
+    /// only at full help, the side's one Advanced Bot Lab with the commander and a constructor on it (600 power, 360
+    /// energy a second for an Advanced Construction Bot on 140-290 made) held every unit for ten minutes but two
+    /// Ballistas, 1,000-1,500 energy in store (sim lab5 #2368, 10:37-20:00)
     pub(crate) fn e_unit(&self, g: &Game, lab: i32, d: &crate::defs::Def, at: (f32, f32, f32), worth: f32, rate: f32, book: bool) -> Option<(usize, f32)> {
         let (from, freed, secs) = at;
-        let short = self.e_decide(g, lab, d.id, from, freed, secs, d.cost_e, rate, book)?;
+        self.e_decide(g, lab, d.id, from, freed, secs, d.cost_e, rate, book)?;
         // one row a frame: its builders' draws together against what it still takes
         let mut work: BTreeMap<(i32, u32), (f32, f32, f32)> = BTreeMap::new();
         for o in self.world.own.values().filter(|o| o.done && o.id != lab && !matches!(o.job, Job::Assist(t) if t == lab)) {
@@ -271,11 +276,34 @@ impl Brain {
             row.1 += w.cost_e * b.build_speed / w.build_time.max(f32::EPSILON);
         }
         let work: Vec<_> = work.into_values().collect();
-        let given = gives_way(&work, worth, from, secs);
-        if given <= 0.0 {
-            return Some(short);
+        // the unit over `secs`, with what the work worth less gives up in that time
+        let ask = |secs: f32, book: bool| {
+            let given = gives_way(&work, worth, from, secs);
+            self.e_decide(g, lab, d.id, from, freed + given, secs, d.cost_e, rate, book)
+        };
+        // (no power is less than the lab's own)
+        let own = self.world.own.get(&lab).and_then(|o| self.def(o.def)).map_or(0.0, |l| l.build_speed);
+        let power = d.build_time / secs.max(f32::EPSILON);
+        let slow = d.build_time / (power - self.yields(lab)).max(own).min(power).max(f32::EPSILON);
+        match paid_secs(secs, slow, book, |s| ask(s, false)) {
+            // (booked at the pace it was found payable at, so every later draw of the round counts that one)
+            Ok(s) if book => ask(s, true),
+            Ok(_) => None,
+            Err(short) => Some(short),
         }
-        self.e_decide(g, lab, d.id, from, freed + given, secs, d.cost_e, rate, book)
+    }
+
+    /// The build power on lab `lab` that the high/low switch can hold back: the builders helping it on a job of command's
+    /// (`priorities`). A Construction Turret is never switched, so its draw stays counted in full: four of them beside a
+    /// Bot Lab at 110 energy a second made it 700, and the store ran out at 12:46 (sim es10 f=22500)
+    fn yields(&self, lab: i32) -> f32 {
+        self.world
+            .own
+            .values()
+            .filter(|o| o.done && matches!(o.job, Job::Assist(t) if t == lab) && self.commander(o.id) == "job")
+            .filter_map(|o| self.def(o.def))
+            .map(|b| b.build_speed)
+            .sum()
     }
 
     /// Which builders and labs build first when we are short: BAR's high/low switch (`unit_builder_priority.lua`). A low
@@ -819,6 +847,30 @@ pub(crate) fn fits(used: [f32; 2], d: [f32; 2], budget: [f32; 2]) -> bool {
     (0..2).all(|r| d[r] <= 0.0 || used[r] + d[r] <= budget[r])
 }
 
+/// The seconds a lab's unit is built in that the energy pays (`Brain::e_unit`), from `fast` with all its help to `slow`
+/// with the help that can be held back left out; `short(secs)` is what it lacks at a pace. `fast` where that is paid, else
+/// `slow`, or what is lacking even then. With `best` the fastest pace paid, found by halving to the second: only the order
+/// itself needs it, a pick only whether there is one
+fn paid_secs(fast: f32, slow: f32, best: bool, mut short: impl FnMut(f32) -> Option<(usize, f32)>) -> Result<f32, (usize, f32)> {
+    let Some(lack) = short(fast) else { return Ok(fast) };
+    if slow <= fast {
+        return Err(lack);
+    }
+    if let Some(lack) = short(slow) {
+        return Err(lack);
+    }
+    let (mut no, mut yes) = (fast, slow);
+    while best && yes - no > 1.0 {
+        let mid = (no + yes) / 2.0;
+        if short(mid).is_some() {
+            no = mid;
+        } else {
+            yes = mid;
+        }
+    }
+    Ok(yes)
+}
+
 /// The energy a second that running work gives up over the `secs` from `from` on to a unit worth `worth` per metal: of each
 /// (its worth, its draw a second, the energy it still takes), that of the ones worth less, and no more than each has left
 /// by then (`Brain::e_unit`)
@@ -991,6 +1043,35 @@ mod high_low_tests {
         // and what is built of metal alone runs beside it while the metal pays both
         let both = [(MOHO, false, 4.0), ([5.0, 0.0], false, 1.0), (MEX, false, 0.5)];
         assert_eq!(high_low(&both, [20.0, 100.0]).0, [false, false, true]);
+    }
+}
+
+#[cfg(test)]
+mod paid_secs_tests {
+    use super::paid_secs;
+
+    /// What a unit of 6,900 energy lacks built over `secs` on `inc` spare a second and `sto` in store
+    fn lacks(secs: f32, inc: f32, sto: f32) -> Option<(usize, f32)> {
+        let short = 6900.0 - inc * secs - sto;
+        (short > 0.0).then_some((secs as usize, short))
+    }
+
+    /// An Advanced Construction Bot at 600 power takes 19 s, at the lab's own 200 58 s: on 110 spare a second and 1,200 in
+    /// store it is made at the slower pace, never held (sim lab5 #2368 f=24961)
+    #[test]
+    fn a_unit_short_at_full_help_is_built_slower() {
+        let s = paid_secs(19.2, 57.5, true, |s| lacks(s, 110.0, 1200.0)).unwrap();
+        assert!((51.8..=52.9).contains(&s), "the fastest pace paid: {s}");
+        assert_eq!(paid_secs(19.2, 57.5, false, |s| lacks(s, 110.0, 1200.0)), Ok(57.5), "a pick asks only if there is one");
+    }
+
+    /// One the energy pays at full help is not slowed, and one it can't pay at the lab's own pace is still refused, as is
+    /// one whose help can't be held back (the stalls of sims bs2 and es10)
+    #[test]
+    fn a_real_shortage_is_still_refused() {
+        assert_eq!(paid_secs(19.2, 57.5, true, |s| lacks(s, 400.0, 1200.0)), Ok(19.2));
+        assert!(paid_secs(19.2, 57.5, true, |s| lacks(s, 20.0, 1200.0)).is_err());
+        assert!(paid_secs(19.2, 19.2, true, |s| lacks(s, 110.0, 1200.0)).is_err());
     }
 }
 
