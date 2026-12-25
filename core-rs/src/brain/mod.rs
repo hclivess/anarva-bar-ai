@@ -726,6 +726,8 @@ pub struct Brain {
     /// The building being priced on its own ground: the frame a builder stands at (`builds_on`, true) or the site it
     /// walks to (`weigh_free`, false). It is the site of its kind for that one question
     pub frame_up: std::cell::Cell<Option<(i32, Vec3, bool)>>,
+    /// how long an extractor of ours stands before it is lost, and the frame it was read at (`mex_life`)
+    pub mex_life_at: std::cell::Cell<Option<(i32, f32)>>,
     /// set while a job under way is priced for a new foe: its fire on the way counts whatever the job is worth now
     pub foe_asked: std::cell::Cell<bool>,
     /// The commander's jobs as last weighed that carried a risk from foes out of sight (`Brain::jobs`): what a new radar can make safer
@@ -2005,6 +2007,7 @@ impl Brain {
             pick_at: (Vec3::default(), 0.0),
             pick_cut: None,
             frame_up: Default::default(),
+            mex_life_at: Default::default(),
             foe_asked: Default::default(),
             com_trips: Default::default(),
             walk_off: Default::default(),

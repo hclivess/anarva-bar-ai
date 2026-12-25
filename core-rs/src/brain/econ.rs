@@ -1511,6 +1511,63 @@ pub(super) fn frame_deal(kept: f32, paid: f32, value: f32, (reach, tt, tb): (f32
     (kept * w, paid * w + value * done * (1.0 - w), w)
 }
 
+/// The seconds stood by what still stands and by what fell, over how many fell (one at the least: the next, now)
+fn stood_per_loss(stand: impl Iterator<Item = f32>, fell: impl Iterator<Item = f32>) -> f32 {
+    let (n, s) = fell.fold((0usize, 0.0f32), |(n, s), x| (n + 1, s + x));
+    (stand.sum::<f32>() + s) / n.max(1) as f32
+}
+
+/// The seconds of `rest` (what is left once a raider could be at a spot) an extractor brings metal where we don't hold it:
+/// it stands until they do come, `life` seconds in the mean (`Brain::mex_life`), or we win it back for `again` seconds,
+/// whichever is more. `there`: a tower or a defender of theirs has the spot already, so nothing stands there.
+/// Reckoned as taken the second a raider could be there, a free spot read `kept=0/745 safe=0` and Wind Turbines worth
+/// nothing went up in its place: no extractor finished from 1:29 to 5:02 by four teams (v1a107, Pinewood Derby), one per
+/// winner at 2:00-5:00 there
+pub(crate) fn unheld_secs(life: f32, rest: f32, again: f32, there: bool) -> f32 {
+    if there || life <= 0.0 {
+        return again;
+    }
+    (life * (1.0 - (-rest / life).exp())).max(again)
+}
+
+/// How many of `open` lie nearer to a builder at `from` than `at` does: those it builds first
+fn first_nearer(open: &[Vec3], from: Vec3, at: Vec3) -> usize {
+    let d = from.d2(&at);
+    open.iter().filter(|p| from.d2(p) < d).count()
+}
+
+#[cfg(test)]
+mod stood_tests {
+    use super::{first_nearer, stood_per_loss, unheld_secs};
+    use crate::game::Vec3;
+
+    // v1a107 T0 1:41: two extractors stood some 80 s, none lost, nothing of ours at the spot: its 75 metal is repaid
+    #[test]
+    fn a_free_spot_is_not_lost_the_second_a_raider_could_be_there() {
+        let life = stood_per_loss([92.0, 45.0].into_iter(), [].into_iter());
+        assert!(unheld_secs(life, 660.0, 0.0, false) > 100.0);
+    }
+
+    // the opposites: under their gun nothing stands, and where extractors fall in seconds the next one does too
+    #[test]
+    fn a_spot_they_have_or_where_ours_fall_at_once_is_not_worth_more() {
+        assert_eq!(unheld_secs(900.0, 660.0, 0.0, true), 0.0);
+        let life = stood_per_loss([5.0].into_iter(), [10.0, 12.0, 8.0].into_iter());
+        assert!(unheld_secs(life, 660.0, 0.0, false) < 15.0);
+        // and one won back for longer than it stands keeps that
+        assert_eq!(unheld_secs(life, 660.0, 300.0, false), 300.0);
+    }
+
+    // a constructor builds the spots nearer to it first; the one it stands beside is its own
+    #[test]
+    fn a_far_spot_waits_for_the_nearer_ones() {
+        let at = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+        let open = [at(100.0), at(500.0), at(900.0)];
+        assert_eq!(first_nearer(&open, at(0.0), at(900.0)), 2);
+        assert_eq!(first_nearer(&open, at(0.0), at(100.0)), 0);
+    }
+}
+
 #[cfg(test)]
 mod frame_tests {
     use super::frame_deal;
@@ -5393,7 +5450,11 @@ impl Brain {
 
     /// When another of our builders can first be building at `at`: a constructor we have (its walk), or the first one our
     /// lab makes (first_from_lab). What the commander builds there is worth the income it brings forward of that.
-    pub(crate) fn other_builder_at(&self, g: &Game, at: Vec3, me: i32) -> f32 {
+    /// - from when it is through with the building it is at, and has built the open spots nearer to it (`open`), one after
+    ///   another. Counted by its walk alone, a constructor at work elsewhere had every spot of the map: v1a107 (Pinewood
+    ///   Derby, 4v4), of 47 extractors the commanders left to another by 12:00, 6 were ever gone to; the four teams had 4
+    ///   extractors from 10:00 to 15:00
+    pub(crate) fn other_builder_at(&self, g: &Game, at: Vec3, me: i32, open: &[Vec3], each: f32) -> f32 {
         let have = self
             .world
             .own
@@ -5402,7 +5463,16 @@ impl Brain {
             .filter_map(|q| {
                 self.def(q.def)
                     .filter(|d| d.builder && d.mobile && !d.commander && d.speed > 0.0)
-                    .map(|d| self.walk_own(d, q.pos, at, 0.0))
+                    .map(|d| {
+                        // its building's metal over what it spends a second, walk and all (`Own::spend`), less the time since
+                        let busy = match q.job {
+                            crate::world::Job::Build { def, .. } if q.spend > 0.0 => self
+                                .def(def)
+                                .map_or(0.0, |x| (x.cost_m / q.spend - seconds(g.frame - q.job_frame)).max(0.0)),
+                            _ => 0.0,
+                        };
+                        busy + first_nearer(open, q.pos, at) as f32 * each + self.walk_own(d, q.pos, at, 0.0)
+                    })
             })
             .fold(f32::INFINITY, f32::min);
         let made = self
@@ -9308,6 +9378,23 @@ impl Brain {
                 (up * l * (1.0 - (-left / l).exp()), 1.0 - up)
             }
         }
+    }
+
+    /// How long an extractor of ours stands before they take it, as this game has shown: the seconds all of ours have stood
+    /// over how many we lost, the next loss reckoned as now while there is none. Read once a frame.
+    /// Over v1a96-v1a107 (12 real 4v4s) one was lost per 1,889 s stood to 5:00, 947 to 10:00, 626 to 15:00, 411 to 20:00;
+    /// this measure told 292, 96, 57 and 59 losses against 14, 89, 95 and 136: too fearful early, near after
+    pub(crate) fn mex_life(&self, g: &Game) -> f32 {
+        if let Some((_, l)) = self.mex_life_at.get().filter(|x| x.0 == g.frame) {
+            return l;
+        }
+        let is_mex = |def: i32| self.def(def).is_some_and(|x| x.is_mex());
+        let stand = self.world.own.values().filter(|o| o.done && is_mex(o.def)).map(|o| seconds(g.frame - o.born));
+        // (a frame that died was never standing: `spot_life` and `frame_deal` have those)
+        let fell = self.world.deaths.iter().filter(|x| x.5 >= 1.0 && is_mex(x.0)).map(|x| seconds(x.2 - x.4));
+        let l = stood_per_loss(stand, fell);
+        self.mex_life_at.set(Some((g.frame, l)));
+        l
     }
 
     /// Which raiders of a rescue that ended ran from it: alive, faster than the builder that came, and out of its reach
@@ -14693,8 +14780,10 @@ impl Brain {
             // three times a weighing: about half of `cv.spot`'s 3,574 ms (v1a42 replayed to 21:00, 27,983 weighings)
             let raid_key = (s.pos.x as i32, s.pos.z as i32, ready.to_bits(), raider.to_bits());
             let raid_at = self.memo(&self.spot_raid_cache, raid_key, "cv.raid_miss", f32::INFINITY, || {
-                self.raid_home(s.pos, ready, raider)
+                // (their defenders there: they have come already, as the builder's own job reads it, `mex_facts_at`)
+                if self.defenders(s.pos, 0.0).is_empty() { self.raid_home(s.pos, ready, raider) } else { 0.0 }
             });
+            let stands_for = self.mex_life(g);
             // the spot's value at a travel time `tt` (seconds to the spot plus the lab's build); `bound`: without the
             // rebuild, the one term that can fall as the travel grows (a spot reached too late to be raided and built
             // again owes no rebuild) - every other term falls with the travel: less time kept, more exposed
@@ -14724,8 +14813,8 @@ impl Brain {
                 let (spot_kept, spot_met) = Self::spot_odds(life, tb, left);
                 // (and on an ally's side only until the ally would take it, as the builder's job has it)
                 let spot_kept = spot_kept.min((takes - tt - tb).max(0.0));
-                let kept =
-                    (safe + (left - safe) * held + (1.0 - held) * won * again).min(spot_kept);
+                let unheld = unheld_secs(stands_for, left - safe, won * again, towered || raid_at <= 0.0);
+                let kept = (safe + (left - safe) * held + (1.0 - held) * unheld).min(spot_kept);
                 let rebuild = if again > 0.0 {
                     d.value(ev) * (1.0 - held) * won
                 } else {

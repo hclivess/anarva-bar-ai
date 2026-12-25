@@ -7,6 +7,27 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: why four teams had 4 extractors, and the fix
+
+Owner: "most importantly you ... had 4 extreactors for the entire team the whole game again" / "you will stop nothing with
+4 extractors". Measured on the picks of v1a104-107 and the losses of v1a96-107 (all real 4v4s). Not yet judged in a game.
+
+- **From 1:29 to 5:02 four teams finished no extractor** (v1a107), with open spots on their lists at a value of 0 or less;
+  Wind Turbines worth about 0 went up instead. The same-map 1v1 winners have 5-6 extractors each at 5:00.
+- **The commanders left spots to constructors who did not come.** To 12:00, spots left to another builder / ever gone to:
+  v1a104 39/15, v1a105 51/4, v1a106 31/6, v1a107 47/6. That builder was counted by its walk alone, whatever it was doing.
+- **The constructors refused them as lost at once.** A spot we don't hold was reckoned taken the second a raider could be
+  there. Really one extractor was lost per 1,889 s stood to 5:00, 947 at 5-10, 626 at 10-15, 411 at 15-20 minutes.
+- **Fix** (`unheld_secs`, `mex_life`, `other_builder_at`): an unheld spot stands as long as ours have stood per loss in this
+  game; under their tower or defenders it still yields nothing, and a spot's own record still caps it. Another builder is
+  counted from when its present building is done and the open spots nearer to it are built.
+- **The measure as a forecast,** told/real losses over the 12 games: 292/14 to 5:00, 96/89, 57/95, 59/136, 25/52, 17/34.
+  Too fearful early, up to 2.3 times too hopeful after 10:00.
+- **Corrected:** I had put the refusals down to one Tick 3,292 away. In over half of the refused samples it was the spot
+  left to a constructor.
+- **Checked:** `stood_tests` (3), two of which fail without the fix; the comment gate. **Not run:** the full tests, the gate,
+  `perf_check`, a replay, the question counts (a constructor's spots now ask for defenders once a frame each).
+
 ## 2026-12-25: v1a107, four against four on Pinewood Derby, lost at 30:00
 
 Four Cortex against four Armada BARb hard_aggressive, code f75e069. Spectator's page: `docs/spectator/v1a107.md`. Metal is

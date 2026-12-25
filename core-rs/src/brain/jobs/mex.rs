@@ -1,7 +1,7 @@
 //! The builder's mex jobs: kind `mex` of `JOB_KINDS`, weighed for each option in `Brain::jobs`.
 
 use crate::brain::Brain;
-use crate::brain::econ::{Eco, Pick, TimeOnDrop, energy_rate, exposure, frame_deal};
+use crate::brain::econ::{Eco, Pick, TimeOnDrop, energy_rate, exposure, frame_deal, unheld_secs};
 use crate::brain::jobs::{JobCtx, Then};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
@@ -80,6 +80,9 @@ impl Brain {
             // when an ally would take it: one lost to an ally says nothing of the ones past it that no ally is near)
             let mut lost: Vec<(Vec3, f32, f32, f32, f32, bool, f32)> = Vec::new();
             let lists = self.own_lists();
+            // the open spots, which a constructor builds from the nearest (`other_builder_at`), and how long one of ours stands
+            let free: Vec<Vec3> = self.spots.iter().zip(&open).filter(|(_, o)| **o).map(|(s, _)| s.pos).collect();
+            let stands_for = self.mex_life(g);
             let guard_at = |p: Vec3| lists.fighters.iter().map(|f| f.0.d2(&p)).fold(f32::INFINITY, f32::min);
             for (si, away) in near {
                 let (s, is_open) = (&self.spots[si], open[si]);
@@ -199,19 +202,21 @@ impl Brain {
                     let (spot_kept, spot_met) = Self::spot_odds(f.life, tb, left);
                     // on an ally's side it is ours only until the ally would take it: what it brings after, the team has anyway
                     let spot_kept = spot_kept.min((takes - tt - tb).max(0.0));
-                    let kept = (safe + (left - safe) * held + (1.0 - held) * won * again).min(spot_kept);
-                    (left, safe, kept, again, back, spot_kept, spot_met)
+                    // where we don't hold it, it still stands until they come for it, as ours have stood this game
+                    let unheld = unheld_secs(stands_for, left - safe, won * again, towered || f.guarded);
+                    let kept = (safe + (left - safe) * held + (1.0 - held) * unheld).min(spot_kept);
+                    (left, safe, kept, again, back, spot_kept, spot_met, unheld)
                 };
                 // (by the switch we set: it runs first where the budget pays it beside those worth more per metal; its own
                 // worth is the metal it is kept for over its cost, its risk left out)
                 let tb = self.first_secs(eco, o.id, b.build_speed, d, |t| gm * times(t).2 / d.value(ev).max(f32::EPSILON));
                 let idle = old.map_or(0.0, |od| s.metal * od.extracts * eco.p_m * tb);
-                let (left, safe, kept, again, back, spot_kept, spot_met) = times(tb);
+                let (left, safe, kept, again, back, spot_kept, spot_met, unheld) = times(tb);
                 let (raid_s, arrive) = (&f.raid, f.arrive);
                 // or with a tower of ours beside it (the pair: see `mex_facts_at`)
                 let mut pair: Option<(f32, f32, f32, f32, &Def, f32)> = None;
                 let kept_at = |first: f32, held_t: f32| {
-                    (safe + first * held + (left - safe - first).max(0.0) * held_t + (1.0 - held_t) * won * again)
+                    (safe + first * held + (left - safe - first).max(0.0) * held_t + (1.0 - held_t) * unheld)
                         .min(spot_kept)
                 };
                 // the most each tower can add, whatever the share it holds at: what it keeps is linear in that share under
@@ -274,7 +279,7 @@ impl Brain {
                 // extractor 480 from home read below its cost and left the opening too, rs171 decide f=0).
                 let _m5 = TimeOnDrop::new(self, "mex.risk");
                 let other = if b.commander {
-                    self.other_builder_at(g, s.pos, bid)
+                    self.other_builder_at(g, s.pos, bid, &free, self.con_build_secs(d))
                 } else {
                     f32::INFINITY
                 };
