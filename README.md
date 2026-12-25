@@ -86,7 +86,7 @@ moment. Every table and log is behind a title further down. All of it, and what 
 
 | Section | What it shows | From |
 |---|---|---|
-| Header | the result or the clock, the map, both sides with their factions, and in a sentence who led and since when | `[HARNESS] RESULT` and `stats`, the start script; `story.head` |
+| Header | the result or the clock, the map, both sides with their factions and BARb's level (`hard aggressive`), and in a sentence who led and since when | `[HARNESS] RESULT` and `stats`, the start script; `story.head` |
 | At m:ss | metal and energy income, army, buildings, extractors and metal killed of both sides at the moment shown, beside the players who won a 1v1 on the same map at that minute (or a line saying our library has none) | `[HARNESS] stats`, `runs/replays.db`; `winners` |
 | Largest problems | what cost us most, ranked by metal: fights lost, constructors and extractors lost, income under every same-map winner's, stalls | `story.problems` |
 | What decided it | the lead changing hands, the costliest fights and where, the first tech 2 and 3 labs; each a jump to its time | `story.moments` |
@@ -925,7 +925,8 @@ count of losses, so never more than were lost. `winners` is {which, players: [{p
 `live` the runs being played now.
 
 The sides come from the game's start script (`[teamN]` ally team and faction, `[aiN]` who plays it): ours is team 0's
-ally team, the other is the rest, each named by who plays it ("Anarva · Armada" against "BARb · Cortex", or "Anarva ×8"
+ally team, the other is the rest, each named by who plays it, an opponent AI with its level from `[options] profile=`, or "(level not recorded)"
+("Anarva · Armada" against "BARb hard aggressive · Cortex", or "Anarva ×8"
 on both sides in an Anarva 8v8, rs278). A side's numbers are the sum of its teams. With more than one Anarva the
 decisions in the log come from all of them and the page says so.
 

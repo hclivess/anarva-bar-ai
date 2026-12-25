@@ -567,6 +567,18 @@ class LivePage(unittest.TestCase):
     def seen(self, run):
         return self.live._data(run)
 
+    def test_the_page_says_which_barb_it_is(self):
+        """owner, 2026-12-25: "why doesnt it say on the page what barb it is"; and one whose script names no level is said
+        to be unknown, never passed off as one"""
+        run = self.play("level")
+        them = lambda: self.live.sides(self.live.setup(run))["them"]  # noqa: E731
+        self.assertEqual(them()["name"], "BARb (level not recorded) · Cortex")
+        with open(self.path(run, "script.txt"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.put(self.path(run, "script.txt"), text.replace(
+            "shortname=BARb;", "[options]\n{\ngame_config=1;\nprofile=hard_aggressive;\n}\nshortname=BARb;"))
+        self.assertEqual((them()["name"], them()["short"]), ("BARb hard aggressive · Cortex", "BARb"))
+
     def get(self, url):
         import json
         import threading

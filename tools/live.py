@@ -432,7 +432,8 @@ def mapfile(run):
 
 def setup(run):
     """Who plays whom, from the game's start script (`_script.txt`, the harness's copy; else `script.txt`): each team's
-    ally team, faction and the AI that plays it (its short name; a team with no AI is a player's). The page is not
+    ally team, faction, the AI that plays it (its short name; a team with no AI is a player's) and that AI's level
+    (`profile`, None where the script names none). The page is not
     always Anarva against BARb (owner, 2026-12-03, rs278: an 8v8 of Anarva against Anarva): the sides come from here."""
     teams = {}
     for fn in ("_script.txt", "script.txt"):
@@ -454,9 +455,10 @@ def setup(run):
             elif ln == "}":
                 if stack:
                     stack.pop()
-            elif "=" in ln and len(stack) == 2:
+            elif "=" in ln and (len(stack) == 2 or len(stack) == 3 and stack[2] == "options"):
                 k, v = ln.rstrip(";").split("=", 1)
-                secs[stack[1]][k.strip().lower()] = v.strip()
+                # an AI's options stand on one line, `profile=hard_aggressive;game_config=1;`
+                secs[stack[1]][k.strip().lower()] = v.split(";")[0].strip()
         for name, kv_ in secs.items():
             m = re.fullmatch(r"team(\d+)", name)
             if m:
@@ -465,14 +467,18 @@ def setup(run):
                 t["side"] = kv_.get("side", "")
         for name, kv_ in secs.items():
             if re.fullmatch(r"ai\d+", name) and kv_.get("team", "").isdigit():
-                teams.setdefault(int(kv_["team"]), {"ally": 0, "side": ""})["ai"] = kv_.get("shortname") or kv_.get("name")
+                t = teams.setdefault(int(kv_["team"]), {"ally": 0, "side": ""})
+                t["ai"] = kv_.get("shortname") or kv_.get("name")
+                t["profile"] = kv_.get("profile")
         break
     return teams
 
 
 def sides(teams):
     """The two sides of the page: `us`, the ally team of team 0 (the harness's first AI), and `them`, everyone else;
-    each named by who plays it ("Anarva ×8 · Armada", "BARb · Cortex")."""
+    each named by who plays it ("Anarva ×8 · Armada", "BARb hard aggressive · Cortex"). An opponent AI is named with its
+    level, or as not recorded: the page said only "BARb" (owner, 2026-12-25: "why doesnt it say on the page what barb
+    it is"). `short`, the charts' name for a side, leaves the level out."""
     if not teams:
         return {"us": {"name": "Anarva", "short": "Anarva", "teams": [0]},
                 "them": {"name": "enemy", "short": "enemy", "teams": [1]}}
@@ -480,13 +486,17 @@ def sides(teams):
     out = {}
     for key, members in (("us", [t for t, v in teams.items() if v.get("ally") == a0]),
                          ("them", [t for t, v in teams.items() if v.get("ally") != a0])):
-        who = {}
+        who, full = {}, {}
         for t in members:
-            n = teams[t].get("ai") or "player"
+            ai = teams[t].get("ai")
+            n = ai or "player"
             who[n] = who.get(n, 0) + 1
+            if ai and not ai.lower().startswith("anarv"):
+                n += " " + (teams[t].get("profile") or "(level not recorded)").replace("_", " ")
+            full[n] = full.get(n, 0) + 1
         fac = sorted({teams[t].get("side") for t in members if teams[t].get("side")})
-        name = " + ".join(f"{n} ×{c}" if c > 1 else n for n, c in sorted(who.items())) or ("Anarva" if key == "us" else "enemy")
-        out[key] = {"name": name + (" · " + "/".join(fac) if fac else ""), "short": name, "teams": sorted(members)}
+        told = lambda d: " + ".join(f"{n} ×{c}" if c > 1 else n for n, c in sorted(d.items())) or ("Anarva" if key == "us" else "enemy")
+        out[key] = {"name": told(full) + (" · " + "/".join(fac) if fac else ""), "short": told(who), "teams": sorted(members)}
     return out
 
 

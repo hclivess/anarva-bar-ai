@@ -7,6 +7,25 @@ and [TACTICS.md](TACTICS.md).
 
 
 
+## 2026-12-25: a real win on Angel Crossing, and the 4v4 goal
+
+- **The goal now** (owner): "keep playing vs barb hard aggressive and iterating improvements in a 4v4 on the maps that are
+  hard for anarva such as salt reef, angels crossing and the other one. learn to share t2 lab and share advanced
+  constructors, cooperate, dont forget to invest heavily into metal extractor upgrades first (build math around it if
+  needed)". The other one is Pinewood Derby. Not started in code yet.
+- **v1a95 won** (d871639, Angel Crossing 1.5.1, 1v1, Armada v BARb hard_aggressive as Cortex): their Commander died at 26:20.
+  One game, so no verdict on the version. Report: [v1a95](docs/spectator/v1a95.md). Metal decided it: 110,628 made v
+  80,065, of it 25,837 from wrecks v 1,148. Its faults, largest first:
+  1. **Not one Advanced Metal Extractor**, and the Advanced Vehicle Plant only at 24:16 (priced below nothing from 11:23,
+     first ordered 16:20, its frame killed 17:23), with 3,000-5,800 metal idle for much of 17:00-26:00.
+  2. **Crocodiles bought to the end and fed to what beats them**: 121 built, 77 dead, 20,790 metal.
+  3. **Builders and extractors lost singly**: 8,905 metal of builders, 60 of 96 extractors, 43 of those to Grunts.
+  4. **A Thug push met in pieces** at 15:00-16:10: 5,736 lost for 2,466 killed, with the larger army.
+  5. First lab at 2:04, the same-map winner's at 0:41.
+- **The page says which BARb is played** (owner: "why doesnt it say on the page what barb it is"): "BARb hard aggressive",
+  read from the game's own start script; "level not recorded" when the script has none. Test in `LivePage`, seen failing
+  on the old code.
+
 ## 2026-12-24: the question rework, and where the lost games stand
 
 - **Every question out, then back one by one.** On a branch, not installed. What was tried, the numbers, what was disproved
