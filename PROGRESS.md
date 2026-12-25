@@ -7,6 +7,18 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: Pinewood Derby has 18 metal spots, 9 on our half
+
+A correction: my working notes said 36. The engine gives 18 (`[ANV-INIT] spots=18`, v1a114), and the two 1v1 replays there used 18
+(c425ee6a) and 17 (54bc046b).
+
+- Four of our teams share 9 spots. The 8 extractors they had at 3:00 (sim lab6) are nearly all of them, so there the side's metal grows
+  only by upgrades, by keeping what stands, and by taking the enemy's half. Sim lab6 went from 8 at 8:00 to 5 at 15:00.
+- Players' upgrades: both Pinewood replays end before 10:00 with no advanced lab. Of the three 4v4s in the database one is long enough
+  (d2eea46a, Tabula Remake, 17:54): the winners' first advanced lab 12:28, then 14:59, 16:22 and 17:11, one for each player;
+  first upgrade 13:37, six by the same player at the end. One game, so no rule.
+- Not the cause: `metal_spots` filters on `y > 0`; `y` there is the spot's metal, not its height, so no spot under water is dropped.
+
 ## 2026-12-26: a lab's unit is built at the pace its energy pays
 
 The shared Advanced Bot Lab of sim lab5 stood from 10:37 and made two Ballistas to 20:00 and no Advanced Construction Bot.
