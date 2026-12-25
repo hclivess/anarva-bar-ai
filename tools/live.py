@@ -1004,13 +1004,18 @@ def captured(run):
     return got
 
 
+# the code this process runs, marked as it starts. Marked anew at each look, a server started before an edit kept its old
+# answer as the new code's: v1a113 stayed "Lost at 16:23" after the fix (2026-12-25)
+CODE = tuple(_mark(os.path.join(os.path.dirname(os.path.abspath(__file__)), f)) for f in ("live.py", "game_files.py"))
+
+
 def stamp(run):
-    """What a run's views are worked out from, as (path, mtime, size): the run's own files, this file, the asks of the
+    """What a run's views are worked out from, as (path, mtime, size): the run's own files, the code (CODE), the asks of the
     issues and the same-map winners. A view is worked out again only when one of these changed: a live game's as its log
     grows, a finished game's never. The notes, the run lists and the gates are laid over it when it is answered (dress()):
     before 2026-12-23 they were in here, and one new run folder worked every finished game out again, its gates too."""
     base = os.path.join(RUNS, *(run or "-").split("/"))
-    out = [_mark(os.path.join(ROOT, "tools", "live.py")), _mark(os.path.join(ROOT, "docs", "issues_manual.json")),
+    out = [CODE, _mark(os.path.join(ROOT, "docs", "issues_manual.json")),
            _mark(base + ".swing.txt"), same_map(mapname(run)), captured(run)]
     for d, names in ((base, None), (os.path.join(base, "g00"), None), (os.path.join(base, "g00", "LuaUI", "Config"), "live_")):
         try:

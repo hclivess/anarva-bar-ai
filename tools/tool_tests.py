@@ -504,6 +504,21 @@ class GameEnd(unittest.TestCase):
         self.assertEqual(self.end(fell), (76300, 76300))
 
 
+class LiveStamp(unittest.TestCase):
+    """`live.stamp`: a stored page belongs to the code that made it"""
+
+    def test_an_edit_under_a_running_server_is_not_its_code(self):
+        """v1a113, 2026-12-25: the old server stored its old answer under the edited file's mark. The file on disk is made to
+        look edited: the running code's stamp stays; it changes with the code itself"""
+        from unittest import mock
+        import live
+        real, before = live._mark, live.stamp("none")
+        with mock.patch.object(live, "_mark", lambda p: ("edited", p) if p.endswith("live.py") else real(p)):
+            self.assertEqual(before, live.stamp("none"))
+        with mock.patch.object(live, "CODE", ("other code",), create=True):
+            self.assertNotEqual(before, live.stamp("none"))
+
+
 class LivePage(unittest.TestCase):
     """`live.py`: the page and the API over one small game, written into a folder of its own (100 game seconds, Legion
     against Cortex, on a map the library has no 1v1 of)"""
