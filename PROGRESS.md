@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: v1a107, four against four on Pinewood Derby, lost at 30:00
+
+Four Cortex against four Armada BARb hard_aggressive, code f75e069. Spectator's page: `docs/spectator/v1a107.md`. Metal is
+plain metal cost, no energy converted in.
+
+- **Result:** lost 48,378 metal, killed 22,787. Extractors ours/theirs 7/9 at 5:00, 7/10 at 10:00, 4/10 at 15:00, 5/10 at
+  20:00; 36 ordered, 13 built, 13 lost.
+- **The shared advanced lab** was ordered at 3:20 and stood at 20:19 (forecast 461 s, about 1,017 s taken; why its frame
+  crawled is not measured). Allies had ordered and paid before it stood, as f75e069 meant. It died at 23:13 with one
+  advanced constructor delivered. No extractor was upgraded.
+- **Energy:** holds on the advanced constructor 4 lines, longest 3 s (211 lines, 244 s in v1a106). All `[ANV-EWAIT]` lines:
+  563 against 926. An earlier note of mine that they rose compared 563 with the 211 of one lab: wrong.
+- **Largest faults** (they overlap): fighters 18,524; four Commanders 10,800; one Leveler in enemy hands 6,750 (the lab, the
+  advanced constructor, a Commander), which our hunts judged "no win" 94 times and had nobody free for 84 times.
+
+**Why our armies almost never attack, measured over v1a102, 103, 105, 106.**
+
+- 2,194 army rounds, 26 with an attack weighed to the end. The fight paid in 15; the raid on our base meanwhile stopped 7.
+  My guess that this raid is what stops attacks is **disproved**: the rest drop earlier, on the target's guard.
+- The least guarded target outweighs the body at home 11 to 58 times (medians). That body is a median of 3 to 7 units: the
+  others are on hunts and posts (v1a106, mean units: 5 at home, 22 hunting, 4 on posts).
+- **Weighed whole it is no better:** `[ANV-WHOLE]` in v1a102, 105, 106, 107: 1,443 looks, an attack that pays in 5.
+- All four teams' bodies summed outweigh that guard in 12 of 58 and 34 of 64 half minutes on Salt Reef (v1a102, v1a105), 1 of
+  45 on Angel Crossing (v1a106), 0 of 53 on Pinewood (v1a107). Distance and time to gather are not in these sums.
+
+**Raiders refused because each team weighs alone.** `[ANV-HUNT]` refusals where the raider's company outweighs the team, and
+those of them where the allies who weighed the same raider within 10 s would tip it: v1a105 29,461 and 25,585; v1a106 86,138
+and 56,955; v1a107 17,067 and 9,266 (343, 392 and 256 raiders). Every look counts, and the allies' walk doesn't: an upper
+bound. Next: one team leads a hunt and names the allies' fighters.
+
 ## 2026-12-25: allies order and pay before the shared lab stands; the energy decision lets a worthier unit go first
 
 **v1a106, real 4v4, Angel Crossing 1.5.1, 4 Armada against 4 Cortex (BARb hard_aggressive), db0b1d2: LOST at 26:20.** Full
