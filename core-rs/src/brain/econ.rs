@@ -97,6 +97,31 @@ fn on_us_within(hurts: bool, t: f32, least: impl FnOnce() -> f32, walk: impl FnO
     Some(walk()).filter(|w| *w <= t)
 }
 
+/// The seconds a build of `t` s at full pace takes when jobs drawing `ahead` a second run first: `t` when its own draw
+/// (`cost` over `t`) fits the budget beside them, else what it takes as one sharer of the income (`shared`)
+fn first_or_shared(t: f32, cost: [f32; 2], ahead: [f32; 2], budget: [f32; 2], shared: impl FnOnce() -> f32) -> f32 {
+    let t = t.max(f32::EPSILON);
+    if super::command::fits(ahead, [cost[0] / t, cost[1] / t], budget) { t } else { shared() }
+}
+
+#[cfg(test)]
+mod first_secs_tests {
+    use super::first_or_shared;
+
+    /// v1a91 f=7690: an extractor of 22 s forecast at 106 s, short of metal, and built in 25: what drew the metal ran low
+    #[test]
+    fn a_job_that_fits_beside_the_first_ones_runs_at_full_pace() {
+        assert_eq!(first_or_shared(22.0, [50.0, 500.0], [2.0, 30.0], [5.0, 80.0], || 106.0), 22.0);
+    }
+
+    /// The opposite: the jobs that run first take the budget, of either resource, so this one does wait
+    #[test]
+    fn a_job_the_budget_does_not_reach_still_waits() {
+        assert_eq!(first_or_shared(22.0, [50.0, 500.0], [4.0, 30.0], [5.0, 80.0], || 106.0), 106.0);
+        assert_eq!(first_or_shared(22.0, [50.0, 500.0], [2.0, 70.0], [5.0, 80.0], || 106.0), 106.0);
+    }
+}
+
 #[cfg(test)]
 mod asked_tests {
     use super::*;
@@ -1171,6 +1196,9 @@ pub struct Eco {
     pub base: std::rc::Rc<super::sim::State>,
     pub gap_e: std::rc::Rc<Vec<f32>>,
     pub gap_m: std::rc::Rc<Vec<f32>>,
+    /// the metal and energy in store that no job of ours ever touches in the baseline forecast (`team::spare`): what an
+    /// ally who is short of it can have
+    pub spare: [f32; 2],
     /// the baseline forecast's energy store at each whole second (`sim::Out::e_path`): what a new job's draw is set
     /// against (`e_decide`, the side's one energy decision)
     pub e_path: std::rc::Rc<Vec<f32>>,
@@ -2399,6 +2427,13 @@ impl Brain {
         let k = (if chained { planned } else { now }).min(self.horizon(g)).ceil().max(1.0);
         eco.unspent_m = unspent(&out.m_path, &out.m_spill, m_cur, k);
         eco.spill_e = mean(&out.e_spill, 0.0, now) * now;
+        // the forecast holds all we are going to spend where the builders have their plans, or where there is no builder
+        // left to spend it (v1a97: teams 1 and 3 sat on 495-550 metal, all they could store, from 16:00 on)
+        let known = chained || !self.world.own.values().any(|o| o.done && self.def(o.def).is_some_and(|d| d.builder && d.mobile));
+        eco.spare = [
+            super::team::spare(&out.m_path, m_cur, eco.spill_m, known),
+            super::team::spare(&out.e_path, eco.e_cur, eco.spill_e, known),
+        ];
         eco.base = std::rc::Rc::new(base);
         eco.e_path = std::rc::Rc::new(out.e_path.clone());
         eco.gap_e = std::rc::Rc::new(out.e_gap);
@@ -3131,6 +3166,21 @@ impl Brain {
         let f = pace(eco.m_inc, eco.m_cur, eco.dem_m, d.cost_m)
             .min(pace(eco.e_inc, eco.e_cur, eco.dem_e, d.cost_e));
         t / f
+    }
+
+    /// Seconds builder `u` of build power `bp` needs for `d`, by the high/low switch we give the engine ourselves
+    /// (`Brain::priorities`): at its full pace when its draw fits beside the jobs that run first, else as one more sharer
+    /// of the income (`build_secs`). Read as a sharer always, an extractor was forecast at 34-106 s and built in 22-25
+    /// (real games v1a90-v1a94: 35 extractors of 73 over 1.25 times the truth, 6 under 0.8; v1a91: 97 s against 33, 106
+    /// against 25), and its frame's risk over those seconds refused spots: v1a96 and v1a97, both 4v4s, 0-3 teams with a
+    /// handful of extractors at 10:00
+    pub(crate) fn first_secs(&self, eco: &Eco, u: i32, bp: f32, d: &Def) -> f32 {
+        let t = d.build_time / bp.max(f32::EPSILON);
+        let h = self.h.max(1.0 / FPS);
+        let budget = [eco.m_inc + eco.m_cur / h, eco.e_inc + eco.e_cur / h];
+        // (its own work now is over when this begins)
+        let ahead = self.high.iter().filter(|x| x.0 != u).fold([0.0f32; 2], |a, x| [a[0] + x.1[0], a[1] + x.1[1]]);
+        first_or_shared(t, [d.cost_m, d.cost_e], ahead, budget, || self.build_secs(eco, bp, d))
     }
 
     /// An engine query of `kind` that took `ms`, counted under the timed part that asked it (the innermost

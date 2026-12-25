@@ -185,6 +185,7 @@ import bomb_close  # noqa: E402
 import composition  # noqa: E402
 import fight_close  # noqa: E402
 import raid_stop  # noqa: E402
+import share_close  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB = os.path.join(ROOT, "runs", "replays.db")
@@ -222,7 +223,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -846,6 +847,7 @@ def check(path, mapname=MAP, back=False):
     forecast(w, text)
     raids_closed(w, text)
     bombed(w, text)
+    unshared(w, text)
     lean(w, text)
     asking(w, text)
     dud(w, text, os.path.dirname(path))
@@ -976,6 +978,20 @@ def raids_closed(w, text):
                    f"f={out[0]} {out[1]}: no [ANV-RAIDB] before the next was sent at f={m.group(1)}")
             return
         out = m.group(1, 2)
+
+
+def unshared(w, text):
+    """`unshared`: two of the harness's looks running, one of our teams with none of a resource beside an ally of ours whose
+    store of it is full (owner, 2026-12-25: "learn to share t2 lab and share advanced constructors, cooperate"). v1a97:
+    team 2 at 0-9 metal from 13:00 to 15:00, team 3 full. One look passes: a store runs empty between two rounds."""
+    seen = sorted(share_close.looks(text))
+    last = {}
+    for f, r, poor, rich in share_close.apart(text):
+        if r in last and seen.index(f) == seen.index(last[r]) + 1:
+            w.fail("unshared", f // 30, "a team of ours had nothing while an ally's store was full",
+                   f"{'metal' if r == 'm' else 'energy'}: team {poor} empty beside team {rich}, two looks running")
+            return
+        last[r] = f
 
 
 def bombed(w, text):

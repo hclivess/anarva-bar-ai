@@ -85,6 +85,7 @@ pub unsafe fn release(id: c_int) -> c_int {
     AIS.with(|m| m.borrow_mut().remove(&id));
     if AIS.with(|m| m.borrow().is_empty()) {
         SENT.with(|s| s.borrow_mut().clear());
+        crate::brain::team::forget();
     }
     0
 }

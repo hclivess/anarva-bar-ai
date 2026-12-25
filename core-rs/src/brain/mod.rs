@@ -15,6 +15,7 @@ pub mod remarks;
 pub mod sim;
 pub mod site;
 pub mod start;
+pub mod team;
 
 /// values computed once per frame: the frame they were computed in and the values by key
 /// a path query: (move type, from x, from z, to x, to z, goal radius)
@@ -1079,6 +1080,11 @@ pub struct Brain {
     /// each builder's and lab's work at the switch's last decision (`Brain::priorities`): unit, the kind it builds, the
     /// frame or lab it works. A unit's switch is decided again only when its entry changes
     pub prio_key: Option<Vec<(i32, i32, i64)>>,
+    /// The builders and labs that run first and what each draws a second, metal and energy, as last decided
+    /// (`Brain::priorities`): what a new job finds ahead of it (`Brain::first_secs`)
+    pub high: Vec<(i32, [f32; 2])>,
+    /// When we last looked whether an ally can use what our jobs leave over (`Brain::share`)
+    pub shared_at: Option<i32>,
     /// lab -> (the unit it builds now, the frame its last unit was done or -1, the frames between a unit done and the
     /// next begun summed, how many): the lab's gap between units, measured from its own units' events (`on_created`,
     /// `on_finished`); the economy model draws a lab and its helpers only while a unit is under way (`sim_state_ix`).
@@ -2129,6 +2135,8 @@ impl Brain {
             fac_next: BTreeMap::new(),
             low: Default::default(),
             prio_key: None,
+            high: Vec::new(),
+            shared_at: None,
             lab_gap: BTreeMap::new(),
             lab_prey: BTreeMap::new(),
             help_end: BTreeMap::new(),
@@ -3830,6 +3838,8 @@ impl Brain {
                 self.next_phase(g);
             }
             self.carry_out(g);
+            // what our jobs leave over goes to the ally who is short of it
+            self.share(g);
             // the picks it queued are weighed on the frames after, for this event
             self.pick_cause = crate::cause::now();
         }

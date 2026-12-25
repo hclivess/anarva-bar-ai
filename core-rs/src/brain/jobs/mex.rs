@@ -156,7 +156,8 @@ impl Brain {
                 if !tt.is_finite() {
                     continue;
                 }
-                let tb = self.build_secs(eco, b.build_speed, d);
+                // (by the switch we set: it runs first where the budget pays it beside the first ones)
+                let tb = self.first_secs(eco, o.id, b.build_speed, d);
                 // overflowing metal is answered by a spender (a lab, valued by what it makes), not by fewer
                 // extractors: the income counts in full, at what a metal is worth now
                 // (over our own extractor: what it adds to it, and the old one's yield is lost while the new goes up)

@@ -6241,6 +6241,11 @@ impl Play {
                     .collect();
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
             }
+            // what our allied AIs lack: they run in this process as in a game
+            "shared" if key.starts_with("Anv_allyNeeds ") => {
+                let v = crate::brain::team::needs(self.ally.get(t).copied().unwrap_or(-1), team, self.frame);
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
+            }
             "shared" => n(0.0),
             // a hosted AI's start (BARb, `host.rs`): the callback, where ours sends `COMMAND_SEND_START_POS`
             "Game_sendStartPosition" => {
@@ -6466,6 +6471,19 @@ impl Play {
             }
         };
         match topic {
+            // a share: out of our store into the ally's (`NETMSG_AI_SHARE`; it counts as no one's income)
+            COMMAND_SEND_RESOURCES => {
+                let c = &mut *(data as *mut SSendResourcesCommand);
+                let (r, to) = (c.resourceId.clamp(0, 1) as usize, c.receivingTeamId as usize);
+                if to < self.teams.len() && to != team as usize {
+                    let x = c.amount.clamp(0.0, self.teams[team as usize].cur[r]);
+                    let room = (self.storage(to as i32)[r] - self.teams[to].cur[r]).max(0.0);
+                    let x = x.min(room);
+                    self.teams[team as usize].cur[r] -= x;
+                    self.teams[to].cur[r] += x;
+                    c.ret_isExecuted = true;
+                }
+            }
             COMMAND_SEND_START_POS => {
                 let c = &*(data as *const SSendStartPosCommand);
                 self.teams[team as usize].start = Some(p3(c.pos_posF3));

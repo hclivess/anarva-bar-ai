@@ -92,3 +92,12 @@ The order of the decisions, each on the one before:
 It is made again when an event changes the list, the builders or the store, never per builder.
 
 An in-memory game is checked after every step.
+
+## Between allied teams
+
+Each of our allied teams has its own Brain, and all run in one process. What they tell each other is in `brain/team.rs`: at
+the end of an economy round each writes down what its jobs lack of metal and energy (from its own forecast) and what one
+more is worth to it. A team whose forecast never touches part of its store sends that to the ally with the highest price
+(`Brain::share`, `[ANV-TEAM] send`), at most once a decision round. The amount comes off the ally's need at once, so two
+allies don't fill the same gap, and a need ends with the seconds it was forecast for. The gate is `unshared`, the closing
+tool `share_close.py`. Not shared yet: the advanced lab, constructors, transports, claims on metal spots, calls for help.

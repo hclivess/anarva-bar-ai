@@ -126,6 +126,8 @@ def steps(run):
          PY + [t("claim_close.py"), os.path.join("runs", run)], ROOT, None),
         ("gone_close", "how long each extractor our raids killed was forecast to stay gone against how long it did (a real "
          "game needs its capture)", PY + [t("gone_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("share_close", "what our allied teams sent each other, the gifts regretted, and who stood empty beside a full ally",
+         PY + [t("share_close.py"), os.path.join("runs", run)], ROOT, None),
         ("bomb_close", "each bomber run: what it was forecast to kill and lose against what it did, "
          "and the damage no known gun accounts for", PY + [t("bomb_close.py"), os.path.join("runs", run)], ROOT, None),
         ("trade", "the trade by metal: what each kind of ours lost and to what, what each kind of ours killed; frames lost "

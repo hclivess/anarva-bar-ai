@@ -22,6 +22,7 @@ import fight_close  # noqa: E402
 import gates  # noqa: E402
 import hold_check  # noqa: E402
 import bomb_close  # noqa: E402
+import share_close  # noqa: E402
 import stop_gates  # noqa: E402
 
 
@@ -997,6 +998,39 @@ class BombersLearn(unittest.TestCase):
         r, = bomb_close.runs("[ANV-BOMB] f=300 send corllt#5 at (1,2) n=2 members=7,8 worth=102 loss=80 lost_out=0.17 hp=650 pass=560 rate=1.6 @t1\n"
                              "[ANV-BOMB] f=900 end #5 gone=false left=0/2 s=20 worth=102 loss=80 lost_out=0.17 hp=650 pass=560 @t1")
         self.assertEqual((r["lost"], r["gone"], r["value"]), (2, False, None))
+
+
+class AlliesShare(unittest.TestCase):
+    """The gate `unshared` on v1a97's stores: one team with nothing beside an ally whose store was full."""
+
+    def log(self, *stores):
+        """A game of two of our teams and one of BARb's, a look a minute: each store is (ours, the ally's) of 650 metal"""
+        out = ["[ANV-SIM] f=150 @t2", "[ANV-SIM] f=150 @t3"]
+        for i, (a, b) in enumerate(stores, 1):
+            for team, m in ((2, a), (3, b), (5, 0)):
+                out.append(f"[HARNESS] stats f={i * 1800} dead=false team={team} units=9 army_m=0 static_m=0 m_inc=8.0 e_inc=90 "
+                           f"m={m}/650 e=300/900 killed_m=0")
+        return "\n".join(out)
+
+    def fails(self, *stores):
+        """What `unshared` tells of those looks"""
+        told = []
+        w = type("W", (), {"fail": lambda _, gate, secs, what, evidence: told.append((gate, secs))})()
+        stop_gates.unshared(w, self.log(*stores))
+        return told
+
+    def test_a_team_left_empty_beside_a_full_ally_is_told(self):
+        self.assertEqual(self.fails((0, 649), (3, 650)), [("unshared", 120)])
+
+    def test_one_look_or_an_ally_with_room_passes(self):
+        self.assertEqual(self.fails((0, 649), (200, 650), (0, 650)), [])
+        self.assertEqual(self.fails((0, 300), (0, 300)), [])
+        self.assertEqual(self.fails((300, 650), (300, 650)), [], "BARb's empty store is not ours to fill")
+
+    def test_a_gift_the_giver_needed_after_all_is_told(self):
+        gift = "[ANV-TEAM] f=1900 send m=400 to=3 price=5.00 ours=1.00 lack=500 spare=400 ~team.rs:1 @t2"
+        self.assertEqual([s["x"] for s in share_close.regrets(self.log((400, 0), (0, 300)) + "\n" + gift)], [400])
+        self.assertEqual(share_close.regrets(self.log((400, 0), (90, 300)) + "\n" + gift), [])
 
 
 class GatesToldOnce(unittest.TestCase):

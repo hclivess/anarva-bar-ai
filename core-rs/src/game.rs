@@ -2833,6 +2833,19 @@ impl Game {
         };
         self.order(-1, COMMAND_SEND_START_POS, &mut c, || format!("{p:?}"))
     }
+    /// Sends `amount` of a resource to an ally's team (whole share, no tax in the standard rules); whether the engine took
+    /// the order: it refuses a team that is dead
+    #[track_caller]
+    pub fn send_resource(&self, res: c_int, amount: f32, to: c_int) -> bool {
+        let mut c = SSendResourcesCommand {
+            resourceId: res,
+            amount,
+            receivingTeamId: to,
+            ret_isExecuted: false,
+        };
+        self.order(-1, COMMAND_SEND_RESOURCES, &mut c, || format!("{res} {amount:.0} {to}"));
+        c.ret_isExecuted
+    }
 }
 
 /// The engine's wind walk as a chain over the length (see `Game::wind_chain`), `per` bins a wind unit between min and

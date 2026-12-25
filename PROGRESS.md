@@ -6,6 +6,44 @@ map types** (open, chokepoint, mixed, water). The yardstick for *how* it plays i
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: allied teams send each other metal and energy
+
+Owner: "learn to share t2 lab and share advanced constructors, cooperate" / "fix the game between runs". First step of it.
+
+- **What it decides** (`brain/team.rs`): after each economy round a team tells its allies what its jobs lack and what one
+  more metal or energy is worth to it. What its own forecast never touches goes to the ally who gets the most from it, if
+  that is more than it is worth to us. A team saving for a planned job keeps its metal; builders without a plan mean the
+  forecast doesn't know their next job, so then only what would be thrown away is sent.
+- **Why:** in v1a97 team 2 stood at 0-9 metal at 13:00, 14:00 and 15:00 beside team 3 with a full store.
+- **Tested:** 316 Rust tests; two of the three new ones fail with the rule broken. New gate `unshared` and closing tool
+  `share_close.py`, which tells v1a97 (13:00-15:00) and passes v1a96, where all four teams were poor.
+- **Practice game** (Angel Crossing, 4v4, 20 minutes, seed 1): team 0 sent 219 metal in 20 gifts and 2,199 energy in 9.
+  All four teams were short of metal, so little moved. 10 of the 20 metal gifts were regretted (the giver had none a minute
+  later): the forecast doesn't hold jobs not yet thought of. One game: it shows that it acts, not that it wins.
+- **Not seen yet:** practice games write only team 0's log lines, so what teams 1-3 sent isn't told there. A real game
+  tells all four. Our energy is thrown away in all four teams at once (28,000-42,000 each by 20:00): too much energy built
+  for the metal we have, which sharing can't mend.
+- **Also in this version, a small correction:** an extractor's build time is forecast from what the builders ahead of it
+  leave over (`Brain::first_secs`), not from an equal share. Median error 159 to 153 s in v1a90 and 33 to 19 s in v1a91,
+  no case worse. It isn't the cure for our few extractors.
+
+## 2026-12-25: v1a97, four against four on Angel Crossing, lost at 23:37
+
+Our four Legion teams against four BARb hard_aggressive (Armada), code dbe967a. Spectator: `docs/spectator/v1a97.md`.
+Level at 10:00 (36 extractors to 34), 11 to 68 at 20:00. Faults by metal lost, of 63,026 in units (39% no named killer):
+
+1. Our bases fought alone, one after another: 27,590, four Commanders in it. All 49 calls for help went to nobody.
+2. Satyrs: 191 of 196 lost, 11,460, still made at 23:11 against Bulls and Fatboys.
+3. Crocodiles killed at least 10,963 of ours, two Commanders among it.
+4. Builders: 92 lost, about 10,600.
+5. One Tyrannus, 5,600 metal, sent alone and dead in 90 seconds.
+6. Noctuas: 126 of 126 lost, 5,040.
+7. Metal thrown away: 4,638, while team 2 had none.
+8. Team 2's Advanced Bot Lab left at 72% and decayed: about 2,000.
+
+34 of our 42 extractors were destroyed, none was upgraded. The change that opens allies' spots acted: 96 of 144 extractor
+orders were nearer an ally's start than our own.
+
 ## 2026-12-25: bombers learn from each run
 
 - **Asked** (owner): "you should have some feedback mechanism about bombing - and adjust unit composition and size as needed

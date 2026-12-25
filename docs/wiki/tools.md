@@ -542,6 +542,12 @@ line says how we knew the foes met on the trips priced far too low: seen, on rad
 closes another version's forecasts (a `decide` replay) against the same truth. `python -I tools/com_close.py runs/v1a89
 [more runs]`; in the overview.
 
+### `share_close.py`: what our allied teams sent each other
+
+`python -I tools/share_close.py runs/<run>`: metal and energy each team gave and got (`[ANV-TEAM] send`); the gifts whose
+giver had none left at the harness's next look (the forecast said it would never need it); and each look at which one of
+our teams stood empty beside an ally whose store was full (the gate `unshared`).
+
 ### `finish_close.py`, `claim_close.py`, `bomb_close.py`: three more forecasts closed
 
 Run by nothing until 2026-12-22 (owner: "optimize and use all tests"); in the overview since. `finish_close.py`: a job's

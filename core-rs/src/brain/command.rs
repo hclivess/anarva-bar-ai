@@ -301,6 +301,7 @@ impl Brain {
         let asked: Vec<([f32; 2], bool, bool)> =
             on.iter().map(|(_, d, u, _)| (*d, kept.contains(u), self.low.contains(u))).collect();
         let (lows, used) = high_low(&asked, budget);
+        self.high = on.iter().zip(&lows).filter(|(_, low)| !**low).map(|(o, _)| (o.2, o.1)).collect();
         let mut changed: Vec<String> = Vec::new();
         for ((k, _, u, cmd), low) in on.iter().zip(lows) {
             if low == self.low.contains(u) {
@@ -731,6 +732,12 @@ impl Brain {
     }
 }
 
+/// Whether a job drawing `d` a second runs first beside those that do already (`used`): the budget pays both in full.
+/// Asked by the switch itself (`high_low`) and by the forecast of a job not begun (`Brain::first_secs`), so the two agree
+pub(crate) fn fits(used: [f32; 2], d: [f32; 2], budget: [f32; 2]) -> bool {
+    (0..2).all(|r| used[r] + d[r] <= budget[r])
+}
+
 /// Who builds on low, of the builders and labs in the order of their worth (`Brain::priorities`): (its full draw, whether
 /// it is on the work it had, whether it is on low now). Also what the high ones draw together.
 /// - One on high keeps it to the end of its work, and its draw is taken first.
@@ -756,7 +763,7 @@ fn high_low(on: &[([f32; 2], bool, bool)], budget: [f32; 2]) -> (Vec<bool>, [f32
             if *kept && !*low {
                 return false;
             }
-            let fits = !any_high || (0..2).all(|r| used[r] + d[r] <= budget[r]);
+            let fits = !any_high || fits(used, *d, budget);
             if fits {
                 used[0] += d[0];
                 used[1] += d[1];
