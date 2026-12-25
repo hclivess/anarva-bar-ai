@@ -615,7 +615,8 @@ pub struct Brain {
     /// Turret site was flood-filled 15 times a search, 10 ms each, 20-odd searches in a row with the base unchanged (vs99
     /// replayed 11:00-16:00: 1,026 ms of site searches at 15:00, `found=Some((1672, 3768))` every time). Bounded by the
     /// sites tried about the grounds we hold
-    pub wall_seen: std::cell::RefCell<(u64, Vec<site::Block>, crate::det::HashMap<(u64, site::BlockBits), (bool, site::Rect2, Option<site::WallRead>)>)>,
+    /// (two books: among all our grounds, and among what stands alone: `shuts`)
+    pub wall_seen: std::cell::RefCell<[(u64, Vec<site::Block>, crate::det::HashMap<(u64, site::BlockBits), (bool, site::Rect2, Option<site::WallRead>)>); 2]>,
     /// per (def, x, z, facing), with the radius it was searched to (`build_site`)
     pub site_cache: memo::Memo<SiteKey, (f32, Option<Vec3>)>,
     /// the engine's closest build sites kept past their frame, each with the frame it was found: valid while nothing
@@ -1105,6 +1106,10 @@ pub struct Brain {
     /// The builders and labs that run first, what each draws a second, metal and energy, and its worth per metal, as last decided
     /// (`Brain::priorities`): what a new job finds ahead of it (`Brain::first_secs`)
     pub high: Vec<(i32, [f32; 2], f32)>,
+    /// and the work given and not begun, which will draw once its builder is there (`Brain::over_first`)
+    pub coming: Vec<(i32, [f32; 2], f32)>,
+    /// a frame or a lab's unit was begun since the switch was last decided: it draws from now (`Brain::priorities`)
+    pub prio_due: Option<crate::cause::Cause>,
     /// When we last looked whether an ally can use what our jobs leave over (`Brain::share`)
     pub shared_at: Option<i32>,
     /// Our allies' labs and what they ask of ours, as last read (`Brain::read_labs`)
@@ -2166,6 +2171,8 @@ impl Brain {
             fac_next: BTreeMap::new(),
             low: Default::default(),
             prio_key: None,
+            coming: Vec::new(),
+            prio_due: None,
             high: Vec::new(),
             shared_at: None,
             ally_labs: Vec::new(),
@@ -3885,6 +3892,15 @@ impl Brain {
             // the picks it queued are weighed on the frames after, for this event
             self.pick_cause = crate::cause::now();
         }
+        // a building or a unit begun since the last ranking draws now, so who builds first is decided again at once: a round
+        // may be a minute away. While a round is open its own end ranks them (`next_phase`)
+        if self.pick_queue.is_empty() && !self.plants_due {
+            if let Some(begun) = self.prio_due.take() {
+                let _c = crate::cause::Bound::new(Some(begun));
+                let _d = crate::cause::Decider::new();
+                self.priorities(g);
+            }
+        }
         // what the pass's events changed for a new constructor's spots starts their next set now, not at the next pick
         // (`spot_news_read`)
         self.spot_news_read(g);
@@ -4745,6 +4761,8 @@ impl Brain {
         if let Some(o) = self.world.own.get_mut(&u) {
             o.begun_by = builder;
         }
+        // it draws from now: who builds first is decided again
+        self.prio_due = crate::cause::now();
         // the lab a plan's own job starts is one its economy run played to the finish
         if self.def(g.unit_def(u)).is_some_and(|d| d.factory && !d.mobile) {
             self.first_lab.get_or_insert(g.frame);
@@ -4943,8 +4961,18 @@ impl Brain {
             // with the cliffs and the allies' buildings, as the site was asked (`walls_kept`)
             if site::walls_read(&stand, me, &self.walkers(None), self.ground.get()).0 {
                 let job = self.world.own.get(&builder).map_or_else(|| "-".to_string(), |b| format!("{:?}", b.job));
+                // how much ground is shut to whom: each walker's width and the squares its corner can stand on in there
+                let shut = self
+                    .walkers(None)
+                    .into_iter()
+                    .filter_map(|k| {
+                        let n = site::walls_read(&stand, me, &[k], self.ground.get()).1.map_or(0, |r| r.shut);
+                        (n > 0).then(|| format!("{}:{n}", k.w))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(",");
                 g.log(&format!(
-                    "[ANV-WALL] f={} u={u} {} at ({:.0},{:.0}) walls ground in: builder={builder} job={job} plan={}",
+                    "[ANV-WALL] f={} u={u} {} at ({:.0},{:.0}) walls ground in: builder={builder} job={job} plan={} shut={shut}",
                     g.frame,
                     d.name,
                     o.pos.x,
@@ -4958,7 +4986,7 @@ impl Brain {
         // Advanced Vehicle Plant's site at (1672,3784), held while the base grew about it, let the Bot Lab at (1600,3664)
         // shut 143 squares)
         if self.def(def).is_some_and(|d| !d.mobile) && !self.lab_sites.borrow().is_empty() {
-            let all = self.own_bodies(g);
+            let all = self.own_bodies(g).blocks;
             let sites: Vec<(i32, Vec3, i32)> = self.lab_sites.borrow().iter().map(|e| (e.0, e.2, e.3)).collect();
             let gone: Vec<bool> = sites
                 .iter()

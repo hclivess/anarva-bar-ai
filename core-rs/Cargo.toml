@@ -13,3 +13,14 @@ crate-type = ["cdylib", "rlib"]
 opt-level = 3
 debug = 1
 panic = "unwind"
+
+# What is worked on, installed and played (`cargo test --profile quick --lib`, `cargo build --profile quick`): only what
+# changed is compiled again. The whole crate at full optimisation took 3 min 23 s for every edit (2026-12-25). `release`
+# is for a release on GitHub and the daily gate run, whose times are judged (owner: "we only do the proper release for
+# the GitHub release")
+[profile.quick]
+inherits = "release"
+opt-level = 1
+debug = 0
+incremental = true
+codegen-units = 256

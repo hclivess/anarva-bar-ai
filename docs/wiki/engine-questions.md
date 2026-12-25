@@ -23,10 +23,11 @@ In short:
   not where the plan said it would be. A waiting builder is weighed again only when its inputs changed, and each
   re-weighing logs what moved (`[ANV-PLAN] ... weighed again: wrecks+base+enemies+claims+economy`).
 - Who builds first when we are short is one side-wide decision at each round's end (`Brain::priorities`,
-  `[ANV-PRIO]`): BAR's high/low build switch (`unit_builder_priority.lua`). The jobs are ranked by value per metal
+  `[ANV-PRIO]`): BAR's high/low build switch (`unit_builder_priority.lua`). Only begun jobs are ranked, by value per metal
   over the share still to put in, and the best are kept high while the income and the store over the horizon pay
   their full draw. The rest go low and build from what the high ones leave. It is decided again when any unit's work
-  changes: a unit high on the work it had stays high to its end, and one left low is raised once its draw fits
+  changes and when a frame is begun: a unit high on the work it had stays high until work worth more needs its place
+  (the least worthy give way first, and only if that makes the room), and one left low is raised once its draw fits
   (`high_low`; until 2026-12-22 low lasted to the work's end, and 11 of 17 extractors in sim ev_2 took a median of 74 s
   against 20 s). Only a changed switch is sent, by the unit's own commander. Memory plays the gadget (`play.rs` `priority_update`). Owner, 2026-12-20: "unfinished at once
   and stalling is a death sentence ... this plus ignoring priorities".

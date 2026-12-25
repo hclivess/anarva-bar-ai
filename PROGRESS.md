@@ -7,6 +7,44 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: fast prototyping, extractor upgrades keep their build power, fewer walled-in buildings
+
+**How we work changed.** Owner: "Aren't you spending too much time on tests or on compilation?" / "I need fast prototyping."
+/ "Make it as fast as possible. And we only do the proper release for the GitHub release." To 17:17 that day: tests 6.1 h,
+replays and practice games 4.4 h, installs and their checks 1.1 h, real games 1.6 h. One offline replay took about 4.5 min,
+3 min 23 s of it compiling. The new `quick` profile (core-rs/Cargo.toml, 12 cores) runs all 347 tests in 110 s from nothing
+and in 19 s after a one-file edit (that edit was only a comment). The installed DLL and the replay in `e2e.py` are built
+with it too. Not measured yet: how much slower the AI's own frames are in the quick build.
+
+**v1a105, real 4v4, Salt Reef 1.1, 4 Legion against 4 Armada (BARb hard_aggressive), b0624ce: LOST at 35:07.** Full account:
+[docs/spectator/v1a105.md](docs/spectator/v1a105.md). Metal lost 160,650, killed 53,667. Largest faults: the army (93,201;
+198 of 199 Satyrs), builders 29,305, buildings 27,344; between 10:00 and 20:00 86 extractor orders, 15 built, 28 lost;
+9 advanced extractors against 56 at 33:00; our own Commanders' blasts 11,534; one ally on a full store from 23:00 to 33:00
+while another had no metal.
+
+**Extractor upgrades crawled because their builders were left on low priority** (v1a105 14:25: 145 s on low against a
+forecast of 78 s for the whole job; 17:32: 218 s against 81 s). Jobs not begun counted their full draw, jobs already on high
+kept the budget though worth a third as much, and a dear job was passed over for cheaper, worse ones. Now only begun work
+is ranked, the least worthy on high give way where that makes the room, and it is decided again when a frame is begun
+(`Brain::priorities`, `high_low`, `prio_due`). Offline replay of v1a105, old to new: high draw held by jobs that never moved
+31% to 46% on one team (of a far smaller draw, 3,876 to 279) and 40% to 15% on another; half the draw held by worse jobs to
+none. Not explained: that first team's lines show no upgrade at all any more. The next real game judges it.
+
+**Walled-in buildings: four causes, fixed** (27 `[ANV-WALL]` and one `[ANV-DOOR]` over v1a96-v1a105, pockets of 1 to 260
+squares): a planned neighbour excused a building; two bodies with cut corners close a nook; two walls that both end at the
+land close a ring far off; the units of a lab only planned were not counted (`may_wall`, `joins_by_land`, `Brain::shuts`,
+`walkers`). Practice 4v4s to 20:00, one each: Salt Reef 1 to 0 and doors 1 to 0, Pinewood 3 to 1 and doors 0 to 1. Those two
+left (a Tidal Generator at (2120,2488), an Advanced Vehicle Plant's door at (984,1475)) are not explained yet.
+
+**The opening where spots are few (v1a104, first lab 3:04): two trials, neither a cure**: `ANV_X=1` made another team lose its
+labs, `ANV_X=2` still built none early.
+
+**Transports** (owner: "Because all players do it"): the code has none. In 1v1s 32 of 109 games used them, first at 10.4 min
+(median), for Construction Turrets, advanced constructors, Sumos and the Commander. 12 public 4v4 replays were downloaded
+(`runs/replays_team4/`); 2 of the library's 21 4v4s are loaded, the rest wait until no game plays.
+
+Not run on this version: the gate, `perf_check`, mutation proofs. The full test set passes.
+
 ## 2026-12-25: v1a104 lost, and hunts forecast who is really beside the raider
 
 **v1a104, real 4v4, Pinewood Derby, 4 Armada against 4 Cortex (BARb hard_aggressive), 4dd402c: LOST at 20:31** (v1a98,

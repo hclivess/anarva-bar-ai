@@ -3208,8 +3208,7 @@ impl Brain {
     /// handful of extractors at 10:00
     /// - Only the jobs worth more per metal than this one (`key`, at the pace it is given) run before it, as the switch ranks
     ///   them. With every running job counted before it, an upgrade shared the income with the labs' fighters it outranks:
-    ///   v1a99, no advanced extractor in 29 minutes. One on high keeps its place to the end of its work, which this leaves
-    ///   out: a job begun at once can wait that long
+    ///   v1a99, no advanced extractor in 29 minutes. Work given and not begun is counted with them: it is there when it comes
     pub(crate) fn first_secs(&self, eco: &Eco, u: i32, bp: f32, d: &Def, key: impl FnOnce(f32) -> f32) -> f32 {
         let t = d.build_time / bp.max(f32::EPSILON);
         if runs_first(self.over_first(eco, u, t, d), || key(t)) { t } else { self.build_secs(eco, bp, d) }
@@ -3220,7 +3219,7 @@ impl Brain {
     fn over_first(&self, eco: &Eco, u: i32, t: f32, d: &Def) -> f32 {
         let (h, t) = (self.h.max(1.0 / FPS), t.max(f32::EPSILON));
         let budget = [eco.m_inc + eco.m_cur / h, eco.e_inc + eco.e_cur / h];
-        let high: Vec<_> = self.high.iter().filter(|x| x.0 != u).map(|x| (x.1, x.2)).collect();
+        let high: Vec<_> = self.high.iter().chain(&self.coming).filter(|x| x.0 != u).map(|x| (x.1, x.2)).collect();
         first_over([d.cost_m / t, d.cost_e / t], &high, budget)
     }
 

@@ -24,7 +24,9 @@ practice games 4.4 h, against 1.6 h of real games. Where another rule here asks 
   real game is the judge.
 - **The full test set and the whole gate run about once a day** (`python -I tools/gate.py`). Failures are told and fixed.
 - **One compile for several edits.** While a fix is worked on, its test is built quickly (`cargo test --profile quick
-  --lib <test>`), with all cores while BAR is closed. Only what is installed or timed is built with `release`.
+  --lib <test>`), with all cores while BAR is closed. What is installed and played is built quickly too. The full
+  `release` build is only for a release on GitHub and for the daily run (owner, 2026-12-25: "Make it as fast as possible.
+  And we only do the proper release for the GitHub release.").
 - **Replays, practice games and mutation runs only to answer a question** a real game can't answer sooner.
 - **While something compiles or plays, the next fix is written.**
 - What was not checked is said plainly, with the commit.

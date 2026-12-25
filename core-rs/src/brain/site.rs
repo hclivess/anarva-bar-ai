@@ -102,11 +102,14 @@ pub fn wall_groups(blocks: &[Block], w: i32) -> Vec<usize> {
     (0..blocks.len()).map(|i| top(&mut up, i)).collect()
 }
 
-/// Whether a building at `new` can close a ring at all: it must join two buildings of one wall (`wall_groups`). One
-/// rectangle beside another encloses nothing, and walls apart are joined into one by it without a ring through it. The
-/// full test (`walls_in`) floods the ground; this one spared it at most sites (perf_check gate23 2:00: the energy
+/// Whether a building at `new` can close a ring at all: it must join two buildings of one wall (`wall_groups`), or stand
+/// beside one with either of them open somewhere in its footprint. One full rectangle beside another encloses nothing,
+/// and walls apart are joined into one by it without a ring through it. Two bodies with cut corners do close a nook
+/// alone: a Solar Collector set diagonally off another, two squares away both ways, left one place a 6-wide walker could
+/// stand and no way out of it (v1a105, (1304,1800) f=3827 and four or five more in that game; taken for harmless until then).
+/// The full test (`walls_in`) floods the ground; this one spared it at most sites (perf_check gate23 2:00: the energy
 /// options' site searches 41 ms of a 51 ms frame, every side and ring candidate flooded)
-pub fn may_wall(blocks: &[Block], groups: &[usize], new: Rect2, w: i32) -> bool {
+pub fn may_wall(blocks: &[Block], groups: &[usize], new: Block, w: i32) -> bool {
     let wf = w as f32 * 8.0;
     let g = Rect2 { x0: new.x0 - wf, x1: new.x1 + wf, z0: new.z0 - wf, z1: new.z1 + wf };
     let mut seen: Vec<usize> = Vec::new();
@@ -116,13 +119,25 @@ pub fn may_wall(blocks: &[Block], groups: &[usize], new: Rect2, w: i32) -> bool 
             return true;
         }
         if r.overlaps(&g) {
-            if seen.contains(&groups[i]) {
+            if r.shape.id != 0 || new.shape.id != 0 || seen.contains(&groups[i]) {
                 return true;
             }
             seen.push(groups[i]);
         }
     }
     false
+}
+
+/// Whether a building at `new` joins two walls (`wall_groups`) that both run into ground a walker can't stand on
+/// (`lands`, asked of a group): the land between their far ends closes the ring, however far off it is, where `by_cliff`
+/// looks only beside the site. One wall alone at a cliff is not enough: the building is then its end, not its gate
+pub fn joins_by_land(blocks: &[Block], groups: &[usize], new: Rect2, w: i32, mut lands: impl FnMut(usize) -> bool) -> bool {
+    let wf = w as f32 * 8.0;
+    let g = Rect2 { x0: new.x0 - wf, x1: new.x1 + wf, z0: new.z0 - wf, z1: new.z1 + wf };
+    let mut met: Vec<usize> = blocks.iter().zip(groups).filter(|(r, _)| r.overlaps(&g)).map(|(_, &k)| k).collect();
+    met.sort_unstable();
+    met.dedup();
+    met.len() > 1 && met.into_iter().filter(|&k| lands(k)).nth(1).is_some()
 }
 
 /// The bounds of the chain of buildings joined to `new` (each within `wf` elmos of the next), `new` included: the window
@@ -196,6 +211,8 @@ pub struct WallRead {
     pub win: Rect2,
     pub wf: f32,
     pub read: Rect2,
+    /// the squares a walker's corner can stand on in the pockets it found, at the first width it shuts out
+    pub shut: usize,
 }
 
 /// Whether an answer about `new` that read `rd` still stands with the grounds `added` laid among `blocks` (all of them,
@@ -248,7 +265,7 @@ pub fn walls_read(blocks: &[Block], new: Block, walkers: &[Walker], ground: Opti
     let near: Vec<&Block> = blocks.iter().filter(|r| r.overlaps(&win)).collect();
     if near.is_empty() && ground.is_none() {
         // read: the whole window, a building anywhere in it is one more near
-        return (false, Some(WallRead { win: chain, wf, read: win }));
+        return (false, Some(WallRead { win: chain, wf, read: win, shut: 0 }));
     }
     // the squares whose blocking a test read ([i0, i1) x [j0, j1)), across every width tried
     let seen = std::cell::Cell::new((usize::MAX, 0usize, usize::MAX, 0usize));
@@ -299,6 +316,7 @@ pub fn walls_read(blocks: &[Block], new: Block, walkers: &[Walker], ground: Opti
     ws.sort_unstable();
     // (without the ground, walkers of one width are one)
     ws.dedup_by_key(|k| (k.w, if ground.is_some() { k.pt } else { -1 }));
+    let shut = std::cell::Cell::new(0usize);
     let walled = ws.into_iter().any(|k| {
         let w = k.w as usize;
         // the ground under the walker's middle, as the engine tests a step (`Ground::open8`)
@@ -433,7 +451,9 @@ pub fn walls_read(blocks: &[Block], new: Block, walkers: &[Walker], ground: Opti
             let t = top(&mut up, k);
             set_open[t] |= out[k];
         }
-        (1..n).any(|c| !open[c] && set_open[top(&mut up, c)])
+        let cut: Vec<bool> = (0..n).map(|c| c > 0 && !open[c] && set_open[top(&mut up, c)]).collect();
+        shut.set(label.iter().filter(|&&l| cut[l as usize]).count());
+        shut.get() > 0
     });
     // the squares read, in elmos, a square beyond each side: a building is laid on the squares its edges round to
     let (i0, i1, j0, j1) = seen.get();
@@ -443,7 +463,7 @@ pub fn walls_read(blocks: &[Block], new: Block, walkers: &[Walker], ground: Opti
         let at = |g: i32, k: usize| (g + k as i32) as f32 * 8.0;
         Rect2 { x0: at(gx0, i0) - 8.0, x1: at(gx0, i1) + 8.0, z0: at(gz0, j0) - 8.0, z1: at(gz0, j1) + 8.0 }
     };
-    (walled, Some(WallRead { win: chain, wf, read }))
+    (walled, Some(WallRead { win: chain, wf, read, shut: shut.get() }))
 }
 
 /// Ground a builder can't walk out of (`shut_in`)
@@ -695,15 +715,38 @@ pub struct RingFrom {
     pub ring: i32,
 }
 
-/// The ground a building covers (an engine square is 8 elmos; turned east or west, its sides swap).
 /// The ground a site is tested against (`Brain::site_ground`)
 pub struct SiteGround {
     pub lanes: Vec<Rect2>,
     pub groups: Vec<usize>,
-    pub key: u64,
-    pub blocks: Vec<Block>,
+    pub grounds: Grounds,
     pub walkers: Vec<Walker>,
     pub walker: i32,
+    /// whether each wall met so far runs into the land (`joins_by_land`), asked once a site search
+    pub lands: std::cell::RefCell<std::collections::BTreeMap<usize, bool>>,
+}
+
+/// The ground our buildings take (`Brain::own_bodies`): what stands first, ours and our allies', then what is only
+/// planned (held lab sites and claims), each part with the key `walls_kept` keeps its answers under
+pub struct Grounds {
+    pub blocks: Vec<Block>,
+    /// how many of `blocks` stand
+    pub stand: usize,
+    pub key: u64,
+    pub stand_key: u64,
+}
+
+impl Grounds {
+    /// `blocks`, of which the first `stand` stand and the rest are planned
+    pub fn new(blocks: Vec<Block>, stand: usize) -> Grounds {
+        let (key, stand_key) = (Brain::grounds_key(&blocks), Brain::grounds_key(&blocks[..stand]));
+        Grounds { blocks, stand, key, stand_key }
+    }
+
+    /// Whether anything only planned lies in `reach`: with none there, what stands alone gives the same answer
+    pub fn planned_in(&self, reach: &Rect2) -> bool {
+        self.blocks[self.stand..].iter().any(|b| b.overlaps(reach))
+    }
 }
 
 /// The building of def `d` at `pos` in `facing` as the wall tests take it (`Block`)
@@ -977,7 +1020,7 @@ impl Brain {
     /// against the buildings standing, and the lab at 13:09 shut 3 squares between them and the Solars). Our allies'
     /// buildings too: a walker of ours is shut in by them as by ours (the owner's Angel Crossing game, 2026-12-24: builders
     /// #18011 at 9:40 and #31657 at 12:54 had no way out past an ally's)
-    pub fn own_bodies(&self, g: &Game) -> Vec<Block> {
+    pub fn own_bodies(&self, g: &Game) -> Grounds {
         let mut v: Vec<Block> = self
             .world
             .own
@@ -989,6 +1032,7 @@ impl Brain {
             })
             .collect();
         v.extend(self.ally_bodies(g));
+        let stand = v.len();
         v.extend(self.lab_sites.borrow().iter().filter_map(|e| self.def(e.0).map(|ld| block(g, ld, e.2, e.3))));
         // and the buildings other builders are on their way to put up (`claims`): each site tested against what stood
         // alone, two closed a ring between them (vs98 21:00: a Construction Turret at (1656,3912) and its neighbours,
@@ -1010,7 +1054,7 @@ impl Brain {
             let face = self.lab_facing.borrow().iter().find(|e| e.0.d2(&c.1) < 1.0).map_or(0, |e| e.1);
             Some(block(g, u, c.1, face))
         }));
-        v
+        Grounds::new(v, stand)
     }
 
     /// The ground builder `u` is shut in on, if it is (`shut_in`), and the building of ours to take away to let it out: of
@@ -1070,13 +1114,25 @@ impl Brain {
     }
 
     /// Every kind of walker that has to get about our base, with those a lab `def` would make: the units our labs make and
-    /// our own builders (`walker_widths`), each by its width and what ground it can stand on
+    /// our own builders (`walker_widths`), each by its width and what ground it can stand on. A lab on its way counts as
+    /// one that stands (held sites, claims, the kind planned next): its units will walk among what is built before it.
+    /// v1a104's Wind Turbine at (776,328) was sited for 6-wide walkers alone (f=4997), the lab ordered at f=5222 makes
+    /// ones 3 and 4 wide, and the turbine shut those in as it landed
     pub fn walkers(&self, def: Option<i32>) -> Vec<Walker> {
         let own = || self.world.own.values().filter_map(|o| self.def(o.def));
         let ground = self.ground.get();
+        let coming: Vec<i32> = self
+            .lab_sites
+            .borrow()
+            .iter()
+            .map(|e| e.0)
+            .chain(self.claims.iter().map(|c| c.0))
+            .chain(self.lab_kind.get().map(|k| k.0))
+            .chain(def)
+            .collect();
         let mut v: Vec<Walker> = own()
             .filter(|d| d.factory)
-            .chain(def.and_then(|d| self.def(d)).filter(|d| d.factory))
+            .chain(coming.iter().filter_map(|&d| self.def(d)).filter(|d| d.factory))
             .flat_map(|l| l.options.iter())
             .filter_map(|&o| self.def(o))
             .chain(own().filter(|d| d.builder))
@@ -1090,10 +1146,28 @@ impl Brain {
     }
 
     /// Whether the building `b` can shut ground in at all: it joins two buildings of one wall (`may_wall`), or stands by a
-    /// cliff that can be the ring's other side (`by_cliff`). The full test is asked only then
+    /// cliff that can be the ring's other side (`by_cliff`), or joins two walls that both end at the land
+    /// (`joins_by_land`). The full test is asked only then
     pub fn may_shut(&self, sg: &SiteGround, b: &Block) -> bool {
-        may_wall(&sg.blocks, &sg.groups, b.rect, sg.walker)
-            || self.ground.get().is_some_and(|gr| by_cliff(gr, b.rect, &sg.walkers, sg.walker))
+        let blocks = &sg.grounds.blocks;
+        may_wall(blocks, &sg.groups, *b, sg.walker)
+            || self.ground.get().is_some_and(|gr| {
+                by_cliff(gr, b.rect, &sg.walkers, sg.walker)
+                    || joins_by_land(blocks, &sg.groups, b.rect, sg.walker, |k| {
+                        *sg.lands.borrow_mut().entry(k).or_insert_with(|| {
+                            blocks.iter().zip(&sg.groups).any(|(r, &i)| i == k && by_cliff(gr, r.rect, &sg.walkers, sg.walker))
+                        })
+                    })
+            })
+    }
+
+    /// Whether `new` shuts ground in among `gr`: among all of it, or among what stands alone. A pocket is laid to the
+    /// building that closes it, so one a planned neighbour had already closed was nobody's: the Wind Turbine at (262,4936)
+    /// passed beside a claim that was never built, and shut the ground in by itself (v1a105 f=46563, landed 47302; four of
+    /// the 27 walled-in buildings of v1a97-v1a105 passed so). Asked twice only where a plan lies in the first answer's reach
+    pub fn shuts(&self, gr: &Grounds, new: Block, walkers: &[Walker]) -> bool {
+        let (walled, reach) = self.walls_kept(0, gr.key, &gr.blocks, new, walkers);
+        walled || gr.planned_in(&reach) && self.walls_kept(1, gr.stand_key, &gr.blocks[..gr.stand], new, walkers).0
     }
 
     /// The key `walls_kept` keeps its answers under: our grounds as they stand (`own_bodies`)
@@ -1112,13 +1186,16 @@ impl Brain {
     /// in one pick, 22 ms of 43). A ground added is let go only where the flood's walk could differ (`WallRead`): on a
     /// square it read, or where it moves the chain's window. Let go for one anywhere in the reach, a packed base's every
     /// new building was in all of them: v1a77 to 42:00, 5,514 floods, 9,450 ms, 5,337 answers let go by ground added
-    pub fn walls_kept(&self, key: u64, blocks: &[Block], new: Block, walkers: &[Walker]) -> bool {
+    /// `book` 0 holds the answers among all our grounds, 1 those among what stands alone (`shuts`): in one, each ask of the
+    /// other would let its answers go. The answer comes with its reach
+    pub fn walls_kept(&self, book: usize, key: u64, blocks: &[Block], new: Block, walkers: &[Walker]) -> (bool, Rect2) {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         walkers.hash(&mut h);
         let k = (h.finish(), new.bits());
         {
-            let mut seen = self.wall_seen.borrow_mut();
+            let mut books = self.wall_seen.borrow_mut();
+            let seen = &mut books[book];
             if seen.0 != key {
                 let old: crate::det::HashSet<BlockBits> = seen.1.iter().map(Block::bits).collect();
                 let now: crate::det::HashSet<BlockBits> = blocks.iter().map(Block::bits).collect();
@@ -1134,8 +1211,8 @@ impl Brain {
                 seen.0 = key;
                 seen.1 = blocks.to_vec();
             }
-            if let Some(&(w, _, _)) = seen.2.get(&k) {
-                return w;
+            if let Some(&(w, reach, _)) = seen.2.get(&k) {
+                return (w, reach);
             }
         }
         let _t = super::econ::TimeOnDrop::new(self, "walls");
@@ -1151,8 +1228,8 @@ impl Brain {
                 z1: (rd.win.z1 + g).max(rd.read.z1),
             }
         });
-        self.wall_seen.borrow_mut().2.insert(k, (w, reach, read));
-        w
+        self.wall_seen.borrow_mut()[book].2.insert(k, (w, reach, read));
+        (w, reach)
     }
 
     /// Whether a planned place still passes every test a site search gives (`site_fits`): the ground, our lanes, the metal
@@ -1174,8 +1251,7 @@ impl Brain {
     /// at (1152,1712), each clear alone, ringed 49 squares shut from 2:55 on)
     pub fn walls_at(&self, g: &Game, def: i32, p: Vec3) -> bool {
         self.def(def).is_some_and(|d| {
-            let blocks = self.own_bodies(g);
-            !d.mobile && self.walls_kept(Self::grounds_key(&blocks), &blocks, block(g, d, p, self.facing_for(def, p)), &self.walkers(Some(def)))
+            !d.mobile && self.shuts(&self.own_bodies(g), block(g, d, p, self.facing_for(def, p)), &self.walkers(Some(def)))
         })
     }
 
@@ -1339,11 +1415,10 @@ impl Brain {
         super::start::ground_of(self, g);
         let walkers = self.walkers(Some(def));
         let walker = walkers.last().map_or(0, |k| k.w);
-        let blocks = self.own_bodies(g);
+        let grounds = self.own_bodies(g);
         // (joined at the widest width: a ring that shuts a narrower walker has gaps narrower than the widest too)
-        let groups = wall_groups(&blocks, walker);
-        let key = Self::grounds_key(&blocks);
-        SiteGround { lanes, groups, key, blocks, walkers, walker }
+        let groups = wall_groups(&grounds.blocks, walker);
+        SiteGround { lanes, groups, grounds, walkers, walker, lands: Default::default() }
     }
 
     /// whether `p` still passes every test the search gave the site for `d` (`site_in`'s `fits`): off the lanes and
@@ -1352,7 +1427,7 @@ impl Brain {
         let b = block(g, d, p, 0);
         !sg.lanes.iter().any(|l| l.overlaps(&b))
             && g.can_build_at(def, p, 0)
-            && !(self.may_shut(sg, &b) && self.walls_kept(sg.key, &sg.blocks, b, &sg.walkers))
+            && !(self.may_shut(sg, &b) && self.shuts(&sg.grounds, b, &sg.walkers))
     }
 
     /// Searches a site for `def` about `at`: the nearest buildable spot if it is off the lanes and walls
@@ -1367,7 +1442,7 @@ impl Brain {
         drop(t_g);
         let walls = |p: Vec3| {
             let b = block(g, d, p, 0);
-            self.may_shut(&sg, &b) && self.walls_kept(sg.key, &sg.blocks, b, &sg.walkers)
+            self.may_shut(&sg, &b) && self.shuts(&sg.grounds, b, &sg.walkers)
         };
         let open = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0)));
         let clear = |p: Vec3| open(p) && !walls(p);
@@ -1407,7 +1482,7 @@ impl Brain {
             }
             _ => None,
         };
-        if let Some(p) = near.and_then(|r| touching(&sg.blocks, size, at, r).into_iter().find(|&p| fits(p))) {
+        if let Some(p) = near.and_then(|r| touching(&sg.grounds.blocks, size, at, r).into_iter().find(|&p| fits(p))) {
             return Some(p);
         }
         let first = first?;
@@ -1853,7 +1928,6 @@ impl Brain {
         // the engine gives each facing's nearest buildable spot: none lies nearer than the nearest of them
         let clear = cands.iter().map(|(p, _)| p.d2(&at)).fold(radius, f32::min);
         let ours = self.own_bodies(g);
-        let key = Self::grounds_key(&ours);
         // and a facing whose body covers a metal spot is no site, as for any building (`site_ground`): the engine's nearest
         // place passes a spot's ground, and the Vehicle Plant at (1360,2720) covered the spot at (1328,2752), the
         // commander's nearest and most valued extractor, so the commander walked to one 1,000 elmos off and the plant went
@@ -1869,7 +1943,7 @@ impl Brain {
         let spot_ground: Vec<Rect2> = spot_ground.into_iter().chain(self.lanes(g)).collect();
         cands.retain(|&(p, facing)| {
             let b = block(g, d, p, facing);
-            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &walkers)
+            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.shuts(&ours, b, &walkers)
         });
         if cands.is_empty() {
             if let Some(p) = self.site(g, def, at, radius) {
@@ -1878,7 +1952,7 @@ impl Brain {
                     (0..if air { 1 } else { 4 })
                         .filter(|&f| {
                             let b = block(g, d, p, f);
-                            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.walls_kept(key, &ours, b, &walkers)
+                            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.shuts(&ours, b, &walkers)
                         })
                         .map(|f| (p, f)),
                 );
@@ -2245,7 +2319,7 @@ mod walls_tests {
         let new = solar(680.0, 2680.0);
         assert!(walls_in(&yard, new, 5));
         assert!(walls_flood(&yard, new, 5));
-        assert!(may_wall(&yard, &wall_groups(&yard, 5), new.rect, 5));
+        assert!(may_wall(&yard, &wall_groups(&yard, 5), new, 5));
         let whole: Vec<Block> = yard.iter().map(|b| b.rect.into()).collect();
         assert!(!walls_in(&whole, new.rect.into(), 5));
     }
@@ -2365,8 +2439,8 @@ mod walls_tests {
     fn fourth_solar_of_a_ring_walls() {
         let ring = vec![sq(1152.0, 1712.0, 32.0), sq(1080.0, 1784.0, 40.0), sq(1000.0, 1864.0, 40.0), sq(1176.0, 1864.0, 40.0)];
         assert!(walls_in(&ring, sq(1080.0, 1960.0, 40.0), 6));
-        assert!(may_wall(&ring, &wall_groups(&ring, 6), sq(1080.0, 1960.0, 40.0).rect, 6));
-        assert!(!may_wall(&ring, &wall_groups(&ring, 6), sq(1400.0, 2400.0, 40.0).rect, 6));
+        assert!(may_wall(&ring, &wall_groups(&ring, 6), sq(1080.0, 1960.0, 40.0), 6));
+        assert!(!may_wall(&ring, &wall_groups(&ring, 6), sq(1400.0, 2400.0, 40.0), 6));
         assert!(!walls_in(&ring[..2], sq(1000.0, 1864.0, 40.0), 6));
         assert!(!walls_in(&ring, sq(1400.0, 2400.0, 40.0), 6));
     }
@@ -2438,7 +2512,7 @@ mod land_walls_tests {
 
     /// Whether a building closes ground off among `blocks`, by the quick question and then the full one, as `site` asks
     fn shuts(blocks: &[Block], new: Block) -> bool {
-        may_wall(blocks, &wall_groups(blocks, 5), new.rect, 5) && walls_read(blocks, new, &CAR, None).0
+        may_wall(blocks, &wall_groups(blocks, 5), new, 5) && walls_read(blocks, new, &CAR, None).0
     }
 
     /// The owner's Angel Crossing game (2026-12-24), the buildings as they stood. 10:06: our Wind Turbine at (6504,7064)
@@ -2600,6 +2674,61 @@ mod land_walls_tests {
             }
         }
         assert!(shut > 50 && open > 50, "shut {shut}, open {open}");
+    }
+
+    /// A Solar Collector's body as the engine has it at (x, z): 10 squares a side, its corners of 2 squares open
+    fn solar(x: f32, z: f32) -> Block {
+        let open = (0..100).map(|i| (i % 10 < 2 || i % 10 > 7) && (i / 10 < 2 || i / 10 > 7)).collect();
+        Block { rect: Rect2 { x0: x - 40.0, x1: x + 40.0, z0: z - 40.0, z1: z + 40.0 }, shape: crate::build::Shape::of(10, open) }
+    }
+
+    /// v1a105 f=3827: a Solar Collector ordered at (1304,1800), two squares off another both ways, left one place a 6-wide
+    /// walker could stand and no way out. The quick test took two buildings alone for harmless and never asked the flood.
+    /// Two full bodies set the same way close nothing, and are still spared it
+    #[test]
+    fn two_cut_corners_close_a_nook() {
+        let full = |x: f32, z: f32| b(x - 40.0, x + 40.0, z - 40.0, z + 40.0);
+        let one = [solar(1320.0, 1992.0)];
+        let near = solar(1416.0, 1896.0);
+        assert!(walls_any(&one, near, &[6]));
+        assert!(may_wall(&one, &wall_groups(&one, 6), near, 6));
+        let one = [full(1320.0, 1992.0)];
+        let near = full(1416.0, 1896.0);
+        assert!(!walls_any(&one, near, &[6]));
+        assert!(!may_wall(&one, &wall_groups(&one, 6), near, 6));
+    }
+
+    /// Two walls that each end at the land are closed by the building that joins them, far from any cliff itself (v1a98,
+    /// the anti-air tower at (840,472): 260 squares shut in). One such wall made longer closes nothing
+    #[test]
+    fn a_building_joining_two_walls_that_end_at_the_land_is_asked() {
+        let gr = land(&strip);
+        let walls = [b(992.0, 1240.0, 896.0, 960.0), b(992.0, 1240.0, 1088.0, 1152.0)];
+        let gate = b(1240.0, 1304.0, 896.0, 1152.0);
+        let groups = wall_groups(&walls, 5);
+        let lands = |k: usize| walls.iter().zip(&groups).any(|(r, &i)| i == k && by_cliff(&gr, r.rect, &CAR, 5));
+        assert!(!may_wall(&walls, &groups, gate, 5) && !by_cliff(&gr, gate.rect, &CAR, 5));
+        assert!(walls_read(&walls, gate, &CAR, Some(&gr)).0);
+        assert!(joins_by_land(&walls, &groups, gate.rect, 5, &lands));
+        assert!(!joins_by_land(&walls, &groups, b(1240.0, 1304.0, 896.0, 960.0).rect, 5, &lands));
+    }
+
+    /// What stands and what is only planned are kept apart, and a plan out of reach asks nothing twice (v1a105 f=46563: a
+    /// claim never built had closed the pocket, so the Wind Turbine that really closed it passed)
+    #[test]
+    fn a_plan_does_not_answer_for_what_stands() {
+        let gr = land(&strip);
+        // two walls out from the cliff, a plan across the way between them, and the building across it just outside the plan
+        let walls = [b(992.0, 1264.0, 896.0, 960.0), b(992.0, 1264.0, 1088.0, 1152.0)];
+        let gr2 = Grounds::new(vec![walls[0], walls[1], b(1136.0, 1200.0, 960.0, 1088.0)], 2);
+        let new = b(1200.0, 1264.0, 960.0, 1088.0);
+        // the plan has shut the pocket already, so among all the building adds nothing
+        assert!(!walls_read(&gr2.blocks, new, &CAR, Some(&gr)).0);
+        assert!(walls_read(&gr2.blocks[..gr2.stand], new, &CAR, Some(&gr)).0);
+        let reach = Rect2 { x0: new.x0 - 40.0, x1: new.x1 + 40.0, z0: new.z0 - 40.0, z1: new.z1 + 40.0 };
+        assert!(gr2.planned_in(&reach));
+        assert!(!gr2.planned_in(&Rect2 { x0: 0.0, x1: 64.0, z0: 0.0, z1: 64.0 }));
+        assert_ne!(gr2.key, gr2.stand_key);
     }
 }
 

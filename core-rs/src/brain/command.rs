@@ -213,9 +213,15 @@ impl Brain {
     ///   job's own pace reads it (`build_secs`). A job too dear for what is left is passed over for a cheaper one after
     ///   it, and the best one is always high, so something is always built.
     /// - The rest are low: the gadget lets them build whenever the high ones leave enough, so no spare is lost.
+    /// - Only work begun is ranked: a builder on its way draws nothing. Counted from its order, walkers and works not begun
+    ///   held 31 and 40% of the metal put high, and a begun one worth less kept its place before one worth more: v1a105 T2
+    ///   14:25, an Advanced Metal Extractor worth 3.33 per metal and drawing 11.5 stayed low 145 s, forecast done in 78,
+    ///   behind eight extractors, winds and a Solar worth 1.00 to 1.09; T0 17:32 the same for 218 s. The forecast
+    ///   (`first_secs`) had always read the rank as it is now
     /// Only a unit whose switch changes gets an order, from its own commander (`chain`). Asked once a round: two engine
     /// questions a resource
     pub fn priorities(&mut self, g: &mut Game) {
+        self.prio_due = None;
         self.low.retain(|u| self.world.own.contains_key(u));
         let h = self.h.max(1.0 / FPS);
         let budget = [
@@ -225,9 +231,18 @@ impl Brain {
         // what one builder works on: the unfinished building at its job's site, the frame or builder it helps, or a lab's unit
         let frame_at = |def: i32, pos: Vec3| {
             let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
-            self.world.own.values().find(|q| !q.done && q.def == def && q.pos.d2(&pos) <= foot).map_or(0.0, |q| q.progress)
+            self.world.own.values().find(|q| !q.done && q.def == def && q.pos.d2(&pos) <= foot).map(|q| q.progress)
         };
-        let target = |o: &crate::world::Own| -> Option<(i32, f32, f32)> {
+        // a lab's unit: as far as it is built on the pad, none before it is begun
+        let on_pad = |lab: i32| -> Option<(i32, Option<f32>, f32)> {
+            let f = self.fac_order.get(&lab)?;
+            let l = self.world.own.get(&lab)?;
+            let foot = self.def(l.def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
+            let on = self.world.own.values().find(|q| !q.done && q.def == f.1 && q.pos.d2(&l.pos) <= foot).map(|q| q.progress);
+            Some((f.1, on, f.2))
+        };
+        // (the kind, how far it is built or none where nothing stands yet, its worth per metal)
+        let target = |o: &crate::world::Own| -> Option<(i32, Option<f32>, f32)> {
             match o.job {
                 // (a frame's worth per metal is the best of the builders on it: a helper's own is only the seconds it saves)
                 Job::Build { def, pos } => {
@@ -246,24 +261,22 @@ impl Brain {
                     if !q.done {
                         // its value per metal is the one its builder was given it for
                         let by = self.world.own.values().find(|w| matches!(w.job, Job::Build { def, pos } if def == q.def && pos.d2(&q.pos) <= (self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32))));
-                        return Some((q.def, q.progress, by.map_or(1.0, |w| w.vpm)));
+                        return Some((q.def, Some(q.progress), by.map_or(1.0, |w| w.vpm)));
                     }
                     match q.job {
                         Job::Build { def, pos } => Some((def, frame_at(def, pos), q.vpm)),
-                        _ => self.fac_order.get(&t).map(|f| (f.1, 0.0, f.2)),
+                        _ => on_pad(t),
                     }
                 }
                 // (a lab's: the unit on its pad, as far as it is built)
-                _ => self.fac_order.get(&o.id).map(|f| {
-                    let foot = self.def(o.def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
-                    let on = self.world.own.values().find(|q| !q.done && q.def == f.1 && q.pos.d2(&o.pos) <= foot).map_or(0.0, |q| q.progress);
-                    (f.1, on, f.2)
-                }),
+                _ => on_pad(o.id),
             }
         };
         // (key, draw, unit, its commander)
         let mut on: Vec<(f32, [f32; 2], i32, &'static str)> = Vec::new();
         let mut work: Vec<(i32, i32, i64)> = Vec::new();
+        // what is given and not begun draws nothing yet, and is ahead of a new job worth less when it comes (`over_first`)
+        let mut coming: Vec<(i32, [f32; 2], f32)> = Vec::new();
         for o in self.world.own.values().filter(|o| o.done) {
             let cmd = self.commander(o.id);
             if !matches!(cmd, "job" | "lab") {
@@ -273,8 +286,13 @@ impl Brain {
             let Some((def, done, vpm)) = target(o) else { continue };
             let Some(d) = self.def(def) else { continue };
             let rate = b.build_speed / d.build_time.max(f32::EPSILON);
+            let draw = [d.cost_m * rate, d.cost_e * rate];
+            let Some(done) = done else {
+                coming.push((o.id, draw, vpm));
+                continue;
+            };
             let left = (1.0 - done.clamp(0.0, 1.0)).max(f32::EPSILON);
-            on.push((vpm / left, [d.cost_m * rate, d.cost_e * rate], o.id, cmd));
+            on.push((vpm / left, draw, o.id, cmd));
             let at = match o.job {
                 Job::Build { pos, .. } => ((pos.x as i64) << 32) | pos.z as i64,
                 Job::Assist(t) => t as i64,
@@ -282,9 +300,10 @@ impl Brain {
             };
             work.push((o.id, def, at));
         }
-        // decided when a unit's work changes: given other work or none, or its frame or its lab's unit finished. A unit on
-        // the work it had keeps high to its end, and one on low is raised once what was before it has ended and its draw
-        // fits (`high_low`); it is never put low on the work it had, so the store moving switches nobody back and forth:
+        self.coming = coming;
+        // decided when the work under way changes: a frame or a lab's unit begun or finished, a builder given other work. A
+        // unit on the work it had keeps high until its end or until work worth more needs its place, and one on low is
+        // raised once its draw fits (`high_low`). The store moving alone switches nobody back and forth:
         // decided on the store, the plant at the budget's edge was switched 13 times in 1,587 frames (the gate's game, 2026-12-20, #1105
         // f=8868-10455, the churn gate), and the commander, weighed afresh at every job against a moving budget, 35-52
         // times in 15 minutes (memory cc_prio3_1-4). A player sets it with the job and leaves it; owner, 2026-12-13: "we
@@ -298,8 +317,8 @@ impl Brain {
             return;
         }
         on.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.2.cmp(&b.2)));
-        let asked: Vec<([f32; 2], bool, bool)> =
-            on.iter().map(|(_, d, u, _)| (*d, kept.contains(u), self.low.contains(u))).collect();
+        let asked: Vec<([f32; 2], bool, f32)> =
+            on.iter().map(|(k, d, u, _)| (*d, kept.contains(u) && !self.low.contains(u), *k)).collect();
         let (lows, used) = high_low(&asked, budget);
         self.high = on.iter().zip(&lows).filter(|(_, low)| !**low).map(|(o, _)| (o.2, o.1, o.0)).collect();
         let mut changed: Vec<String> = Vec::new();
@@ -318,8 +337,16 @@ impl Brain {
             }
         }
         if !changed.is_empty() {
+            // every unit's work, its key and its draw, the best first: a job left low is seen beside what was before it
+            let all: Vec<String> = on
+                .iter()
+                .map(|(k, d, u, _)| {
+                    let def = self.prio_key.iter().flatten().find(|w| w.0 == *u).and_then(|w| self.def(w.1)).map_or("?", |d| d.name.as_str());
+                    format!("{def}#{u}={k:.2}:{:.1}/{:.0}{}", d[0], d[1], if self.low.contains(u) { "-" } else { "" })
+                })
+                .collect();
             g.log(&format!(
-                "[ANV-PRIO] f={} budget={:.1}/{:.0} high={:.1}/{:.0} low={} of {}: {}",
+                "[ANV-PRIO] f={} budget={:.1}/{:.0} high={:.1}/{:.0} low={} of {}: {} | {}",
                 g.frame,
                 budget[0],
                 budget[1],
@@ -327,7 +354,8 @@ impl Brain {
                 used[1],
                 self.low.len(),
                 on.len(),
-                changed.join(" ")
+                changed.join(" "),
+                all.join(" ")
             ));
         }
     }
@@ -739,40 +767,43 @@ pub(crate) fn fits(used: [f32; 2], d: [f32; 2], budget: [f32; 2]) -> bool {
 }
 
 /// Who builds on low, of the builders and labs in the order of their worth (`Brain::priorities`): (its full draw, whether
-/// it is on the work it had, whether it is on low now). Also what the high ones draw together.
-/// - One on high keeps it to the end of its work, and its draw is taken first.
+/// it is high on the work it had, its worth per metal). Also what the high ones draw together.
+/// - One on high keeps it while nothing worth more needs its place, and its draw is taken first.
 /// - Every other, new to its work or left on low, is high if its full draw fits after them, the best first. With none
 ///   high the best is, so something is always built.
+/// - Where it doesn't fit, those on high worth less per metal give way, the least first, if that makes the room; one
+///   that gave way is high again if it still fits after. Where even that is not enough nobody moves
 ///
 /// One on low was once left there to the end of its work, whatever had ended before it: two extractors ordered while the
 /// commander's Solar held the budget stayed low after it was up and took 74 and 95 s, the others 20 (sim ev_2 f=4383 and
 /// f=4957, the Solar done at f=4980; 11 of that game's 17 extractors by constructors to 10:00, median 74 s)
-fn high_low(on: &[([f32; 2], bool, bool)], budget: [f32; 2]) -> (Vec<bool>, [f32; 2]) {
-    let mut used = [0.0f32; 2];
-    let mut any_high = false;
-    for (d, kept, low) in on {
-        if *kept && !*low {
-            used[0] += d[0];
-            used[1] += d[1];
-            any_high = true;
+fn high_low(on: &[([f32; 2], bool, f32)], budget: [f32; 2]) -> (Vec<bool>, [f32; 2]) {
+    let mut high: Vec<bool> = on.iter().map(|o| o.1).collect();
+    let drawn = |high: &[bool]| {
+        on.iter().zip(high).filter(|(_, h)| **h).fold([0.0f32; 2], |a, (o, _)| [a[0] + o.0[0], a[1] + o.0[1]])
+    };
+    for i in 0..on.len() {
+        if high[i] {
+            continue;
+        }
+        let mut with = high.clone();
+        let mut room = !with.contains(&true) || fits(drawn(&with), on[i].0, budget);
+        for j in (i + 1..on.len()).rev() {
+            if room {
+                break;
+            }
+            if with[j] && on[j].2 < on[i].2 {
+                with[j] = false;
+                room = fits(drawn(&with), on[i].0, budget);
+            }
+        }
+        if room {
+            with[i] = true;
+            high = with;
         }
     }
-    let lows = on
-        .iter()
-        .map(|(d, kept, low)| {
-            if *kept && !*low {
-                return false;
-            }
-            let fits = !any_high || fits(used, *d, budget);
-            if fits {
-                used[0] += d[0];
-                used[1] += d[1];
-                any_high = true;
-            }
-            !fits
-        })
-        .collect();
-    (lows, used)
+    let used = drawn(&high);
+    (high.iter().map(|h| !h).collect(), used)
 }
 
 #[cfg(test)]
@@ -834,13 +865,13 @@ mod high_low_tests {
     const SOLAR: [f32; 2] = [17.9, 0.0];
     const LAB: [f32; 2] = [10.0, 144.0];
 
-    /// sim ev_2: two extractors and a lab on low beside the commander's Solar, which is then finished. The extractors are
-    /// raised with what it drew, and the lab, worth less and too dear for the rest, waits
+    /// sim ev_2: two extractors and a lab on low beside the commander's Solar, worth more for being all but built, which is
+    /// then finished. The extractors are raised with what it drew, and the lab, worth less and too dear for the rest, waits
     #[test]
     fn what_waited_is_raised_when_the_one_before_it_ends() {
-        let during = [(MEX, false, false), (MEX, false, false), (LAB, true, true), (SOLAR, true, false)];
-        assert_eq!(high_low(&during, [11.3, 121.0]).0, [true, true, true, false]);
-        let after = [(MEX, true, true), (MEX, true, true), (LAB, true, true)];
+        let during = [(SOLAR, true, 9.0), (MEX, false, 4.0), (MEX, false, 4.0), (LAB, false, 1.0)];
+        assert_eq!(high_low(&during, [11.3, 121.0]).0, [false, true, true, true]);
+        let after = [(MEX, false, 4.0), (MEX, false, 4.0), (LAB, false, 1.0)];
         assert_eq!(high_low(&after, [11.3, 121.0]).0, [false, false, true]);
     }
 
@@ -848,8 +879,39 @@ mod high_low_tests {
     /// 1,587 frames, the gate's game of 2026-12-20, #1105), and one that doesn't fit is not raised
     #[test]
     fn the_store_moving_puts_nobody_low() {
-        let on = [(MEX, true, true), (LAB, true, false)];
+        let on = [(LAB, true, 4.0), (MEX, false, 1.0)];
         assert_eq!(high_low(&on, [14.0, 200.0]).0, [false, false]);
-        assert_eq!(high_low(&on, [4.0, 60.0]).0, [true, false]);
+        assert_eq!(high_low(&on, [4.0, 60.0]).0, [false, true]);
+        let both = [(LAB, true, 4.0), (MEX, true, 1.0)];
+        assert_eq!(high_low(&both, [4.0, 60.0]).0, [false, false]);
+    }
+
+    const MOHO: [f32; 2] = [11.5, 162.0];
+
+    /// v1a105 T2 f=25954 (14:25): an Advanced Metal Extractor worth 3.33 per metal waited 145 s behind extractors, winds and
+    /// a Solar worth 1.00 to 1.09. They give way, the least first, and what still fits beside it keeps its place
+    #[test]
+    fn work_worth_more_takes_the_place_of_what_is_worth_less() {
+        let on = [
+            ([4.1, 75.0], true, 86.5),
+            ([4.0, 40.0], true, 4.8),
+            (MOHO, false, 3.33),
+            ([13.3, 106.0], false, 2.7),
+            ([4.0, 0.0], true, 1.09),
+            ([8.0, 50.0], true, 1.0),
+        ];
+        assert_eq!(high_low(&on, [24.0, 634.0]).0, [false, false, false, true, false, true]);
+    }
+
+    /// the opposite: work worth less moves nobody, equals move nobody, and one too dear even with all of the lesser ones
+    /// gone leaves them as they were
+    #[test]
+    fn nobody_gives_way_for_nothing() {
+        let less = [(MOHO, true, 3.0), (SOLAR, false, 2.0)];
+        assert_eq!(high_low(&less, [20.0, 634.0]).0, [false, true]);
+        let equal = [(SOLAR, false, 2.0), (MOHO, true, 2.0)];
+        assert_eq!(high_low(&equal, [20.0, 634.0]).0, [true, false]);
+        let dear = [(MEX, true, 9.0), (SOLAR, false, 3.0), (MEX, true, 1.0)];
+        assert_eq!(high_low(&dear, [19.0, 634.0]).0, [false, true, false]);
     }
 }

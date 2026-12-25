@@ -102,8 +102,8 @@ def check(g, a):
                 '--core the core-rs of the checkout it was built from')
             print(f'FAIL: {sum(o for _, o in res)} of {len(res)} checks ({g})')
             return False
-        r = subprocess.run(['cargo', 'run', '--release', '--locked', '--target-dir',
-                            os.path.join(ROOT, 'core-rs', 'target', 'tools3'), '--example', 'decide',
+        r = subprocess.run(['cargo', 'run', '--profile', 'quick', '--locked', '--target-dir',
+                            os.path.join(ROOT, 'core-rs', 'target', 'ag_quick'), '--example', 'decide',
                             '--', os.path.abspath(g), '--check'],
                            cwd=core, capture_output=True, text=True, encoding='utf-8', errors='replace')
         v = [l for l in r.stderr.split('\n') if l.startswith('check:') or l.startswith('  game:') or

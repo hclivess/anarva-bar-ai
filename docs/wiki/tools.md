@@ -689,6 +689,7 @@ library holds the number wanted.
 
 ### `fetch_replays.py`: replays by preset and skill
 Finds and downloads high-skill public replays this install can play back (duel, team, FFA; by skill, by map).
+Each page and the end say how many were refused for their skill and how many for another engine or game version.
 `python tools/fetch_replays.py ref/lib --preset duel --map "Hooked 1.1.1" --want 20`
 
 ### `fetch_vsbots.py`: one human against several BARbs

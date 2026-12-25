@@ -59,6 +59,7 @@ def main():
     index = json.load(open(idx_path)) if os.path.exists(idx_path) else []
     have = {r["id"] for r in index}
     checked = 0
+    refused = {"skill": 0, "version": 0}  # why a replay was not kept: a search that keeps none says what to widen
     for page in range(1, args.pages + 1):
         q = urllib.parse.urlencode({"page": page, "limit": 50, "preset": args.preset,
                                     "hasBots": "false", "endedNormally": "true",
@@ -76,8 +77,10 @@ def main():
             time.sleep(0.25)
             players = [p for a in d.get("AllyTeams", []) for p in a.get("Players", [])]
             if not players or min(skill(p) for p in players) < args.min_skill:
+                refused["skill"] += 1
                 continue
             if d.get("engineVersion") not in engines or d.get("gameVersion") not in games:
+                refused["version"] += 1
                 continue
             dst = os.path.join(args.out, d["fileName"])
             if not os.path.exists(dst):
@@ -96,8 +99,8 @@ def main():
             if len(index) >= args.want:
                 print(f"done: {len(index)} replays (checked {checked})")
                 return
-        print(f"page {page}: checked {checked}, kept {len(index)}", flush=True)
-    print(f"finished: {len(index)} replays (checked {checked})")
+        print(f"page {page}: checked {checked}, kept {len(index)}, refused {refused}", flush=True)
+    print(f"finished: {len(index)} replays (checked {checked}, refused {refused})")
 
 
 if __name__ == "__main__":
