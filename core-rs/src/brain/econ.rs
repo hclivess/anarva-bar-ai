@@ -1102,15 +1102,15 @@ pub struct SpotKind {
     pub tb: f32,
     pub want: f32,
     pub shared: bool,
-    pub open: std::rc::Rc<Vec<(usize, f32)>>,
+    pub open: std::rc::Rc<Vec<(usize, f32, f32)>>,
 }
 
 /// What a walk over the spots has seen so far (`Brain::weigh_spot`)
 #[derive(Clone, Default)]
 pub struct SpotWalk {
     /// the spots worth nothing: the kind, the place, its distance from the lab, what it brings, how far their base and our
-    /// nearest fighter are. A spot behind one of them is no job either
-    pub no_job: Vec<(i32, Vec3, f32, f32, f32, f32)>,
+    /// nearest fighter are, the seconds until an ally would take it. A spot behind one of them is no job either
+    pub no_job: Vec<(i32, Vec3, f32, f32, f32, f32, f32)>,
     /// the best spot worked out, for the note: value, spot, its hold, [travel, kept, left, metal, worth, lost]
     pub seen: Option<(f32, usize, f32, [f32; 6])>,
     /// the best one passed over at the straight line's travel, for the note while none is worked out
@@ -3146,15 +3146,16 @@ impl Brain {
 
     /// A spot is open when no extractor stands on it (ours or one remembered of theirs) and no builder claimed it.
     pub fn spot_open(&self, g: &Game, s: &super::Spot, mex: i32) -> bool {
-        self.spot_open_in(g, s, mex, &self.extractors())
+        self.spot_open_in(g, s, mex, &self.extractors(g))
     }
 
     /// The extractors standing or framed: ours (where, kind, finished) and theirs, in the world's order. What
     /// `spot_open` and the upgrade jobs look for at each spot, gathered once a job search instead of a walk over every
     /// unit at every spot (rs265 decide 20:00: `mex=1933` ms a game minute, of which the spots' own value took 567)
-    pub fn extractors(&self) -> Extractors {
+    pub fn extractors(&self, g: &Game) -> Extractors {
         let is_mex = |def: i32| self.def(def).is_some_and(|d| d.is_mex());
-        Extractors {
+        let mut x = Extractors {
+            ally: Default::default(),
             ours: self
                 .world
                 .own
@@ -3171,16 +3172,55 @@ impl Brain {
                 // and our allies': a spot under anyone else's extractor is not ours to build on
                 .chain(self.world.ally_bld.values().filter(|a| is_mex(a.0)).map(|a| a.1))
                 .collect(),
+        };
+        if !self.world.ally_home.is_empty() {
+            x.ally = self.ally_shares(g, &x);
         }
+        x
+    }
+
+    /// `ally_shares` for the extractors `x`, worked out again only when an extractor stands or is gone or a start changes
+    /// (`Brain::ally_spots`)
+    fn ally_shares(&self, g: &Game, x: &Extractors) -> std::rc::Rc<Vec<f32>> {
+        let at = |p: &Vec3| (p.x as i32, p.z as i32);
+        let allied: Vec<Vec3> = self.world.ally_bld.values().filter(|a| self.def(a.0).is_some_and(|d| d.is_mex())).map(|a| a.1).collect();
+        let homes: Vec<Vec3> = std::iter::once(self.home).chain(self.world.ally_home.values().copied()).collect();
+        // (the lists end to end, each with its length: one extractor changing owner is a change too)
+        let key: Vec<(i32, i32)> = [homes.len(), x.ours.len(), x.theirs.len(), allied.len()]
+            .iter()
+            .map(|&n| (n as i32, 0))
+            .chain(homes.iter().chain(x.ours.iter().map(|o| &o.0)).chain(&x.theirs).chain(&allied).map(at))
+            .collect();
+        if self.ally_spots.borrow().0 != key {
+            let r = g.extractor_radius();
+            let on = |s: &Vec3, l: &[Vec3]| l.iter().any(|p| p.d2(s) < r);
+            let spots: Vec<(Vec3, OnSpot)> = self
+                .spots
+                .iter()
+                .map(|s| {
+                    let who = if on(&s.pos, &allied) {
+                        OnSpot::Ally
+                    } else if on(&s.pos, &x.theirs) || x.ours.iter().any(|o| o.0.d2(&s.pos) < r) {
+                        OnSpot::Other
+                    } else {
+                        OnSpot::Free
+                    };
+                    (s.pos, who)
+                })
+                .collect();
+            *self.ally_spots.borrow_mut() = (key, std::rc::Rc::new(ally_shares(&spots, homes[0], &homes[1..])));
+        }
+        self.ally_spots.borrow().1.clone()
     }
 
     /// Why no spot gave an extractor job to `bid`: the spots counted by the first test of `spot_open_in` each fails
-    /// (ours, theirs, claimed, theirs unseen, an ally's, unbuildable), and the open ones the builder has no path to.
+    /// (ours, theirs, claimed, theirs unseen, unbuildable), the open ones the builder has no path to, and those it has one
+    /// to, on an ally's side (`ally`: ours until the ally takes it, `Extractors::ally_takes`) and on ours (`open`).
     /// Logged with `[ANV-BELOW] no job of: armmex:unpriced[...]`, only when the kind gave no job: the commander had none
     /// from 2:43 to 6:05 with 5 extractors of 80 spots and #1175's planned spots open, and the line could not say why
     /// (the gate's game in memory, 2026-12-11, f=4951 and 5746; the comp and spill stops at 10:00 and 11:00)
     pub fn spots_why(&self, g: &Game, mex: i32, bid: i32) -> String {
-        let x = self.extractors();
+        let x = self.extractors(g);
         let r = self.def(mex).map(|d| (d.xsize.max(d.zsize) * 8) as f32).unwrap_or(0.0).max(g.extractor_radius());
         let (Some(o), Some(b)) = (self.world.own.get(&bid), self.world.own.get(&bid).and_then(|o| self.def(o.def))) else {
             return String::new();
@@ -3189,7 +3229,7 @@ impl Brain {
         // the spot nearest our home and what refused it (`open` when nothing did): the counts alone could not say whether the spots beside our start
         // were among them (sim t16_ids_0, team 2 at 0:43: `ally=409` of 432, its first extractor not until 2:29)
         let mut near: Option<(f32, usize, Vec3)> = None;
-        for s in &self.spots {
+        for (si, s) in self.spots.iter().enumerate() {
             let k = if x.ours.iter().any(|q| q.0.d2(&s.pos) < r) {
                 0
             } else if x.theirs.iter().any(|p| p.d2(&s.pos) < r) {
@@ -3198,12 +3238,12 @@ impl Brain {
                 2
             } else if self.theirs_unseen(g, s.pos) {
                 3
-            } else if !self.world.ally_home.values().all(|h| h.d2(&s.pos) >= self.home.d2(&s.pos)) {
-                4
             } else if !g.can_build_at(mex, s.pos, 0) {
                 5
             } else if !self.travel_secs(g, b, o.pos, s.pos).is_finite() {
                 6
+            } else if x.ally_takes(si, g.frame).is_finite() {
+                4
             } else {
                 7
             };
@@ -3226,7 +3266,7 @@ impl Brain {
         let Some(d) = self.def(mex).filter(|d| d.is_mex()) else { return "[not an extractor]" };
         let foot = (d.xsize.max(d.zsize) * 8) as f32;
         let r = foot.max(g.extractor_radius());
-        let x = self.extractors();
+        let x = self.extractors(g);
         if x.ours.iter().any(|q| q.0.d2(&pos) < r) {
             "[ours stands]"
         } else if x.theirs.iter().any(|p| p.d2(&pos) < r) {
@@ -3244,7 +3284,10 @@ impl Brain {
         }
     }
 
-    /// `spot_open` against the extractors `x` (`extractors`)
+    /// `spot_open` against the extractors `x` (`extractors`). A spot on an ally's side is open too, and its income ours for
+    /// the time until the ally would take it (`Extractors::ally_takes`), which each price counts. Closed outright all game,
+    /// three of our four teams of v1a96 (4v4, Salt Reef, lost 28:35) had 24-63 spots closed for an ally and none open from
+    /// 5:00 on, and stood at 3-6 extractors at 20:00 against BARb's 8-17
     pub fn spot_open_in(&self, g: &Game, s: &super::Spot, mex: i32, x: &Extractors) -> bool {
         let r = self
             .def(mex)
@@ -3256,26 +3299,6 @@ impl Brain {
         !x.ours.iter().any(|o| o.0.d2(&s.pos) < r)
             && !x.theirs.iter().any(|p| p.d2(&s.pos) < r)
             && !self.claims.iter().any(|c| taken(&c.1, c.0))
-            && !self.theirs_unseen(g, s.pos)
-            // an ally's side: nearer its start than ours (`World::ally_home`), its to take
-            && self.world.ally_home.values().all(|h| h.d2(&s.pos) >= self.home.d2(&s.pos))
-            && g.can_build_at(mex, s.pos, 0)
-    }
-
-    /// A spot on an ally's side (`spot_open_in` leaves it to them) that no extractor of the ally's stands on, and that is
-    /// open to us otherwise: work a constructor of ours has later, once the ally has not taken it. The humans of our
-    /// team games took such spots from 1:54 on, the far ones their ally had left (n1219_g6: bookofmormon 12 of 23 by
-    /// 7:00, Vritrasura 8 of 24; n1219_g4: biong 6 of 14), ours none
-    pub(crate) fn spot_ally_left(&self, g: &Game, s: &super::Spot, mex: i32, x: &Extractors) -> bool {
-        let r = self
-            .def(mex)
-            .map(|d| (d.xsize.max(d.zsize) * 8) as f32)
-            .unwrap_or(0.0)
-            .max(g.extractor_radius());
-        !self.world.ally_home.values().all(|h| h.d2(&s.pos) >= self.home.d2(&s.pos))
-            && !self.world.ally_bld.values().any(|(d, p)| self.def(*d).is_some_and(|d| d.is_mex()) && p.d2(&s.pos) < r)
-            && !x.ours.iter().any(|o| o.0.d2(&s.pos) < r)
-            && !x.theirs.iter().any(|p| p.d2(&s.pos) < r)
             && !self.theirs_unseen(g, s.pos)
             && g.can_build_at(mex, s.pos, 0)
     }
@@ -3992,6 +4015,14 @@ impl Brain {
         }
         for c in self.claims.iter().filter(|c| claims && counts(c.0)) {
             h = mix(h, (c.0 as u32 as u64) << 32 ^ c.1.x.to_bits() as u64 ^ (c.1.z.to_bits() as u64).rotate_left(16));
+        }
+        // the allies' extractors, and each doubling of the game's age: what an ally's side is worth to us goes by both
+        // (`Extractors::ally_takes`), and an ally that builds nothing there gives no news of its own
+        if !self.world.ally_home.is_empty() {
+            for &id in self.world.ally_bld.iter().filter(|(_, a)| self.def(a.0).is_some_and(|d| d.is_mex())).map(|(id, _)| id) {
+                h = mix(h, (id as u32 as u64) << 2 | 3);
+            }
+            h = mix(h, u64::from((seconds(g.frame) as u32).max(1).ilog2()));
         }
         let (a, b) = self.eco_class(g, eco);
         // the claims' news reads every enemy known and both stores' class; a spot's (no claims) only the armed enemies, all
@@ -11678,12 +11709,14 @@ impl Brain {
                             // fifth won by 2.6% and the lab stood at 1:55 900 out (the order had that extractor at 225 s)
                             let mut cache = open_spots.borrow_mut();
                             if cache.as_ref().is_none_or(|c| c.0 != mx.id) {
-                                let x = self.extractors();
+                                let x = self.extractors(g);
+                                // (one on an ally's side only until the ally would take it)
                                 let mut open: Vec<(Vec3, f32, f32)> = self
                                     .spots
                                     .iter()
-                                    .filter(|sp| self.spot_open_in(g, sp, mx.id, &x))
-                                    .map(|sp| (sp.pos, sp.metal, h))
+                                    .enumerate()
+                                    .filter(|(_, sp)| self.spot_open_in(g, sp, mx.id, &x))
+                                    .map(|(i, sp)| (sp.pos, sp.metal, h.min(x.ally_takes(i, g.frame))))
                                     .collect();
                                 // the constructors we have take these spots anyway, one after another, nearest home
                                 // first, each when its job in hand is done: a lab's constructors bring a spot forward
@@ -11739,7 +11772,7 @@ impl Brain {
                                     }
                                     let Some(c) = crew.iter_mut().min_by(|a, b| a.0.total_cmp(&b.0)) else { break };
                                     c.0 += self.def(c.1).map_or(f32::INFINITY, |d| self.walk_own(d, self.home, sp.0, 0.0)) + c.2;
-                                    sp.2 = c.0.min(h);
+                                    sp.2 = c.0.min(sp.2);
                                 }
                                 *cache = Some((mx.id, open));
                             }
@@ -14049,26 +14082,26 @@ impl Brain {
         best
     }
 
-    /// The spots extractor `opt` can take this frame, with what ours there extracts now (0 for a free spot): the same
-    /// for every constructor and lab site, found once a frame (`cv_open`)
+    /// The spots extractor `opt` can take this frame, with what ours there extracts now (0 for a free spot) and the
+    /// seconds until an ally would take it (`Extractors::ally_takes`): the same for every constructor and lab site, found once a frame (`cv_open`)
     fn cv_open_spots(
         &self,
         g: &Game,
         opt: i32,
         d: &Def,
         ext: &Extractors,
-    ) -> std::rc::Rc<Vec<(usize, f32)>> {
+    ) -> std::rc::Rc<Vec<(usize, f32, f32)>> {
         self.kept(&self.cv_open, &opt).unwrap_or_else(|| {
             let t_open = TimeOnDrop::new(self, "cv.open");
             let r = ((d.xsize.max(d.zsize) * 8) as f32).max(g.extractor_radius());
-            let v: Vec<(usize, f32)> = self
+            let v: Vec<(usize, f32, f32)> = self
                 .spots
                 .iter()
                 .enumerate()
                 .filter_map(|(i, s)| {
                     // a spot of ours whose extractor makes less is a job too, for the difference (a builder's upgrade job)
                     if self.spot_open_in(g, s, opt, ext) {
-                        return Some((i, 0.0));
+                        return Some((i, 0.0, ext.ally_takes(i, g.frame)));
                     }
                     match ext
                         .ours
@@ -14077,7 +14110,7 @@ impl Brain {
                         .find_map(|q| self.def(q.1).filter(|qd| qd.extracts < d.extracts))
                     {
                         Some(od) if !self.claims.iter().any(|c| c.1.d2(&s.pos) < r) => {
-                            Some((i, od.extracts))
+                            Some((i, od.extracts, f32::INFINITY))
                         }
                         _ => None,
                     }
@@ -14474,7 +14507,7 @@ impl Brain {
         let mut t_spot = None;
         for &SpotKind { opt, tb, want, shared, ref open } in &a.kinds {
             let Some(d) = self.def(opt) else { continue };
-            let Some(&(_, ox)) = open.iter().find(|e| e.0 == si) else {
+            let Some(&(_, ox, takes)) = open.iter().find(|e| e.0 == si) else {
                 continue;
             };
             // (None: passed over on its bound)
@@ -14489,13 +14522,13 @@ impl Brain {
                 // (only a walk with spots left to weigh asks what lies behind this one)
                 if behind && k.is_none_or(|x| x.0 <= 0.0) {
                     let (foe, guard) = stands(si);
-                    w.no_job.push((opt, self.spots[si].pos, away, brings, foe, guard));
+                    w.no_job.push((opt, self.spots[si].pos, away, brings, foe, guard, takes));
                 }
                 continue;
             }
             let (foe_at, guard) = stands(si);
             if w.no_job.iter().any(|x| {
-                x.0 == opt && x.2 < away && x.1.d2(&self.spots[si].pos) < away && x.3 >= brings && foe_at <= x.4 && guard >= x.5
+                x.0 == opt && x.2 < away && x.1.d2(&self.spots[si].pos) < away && x.3 >= brings && foe_at <= x.4 && guard >= x.5 && takes <= x.6
             }) {
                 self.keep(&self.cv_spot_cache, kept_key(opt, si), None);
                 continue;
@@ -14567,6 +14600,8 @@ impl Brain {
                 };
                 let again = (left - safe - back - tb).max(0.0);
                 let (spot_kept, spot_met) = Self::spot_odds(life, tb, left);
+                // (and on an ally's side only until the ally would take it, as the builder's job has it)
+                let spot_kept = spot_kept.min((takes - tt - tb).max(0.0));
                 let kept =
                     (safe + (left - safe) * held + (1.0 - held) * won * again).min(spot_kept);
                 let rebuild = if again > 0.0 {
@@ -14624,7 +14659,7 @@ impl Brain {
             if passed {
                 // (worth nothing, not only less than another kind at the same spot)
                 if line_v <= 0.0 {
-                    w.no_job.push((opt, s.pos, away, brings, foe_at, guard));
+                    w.no_job.push((opt, s.pos, away, brings, foe_at, guard, takes));
                 }
             }
             if passed && (!face_too || face_passed) {
@@ -14644,7 +14679,7 @@ impl Brain {
                 continue;
             }
             if v <= 0.0 {
-                w.no_job.push((opt, s.pos, away, brings, foe_at, guard));
+                w.no_job.push((opt, s.pos, away, brings, foe_at, guard, takes));
             }
             if w.seen.as_ref().is_none_or(|b: &(f32, usize, f32, [f32; 6])| v > b.0) {
                 w.seen = Some((v, si, held, parts));
@@ -14720,9 +14755,9 @@ impl Brain {
         let mut eco = eco.clone();
         eco.p_m = if key.4 == 1 { 1.0 } else { eco.p_plan };
         let mut a = self.spot_ask(g, &eco, lab_def, lab, cv);
-        let ext = self.extractors();
+        let ext = self.extractors(g);
         a.kinds = opts.iter().filter_map(|&(o, s)| self.spot_kind(g, &eco, &a, o, s, &ext)).collect();
-        let mut at: Vec<usize> = a.kinds.iter().flat_map(|k| k.open.iter().map(|&(si, _)| si)).collect();
+        let mut at: Vec<usize> = a.kinds.iter().flat_map(|k| k.open.iter().map(|e| e.0)).collect();
         at.sort_unstable();
         at.dedup();
         at.sort_by(|&x, &y| lab.d2(&self.spots[x].pos).total_cmp(&lab.d2(&self.spots[y].pos)).then(x.cmp(&y)));
@@ -15035,7 +15070,7 @@ impl Brain {
         // `armack=0.022[best=561 ... spot=-]`, 12 Recluses and 12 Zeus out of the Advanced Bot Lab, the first Advanced
         // Construction Bot at 20:22)
         let t_mexl = TimeOnDrop::new(self, "cv.mexloop");
-        let ext = self.extractors();
+        let ext = self.extractors(g);
         let shared_jobs: usize = cv
             .options
             .iter()
@@ -15085,10 +15120,10 @@ impl Brain {
         let left = ask
             .kinds
             .iter()
-            .map(|k| k.open.iter().filter(|&&(si, _)| !self.cv_spot_cache.has(&Self::spot_key(&ask, k.opt, si, ask.p_m == 1.0))).count())
+            .map(|k| k.open.iter().filter(|&&(si, ..)| !self.cv_spot_cache.has(&Self::spot_key(&ask, k.opt, si, ask.p_m == 1.0))).count())
             .sum::<usize>() as i64;
         let take = left == 0 || self.may_take(SPOT, left);
-        let mut at: Vec<usize> = ask.kinds.iter().flat_map(|k| k.open.iter().map(|&(si, _)| si)).collect();
+        let mut at: Vec<usize> = ask.kinds.iter().flat_map(|k| k.open.iter().map(|e| e.0)).collect();
         at.sort_unstable();
         at.dedup();
         // from the nearest to the lab out, and one behind a spot that is no job is none either, for the reasons a builder's
@@ -16580,6 +16615,93 @@ impl RaidWay {
 pub struct Extractors {
     pub ours: Vec<(Vec3, i32, bool)>,
     pub theirs: Vec<Vec3>,
+    /// each spot's `ally_shares`, none in a game without allies
+    pub ally: std::rc::Rc<Vec<f32>>,
+}
+
+impl Extractors {
+    /// Seconds from `frame` until an ally would take spot `i` itself: never for one on our side
+    pub fn ally_takes(&self, i: usize, frame: i32) -> f32 {
+        self.ally.get(i).filter(|s| s.is_finite()).map_or(f32::INFINITY, |s| s * seconds(frame))
+    }
+}
+
+/// Whose extractor stands on a spot (`ally_shares`)
+#[derive(Clone, Copy, PartialEq)]
+enum OnSpot {
+    Free,
+    Ally,
+    Other,
+}
+
+/// When an ally would take each spot itself, as a share of the time played: `k / (n + 1)` for the `k`-th free spot from the
+/// start of the ally nearest to it, with `n` extractors of allies on that ally's side. That ally took `n` in the time
+/// played and is at the next one now, and goes on at that pace. Never (infinite) for a spot nearer our `home`, or one that
+/// is taken. At the start of a game every spot on an ally's side is the ally's at once; one an ally has left for ten
+/// minutes is ours for about as long again
+fn ally_shares(spots: &[(Vec3, OnSpot)], home: Vec3, allies: &[Vec3]) -> Vec<f32> {
+    let mut out = vec![f32::INFINITY; spots.len()];
+    // (each ally: its extractors there, its free spots by how far they lie)
+    let mut side: Vec<(usize, Vec<(f32, usize)>)> = vec![(0, Vec::new()); allies.len()];
+    for (i, (p, who)) in spots.iter().enumerate() {
+        let near = allies.iter().enumerate().map(|(a, h)| (h.d2(p), a)).min_by(|x, y| x.0.total_cmp(&y.0));
+        let Some((d, a)) = near.filter(|n| n.0 < home.d2(p)) else { continue };
+        match who {
+            OnSpot::Ally => side[a].0 += 1,
+            OnSpot::Free => side[a].1.push((d, i)),
+            OnSpot::Other => {}
+        }
+    }
+    for (n, mut free) in side {
+        free.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        for (k, (_, i)) in free.into_iter().enumerate() {
+            out[i] = (k + 1) as f32 / (n + 1) as f32;
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod ally_tests {
+    use super::{ally_shares, Extractors, OnSpot};
+    use crate::game::Vec3;
+
+    /// A place on flat ground
+    fn at(x: f32) -> Vec3 {
+        Vec3 { x, y: 100.0, z: 1000.0 }
+    }
+
+    /// Seconds until the ally at 5000 takes each of the spots at 1500, 4000 and 4500, ours being at 1000, when it has
+    /// `n` more extractors beside its start and the game is `frame` old
+    fn takes(n: usize, frame: i32) -> Vec<f32> {
+        let mut spots = vec![(at(1500.0), OnSpot::Free), (at(4000.0), OnSpot::Free), (at(4500.0), OnSpot::Free)];
+        spots.extend((0..n).map(|i| (at(5000.0 + i as f32), OnSpot::Ally)));
+        let x = Extractors { ours: Vec::new(), theirs: Vec::new(), ally: ally_shares(&spots, at(1000.0), &[at(5000.0)]).into() };
+        (0..3).map(|i| x.ally_takes(i, frame)).collect()
+    }
+
+    // v1a96 (4v4, Salt Reef): team 0 read `ally=63 open=0` from 5:00 on and stood at 3-4 extractors to the end. A spot the
+    // ally has left for ten minutes is worth minutes of income to us, the far one longest
+    #[test]
+    fn a_spot_an_ally_leaves_is_ours_for_a_while() {
+        assert_eq!(takes(3, 600 * 30), vec![f32::INFINITY, 300.0, 150.0]);
+        assert_eq!(takes(0, 600 * 30), vec![f32::INFINITY, 1200.0, 600.0]);
+    }
+
+    // the opposites: in the opening the spots beside an ally are its own, and ours stay ours
+    #[test]
+    fn an_allys_opening_spots_are_left_to_it() {
+        assert_eq!(takes(0, 0), vec![f32::INFINITY, 0.0, 0.0]);
+        assert!(takes(2, 40 * 30)[2] < 14.0);
+    }
+
+    // and one taken by anybody is nobody's to wait for, and without allies nothing is
+    #[test]
+    fn a_taken_spot_and_a_game_alone_have_no_ally_to_wait_for() {
+        let s = ally_shares(&[(at(4000.0), OnSpot::Other), (at(4500.0), OnSpot::Free)], at(1000.0), &[at(5000.0)]);
+        assert_eq!(s, vec![f32::INFINITY, 1.0]);
+        assert_eq!(ally_shares(&[(at(4500.0), OnSpot::Free)], at(1000.0), &[]), vec![f32::INFINITY]);
+    }
 }
 
 /// The same units with one entry per kind, the weights summed (`force_of` and `dps_vs` are sums over weighted kinds).

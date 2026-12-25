@@ -13,7 +13,7 @@ impl Brain {
         let out = &mut cx.out;
         let mexes = &mut cx.mexes;
         if d.is_mex() {
-            let ext = self.extractors();
+            let ext = self.extractors(g);
             // a frame of ours priced where it stands (`builds_on`): its spot alone is weighed, closed to all but it
             let framed = self.frame_up.get().filter(|f| f.0 == opt && f.2).map(|f| f.1);
             // and the spot a builder walks to, asked whether it still pays (`weigh_free`): that spot alone is weighed, open
@@ -27,7 +27,11 @@ impl Brain {
                 .iter()
                 .map(|s| framed.map_or_else(|| self.spot_open_in(g, s, opt, &ext), |p| p.d2(&s.pos) < on_spot.max(g.extractor_radius())))
                 .collect();
-            // the income of the spots still open: what a constructor's time goes to, one after another
+            // the income of the spots still open: what a constructor's time goes to, one after another. Those on an ally's side
+            // with them, which ours take after ours, as the humans of our team games did (n1219_g6: bookofmormon 12 of 23
+            // by 7:00). Left out, the open spots of a corner start in a 16-team game were 9.2 metal/s, the constructor's
+            // time read as worth nothing, and the commander's first extractor read `v=369 kept=100/1689` against a Solar's
+            // 4793 (sim t16_ids_0 team 2: Solar, Vehicle Plant, first extractor at 2:08)
             let open_m: f32 = self
                 .spots
                 .iter()
@@ -35,21 +39,6 @@ impl Brain {
                 .filter(|(_, o)| **o)
                 .map(|(s, _)| s.metal * d.extracts)
                 .sum();
-            // and, for the commander's lead (below), the spots on an ally's side the ally has left (`spot_ally_left`): a
-            // constructor of ours takes them after ours, as the humans of our team games did. Left out, the open spots of
-            // a corner start in a 16-team game were 9.2 metal/s, the constructor's time read as worth nothing, and the
-            // commander's first extractor read `v=369 kept=100/1689` against a Solar's 4793 (sim t16_ids_0 team 2: Solar,
-            // Vehicle Plant, first extractor at 2:08; the 3v3 n1219_g4: our metal made 2,090 against their 4,246 by 3:00)
-            let left_m: f32 = if b.commander && framed.is_none() {
-                self.spots
-                    .iter()
-                    .zip(&open)
-                    .filter(|(s, o)| !**o && self.spot_ally_left(g, s, opt, &ext))
-                    .map(|(s, _)| s.metal * d.extracts)
-                    .sum()
-            } else {
-                0.0
-            };
             // a builder that found every spot a loss has the same answer until the spots' news (`spots_lost`): its least bad
             // one stands for them while it is open, as a player does not look over the map again after each repair. The
             // commander under fire at its base weighed all 50 after each, 32 times in a minute (v1a42 replayed, 20:00)
@@ -87,8 +76,9 @@ impl Brain {
             // comes, the frame shot, the builder at risk) only grows on the way there, and a player who can't hold the next
             // extractor does not weigh the ones past it. With every spot a loss nothing was behind a spot worth taking and
             // each builder weighed the whole map: 2,092-2,442 spots a game minute (v1a42 replayed, 13:00-15:00)
-            // (place, distance from the builder, what it brings, distance to their base, to our nearest fighter, open)
-            let mut lost: Vec<(Vec3, f32, f32, f32, f32, bool)> = Vec::new();
+            // (place, distance from the builder, what it brings, distance to their base, to our nearest fighter, open,
+            // when an ally would take it: one lost to an ally says nothing of the ones past it that no ally is near)
+            let mut lost: Vec<(Vec3, f32, f32, f32, f32, bool, f32)> = Vec::new();
             let lists = self.own_lists();
             let guard_at = |p: Vec3| lists.fighters.iter().map(|f| f.0.d2(&p)).fold(f32::INFINITY, f32::min);
             for (si, away) in near {
@@ -150,10 +140,12 @@ impl Brain {
                 // what it brings, over our own extractor the difference (below)
                 let gm = s.metal * (d.extracts - old.map_or(0.0, |od| od.extracts));
                 let (foe_at, guard) = (s.pos.d2(&self.enemy_home), guard_at(s.pos));
+                // the seconds until an ally would take it itself, for a spot on an ally's side
+                let takes = ext.ally_takes(si, g.frame);
                 if framed.is_none()
                     && walked.is_none()
                     && lost.iter().any(|w| {
-                        w.5 == is_open && w.1 < away && w.0.d2(&s.pos) < away && w.2 >= gm && foe_at <= w.3 && guard >= w.4
+                        w.5 == is_open && w.1 < away && w.0.d2(&s.pos) < away && w.2 >= gm && foe_at <= w.3 && guard >= w.4 && takes <= w.6
                     })
                 {
                     continue;
@@ -208,6 +200,8 @@ impl Brain {
                 let (back, won) = if towered { (left, 0.0) } else { (f.back, or_whole(f.won)) };
                 let again = (left - safe - back - tb).max(0.0);
                 let (spot_kept, spot_met) = Self::spot_odds(f.life, tb, left);
+                // on an ally's side it is ours only until the ally would take it: what it brings after, the team has anyway
+                let spot_kept = spot_kept.min((takes - tt - tb).max(0.0));
                 let kept =
                     (safe + (left - safe) * held + (1.0 - held) * won * again).min(spot_kept);
                 // or with a tower of ours beside it (the pair: see `mex_facts_at`)
@@ -287,7 +281,7 @@ impl Brain {
                 let (kept, paid) = if other.is_finite() {
                     let lead = (other - tt - tb).clamp(0.0, left);
                     let saved = self.con_build_secs(d);
-                    let rest = (open_m + left_m - gm).max(0.0) / gm.max(f32::EPSILON);
+                    let rest = (open_m - gm).max(0.0) / gm.max(f32::EPSILON);
                     (
                         (kept * lead / left.max(f32::EPSILON) + saved * rest * share).min(kept),
                         0.0,
@@ -382,7 +376,7 @@ impl Brain {
                 if v > 0.0 && is_open {
                     worth.push(Ahead { pos: s.pos, away, metal: s.metal, followed: next });
                 } else if v <= 0.0 {
-                    lost.push((s.pos, away, gm, foe_at, guard, is_open));
+                    lost.push((s.pos, away, gm, foe_at, guard, is_open, takes));
                 }
                 // (its metal kept, its energy, and what it costs in metal: the extractor, its rebuild, the builder at risk and the
                 // yield stopped while it goes up - each priced below at the same price as its metal)
@@ -404,7 +398,7 @@ impl Brain {
                     - rebuild
                     - (risk + idle) / eco.p_m.max(f32::EPSILON)
                     - guard_m;
-                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} rw={} nf={} tt={tt:.0} tb={tb:.0} other={other:.0} open_m={open_m:.1}+{left_m:.1}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, Some(o.pos)), self.turn_hit.borrow().clone(), self.raid_near_note(s.pos));
+                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} rw={} nf={} tt={tt:.0} tb={tb:.0} other={other:.0} open_m={open_m:.1} ally={takes:.0}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, Some(o.pos)), self.turn_hit.borrow().clone(), self.raid_near_note(s.pos));
                 self.mex_brings.borrow_mut().push((opt, site, gm * kept));
                 out.push(Pick {
                     def: opt,

@@ -12,7 +12,7 @@ and [TACTICS.md](TACTICS.md).
 - **The goal now** (owner): "keep playing vs barb hard aggressive and iterating improvements in a 4v4 on the maps that are
   hard for anarva such as salt reef, angels crossing and the other one. learn to share t2 lab and share advanced
   constructors, cooperate, dont forget to invest heavily into metal extractor upgrades first (build math around it if
-  needed)". The other one is Pinewood Derby. Not started in code yet.
+  needed)". The other one is Pinewood Derby.
 - **v1a95 won** (d871639, Angel Crossing 1.5.1, 1v1, Armada v BARb hard_aggressive as Cortex): their Commander died at 26:20.
   One game, so no verdict on the version. Report: [v1a95](docs/spectator/v1a95.md). Metal decided it: 110,628 made v
   80,065, of it 25,837 from wrecks v 1,148. Its faults, largest first:
@@ -22,6 +22,25 @@ and [TACTICS.md](TACTICS.md).
   3. **Builders and extractors lost singly**: 8,905 metal of builders, 60 of 96 extractors, 43 of those to Grunts.
   4. **A Thug push met in pieces** at 15:00-16:10: 5,736 lost for 2,466 killed, with the larger army.
   5. First lab at 2:04, the same-map winner's at 0:41.
+- **v1a96, the first real 4v4, was lost at 28:35** (d871639, Salt Reef 1.1, four Anarvas as Cortex v four BARb
+  hard_aggressive as Armada). Report: [v1a96](docs/spectator/v1a96.md). Owner: "i said that 4 teammates only built 3 of
+  them on 20 minutes..." Its faults, largest first:
+  1. **Far too few extractors.** At 14:00 ours stood at 3, 18, 5 and 5, theirs at 13, 17, 12 and 17. Two causes:
+     - *Spots kept for allies all game* (fixed, below): 24-63 spots a team closed as an ally's, none open to three of the
+       four from 5:00 on.
+     - *Extractors refused* (1,272 refusals, open): raiders really seen on the way, and builds of 22 s that a shortage
+       stretched to 69-224 s.
+  2. One ally with half our income fell alone at 17:35 while another stood by with an army of 4,200-4,400 metal.
+  3. 84 of 84 Pounders lost, 18,480 metal.
+  4. Five advanced labs and none shared, one Advanced Metal Extractor built against their 40.
+  5. Bombers sent one at a time, 7 of 8 runs lost whole.
+- **A metal spot on an ally's side is open to us until the ally would take it** (econ.rs `ally_shares`). It was closed all
+  game. Its income now counts for `t * k / (n + 1)` seconds: `t` the time played, `n` the extractors that ally has on its
+  side, `k` the spot's place in the row from its start. An ally that took `n` spots in the time played takes the next at
+  that pace, so beside an ally at 0:40 with two a spot is worth 13 s, and one left alone for ten minutes is worth five to
+  twenty minutes. Read by the builders' job, the constructor's worth in the labs, the towers' and labs' forecasts. Three
+  tests; with the spots closed as before two of them fail. Open: two of ours may walk to one spot, as claims are not
+  shared between allies yet. Not yet played.
 - **The page says which BARb is played** (owner: "why doesnt it say on the page what barb it is"): "BARb hard aggressive",
   read from the game's own start script; "level not recorded" when the script has none. Test in `LivePage`, seen failing
   on the old code.

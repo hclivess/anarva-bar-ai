@@ -906,9 +906,12 @@ pub struct Brain {
     /// wreck opens ground. A site search that found none is kept until our base or this changes (`Brain::site`)
     pub wrecks_gone: std::cell::Cell<u64>,
     pub feats_frame: std::cell::Cell<i32>,
-    /// the spots an extractor def can take this frame, with what ours there extracts now (0 for a free spot): the same
-    /// for every constructor and lab site, found once instead of on every walk
-    pub cv_open: memo::Memo<i32, std::rc::Rc<Vec<(usize, f32)>>>,
+    /// the spots an extractor def can take this frame, with what ours there extracts now (0 for a free spot) and
+    /// the seconds until an ally would take it: the same for every constructor and lab site, found once instead of on
+    /// every walk
+    pub cv_open: memo::Memo<i32, std::rc::Rc<Vec<(usize, f32, f32)>>>,
+    /// when an ally would take each spot itself (`econ::ally_shares`), by the extractors and starts it was worked out for
+    pub ally_spots: std::cell::RefCell<(Vec<(i32, i32)>, std::rc::Rc<Vec<f32>>)>,
     /// per frame: one more of a fighter def, at its own cost, against the army as seen this frame (`fighter_value`)
     pub fighter_vals: memo::Memo<i32, f32>,
     /// `lab_output_value`'s fighters of a metal and energy in a lab's kinds (lab def, metal, energy, metal price, store room, span:
@@ -2060,6 +2063,7 @@ impl Brain {
             wrecks_gone: Default::default(),
             feats_frame: Default::default(),
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),
+            ally_spots: Default::default(),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Update),
             lab_kind: Default::default(),
