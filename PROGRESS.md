@@ -7,6 +7,41 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: an extractor is timed at the pace our own switch gives it
+
+Owner: "dont forget to invest heavily into metal extractor upgrades first (build math around it if needed)" / "keep in mind
+the incredible importance of advance metal extractors". No 4v4 has built one yet.
+
+- **Found (v1a99, v1a100):** an upgrade was forecast as one more sharer of the income, though the switch (`Brain::priorities`)
+  runs the jobs worth most per metal first. In v1a99 it was timed at about 343 s where the builder needs 122 s, and no lab bought
+  an advanced constructor. In v1a100 the first one built (15:45) had its upgrades timed at 213 to 249 s.
+- **Not enough by itself:** `first_secs` counted every running job before it. Over 87 `[ANV-PRIO]` lines of v1a99 (14:26 to
+  18:20) an upgrade fits beside all of them 12 times, and in the income alone all 87 times. So its rank must decide.
+- **Now:** `first_over` finds the worth per metal it must beat, `runs_first` compares its own. It then gets full pace, else the
+  shared one. Read by a constructor's value in our labs, an ally's order for one, and the builder's next extractor.
+- **The other side:** a job worth less than the running ones, or one the budget can't pay alone, still shares.
+- **Left out:** a job on high keeps its place to the end of its work, so ours can wait that long. The builder's own choice
+  ranks by the metal it is kept for over its cost, its risk left out. Energy jobs in a constructor's value still share.
+- **Checked:** 329 tests. `first_secs_tests` fails with the rank ignored, as before the fix. No game or practice game has
+  been played on it at the time of writing.
+
+## 2026-12-25: v1a100, four against four on Angel Crossing, lost at 20:31
+
+Four Cortex against four BARb hard_aggressive Armada, 076875c ([page](docs/spectator/v1a100.md)).
+
+- **One shared advanced lab** (T2, 14:32) where v1a99 built five; T0 also began its own, lost as a frame at 17:07. It made two
+  Advanced Construction Vehicles: T2's (15:45, dead 17:09) and T0's (asked 14:36, given 17:25, nine seconds after T0's
+  Commander died). No upgrade was begun: at home a raider stood 3 s away (kept 0 s), so it was sent to far spots worth 0, a
+  new one each time (15:46 to 16:29).
+- **Extractors** 18 v 24 at 5:00, 23 v 37 at 10:00, 15 v 54 at 15:00, 4 v 75 at 20:00. 42 of 44 built were lost. Of some 120
+  orders from 4:00 to 13:00 about half went on to the next extractor: raids and dead builders cost them, not changes of mind.
+- **Metal lost by killer** (58,003): Gunslingers 6,491, Banshees 6,040, Centurions 5,800. Banshees took 3,433 of the 8,821
+  lost from 5:00 to 10:00, T3's Commander with it (9:20). T0 made 18 Valiants, all lost; T1 and T3 had next to no anti-air.
+- **One army at a time**, as in v1a99: T3 fell from 7:22, T1's Commander 14:37, T0's 17:16, T2's 20:24. One raider was answered
+  for an ally all game; T2 held 5,500 to 6,800 of army while T1 and T0 fell. This is the next work.
+- **Tools:** the harness's killed and lost counters freeze at the first Commander's death (9:20), and `/api/flags` calls that
+  the end. Still open. The interface no longer runs out of memory. New: `tools/mex_fate.py`.
+
 ## 2026-12-25: allies order advanced constructors from one shared advanced lab
 
 Owner: "learn to share t2 lab and share advanced constructors, cooperate". Every 4v4 until now had three to five advanced labs

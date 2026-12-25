@@ -543,6 +543,11 @@ line says how we knew the foes met on the trips priced far too low: seen, on rad
 closes another version's forecasts (a `decide` replay) against the same truth. `python -I tools/com_close.py runs/v1a89
 [more runs]`; in the overview.
 
+### `mex_fate.py`: what became of our extractors
+
+`python -I tools/mex_fate.py runs/<run>/g00/infolog.txt [to minute]`: per team the extractors built, those lost and to what, the
+builders lost and to what, and the spots ordered most often. Run by hand; it judges nothing.
+
 ### `help_close.py`: who helped a falling ally, and who fell alone
 
 `python -I tools/help_close.py runs/<run>`: each raider at an ally's base that a team sent fighters to (`[ANV-TEAM] help`),

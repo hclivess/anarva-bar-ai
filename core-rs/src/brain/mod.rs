@@ -1102,9 +1102,9 @@ pub struct Brain {
     /// each builder's and lab's work at the switch's last decision (`Brain::priorities`): unit, the kind it builds, the
     /// frame or lab it works. A unit's switch is decided again only when its entry changes
     pub prio_key: Option<Vec<(i32, i32, i64)>>,
-    /// The builders and labs that run first and what each draws a second, metal and energy, as last decided
+    /// The builders and labs that run first, what each draws a second, metal and energy, and its worth per metal, as last decided
     /// (`Brain::priorities`): what a new job finds ahead of it (`Brain::first_secs`)
-    pub high: Vec<(i32, [f32; 2])>,
+    pub high: Vec<(i32, [f32; 2], f32)>,
     /// When we last looked whether an ally can use what our jobs leave over (`Brain::share`)
     pub shared_at: Option<i32>,
     /// Our allies' labs and what they ask of ours, as last read (`Brain::read_labs`)

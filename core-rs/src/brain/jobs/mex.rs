@@ -156,15 +156,11 @@ impl Brain {
                 if !tt.is_finite() {
                     continue;
                 }
-                // (by the switch we set: it runs first where the budget pays it beside the first ones)
-                let tb = self.first_secs(eco, o.id, b.build_speed, d);
                 // overflowing metal is answered by a spender (a lab, valued by what it makes), not by fewer
                 // extractors: the income counts in full, at what a metal is worth now
                 // (over our own extractor: what it adds to it, and the old one's yield is lost while the new goes up)
                 let ge = energy_rate(d, g) - old.map_or(0.0, |od| energy_rate(od, g));
-                let idle = old.map_or(0.0, |od| s.metal * od.extracts * eco.p_m * tb);
                 let gain = gm * eco.p_m;
-                let left = (h - tt - tb).max(0.0);
                 // a spot inside the reach of an enemy tower we have seen is theirs from the start: what goes up there,
                 // and the builder putting it up, is under fire at once (rs068: armamex@4312,1832 by a Twin Guard, the
                 // army sent to defend it lost 17 Pawns, 9 to the tower)
@@ -189,22 +185,29 @@ impl Brain {
                     }
                 };
                 let towered = f.towered;
-                let safe = if towered || f.guarded {
-                    0.0
-                } else {
-                    (self.raid_home(s.pos, ready, raider) - tt - tb)
-                        .clamp(0.0, left)
-                };
-                let (raid_s, arrive) = (&f.raid, f.arrive);
                 let or_whole = |v: f32| if v.is_nan() { whole } else { v };
                 let held = or_whole(f.held);
-                let (back, won) = if towered { (left, 0.0) } else { (f.back, or_whole(f.won)) };
-                let again = (left - safe - back - tb).max(0.0);
-                let (spot_kept, spot_met) = Self::spot_odds(f.life, tb, left);
-                // on an ally's side it is ours only until the ally would take it: what it brings after, the team has anyway
-                let spot_kept = spot_kept.min((takes - tt - tb).max(0.0));
-                let kept =
-                    (safe + (left - safe) * held + (1.0 - held) * won * again).min(spot_kept);
+                let won = if towered { 0.0 } else { or_whole(f.won) };
+                let home = if towered || f.guarded { 0.0 } else { self.raid_home(s.pos, ready, raider) };
+                // built in `tb` s: the seconds left after it, those before a raider can be there, those it is kept, what of
+                // them comes after it is won back and rebuilt, and the odds it is met there
+                let times = |tb: f32| {
+                    let left = (h - tt - tb).max(0.0);
+                    let safe = if towered || f.guarded { 0.0 } else { (home - tt - tb).clamp(0.0, left) };
+                    let back = if towered { left } else { f.back };
+                    let again = (left - safe - back - tb).max(0.0);
+                    let (spot_kept, spot_met) = Self::spot_odds(f.life, tb, left);
+                    // on an ally's side it is ours only until the ally would take it: what it brings after, the team has anyway
+                    let spot_kept = spot_kept.min((takes - tt - tb).max(0.0));
+                    let kept = (safe + (left - safe) * held + (1.0 - held) * won * again).min(spot_kept);
+                    (left, safe, kept, again, back, spot_kept, spot_met)
+                };
+                // (by the switch we set: it runs first where the budget pays it beside those worth more per metal; its own
+                // worth is the metal it is kept for over its cost, its risk left out)
+                let tb = self.first_secs(eco, o.id, b.build_speed, d, |t| gm * times(t).2 / d.value(ev).max(f32::EPSILON));
+                let idle = old.map_or(0.0, |od| s.metal * od.extracts * eco.p_m * tb);
+                let (left, safe, kept, again, back, spot_kept, spot_met) = times(tb);
+                let (raid_s, arrive) = (&f.raid, f.arrive);
                 // or with a tower of ours beside it (the pair: see `mex_facts_at`)
                 let mut pair: Option<(f32, f32, f32, f32, &Def, f32)> = None;
                 let kept_at = |first: f32, held_t: f32| {

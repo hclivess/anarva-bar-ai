@@ -97,28 +97,59 @@ fn on_us_within(hurts: bool, t: f32, least: impl FnOnce() -> f32, walk: impl FnO
     Some(walk()).filter(|w| *w <= t)
 }
 
-/// The seconds a build of `t` s at full pace takes when jobs drawing `ahead` a second run first: `t` when its own draw
-/// (`cost` over `t`) fits the budget beside them, else what it takes as one sharer of the income (`shared`)
-fn first_or_shared(t: f32, cost: [f32; 2], ahead: [f32; 2], budget: [f32; 2], shared: impl FnOnce() -> f32) -> f32 {
-    let t = t.max(f32::EPSILON);
-    if super::command::fits(ahead, [cost[0] / t, cost[1] / t], budget) { t } else { shared() }
+/// The worth per metal a job drawing `draw` a second must beat to run first (`Brain::priorities`): of the jobs that run
+/// first now (`high`: their draw and their worth per metal), those worth more keep their place and the rest wait behind it.
+/// 0 when it fits beside them all, infinite when the budget can't pay it even alone
+fn first_over(draw: [f32; 2], high: &[([f32; 2], f32)], budget: [f32; 2]) -> f32 {
+    let mut by_worth: Vec<_> = high.iter().collect();
+    by_worth.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut used = [0.0f32; 2];
+    if !super::command::fits(used, draw, budget) {
+        return f32::INFINITY;
+    }
+    for (d, key) in by_worth {
+        used = [used[0] + d[0], used[1] + d[1]];
+        if !super::command::fits(used, draw, budget) {
+            return *key;
+        }
+    }
+    0.0
+}
+
+/// Whether a job runs first, by what it must beat (`first_over`) and its worth per metal at full pace, asked only when
+/// that decides it
+fn runs_first(over: f32, key: impl FnOnce() -> f32) -> bool {
+    over <= 0.0 || (over.is_finite() && key() > over)
 }
 
 #[cfg(test)]
 mod first_secs_tests {
-    use super::first_or_shared;
+    use super::{first_over, runs_first};
 
     /// v1a91 f=7690: an extractor of 22 s forecast at 106 s, short of metal, and built in 25: what drew the metal ran low
     #[test]
     fn a_job_that_fits_beside_the_first_ones_runs_at_full_pace() {
-        assert_eq!(first_or_shared(22.0, [50.0, 500.0], [2.0, 30.0], [5.0, 80.0], || 106.0), 22.0);
+        let over = first_over([2.3, 22.7], &[([2.0, 30.0], 9.0)], [5.0, 80.0]);
+        assert!(runs_first(over, || unreachable!("its worth decides nothing")));
     }
 
-    /// The opposite: the jobs that run first take the budget, of either resource, so this one does wait
+    /// v1a99 14:49: an upgrade drawing 5.2 metal/s on 22 of income, beside 18 drawn by labs' fighters worth 1.5 to 2.7 a
+    /// metal, was forecast at 343 s for 122 and no advanced constructor was ever bought. Worth 3.4 a metal it goes before them
     #[test]
-    fn a_job_the_budget_does_not_reach_still_waits() {
-        assert_eq!(first_or_shared(22.0, [50.0, 500.0], [4.0, 30.0], [5.0, 80.0], || 106.0), 106.0);
-        assert_eq!(first_or_shared(22.0, [50.0, 500.0], [2.0, 70.0], [5.0, 80.0], || 106.0), 106.0);
+    fn a_job_worth_more_than_the_running_ones_goes_before_them() {
+        let high = [([6.0, 100.0], 5.2), ([6.0, 90.0], 2.7), ([6.0, 80.0], 1.5)];
+        let over = first_over([5.2, 66.0], &high, [22.0, 460.0]);
+        assert_eq!(over, 1.5);
+        assert!(runs_first(over, || 3.4));
+    }
+
+    /// The other side: one worth less than what runs shares what they leave, and one the budget can't pay alone always does
+    #[test]
+    fn a_job_worth_less_or_too_dear_shares_the_income() {
+        let high = [([9.0, 100.0], 5.2), ([9.0, 90.0], 2.7)];
+        assert!(!runs_first(first_over([5.2, 66.0], &high, [22.0, 460.0]), || 2.0));
+        assert!(!runs_first(first_over([5.2, 66.0], &[], [4.0, 460.0]), || 99.0));
+        assert!(!runs_first(first_over([5.2, 66.0], &[], [22.0, 60.0]), || 99.0));
     }
 }
 
@@ -1120,12 +1151,13 @@ impl SpotAsk {
     }
 }
 
-/// An extractor kind a constructor puts on the spots (`Brain::spot_kind`): its build seconds, the metal/s our spending has
-/// room for with it, whether our builders build it too, and the spots open to it with what stands there now
+/// An extractor kind a constructor puts on the spots (`Brain::spot_kind`): its build seconds and the metal/s our spending has
+/// room for with it, at full pace and as one more sharer of the income; the worth per metal it must beat to run at full pace
+/// (`Brain::over_first`); whether our builders build it too, and the spots open to it with what stands there now
 pub struct SpotKind {
     pub opt: i32,
-    pub tb: f32,
-    pub want: f32,
+    pub paces: [(f32, f32); 2],
+    pub over: f32,
     pub shared: bool,
     pub open: std::rc::Rc<Vec<(usize, f32, f32)>>,
 }
@@ -3174,13 +3206,22 @@ impl Brain {
     /// (real games v1a90-v1a94: 35 extractors of 73 over 1.25 times the truth, 6 under 0.8; v1a91: 97 s against 33, 106
     /// against 25), and its frame's risk over those seconds refused spots: v1a96 and v1a97, both 4v4s, 0-3 teams with a
     /// handful of extractors at 10:00
-    pub(crate) fn first_secs(&self, eco: &Eco, u: i32, bp: f32, d: &Def) -> f32 {
+    /// - Only the jobs worth more per metal than this one (`key`, at the pace it is given) run before it, as the switch ranks
+    ///   them. With every running job counted before it, an upgrade shared the income with the labs' fighters it outranks:
+    ///   v1a99, no advanced extractor in 29 minutes. One on high keeps its place to the end of its work, which this leaves
+    ///   out: a job begun at once can wait that long
+    pub(crate) fn first_secs(&self, eco: &Eco, u: i32, bp: f32, d: &Def, key: impl FnOnce(f32) -> f32) -> f32 {
         let t = d.build_time / bp.max(f32::EPSILON);
-        let h = self.h.max(1.0 / FPS);
+        if runs_first(self.over_first(eco, u, t, d), || key(t)) { t } else { self.build_secs(eco, bp, d) }
+    }
+
+    /// The worth per metal `d`, built in `t` s, must beat to run first (`first_over`), beside all but `u`'s own work, which
+    /// is over when this begins
+    fn over_first(&self, eco: &Eco, u: i32, t: f32, d: &Def) -> f32 {
+        let (h, t) = (self.h.max(1.0 / FPS), t.max(f32::EPSILON));
         let budget = [eco.m_inc + eco.m_cur / h, eco.e_inc + eco.e_cur / h];
-        // (its own work now is over when this begins)
-        let ahead = self.high.iter().filter(|x| x.0 != u).fold([0.0f32; 2], |a, x| [a[0] + x.1[0], a[1] + x.1[1]]);
-        first_or_shared(t, [d.cost_m, d.cost_e], ahead, budget, || self.build_secs(eco, bp, d))
+        let high: Vec<_> = self.high.iter().filter(|x| x.0 != u).map(|x| (x.1, x.2)).collect();
+        first_over([d.cost_m / t, d.cost_e / t], &high, budget)
     }
 
     /// An engine query of `kind` that took `ms`, counted under the timed part that asked it (the innermost
@@ -14531,13 +14572,13 @@ impl Brain {
     /// with it, and the spots open to it
     fn spot_kind(&self, g: &Game, eco: &Eco, a: &SpotAsk, opt: i32, shared: bool, ext: &Extractors) -> Option<SpotKind> {
         let (cv, d) = (self.def(a.cv)?, self.def(opt).filter(|d| d.is_mex())?);
-        let tb = self.build_secs(eco, cv.build_speed, d);
+        let full = d.build_time / cv.build_speed.max(f32::EPSILON);
         // the new constructor is a spender too: while it builds it draws its job's metal, so the metal its extractors
         // bring is spent by it at least - capped by our spending without it, the extractor counted nothing while the
         // bank was full and the lab the only spender (rs057: no Construction Bot 3:00-8:00, banked=1665/1700, the
         // extractors 9-10 from 5:00 to 10:00 while BARb's went 9 -> 17)
-        let want = a.want + d.cost_m / tb.max(1.0 / FPS);
-        Some(SpotKind { opt, tb, want, shared, open: self.cv_open_spots(g, opt, d, ext) })
+        let paces = [full, self.build_secs(eco, cv.build_speed, d)].map(|tb| (tb, a.want + d.cost_m / tb.max(1.0 / FPS)));
+        Some(SpotKind { opt, paces, over: self.over_first(eco, -1, full, d), shared, open: self.cv_open_spots(g, opt, d, ext) })
     }
 
     /// The key one spot's outcome is kept by (`cv_spot_cache`): the lab, its site, the constructor, the price of metal (at
@@ -14574,7 +14615,7 @@ impl Brain {
         // (the spot's best job of any kind; the spot's work counted once, whatever kinds it weighs: `cv.spot`)
         let mut best: Option<(f32, f32, f32, bool)> = None;
         let mut t_spot = None;
-        for &SpotKind { opt, tb, want, shared, ref open } in &a.kinds {
+        for &SpotKind { opt, paces, over, shared, ref open } in &a.kinds {
             let Some(d) = self.def(opt) else { continue };
             let Some(&(_, ox, takes)) = open.iter().find(|e| e.0 == si) else {
                 continue;
@@ -14648,7 +14689,8 @@ impl Brain {
             // again owes no rebuild) - every other term falls with the travel: less time kept, more exposed
             // `reach`: when a raider is at the spot, the one from their base or one we follow (`raid_come`); a bound knows
             // none, and is no less for it
-            let value = |tt: f32, reach: Option<f32>, p_m: f32| -> (f32, [f32; 6]) {
+            // `tb`, `want`: its build seconds and the metal our spending has room for, at the pace it is built (`SpotKind`)
+            let value_in = |(tb, want): (f32, f32), tt: f32, reach: Option<f32>, p_m: f32| -> (f32, [f32; 6]) {
                 let bound = reach.is_none();
                 // kept as a builder's extractor job is: safe until a raider can be there, our share after, and only the
                 // metal something spends (our spenders' draw beyond the income, a second lab like this one included)
@@ -14715,6 +14757,13 @@ impl Brain {
             let other_p = if a.p_m == 1.0 { a.p_plan } else { 1.0 };
             let face_too = other_p != a.p_m && !self.cv_spot_cache.has(&kept_at(opt, si, other_p == 1.0));
             let line_tt = self.travel_line_secs(cv, a.lab, s.pos) + a.build;
+            // it runs at full pace where it is worth more per metal than what would run before it, as our switch ranks it:
+            // its value at face at that pace, over its cost (`Own::vpm`)
+            let worth = d.value(ev).max(f32::EPSILON);
+            let first = runs_first(over, || (value_in(paces[0], line_tt, None, 1.0).0 + worth) / worth);
+            let pace = if first { paces[0] } else { paces[1] };
+            let tb = pace.0;
+            let value = |tt: f32, reach: Option<f32>, p_m: f32| value_in(pace, tt, reach, p_m);
             let (line_v, line_p) = value(line_tt, None, a.p_m);
             if w.passed.as_ref().is_none_or(|b| line_v > b.0) {
                 w.passed = Some((line_v, si, line_p));

@@ -301,7 +301,7 @@ impl Brain {
         let asked: Vec<([f32; 2], bool, bool)> =
             on.iter().map(|(_, d, u, _)| (*d, kept.contains(u), self.low.contains(u))).collect();
         let (lows, used) = high_low(&asked, budget);
-        self.high = on.iter().zip(&lows).filter(|(_, low)| !**low).map(|(o, _)| (o.2, o.1)).collect();
+        self.high = on.iter().zip(&lows).filter(|(_, low)| !**low).map(|(o, _)| (o.2, o.1, o.0)).collect();
         let mut changed: Vec<String> = Vec::new();
         for ((k, _, u, cmd), low) in on.iter().zip(lows) {
             if low == self.low.contains(u) {
