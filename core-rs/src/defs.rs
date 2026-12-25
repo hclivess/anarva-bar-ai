@@ -991,7 +991,7 @@ impl Defs {
             // Bladewing's 600 every 1.2 s read 500 dps and nine of them their best reply to every lab of ours, so both
             // sides of the in-memory game built an Aircraft Plant by 5:00 (us: three Banshees, 20% air at 6:00-10:00,
             // outside every same-map winner's army; sim gate 2026-12-11, `split=armvp 2xarmcv +armfav | them 9 +corbw`).
-            // What the stun lends their killers is not weighed here (README, *Not modelled*)
+            // What the stun lends their killers is not weighed here (docs/wiki/models.md, *The world model*)
             .filter(|w| {
                 !w.shield
                     && !w.paralyzer

@@ -10,8 +10,8 @@ no static thresholds, every choice comes from live game facts and measurements.
 There are no feature flags any more (folded into the code, commit 5e66eba). Status labels say where a
 behaviour lives: **script** = `Anarva/stable/script/anarva/misc/brain.as`; **core** = the C++ patch
 (`core/circuitai.patch`, branch `anarva129`); **partial** = only part of it is built; **limit** = needs a
-game-side widget or gadget; **planned** = not built yet. Since the rework Anarvā has not yet won a
-full-length 1v1 against BARb hard (see the [README](README.md) status).
+game-side widget or gadget; **planned** = not built yet. Since the rework Anarvā wins some
+full-length 1v1s against BARb and loses others (see the [README](README.md) status).
 
 ## 1. Composition: Lanchester, sight and reach (script: `Brain::Production`)
 

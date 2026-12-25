@@ -3,7 +3,7 @@
 Animated GIF of one replay from the analyzer's deep capture: every unit and building of both teams on the map, second
 by second, with the clock, the metal income and the army growing alongside. Real data only: d_pos (every unit every
 second), d_unit (type, team, death place), d_res (economy every second), d_terrain / d_spot (ground and metal spots)
-from runs/replays_deep.db; names, map and winner from runs/replays.db.
+from runs/replays_deep.db; the map and the winner from runs/replays.db.
 
     python tools/make_replay_gif.py [--id 6241036b] [--out docs/replay_analyzer.gif] [--step 5] [--fps 8] [--dpi 80]
 
@@ -22,8 +22,9 @@ import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation, PillowWriter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DB = os.path.join(ROOT, "runs", "replays.db")
-DEEP = os.path.join(ROOT, "runs", "replays_deep.db")
+RUNS = os.environ.get("ANV_RUNS") or os.path.join(ROOT, "runs")  # another tree's runs: ANV_RUNS=<path>
+DB = os.path.join(RUNS, "replays.db")
+DEEP = os.path.join(RUNS, "replays_deep.db")
 FPS_GAME = 30  # game frames per second (engine fact)
 
 SURFACE = "#191919"
@@ -50,13 +51,18 @@ def load(rid_prefix):
     teams = {t: (name, won) for t, name, won in
              d.execute("select team, name, won from r.teams where replay_id=?", (rid,))}
     fmt = d.execute("select format from r.replays where id=?", (rid,)).fetchone()
-    if not teams:
-        # one of our games (`game_view.py capture`, id ours-<run>): it is in no replay library. The sides are the
-        # commanders' teams, the faction is the commander's, and the side whose commander stands at the end won
-        com = d.execute("select team, def, died_f from d_unit where replay_id=? and (def like '%com' or def like '%comlvl%')",
-                        (rid,)).fetchall()
-        fac = {"arm": "Armada", "cor": "Cortex", "leg": "Legion"}
-        teams = {t: (f"{'Anarvā' if t == 0 else 'BARb hard'} ({fac.get(df[:3], df)})", died is None)
+    # the sides are the commanders' teams and are told by their faction: no player's name goes into a picture
+    com = d.execute("select team, def, died_f from d_unit where replay_id=? and (def like '%com' or def like '%comlvl%')",
+                    (rid,)).fetchall()
+    fac = {"arm": "Armada", "cor": "Cortex", "leg": "Legion"}
+    if teams:
+        side = {t: fac.get(df[:3], df) for t, df, _ in com}
+        same = len(set(side.values())) < len(side)
+        teams = {t: (side.get(t, "?") + (f" {k + 1}" if same else ""), teams[t][1]) for k, t in enumerate(sorted(teams))}
+    else:
+        # one of our games (`game_view.py capture`, id ours-<run>): it is in no replay library. The side whose
+        # commander stands at the end won
+        teams = {t: (f"{'Anarvā' if t == 0 else 'BARb hard aggressive'} ({fac.get(df[:3], df)})", died is None)
                  for t, df, died in com}
         fmt = ("1v1 against BARb",)
     # ground: the first height grid
@@ -251,7 +257,7 @@ def main():
         dd = [(dx, dz) for (df, team, died, dx, dz) in g["units"].values()
               if died is not None and lo < died <= f and dx is not None]
         dead.set_offsets(np.array(dd) if dd else np.empty((0, 2)))
-        counts.set_text("\n".join(f"{g['teams'][t][0]}: {cnt[t][0]} units, {cnt[t][1]} buildings" for t in order))
+        counts.set_text("\n".join(f"{g['teams'][t][0].split(' (')[0].split(' hard')[0]}: {cnt[t][0]} units, {cnt[t][1]} buildings" for t in order))
         for (lines, tips, dots), data, fmtv in ((pi, inc, "{:.0f}/s"), (pa, arm, "{:,.0f}")):
             for t in order:
                 tt, vv = data[t]
@@ -262,6 +268,14 @@ def main():
                     dots[t].set_data([x[-1]], [y[-1]])
                     tips[t].set_position((x[-1] + t_end * 0.015, y[-1]))
                     tips[t].set_text(fmtv.format(y[-1]))
+            # two labels nearer than a line of text are set apart, the higher value above
+            ax, two = tips[order[0]].axes, sorted(order, key=lambda t: tips[t].get_position()[1])
+            line = ax.get_ylim()[1] * 0.09
+            for lo_t, hi_t in zip(two, two[1:]):
+                (xl, yl), (xh, yh) = tips[lo_t].get_position(), tips[hi_t].get_position()
+                if yh - yl < line:
+                    tips[lo_t].set_position((xl, (yl + yh - line) / 2))
+                    tips[hi_t].set_position((xh, (yl + yh + line) / 2))
         return []
 
     n_hold = a.fps * 2  # hold the last frame two seconds

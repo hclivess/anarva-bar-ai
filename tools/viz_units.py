@@ -3,6 +3,7 @@
 Figures from the replay database (runs/replays.db), 1v1 games:
   docs/units_timeline.png   - which units winners build in each minute (a unit x minute time map)
   docs/top_killers.png      - metal killed per attacking unit type (all players, 1v1)
+  docs/winners_vs_losers.png - extractors, metal income and army by minute, winners against losers
   docs/heatmap_<map>.gif    - where winners place extractors, energy and defences, minute by minute
 
     python tools/viz_units.py [--map "Feast of Hades 1.0.1"]
@@ -11,6 +12,7 @@ Pillow + numpy only. Sequential colour = one hue (blue), light to dark; text in 
 """
 import argparse
 import collections
+import glob
 import os
 import sqlite3
 
@@ -18,7 +20,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DB = os.path.join(ROOT, "runs", "replays.db")
+RUNS = os.environ.get("ANV_RUNS") or os.path.join(ROOT, "runs")  # another tree's runs: ANV_RUNS=<path>
+DB = os.path.join(RUNS, "replays.db")
 OUT = os.path.join(ROOT, "docs")
 
 SURFACE = (252, 252, 251)
@@ -51,12 +54,21 @@ def ramp(t):
     return tuple(int(a[k] + (b[k] - a[k]) * f) for k in range(3))
 
 
+def unit_names():
+    """Unit code -> the name the game shows, from the newest real game's own list (LuaUI/Config/live_names.txt)."""
+    lists = glob.glob(os.path.join(RUNS, "*", "g00", "LuaUI", "Config", "live_names.txt"))
+    if not lists:
+        raise SystemExit("no live_names.txt under " + RUNS + ": the figures name units as the game does")
+    with open(max(lists, key=os.path.getmtime), encoding="utf-8") as f:
+        return dict(line.split("\t")[:2] for line in f if "\t" in line)
+
+
 def winners(db):
     return set(db.execute("select t.replay_id, t.team from teams t join replays r on r.id=t.replay_id "
                           "where r.format='1v1' and r.status='done' and t.won=1").fetchall())
 
 
-def units_timeline(db, W_):
+def units_timeline(db, W_, names):
     MAXM = 20
     n = len(W_)
     counts = collections.defaultdict(lambda: np.zeros(MAXM + 1))
@@ -64,15 +76,15 @@ def units_timeline(db, W_):
         if (rid, team) in W_ and not unit.endswith("com"):
             m = int(frame // 1800)
             if m <= MAXM:
-                counts[unit][m] += 1
+                counts[names.get(unit, unit)][m] += 1  # one name in two factions is one row
     top = sorted(counts, key=lambda u: -counts[u].sum())[:24]
     W, H = 1200, 160 + 28 * len(top)
     img = Image.new("RGB", (W, H), SURFACE)
     d = ImageDraw.Draw(img)
-    d.text((40, 22), "What 1v1 winners build, minute by minute", font=font(26, True), fill=INK)
+    d.text((40, 22), "What winning players build, minute by minute", font=font(26, True), fill=INK)
     d.text((40, 58), f"Units built per game in each minute, {n} winning players (top-player 1v1 replays). "
                      "The 24 most-built units; darker = more.", font=font(16), fill=INK2)
-    x0, y0, cw, ch = 170, 100, (W - 290) / (MAXM + 1), 28
+    x0, y0, cw, ch = 250, 100, (W - 370) / (MAXM + 1), 28
     vmax = max(counts[u].max() for u in top) / n
     for m in range(MAXM + 1):
         if m % 2 == 0:
@@ -100,11 +112,11 @@ def units_timeline(db, W_):
     return top
 
 
-def top_killers(db):
+def top_killers(db, names):
     kills = collections.Counter()
     for att, vic, dmg, km in db.execute("select d.att, d.vic, d.dmg, d.kill_m from dmg d join replays r on r.id=d.replay_id "
                                         "where r.format='1v1' and r.status='done'"):
-        kills[att] += km or 0.0
+        kills[names.get(att, att)] += km or 0.0
     top = kills.most_common(20)
     W, H = 1200, 150 + 30 * len(top)
     img = Image.new("RGB", (W, H), SURFACE)
@@ -112,7 +124,7 @@ def top_killers(db):
     d.text((40, 22), "Which units kill the most in 1v1", font=font(26, True), fill=INK)
     d.text((40, 58), "Metal value of enemy units killed, by the attacking unit type, all top-player 1v1 replays "
                      "(both players).", font=font(16), fill=INK2)
-    x0, y0, bw, bh = 200, 100, W - 380, 30
+    x0, y0, bw, bh = 250, 100, W - 430, 30
     raw = (top[0][1] if top else 1) / 4.0
     e = 10 ** int(np.floor(np.log10(raw)))
     step = next(s_ * e for s_ in (1, 2, 5, 10) if raw <= s_ * e)
@@ -156,7 +168,7 @@ def heatmap(db, W_, mapname):
     for upto in range(1, MAXM + 1):
         img = Image.new("RGB", (W, H), SURFACE)
         d = ImageDraw.Draw(img)
-        d.text((40, 22), f"Where 1v1 winners build on {mapname}", font=font(26, True), fill=INK)
+        d.text((40, 22), f"Where winning players build on {mapname}", font=font(26, True), fill=INK)
         d.text((40, 58), f"{games} winning players, all their buildings up to minute {upto} (both start sides overlaid). "
                          "Darker = more buildings there.", font=font(16), fill=INK2)
         d.text((W - 160, 22), f"minute {upto}", font=font(26, True), fill=INK)
@@ -184,7 +196,6 @@ def heatmap(db, W_, mapname):
     slug = mapname.split(" ")[0].lower() + "_" + (mapname.split(" ")[1].lower() if len(mapname.split(" ")) > 1 else "")
     out = os.path.join(OUT, f"heatmap_{slug.strip('_')}.gif")
     frames[0].save(out, save_all=True, append_images=frames[1:], duration=[450] * (len(frames) - 1) + [3000], loop=0, optimize=True)
-    frames[-1].convert("RGB").save(out.replace(".gif", "_final.png"))
     return out
 
 
@@ -193,16 +204,14 @@ def main():
     ap.add_argument("--map", default="Feast of Hades 1.0.1")
     a = ap.parse_args()
     os.makedirs(OUT, exist_ok=True)
-    db = sqlite3.connect(DB)
+    db = sqlite3.connect(f"file:{DB}?mode=ro", uri=True)
     W_ = winners(db)
-    units_timeline(db, W_)
-    top_killers(db)
+    names = unit_names()
+    units_timeline(db, W_, names)
+    top_killers(db, names)
+    winners_vs_losers(db)
     hm = heatmap(db, W_, a.map)
-    print("wrote units_timeline.png, top_killers.png,", hm)
-
-
-if __name__ == "__main__":
-    main()
+    print("wrote units_timeline.png, top_killers.png, winners_vs_losers.png,", hm)
 
 
 def winners_vs_losers(db, out=None):
@@ -264,6 +273,5 @@ def st_median(xs):
     return xs[n // 2] if n % 2 else 0.5 * (xs[n // 2 - 1] + xs[n // 2])
 
 
-if __name__ == "__main__" and os.environ.get("ANARVA_WVL"):
-    winners_vs_losers(sqlite3.connect(DB))
-    print("wrote winners_vs_losers.png")
+if __name__ == "__main__":
+    main()

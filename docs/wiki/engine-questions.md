@@ -1,7 +1,44 @@
 # Engine questions: the rule, the checks, the plan
 
-Moved from the README (2026-12-04): the detail of how Anarvā asks the engine, how it is counted offline, and why a
-builder keeps its plan. The README keeps the summary ([Engine questions](../../README.md#engine-questions-what-the-ai-asks-and-when)).
+How Anarvā asks the engine, how it is counted offline, and why a builder keeps its plan. Everything about it is on this
+page.
+
+## In short
+
+Anarvā sees the game only through the engine's callback table: every unit's position, every def, every path length,
+every build check is a question to the engine, and each one costs time on the frame the game is waiting for. A player
+reads the map once and looks again only where something happened; the AI is held to the same. Both this question layer
+and the tape that records it are Anarvā's own, written with the Rust core (71aa2a5, 2026-12-01); nothing of it came
+from BARb.
+
+In short:
+
+- A fixed fact (a def, the ground, the map, the wind's range) is read once and kept; a changing fact is asked again
+  only for a named reason: an engine event, a building landing near it, or moving state read each update.
+  Move types with the same move data (slope, depths, class, depth modifiers) share one ground: the pieces and fields
+  are made once under the first of them (`Ground::canon`; 15 grounds for 25 move types, the pieces 0.9 -> 0.5 s before
+  frame 0 on the vs113 tape, every start candidate and economy line the same).
+- A walk ends where the walker can stand (a lab's door within its fighters' range, an army at the target's footprint).
+- A builder keeps the rest of its best order as a plan (`[ANV-PLAN]`) and weighs every job again only when the game is
+  not where the plan said it would be. A waiting builder is weighed again only when its inputs changed, and each
+  re-weighing logs what moved (`[ANV-PLAN] ... weighed again: wrecks+base+enemies+claims+economy`).
+- Who builds first when we are short is one side-wide decision at each round's end (`Brain::priorities`,
+  `[ANV-PRIO]`): BAR's high/low build switch (`unit_builder_priority.lua`). The jobs are ranked by value per metal
+  over the share still to put in, and the best are kept high while the income and the store over the horizon pay
+  their full draw. The rest go low and build from what the high ones leave. It is decided again when any unit's work
+  changes: a unit high on the work it had stays high to its end, and one left low is raised once its draw fits
+  (`high_low`; until 2026-12-22 low lasted to the work's end, and 11 of 17 extractors in sim ev_2 took a median of 74 s
+  against 20 s). Only a changed switch is sent, by the unit's own commander. Memory plays the gadget (`play.rs` `priority_update`). Owner, 2026-12-20: "unfinished at once
+  and stalling is a death sentence ... this plus ignoring priorities".
+- No frame cap (removed 2026-12-04): a long pick is not spread over frames; it shows in `perf_check` and
+  `[ANV-TIME]` and is fixed by bounding it by what changed. `[ANV-SEARCH]` counts each builder's job searches a minute
+  and how each ended (a job, help, reclaim, nothing while helping).
+- It is checked offline on the decision tape: `decide <game> --check` (`[ANV-ASK]`, `[ANV-ASK-AGAIN]`,
+  `[ANV-ASK-ALL]`) and `perf_check.py` (no frame over 33.3 ms, no fixed fact asked twice, no growth a unit).
+
+The rule table, the measurements and every check follow.
+
+## The rule, fact by fact
 
 **The rule** ([CLAUDE.md](../../CLAUDE.md) §3, "Design for the budget and a real player's pace"):
 

@@ -608,7 +608,7 @@ impl Sites {
     /// `terraformLeft` of `CalculateBuildTerraformCost`): each footprint corner's height off the building's own height,
     /// times the larger of 3 and half that height. None where the engine skips the levelling (a kind that does not level,
     /// or one floating on water). Memory keeps the map's heights as recorded, so a corner's current height is its first
-    /// one here, and the levelled ground is not written back (README *What memory does not model*)
+    /// one here, and the levelled ground is not written back (docs/wiki/models.md, *The world model*)
     pub fn level_cost(&mut self, g: &Ground, def: i32, x: f32, z: f32, facing: i32) -> Option<f32> {
         let span = self.span(g);
         let k = self.kinds.get(&def)?;

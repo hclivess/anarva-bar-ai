@@ -24,6 +24,7 @@ import matplotlib.pyplot as plt
 from matplotlib.animation import FuncAnimation, PillowWriter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RUNS = os.environ.get("ANV_RUNS") or os.path.join(ROOT, "runs")  # another tree's runs: ANV_RUNS=<path>
 FPS_GAME = 30  # game frames per second (engine fact)
 
 SURFACE = "#191919"
@@ -36,7 +37,7 @@ SIM = "#e76624"   # slot 2, dark step: what the model said
 
 def truth(run):
     """frame -> (metal, metal store, energy, energy store) of team 0, from the harness's samples"""
-    g = os.path.join(ROOT, "runs", run, "g00")
+    g = os.path.join(RUNS, run, "g00")
     lines = []
     ser = os.path.join(g, "LuaUI", "Config", "live_series.txt")
     if os.path.exists(ser):
@@ -77,7 +78,7 @@ def main():
     a = ap.parse_args()
 
     tr = truth(a.run)
-    fc = forecasts(a.paths or os.path.join(ROOT, "runs", a.run, "sim_paths.csv"))
+    fc = forecasts(a.paths or os.path.join(RUNS, a.run, "sim_paths.csv"))
     tf = np.array(list(tr))
     tv = np.array(list(tr.values()))
     tmin = tf / FPS_GAME / 60
@@ -112,8 +113,8 @@ def main():
             ax.spines[s].set_visible(False)
         ax.plot(tmin, tv[:, sto], color=INK2, lw=1, ls=":", label="store capacity")
         ghosts = [ax.plot([], [], color=SIM, lw=1, alpha=0.18)[0] for _ in range(6)]
-        real, = ax.plot([], [], color=TRUE, lw=2, solid_capstyle="round", label="in store (harness)")
-        fut, = ax.plot([], [], color=SIM, lw=2, solid_capstyle="round", label="model's 30 s forecast")
+        real, = ax.plot([], [], color=TRUE, lw=2, solid_capstyle="round", label="what was in store")
+        fut, = ax.plot([], [], color=SIM, lw=2, solid_capstyle="round", label="the forecast, 30 s ahead")
         now, = ax.plot([], [], "o", ms=7, color=TRUE, mec=SURFACE, mew=1.5)
         tip = ax.text(0, 0, "", fontsize=9, color=INK, va="center")
         return dict(ax=ax, k=k, real=real, fut=fut, now=now, tip=tip, ghosts=ghosts)

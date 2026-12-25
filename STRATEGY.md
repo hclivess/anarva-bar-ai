@@ -12,7 +12,7 @@ Art of War* (Giles translation); Clausewitz, *On War*; Napoleon's *Military Maxi
 > (commit 5e66eba). Each mechanism below says where it lives now: the script brain
 > (`Anarva/stable/script/anarva/misc/brain.as`, namespaces such as `Brain::Director`, `Brain::Production`) or the
 > C++ core patch (`core/circuitai.patch`, branch `anarva129`). Anything not in the code is marked planned or limit.
-> Since the rework Anarvā has not yet won a full-length 1v1 against BARb hard; results quoted below from earlier
+> Since the rework Anarvā wins some full-length 1v1s against BARb and loses others; results quoted below from earlier
 > builds are history (see the [README](README.md) status).
 
 ## 1. Know the enemy: scouting decides everything

@@ -841,9 +841,9 @@ class OwnersWordsAreKept(unittest.TestCase):
 
     def test_no_word_of_the_owner_is_lost(self):
         """Every quote in CLAUDE.md as it was before the move (019477a) and as last committed still stands in it, in the
-        README or in the rules history."""
+        README, in the rules history or in the gates page (the README's full gate list moved there on 2026-12-25)."""
         now = "".join(open(os.path.join(self.ROOT, *p.split("/")), encoding="utf-8").read()
-                      for p in ("CLAUDE.md", "README.md", "docs/wiki/rules-history.md"))
+                      for p in ("CLAUDE.md", "README.md", "docs/wiki/rules-history.md", "docs/wiki/gates.md"))
         for rev in ("019477a", "HEAD"):
             got = subprocess.run(["git", "show", rev + ":CLAUDE.md"], cwd=self.ROOT, capture_output=True, encoding="utf-8")
             if got.returncode == 0:   # a shallow checkout lacks the older one
@@ -1010,16 +1010,20 @@ class GatesToldOnce(unittest.TestCase):
             self.assertEqual(stop_gates.map_of(d), stop_gates.MAP)   # a memory game has no start script
 
     def test_every_gate_is_in_the_readme(self):
-        """owner: "LIST ALL THE GATES IN THE FUCKING README"; one list, in *Every gate*"""
+        """owner: "LIST ALL THE GATES IN THE FUCKING README"; one list, in *Every gate*: short in the README,
+        with its numbers and reasons in docs/wiki/gates.md; every gate stands in both"""
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         read = lambda *p: open(os.path.join(root, *p), encoding="utf-8").read()  # noqa: E731
-        table = read("README.md").split("### Every gate")[1].split("\n### ")[0]
-        listed = {g for ln in table.splitlines() if ln.startswith("|") for g in re.findall(r"`([a-z0-9-]+)`", ln.split("|")[1])}
+        listed = lambda t: {g for ln in t.splitlines() if ln.startswith("|")  # noqa: E731
+                            for g in re.findall(r"`([a-z0-9-]+)`", ln.split("|")[1])}
+        short = listed(re.split(r"\n##+ ", read("README.md").split("### Every gate")[1])[0])
+        full = listed(read("docs", "wiki", "gates.md").split("\n## Every gate")[1].split("\n## ")[0])
         code = set(stop_gates.GATES) | set(decision_gate.ZERO)
         for t in ("decision_gate.py", "issue_gates.py"):
             code |= set(re.findall(r"""\badd\(\s*["']([a-z0-9-]+)["']""", read("tools", t)))
         code -= {"orders", "army"}   # families inside the tool, each fault renamed to its gate (`re-order`, `flip`, ...)
-        self.assertEqual(sorted(code - listed), [])
+        self.assertEqual(sorted(code - short), [], "README.md")
+        self.assertEqual(sorted(code - full), [], "docs/wiki/gates.md")
 
 
 class OldPracticeGamesArePruned(unittest.TestCase):
