@@ -31,8 +31,13 @@ Pinewood Derby, four Legion against four Cortex BARb hard_aggressive, code c76bb
 - **Disproved:** that an ally reckoned to come first keeps the count down. It alone decided 10 refusals here, 7 of them
   really ordered by the ally in time. (The spectator's page counts 42 of 58 refusals to 2:00 with an ally first: those spots
   were refused for other reasons too.)
-- **v1a107's shared lab frame crawled** because the team building it had 1-2 extractors (about 4 metal/s) and paid from 3:00
-  to 20:00 also for a second Bot Lab, an Aircraft Plant and some 60 fighters. Here it was at 0.12 after 4:19 and shot. Open.
+- **v1a107's shared lab frame crawled, corrected:** its holder was team 0 (told as team 2 before: wrong). It had 1-2
+  extractors, 4.0-5.9 metal/s made, a store near nothing, and the forecast of 461 s gave the frame that whole income.
+  Meanwhile it finished 7 Pounders, 6 Valiants, 9 converters and more. Allies paid 491 metal of the 580 each ordered
+  constructor costs, 14 orders in 17 minutes. Two causes in `team.rs`, not fixed yet: `pay` sends only what stands in the
+  store at that moment, about 10 metal, as our own jobs drain it first; and an order taken back and asked again owes its
+  whole price anew, so what was paid is forgotten (team 3: 86 paid by 7:13, 580 owed again at 9:09).
+  In v1a108 the frame was at 0.12 after 4:19 and shot; allies paid 97 metal and had no order for the coming lab.
 - **Checked:** `frame_tests`, `stood_tests`, the comment gate; the new test fails without the fix. **Not run:** the full
   tests, the gate, `perf_check`, a replay. Not yet judged in a game.
 
