@@ -14,6 +14,21 @@ Owner, 2026-11-25: "you have to think like the player does ... make it priority 
   decide from it, with values from the live game (§2).
 - Follow [PROCESS.md](PROCESS.md) each time: decisions, conditions, ranked gaps, reasons from replays, decision, verify.
 
+## Fast prototyping: from idea to real game as quickly as possible
+
+Owner, 2026-12-25: "I need fast prototyping." / "Aren't you spending too much time on tests or on compilation?" / "We may
+have to run only tests occasionally, like once every day or so". That day, to 17:17, tests took 6.1 h and replays and
+practice games 4.4 h, against 1.6 h of real games. Where another rule here asks for more checking, this one holds.
+
+- **The round:** find the fault in the last real game, fix it, run the fix's own new test, commit, install, play. The next
+  real game is the judge.
+- **The full test set and the whole gate run about once a day** (`python -I tools/gate.py`). Failures are told and fixed.
+- **One compile for several edits.** While a fix is worked on, its test is built quickly (`cargo test --profile quick
+  --lib <test>`), with all cores while BAR is closed. Only what is installed or timed is built with `release`.
+- **Replays, practice games and mutation runs only to answer a question** a real game can't answer sooner.
+- **While something compiles or plays, the next fix is written.**
+- What was not checked is said plainly, with the commit.
+
 ## CENTRAL THESIS: every forecast is validated or invalidated
 
 Owner, 2026-12-21: "make forecast validation/invalidation a central thesis in claude.md" (after "hyperfocus on
@@ -146,7 +161,7 @@ per 10 frames max" / "NOTHING EVER UNDER 1 PER FRAME" / "NOT MORE THAN 250 WHATE
   `[ANV-PLAN] stale` reasons.
 - Count before you build. A fixed fact is read once. A new decision states its engine questions; `decide --check`
   prints them as `[ANV-ASK]`.
-- No frame over 33 ms. Both gate tapes pass before every install: `python -I tools/perf_check.py runs/v1a42/g00:0 --to
+- No frame over 33 ms. Both gate tapes pass in the daily run: `python -I tools/perf_check.py runs/v1a42/g00:0 --to
   21:00` and `runs/g8v8b/g00:0 --to 22:00`.
 - No frame cap: long work shows as what it is. Work is spread by count, never by the clock.
 - Read every real game's `[ANV-TIME] jobs` against the same rates; a breach is fixed before the next game.
@@ -171,7 +186,7 @@ any change.
   - moving state read each update.
 
   A repeat without a reason is a bug. A new reason is measured first.
-- Before any game: `decide <game> --check` (`[ANV-ASK]`, `[ANV-ASK-AGAIN]`) and `perf_check`.
+- In the daily run: `decide <game> --check` (`[ANV-ASK]`, `[ANV-ASK-AGAIN]`) and `perf_check`.
 
 ## Tracing is kept detailed and thorough, without gaps
 
@@ -283,7 +298,7 @@ CAN TEST".
     results in chat and in the commit.
   - It also holds the opposite case, so the fix can't be overdone (walks read straight over open ground, and still round
     a cliff: `walk_tests` in `ground.rs`).
-  - It runs in `gate.py`: a `#[test]` in `core-rs` where the code can be asked directly, else a gate over the game's log.
+  - It is run alone with its fix, and daily in `gate.py`: a `#[test]` in `core-rs` where the code can be asked directly, else a gate over the game's log.
     A test nothing runs is no test.
   - A fix without its test is not finished and is not committed.
 - **Design interdependent parts as one.** The opening changed one term at a time broke itself eleven times.
@@ -373,7 +388,7 @@ WHY".
 - **Gates and tools are reworked whenever needed** (owner, 2026-12-23: "optimize gates and rework tools and gates whenever
   needed"): one that wastes time, hides a failure or measures the wrong thing. Each rework is told plainly, with its test;
   a limit is not loosened because the code fails it.
-- **`python -I tools/gate.py` runs on every version** (an install no longer waits for its pass: *Real games*). It runs all of these and tells every failure in one run (a step is
+- **`python -I tools/gate.py` runs about once a day** (*Fast prototyping*; an install does not wait for its pass: *Real games*). It runs all of these and tells every failure in one run (a step is
   skipped only when the build or game it reads failed; any failure means no stamp):
   1. the comment gate;
   2. the tests (`cargo test` and `tools/tool_tests.py`: no fixed failure is back);
