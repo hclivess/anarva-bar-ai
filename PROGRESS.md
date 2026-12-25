@@ -7,6 +7,31 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: an upgrade too dear for the income alone was never first
+
+Not installed, not in a real game yet (the owner's BAR is open). Replays of v1a114 only.
+
+- **Found** while asking why the team's advanced lab is almost never worth it (over nothing in 4 of v1a114's 153 prices).
+  The lab's note now tells what each constructor we have none of would do (`con=`). T0 at 5:32: the best upgrade was
+  worth 3,147 over the time left, yet priced at -385: its building was forecast at about 678 s.
+- **Why:** an Advanced Metal Extractor (640 metal, 8,100 energy, build time 14,100) takes Legion's advanced bot (build
+  power 195) 72 s at full supply and draws 112 energy a second, more than one player makes then. A job the income could
+  not pay whole was never "first" (`first_over` gave infinity), so it was forecast as one sharer of the income, and the
+  live switch (`high_low`) left it behind whatever worse work fitted.
+- **Changed:** the best-paid job goes first even so, at the pace the whole income pays (`shared_secs` with nothing beside
+  it), in the forecast and in the switch. A resource a job doesn't draw no longer holds it back (`fits`): a Solar
+  Collector, built of metal alone, runs beside the upgrade that is short of energy.
+- **Who reads it:** a constructor's upgrades and spots (`spot_kind`, `weigh_spot`), the extractor jobs (`first_secs`), the
+  switch. **Opposite case:** a job worth less than one that runs still shares what is left.
+- **Replayed, v1a114 to 14:00, before and after:** extractor picks 21 to 26, 23 to 27, 23 to 25, 29 to 30 (T0-T3); switch
+  lines 62 to 25, 61 to 59, 83 to 53, 102 to 105. T0's advanced bot at 5:32: best upgrade 0 to 2,745, all its work 0 to
+  4,525. T3's does not change at any price.
+- **Not reached:** the advanced lab's own price stays below nothing (T0 5:32: -7,234 to -7,626). The bot's work is not in
+  what the lab is said to make (`split=-`), and `cost=` is many times the lab's price at some moments. Next.
+- **Tests:** `the_best_goes_first_even_where_the_income_cannot_pay_it_whole`,
+  `the_best_job_too_dear_for_the_income_has_the_whole_of_it`; both failed with the fix taken out. **Not run:** the full
+  tests, `gate.py`, `perf_check`. The forecast building times have not been closed against a real game yet.
+
 ## 2026-12-25: most builders die on walks where no danger was told
 
 Measured over the builders sent to extractors in the 4v4s v1a110 to v1a114:

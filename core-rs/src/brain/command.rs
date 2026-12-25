@@ -812,9 +812,11 @@ impl Brain {
 }
 
 /// Whether a job drawing `d` a second runs first beside those that do already (`used`): the budget pays both in full.
-/// Asked by the switch itself (`high_low`) and by the forecast of a job not begun (`Brain::first_secs`), so the two agree
+/// Asked by the switch itself (`high_low`) and by the forecast of a job not begun (`Brain::first_secs`), so the two agree.
+/// What a job doesn't draw can't hold it back: beside an upgrade that takes more energy than we make, a Solar Collector,
+/// built of metal alone, is the work wanted most
 pub(crate) fn fits(used: [f32; 2], d: [f32; 2], budget: [f32; 2]) -> bool {
-    (0..2).all(|r| used[r] + d[r] <= budget[r])
+    (0..2).all(|r| d[r] <= 0.0 || used[r] + d[r] <= budget[r])
 }
 
 /// The energy a second that running work gives up over the `secs` from `from` on to a unit worth `worth` per metal: of each
@@ -832,6 +834,9 @@ fn gives_way(work: &[(f32, f32, f32)], worth: f32, from: f32, secs: f32) -> f32 
 ///   high the best is, so something is always built.
 /// - Where it doesn't fit, those on high worth less per metal give way, the least first, if that makes the room; one
 ///   that gave way is high again if it still fits after. Where even that is not enough nobody moves
+/// - One the budget can't pay in full even alone still goes first when it is worth more than every one on high: it is built
+///   at the pace the whole income pays. An Advanced Metal Extractor at an advanced constructor's pace draws 112 energy a
+///   second, more than one player's income on Pinewood at 5:32 (v1a114), so it stayed low behind whatever worse fitted
 ///
 /// One on low was once left there to the end of its work, whatever had ended before it: two extractors ordered while the
 /// commander's Solar held the budget stayed low after it was up and took 74 and 95 s, the others 20 (sim ev_2 f=4383 and
@@ -846,14 +851,15 @@ fn high_low(on: &[([f32; 2], bool, f32)], budget: [f32; 2]) -> (Vec<bool>, [f32;
             continue;
         }
         let mut with = high.clone();
-        let mut room = !with.contains(&true) || fits(drawn(&with), on[i].0, budget);
+        let has_room = |with: &[bool]| !with.contains(&true) || fits(drawn(with), on[i].0, budget);
+        let mut room = has_room(&with);
         for j in (i + 1..on.len()).rev() {
             if room {
                 break;
             }
             if with[j] && on[j].2 < on[i].2 {
                 with[j] = false;
-                room = fits(drawn(&with), on[i].0, budget);
+                room = has_room(&with);
             }
         }
         if room {
@@ -972,6 +978,19 @@ mod high_low_tests {
         assert_eq!(high_low(&equal, [20.0, 634.0]).0, [true, false]);
         let dear = [(MEX, true, 9.0), (SOLAR, false, 3.0), (MEX, true, 1.0)];
         assert_eq!(high_low(&dear, [19.0, 634.0]).0, [false, true, false]);
+    }
+
+    /// v1a114 5:32: an upgrade drawing 162 energy a second on an income of 100, worth more than the two jobs on high, was
+    /// left low behind them. It goes first; worth less than one of them, it moves nobody
+    #[test]
+    fn the_best_goes_first_even_where_the_income_cannot_pay_it_whole() {
+        let best = [(MOHO, false, 4.0), (MEX, true, 2.0), (SOLAR, true, 1.0)];
+        assert_eq!(high_low(&best, [12.0, 100.0]).0, [false, true, true]);
+        let second = [(MEX, true, 5.0), (MOHO, false, 4.0), (SOLAR, true, 1.0)];
+        assert_eq!(high_low(&second, [12.0, 100.0]).0, [false, true, false]);
+        // and what is built of metal alone runs beside it while the metal pays both
+        let both = [(MOHO, false, 4.0), ([5.0, 0.0], false, 1.0), (MEX, false, 0.5)];
+        assert_eq!(high_low(&both, [20.0, 100.0]).0, [false, false, true]);
     }
 }
 

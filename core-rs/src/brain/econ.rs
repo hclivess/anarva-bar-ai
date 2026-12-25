@@ -113,13 +113,16 @@ fn on_us_within(hurts: bool, t: f32, least: impl FnOnce() -> f32, walk: impl FnO
 
 /// The worth per metal a job drawing `draw` a second must beat to run first (`Brain::priorities`): of the jobs that run
 /// first now (`high`: their draw and their worth per metal), those worth more keep their place and the rest wait behind it.
-/// 0 when it fits beside them all, infinite when the budget can't pay it even alone
+/// 0 when it fits beside them all, the best of them when the budget can't pay it whole even alone: it goes first then only as
+/// the best there is, at the pace the income pays (`high_low`). It was never first, and an Advanced Metal Extractor was
+/// forecast as one sharer of the income, about 678 s for some two minutes (v1a114 T0 5:32: worth 3,147 over the time left,
+/// priced at -385), and the advanced lab for its constructor's upgrades with it
 fn first_over(draw: [f32; 2], high: &[([f32; 2], f32)], budget: [f32; 2]) -> f32 {
     let mut by_worth: Vec<_> = high.iter().collect();
     by_worth.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut used = [0.0f32; 2];
     if !super::command::fits(used, draw, budget) {
-        return f32::INFINITY;
+        return by_worth.first().map_or(0.0, |x| x.1);
     }
     for (d, key) in by_worth {
         used = [used[0] + d[0], used[1] + d[1]];
@@ -133,12 +136,23 @@ fn first_over(draw: [f32; 2], high: &[([f32; 2], f32)], budget: [f32; 2]) -> f32
 /// Whether a job runs first, by what it must beat (`first_over`) and its worth per metal at full pace, asked only when
 /// that decides it
 fn runs_first(over: f32, key: impl FnOnce() -> f32) -> bool {
-    over <= 0.0 || (over.is_finite() && key() > over)
+    over <= 0.0 || key() > over
+}
+
+/// Seconds a job of `t` s at full supply takes when it costs `cost` (metal, energy) and shares the income `inc` and the
+/// store `cur`, spread over the job, with what is drawn beside it (`dem`): slowed by the scarcer of the two
+fn shared_secs(t: f32, cost: [f32; 2], inc: [f32; 2], cur: [f32; 2], dem: [f32; 2]) -> f32 {
+    let t1 = t.max(f32::EPSILON);
+    let pace = |r: usize| {
+        let draw = cost[r] / t1;
+        if draw <= 0.0 { 1.0 } else { ((inc[r] + cur[r] / t1) / (dem[r] + draw)).clamp(f32::EPSILON, 1.0) }
+    };
+    t / pace(0).min(pace(1))
 }
 
 #[cfg(test)]
 mod first_secs_tests {
-    use super::{first_over, runs_first};
+    use super::{first_over, runs_first, shared_secs};
 
     /// v1a91 f=7690: an extractor of 22 s forecast at 106 s, short of metal, and built in 25: what drew the metal ran low
     #[test]
@@ -157,13 +171,25 @@ mod first_secs_tests {
         assert!(runs_first(over, || 3.4));
     }
 
-    /// The other side: one worth less than what runs shares what they leave, and one the budget can't pay alone always does
+    /// v1a114 T0 5:32: an Advanced Metal Extractor (640 metal, 8,100 energy, 72 s) on 60 energy a second, 150 more wanted
+    /// beside it, was forecast as a sharer though worth more than all that ran. First, the whole income is its own
+    #[test]
+    fn the_best_job_too_dear_for_the_income_has_the_whole_of_it() {
+        let (cost, inc) = ([640.0, 8100.0], [12.0, 60.0]);
+        let over = first_over([8.9, 112.5], &[([3.0, 40.0], 2.7), ([2.0, 20.0], 1.5)], inc);
+        assert_eq!(over, 2.7);
+        assert!(runs_first(over, || 3.4));
+        assert_eq!(shared_secs(72.0, cost, inc, [0.0; 2], [0.0; 2]).round(), 135.0);
+        assert!(shared_secs(72.0, cost, inc, [0.0; 2], [5.0, 150.0]) > 300.0);
+    }
+
+    /// The other side: one worth less than what runs shares what they leave, however much of the budget it asks
     #[test]
     fn a_job_worth_less_or_too_dear_shares_the_income() {
         let high = [([9.0, 100.0], 5.2), ([9.0, 90.0], 2.7)];
         assert!(!runs_first(first_over([5.2, 66.0], &high, [22.0, 460.0]), || 2.0));
-        assert!(!runs_first(first_over([5.2, 66.0], &[], [4.0, 460.0]), || 99.0));
-        assert!(!runs_first(first_over([5.2, 66.0], &[], [22.0, 60.0]), || 99.0));
+        assert!(!runs_first(first_over([5.2, 66.0], &high, [4.0, 460.0]), || 5.0));
+        assert!(!runs_first(first_over([5.2, 66.0], &high, [22.0, 60.0]), || 5.0));
     }
 }
 
@@ -3304,17 +3330,13 @@ impl Brain {
     /// Seconds to build `d` at build power `bp`: its build time at full supply, slowed by the scarcer of metal and energy
     /// (income and the store spread over the build, against what is already drawn plus this build's draw)
     pub fn build_secs(&self, eco: &Eco, bp: f32, d: &Def) -> f32 {
+        self.beside_secs(eco, bp, d, [eco.dem_m, eco.dem_e])
+    }
+
+    /// The same beside a draw of `dem` (metal, energy) a second: none for the job that runs first of all
+    fn beside_secs(&self, eco: &Eco, bp: f32, d: &Def, dem: [f32; 2]) -> f32 {
         let t = d.build_time / bp.max(f32::EPSILON);
-        let pace = |inc: f32, cur: f32, dem: f32, cost: f32| -> f32 {
-            let draw = cost / t.max(f32::EPSILON);
-            if draw <= 0.0 {
-                return 1.0;
-            }
-            ((inc + cur / t.max(f32::EPSILON)) / (dem + draw)).clamp(f32::EPSILON, 1.0)
-        };
-        let f = pace(eco.m_inc, eco.m_cur, eco.dem_m, d.cost_m)
-            .min(pace(eco.e_inc, eco.e_cur, eco.dem_e, d.cost_e));
-        t / f
+        shared_secs(t, [d.cost_m, d.cost_e], [eco.m_inc, eco.e_inc], [eco.m_cur, eco.e_cur], dem)
     }
 
     /// Seconds builder `u` of build power `bp` needs for `d`, by the high/low switch we give the engine ourselves
@@ -3327,8 +3349,8 @@ impl Brain {
     ///   them. With every running job counted before it, an upgrade shared the income with the labs' fighters it outranks:
     ///   v1a99, no advanced extractor in 29 minutes. Work given and not begun is counted with them: it is there when it comes
     pub(crate) fn first_secs(&self, eco: &Eco, u: i32, bp: f32, d: &Def, key: impl FnOnce(f32) -> f32) -> f32 {
-        let t = d.build_time / bp.max(f32::EPSILON);
-        if runs_first(self.over_first(eco, u, t, d), || key(t)) { t } else { self.build_secs(eco, bp, d) }
+        let (full, t) = (d.build_time / bp.max(f32::EPSILON), self.beside_secs(eco, bp, d, [0.0; 2]));
+        if runs_first(self.over_first(eco, u, full, d), || key(t)) { t } else { self.build_secs(eco, bp, d) }
     }
 
     /// The worth per metal `d`, built in `t` s, must beat to run first (`first_over`), beside all but `u`'s own work, which
@@ -14756,7 +14778,7 @@ impl Brain {
         // bring is spent by it at least - capped by our spending without it, the extractor counted nothing while the
         // bank was full and the lab the only spender (rs057: no Construction Bot 3:00-8:00, banked=1665/1700, the
         // extractors 9-10 from 5:00 to 10:00 while BARb's went 9 -> 17)
-        let paces = [full, self.build_secs(eco, cv.build_speed, d)].map(|tb| (tb, a.want + d.cost_m / tb.max(1.0 / FPS)));
+        let paces = [self.beside_secs(eco, cv.build_speed, d, [0.0; 2]), self.build_secs(eco, cv.build_speed, d)].map(|tb| (tb, a.want + d.cost_m / tb.max(1.0 / FPS)));
         Some(SpotKind { opt, paces, over: self.over_first(eco, -1, full, d), shared, open: self.cv_open_spots(g, opt, d, ext) })
     }
 

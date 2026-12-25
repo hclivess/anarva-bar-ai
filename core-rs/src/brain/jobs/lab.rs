@@ -519,7 +519,16 @@ impl Brain {
                         planned_e = (dm, de);
                     }
                 }
-                let note = format!("[{lab_note} asked={asked:.0} frame={done_part:.2} alt={alt:.0} ours={ours_out:.0} tur={turret:.2} cost={cost_left:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}]", b.build_speed + spare, split_own, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                // what each constructor kind we have none of would do, told with the lab: its upgrades are the reason for an
+                // advanced lab, which was worth over nothing in only 4 of v1a114's 153 prices, and nothing said why
+                let con_note: String = d
+                    .options
+                    .iter()
+                    .filter(|&&o| !self.world.own.values().any(|q| q.def == o))
+                    .filter_map(|&o| self.def(o).zip(self.cv_note.borrow().get(&(o, true)).cloned()))
+                    .map(|(c, n)| format!(" con={}{n}", c.name))
+                    .collect();
+                let note = format!("[{lab_note} asked={asked:.0} frame={done_part:.2} alt={alt:.0} ours={ours_out:.0} tur={turret:.2} cost={cost_left:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}{con_note}]", b.build_speed + spare, split_own, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
                 out.push(Pick {
                     def: opt,
                     pos,
