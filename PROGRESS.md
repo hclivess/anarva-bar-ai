@@ -113,6 +113,12 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
 - **A test that proves less than its commit says.** `a_search_that_stops_early_answers_as_a_full_one` was seen failing with
   `past` and `reached` broken, not with `nearest_in` broken: measuring on past the first answer still passed. The message
   of ef1a539 claims all three. Tightened in e9df05f: each is counted by itself, and seen failing broken.
+- **Where labs, radars and extractors can stand is worked out once for the side** (sites3, eff42d2, branch
+  `strip-questions`, not installed). Distances 7% fewer in v1a80 (75,279,250) and 3% in v1a94 (33,901,868); named questions
+  unchanged (1,758,401 and 1,286,869), still over 35,000 in 21 of 31 and 10 of 41 minutes. v1a94's orders are the same;
+  v1a80's differ from the first pick. 337 tests pass; sites all read, edge length ignored and a radar with no hit and
+  one measuring every place were each seen to fail a test. A shared lab search centre at the farthest builder's reach was tried and dropped: a worse
+  first lab. Not played. How it works: [question-rework.md](docs/wiki/question-rework.md).
 - **A tower site's fight kept until what it came from changes** (tfight, 6e32fe5, branch `strip-questions`, not
   installed). Tower fights worked out: v1a80 46,497 to 35,685, v1a94 23,801 to 17,431. Named questions only 1.1% and 2.4%
   down (1,750,638 and 1,288,393); distances unchanged. Still over 35,000 in 22 of 31 and 10 of 41 minutes. 335 tests
