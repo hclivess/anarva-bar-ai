@@ -110,6 +110,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | 52fb614 near11 | a raid's distances kept per pair of places (`Around`, est/prey.rs), shared by every kind and count of ours |
 | 4f6c34c near12 | a walk measured once in raids, hunts and scouting; a planned job's walk kept with its plan; a tower kind's sites kept until a building changes |
 | 786b3b8 cov1 | the nearest cover kept by the point that asks: only who came or left is measured |
+| e6f4756 towmus1 | one list of tower points for every tower kind; the muster measures only ground a fighter came to |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -128,6 +129,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near11 | 80,824,871 | 8,485,027 | 36,524,354 | 2,254,525 |
 | near12 | 81,654,260 | 8,396,410 | 35,843,574 | 2,274,461 |
 | cov1 | 85,922,757 | 8,652,516 | 36,237,549 | 2,021,525 |
+| towmus1 | 81,097,690 | 10,000,950 | 35,067,723 | 2,068,593 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -143,10 +145,32 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near11 | 2,302,419 | 998,784 | 1,895,163 | 808,220 |
 | near12 | 2,086,286 | 884,113 | 1,603,191 | 649,764 |
 | cov1 | 2,108,642 | 845,602 | 1,416,496 | 471,007 |
+| towmus1 | 1,769,847 | 676,233 | 1,320,148 | 413,244 |
 
-The limit is 35,000 a minute. After cov1 the distances break it in 31 of 31 minutes of
+The limit is 35,000 a minute. After towmus1 the distances break it in 31 of 31 minutes of
 v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 21 and 18 (near11: 22 and 26).
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with cov1's askers by line and by decision.
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with towmus1's askers by line and by decision.
+
+**towmus1: one list of tower points, and a muster that measures only who moved** (`jobs/tower.rs` `TowerGround`,
+`est/hold.rs` `Musters`). Each tower kind laid its own sites and measured every fighter's ground to them. The points are
+now one list for all kinds; a fighter's ground asks it once (`est/nearest.rs`) and each kind reads its own site off that
+point (`Laid::holds`). The muster (who reaches a place in time) measured every fighter's ground anew each round. Now each
+place keeps those lengths; a round measures only ground newly stood on and drops ground left.
+
+- Asked by the tower job: v1a80 246,435 to 89,253, v1a94 103,278 to 48,122 (`sum.line`).
+- A builder weighed once asks 1,044 questions before and 799 after in v1a80, 546 and 467 in v1a94. Builders were
+  also weighed less often (757 to 665 times, 868 to 820), so part of the fall in the totals is not this change's.
+- Orders differ from cov1's, from 5:10 in v1a80 and 2:04 in v1a94: a length now runs from the middle of the 256-elmo
+  square stood on, and the tower site a fighter or a lab's fighter guards is the nearest one. Whether play is better or
+  worse is not known; it was not played.
+- Known to be inexact: a fighter beside a lone tower frame far from every shared point is read off the nearest one.
+- The minutes over 35,000 in v1a80 went from 21 to 22: the total fell, not every minute did.
+
+Named questions a game minute after towmus1 (minute:thousands). Over 35,000: 22 of 31 minutes in v1a80, 10 of 41
+in v1a94.
+
+- v1a80: 1:112 2:4 3:10 4:14 5:10 6:12 7:18 8:6 9:5 10:21 11:36 12:38 13:57 14:73 15:58 16:60 17:60 18:69 19:40 20:58 21:101 22:63 23:73 24:78 25:104 26:77 27:83 28:72 29:81 30:96 31:139
+- v1a94: 1:145 2:9 3:7 4:11 5:31 6:15 7:33 8:13 9:17 10:30 11:38 12:26 13:42 14:28 15:24 16:18 17:10 18:11 19:20 20:18 21:24 22:20 23:30 24:18 25:31 26:15 27:50 28:22 29:32 30:25 31:30 32:46 33:29 34:39 35:40 36:32 37:35 38:26 39:27 40:39 41:80
 
 **cov1: one kept answer in place of a layout per look** (`est/nearest.rs`). The Commander and the builders ask how far
 the nearest cover is (the army, home, our labs, our towers). The cover was laid out anew at each look at the world and

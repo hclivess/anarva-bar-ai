@@ -113,6 +113,12 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
 - **A test that proves less than its commit says.** `a_search_that_stops_early_answers_as_a_full_one` was seen failing with
   `past` and `reached` broken, not with `nearest_in` broken: measuring on past the first answer still passed. The message
   of ef1a539 claims all three. Tightened in e9df05f: each is counted by itself, and seen failing broken.
+- **One list of tower points; a muster measures only who moved** (towmus1, e6f4756, branch `strip-questions`, not
+  installed). Named questions: v1a80 2,108,642 to 1,769,847, v1a94 1,416,496 to 1,320,148. A builder weighed once asks
+  1,044 to 799 and 546 to 467; builders were also weighed less often, which is not this change's doing. Still over
+  35,000: 22 of 31 minutes (21 before) and 10 of 41 (14 before). Orders differ from cov1's from 5:10 and 2:04. 334
+  tests pass; keeping nothing, never forgetting and an empty square index were each seen to fail theirs. Not played.
+  How it works: [question-rework.md](docs/wiki/question-rework.md).
 - **Cover kept by the point that asks** (cov1, 786b3b8, branch `strip-questions`, not installed). Asked for the nearest
   cover, 157,818 to 54,282 times in v1a80 and 237,961 to 45,503 in v1a94. All named questions: v1a94 1,603,191 to
   1,416,496; **v1a80 rose**, 2,086,286 to 2,108,642, as orders differ from 14:10 on and builders are weighed 757 times,
