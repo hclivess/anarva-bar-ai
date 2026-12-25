@@ -7,6 +7,28 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: three things that are not why the shared advanced lab reads below nothing
+
+v1a114 (4v4, Pinewood Derby, Legion v Armada, lost 20:55) priced an advanced lab again and again and never began one. Replays
+of its four teams on 9932d01, nothing played, nothing installed:
+
+- **Our lone army against all four of theirs.** A split's constructors count for the share of their jobs our army would hold,
+  and that army is one team's while the enemy's is all four teams' (T0 5:32: 4,806 of upgrades counted as 366). Trial with our
+  force counted four times: the constructors' part about doubled, the lab's price was the same in 21 of 23 readings. Not the
+  cause. The uneven count is a real fault of every force value in a team game and stays open.
+- **Constructors or fighters, never both.** A lab's output is the larger of its fighters alone and its constructors' split, and
+  the split holds only the new jobs. Trial adding what the fighters of the metal left over win
+  (`runs/kept/lab_trial/both_parts_2026-12-25.patch`): readings above 0 went from 4 to 3 over the four teams to 16:00, as the
+  labs we have rise by the same (`kept`). Taken out again. The either/or is a real fault too and stays open.
+- **The displaced output charged twice.** Read in the code: `kept` is the flow after the lab stands, `cost` the lab's own metal.
+  Charged once.
+
+Also found: **what an ally says it would order swings with the energy forecast of that second.** T2's wish went 9,520, 3,709,
+166, 12,900 and 446 from 2:19 to 3:05, by one energy building among the constructor's jobs (6,452, none, 10,154), while its
+upgrades stayed at 700 to 3,300 each. Allies' orders were above 0 in 85 of the lab's 140 prices, up to 12,515.
+
+New in the log: the wish says what it rests on, and the lab's split what each constructor kind came to (`tried=`).
+
 ## 2026-12-25: an upgrade too dear for the income alone was never first
 
 Not installed, not in a real game yet (the owner's BAR is open). Replays of v1a114 only.

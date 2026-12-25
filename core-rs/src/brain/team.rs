@@ -517,14 +517,18 @@ impl Brain {
                 let stream = self.constructor_stream(g, &face, l, self.home, c, far / c.speed);
                 let cost = c.value(self.defs.e_per_m);
                 let (v, m, _) = worth_buying(&stream, cost, [c.cost_m, c.cost_e], eco.m_inc * h, eco.e_inc * h);
-                (v - cost * m / c.cost_m.max(f32::EPSILON), m, c.id)
+                // what its jobs were and what each further one of them gains, told with the wish: T2's in v1a114 went
+                // 166, 12,900, 446 within 26 s and nothing said why
+                let why = self.cv_note.borrow().get(&(c.id, face.p_m == 1.0)).cloned().unwrap_or_default();
+                let gains: Vec<i32> = stream.iter().take(4).map(|x| *x as i32).collect();
+                (v - cost * m / c.cost_m.max(f32::EPSILON), m, c.id, format!("gains={gains:?} pM={:.2} con={why}", face.p_m))
             })
-            .fold((0.0, 0.0, -1), |a, x| if x.0 > a.0 { x } else { a });
+            .fold((0.0, 0.0, -1, String::new()), |a, x| if x.0 > a.0 { x } else { a });
         wish(Wish { ally: g.ally, team: g.team, frame: g.frame, worth: best.0, metal: best.1 });
         if best.0 > 0.0 {
             g.log(&format!(
-                "[ANV-TEAM] f={} wish {} worth={:.0} metal={:.0} allies={:?}",
-                g.frame, self.def(best.2).map_or("?", |d| d.name.as_str()), best.0, best.1, self.ally_wishes
+                "[ANV-TEAM] f={} wish {} worth={:.0} metal={:.0} allies={:?} {}",
+                g.frame, self.def(best.2).map_or("?", |d| d.name.as_str()), best.0, best.1, self.ally_wishes, best.3
             ));
         }
     }

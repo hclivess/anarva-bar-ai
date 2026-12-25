@@ -7443,6 +7443,8 @@ impl Brain {
         let mut best = fight0;
         // (said beside the split: the fighters alone, what the split had to beat)
         let mut split = String::new();
+        // (and what each constructor kind's best split came to: `split=-` alone never said why the constructors lost)
+        let mut tried = String::new();
         let t_streams = TimeOnDrop::new(self, "lab.streams");
         let streams = self.constructor_streams(g, eco, lab, pos);
         drop(t_streams);
@@ -7497,6 +7499,7 @@ impl Brain {
             // 2,058-2,386 calls a game minute, over the part's limit, at 12:00-13:00 on all 4 seeds of the gate's game
             // against BARb_det (hf_0-3, 2026-12-21)
             if js.len() < 2 && best >= 0.0 {
+                tried += &format!(" {}:none/{:.1}of{}", c.name, afford, stream.len());
                 continue;
             }
             let fighter = self.memo(&self.split_fighter, (lab.id, c.id), "lab.fighter", -1, || {
@@ -7512,6 +7515,7 @@ impl Brain {
             });
             if let Some(d) = self.def(fighter) {
                 let (v, si, ti, r) = split_of(d);
+                tried += &format!(" {}:{v:.0}={si}v{ti}+{} jobs={}:{:.0}", c.name, d.name, js.len() - 1, js.last().unwrap_or(&0.0));
                 if v > best {
                     best = v;
                     split = format!(
@@ -7526,7 +7530,7 @@ impl Brain {
         }
         // written on every valuation, "-" for none: kept from an earlier lab, the Hovercraft Platform's pick printed the
         // Vehicle Plant's split (sim comp2 f=7351 `lab:armhp ... split=armvp 5xarmcv +armfav`)
-        *self.split_note.borrow_mut() = if split.is_empty() { "-".to_string() } else { split } + &format!(" fight={fight0:.0}");
+        *self.split_note.borrow_mut() = if split.is_empty() { "-".to_string() } else { split } + &format!(" fight={fight0:.0} m={metal:.0} e={energy:.0} tried={}", tried.trim_start());
         // a lab with constructors and no job for them makes nothing worth its metal: nothing, not f32::MIN
         if best == f32::MIN
             && lab
