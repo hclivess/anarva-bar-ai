@@ -111,6 +111,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | 4f6c34c near12 | a walk measured once in raids, hunts and scouting; a planned job's walk kept with its plan; a tower kind's sites kept until a building changes |
 | 786b3b8 cov1 | the nearest cover kept by the point that asks: only who came or left is measured |
 | e6f4756 towmus1 | one list of tower points for every tower kind; the muster measures only ground a fighter came to |
+| 6e32fe5 tfight | a tower site's fight kept until the raid, our fighters in time or the towers beside it are others |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -130,6 +131,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near12 | 81,654,260 | 8,396,410 | 35,843,574 | 2,274,461 |
 | cov1 | 85,922,757 | 8,652,516 | 36,237,549 | 2,021,525 |
 | towmus1 | 81,097,690 | 10,000,950 | 35,067,723 | 2,068,593 |
+| tfight | 80,913,788 | 8,965,774 | 35,090,607 | 2,113,872 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -146,10 +148,29 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | near12 | 2,086,286 | 884,113 | 1,603,191 | 649,764 |
 | cov1 | 2,108,642 | 845,602 | 1,416,496 | 471,007 |
 | towmus1 | 1,769,847 | 676,233 | 1,320,148 | 413,244 |
+| tfight | 1,750,638 | 672,637 | 1,288,393 | 397,560 |
 
-The limit is 35,000 a minute. After towmus1 the distances break it in 31 of 31 minutes of
+The limit is 35,000 a minute. After tfight the distances break it in 31 of 31 minutes of
 v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 21 and 18 (near11: 22 and 26).
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with towmus1's askers by line and by decision.
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with tfight's askers by line and by decision.
+
+**tfight: a tower site's fight kept with the site** (`jobs/tower.rs` `TowerFight`). How the raid ends there with the tower
+and without it is worked out again only when the raid behind our front, the fighters of ours in time or the towers going
+up beside it are others. Sites are weighed by the most they can be worth, and one that can't beat the best is asked no
+more.
+
+- Tower fights worked out: v1a80 46,497 to 35,685, v1a94 23,801 to 17,431.
+- **It brought little**: the named questions fell by 1.1% and 2.4%, the distances not at all (v1a94: up by 0.1%). Keeping
+  one more answer is not what the count needs; the list of jobs a builder weighs is.
+- The strengths in a kept fight are those of the moment it was worked out: `dps_vs_g` moves with our energy to spare at
+  every update, and read again for that alone no fight would be kept.
+- Orders differ from towmus1's from 15:26 in v1a80 (another tower site) and 32:04 in v1a94. Not played.
+
+Named questions a game minute after tfight (minute:thousands). Over 35,000: 22 of 31 minutes in v1a80, 10 of 41
+in v1a94.
+
+- v1a80: 1:112 2:4 3:10 4:14 5:10 6:12 7:18 8:6 9:5 10:21 11:35 12:37 13:55 14:71 15:54 16:57 17:57 18:71 19:42 20:50 21:105 22:86 23:87 24:67 25:109 26:74 27:82 28:73 29:77 30:98 31:116
+- v1a94: 1:145 2:9 3:7 4:11 5:31 6:15 7:33 8:13 9:17 10:29 11:38 12:25 13:41 14:28 15:24 16:18 17:10 18:11 19:20 20:18 21:24 22:20 23:30 24:17 25:27 26:12 27:48 28:21 29:31 30:22 31:27 32:43 33:29 34:35 35:39 36:31 37:36 38:26 39:27 40:38 41:81
 
 **towmus1: one list of tower points, and a muster that measures only who moved** (`jobs/tower.rs` `TowerGround`,
 `est/hold.rs` `Musters`). Each tower kind laid its own sites and measured every fighter's ground to them. The points are

@@ -113,6 +113,11 @@ Pinewood Derby (29:44, to Dragons), Angel Crossing (28:41, to Razorbacks) and Sa
 - **A test that proves less than its commit says.** `a_search_that_stops_early_answers_as_a_full_one` was seen failing with
   `past` and `reached` broken, not with `nearest_in` broken: measuring on past the first answer still passed. The message
   of ef1a539 claims all three. Tightened in e9df05f: each is counted by itself, and seen failing broken.
+- **A tower site's fight kept until what it came from changes** (tfight, 6e32fe5, branch `strip-questions`, not
+  installed). Tower fights worked out: v1a80 46,497 to 35,685, v1a94 23,801 to 17,431. Named questions only 1.1% and 2.4%
+  down (1,750,638 and 1,288,393); distances unchanged. Still over 35,000 in 22 of 31 and 10 of 41 minutes. 335 tests
+  pass; a fight kept through another raid, other fighters or other towers was each seen to fail its test. Orders differ
+  from 15:26 and 32:04. Not played. How it works: [question-rework.md](docs/wiki/question-rework.md).
 - **One list of tower points; a muster measures only who moved** (towmus1, e6f4756, branch `strip-questions`, not
   installed). Named questions: v1a80 2,108,642 to 1,769,847, v1a94 1,416,496 to 1,320,148. A builder weighed once asks
   1,044 to 799 and 546 to 467; builders were also weighed less often, which is not this change's doing. Still over
