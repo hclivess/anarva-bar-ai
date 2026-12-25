@@ -113,6 +113,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | e6f4756 towmus1 | one list of tower points for every tower kind; the muster measures only ground a fighter came to |
 | 6e32fe5 tfight | a tower site's fight kept until the raid, our fighters in time or the towers beside it are others |
 | eff42d2 sites3 | where a radar goes, which spots are open and how far our base reaches worked out once for the side; the nearest site first |
+| 0a9ffd5 undone2 | a job's danger weighed only while the job is still worth something |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -134,6 +135,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | towmus1 | 81,097,690 | 10,000,950 | 35,067,723 | 2,068,593 |
 | tfight | 80,913,788 | 8,965,774 | 35,090,607 | 2,113,872 |
 | sites3 | 75,279,250 | 7,412,787 | 33,901,868 | 2,090,022 |
+| undone2 | 73,578,920 | 6,757,561 | 30,356,829 | 1,982,896 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -152,10 +154,45 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | towmus1 | 1,769,847 | 676,233 | 1,320,148 | 413,244 |
 | tfight | 1,750,638 | 672,637 | 1,288,393 | 397,560 |
 | sites3 | 1,758,401 | 673,840 | 1,286,869 | 396,036 |
+| undone2 | 1,689,592 | 651,962 | 1,156,656 | 356,100 |
 
-The limit is 35,000 a minute. After sites3 the distances break it in 31 of 31 minutes of
-v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 21 and 10 (near11: 22 and 26).
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with sites3's askers by line and by decision.
+The limit is 35,000 a minute. After undone2 the distances break it in 31 of 31 minutes of
+v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 21 and 4 (near11: 22 and 26).
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with undone2's askers by line and by decision.
+
+**undone2: a job's danger only while the job is worth something** (`econ.rs` `to_weigh`, `undone`, `Undoing`).
+
+- **Decision changed:** which of a builder's jobs have their danger worked out (will the frame be finished, the building
+  held, the builder come through, the way there). Danger only takes from a job, so one worth nothing before it is worth
+  nothing after. The jobs still worth something are weighed; where none is left, the best is weighed first, until none
+  unweighed can beat the least bad one weighed.
+- **Who reads it:** `jobs` (the pick, the energy case, the towers' filters), the lab aim, the order search. A job under way
+  is asked with its foes and is always weighed; so is the Commander's radar, the one job that gains after its danger.
+- **Measured first** (on sites3): v1a80, 871 weighings with 6,102 jobs through the danger, 3,053 already worth nothing;
+  v1a94, 1,088 with 5,360, 4,139 already worth nothing. Of those left, the ones whose value before danger could still beat
+  the third best after it: 1,586 and 978. That is the room the next step has.
+- **Showing case:** v1a94, where 77% of the danger was worked out for jobs already at nothing. **Opposite case:** a decided
+  job is carried out even below nothing, so the least bad one still has to be found (test in `weigh_tests`).
+- Named questions: v1a80 1,758,401 to 1,689,592 (4% fewer), v1a94 1,286,869 to 1,156,656 (10% fewer). Distances 2% and 10%
+  fewer. Inside the builders' job weighing: 18,209,493 to 15,338,006 and 7,702,571 to 5,045,404. Over 35,000 still in 21
+  of 31 minutes of v1a80, and in 4 of 41 of v1a94 (10 before).
+- **The orders differ**, from 11:12 in v1a80 and 9:12 in v1a94, so part of the fall can be another course of the game. In
+  v1a80 the cause is found: when a lost place is won back (`retake_memo`) is kept until news of what we hold, but the
+  fighters and foes it counts are read when somebody first asks. Fewer askers, another first moment: for the Solar
+  Collector at (2312,584), in the same second and with the same news, one version counted a defender and answered 42 s,
+  the other none and 0 s, and the job was worth 156 or 52. The danger skipped is not what changed the price. In v1a94 a
+  tower at (2016,2448) is offered at 6:56 in one version only; probably the same, not proven.
+- **An old fault this showed, open:** a kept answer whose inputs are read at the first ask depends on who asks. They are to
+  be read at the event. That comes with the next step, each site's danger kept once for all builders.
+- **A log gap it made, closed:** jobs left unweighed vanished from `[ANV-BELOW] below nothing`, which the decision gate
+  reads. They are told there again, marked `[unweighed]`, in a line of their own; the gate now joins a builder's lines
+  (`ADroppedDecisionNamesEveryKind`, seen failing without it).
+- 323 lines in and 189 out in `econ.rs`: more code, not less. Not played, not installed.
+
+Named questions a game minute after undone2 (minute:thousands). Over 35,000: 21 of 31 minutes in v1a80, 4 of 41 in v1a94.
+
+- v1a80: 1:108 2:6 3:10 4:15 5:13 6:8 7:13 8:7 9:12 10:14 11:26 12:37 13:57 14:71 15:40 16:44 17:64 18:58 19:37 20:70 21:103 22:80 23:76 24:71 25:98 26:70 27:80 28:77 29:82 30:97 31:105
+- v1a94: 1:145 2:9 3:7 4:11 5:28 6:14 7:32 8:12 9:16 10:26 11:23 12:24 13:41 14:26 15:23 16:15 17:13 18:10 19:18 20:15 21:24 22:16 23:30 24:19 25:21 26:13 27:34 28:16 29:27 30:19 31:12 32:23 33:24 34:27 35:32 36:31 37:33 38:30 39:27 40:35 41:76
 
 **sites3: where things can stand, once for the side** (`jobs/radar.rs` `RadarLook`, `jobs/mex.rs` `spots_open`,
 `jobs/lab.rs` `farthest_building`, `site.rs` `Edges`). Every builder asked again where a radar would go, which metal spots
