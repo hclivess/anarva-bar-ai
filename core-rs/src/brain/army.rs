@@ -3447,14 +3447,18 @@ impl Brain {
                     let (Some((at, saw)), Some(x)) = (self.army.hunt_saw.get(e), self.world.enemies.get(e)) else { return true };
                     // where its fight is: at the meeting, or where the raider is now
                     let fight = self.army.hunt_meet.get(e).map_or(x.pos, |m| m.0);
-                    let left = (REDECIDE_FRAMES - (f - at)).max(0) as f32 / FPS;
+                    // how far its hunters reach: a newcomer that near is in their fight, as the hunt was weighed (`in_pack`)
+                    let (n, sum) = (self.army.hunt.iter().filter(|(_, r)| *r == e))
+                        .filter_map(|(u, _)| self.world.own.get(u).and_then(|o| self.def(o.def)))
+                        .fold((0.0, 0.0), |(n, s), d| (n + 1.0, s + d.range_ground));
+                    let ours: f32 = sum / f32::max(n, 1.0);
                     let news: Vec<(f32, f32)> = seen_now
                         .difference(saw)
                         .filter_map(|n| self.world.enemies.get(n))
                         .filter_map(|n| {
                             self.def(n.def).map(|d| {
-                                let run = if d.is_armed() { self.world.reach(n.id, d) + d.speed * left } else { 0.0 };
-                                (n.pos.d2(&fight).min(n.pos.d2(&x.pos)), run)
+                                let near = if d.is_armed() { self.world.reach(n.id, d) + ours } else { 0.0 };
+                                (n.pos.d2(&fight).min(n.pos.d2(&x.pos)), near)
                             })
                         })
                         .collect();
@@ -4002,20 +4006,30 @@ impl Brain {
             let chase = |cands: &Hunters, k: usize| -> Option<(f32, Vec3, f32)> {
                 run_down(cands, k).into_iter().chain(meet(cands, k)).min_by(|a, b| a.0.total_cmp(&b.0))
             };
+            // whom the first `k` hunters fight when they meet it at `at`: its pack (`in_pack`), the raider itself always, and
+            // the towers their walk passes. Until v1a103 every armed one that could have run there by then was counted: a
+            // lone Goblin (335) was read as 5,157-9,336, refused 242 times and took six extractors
+            let gap: Vec<f32> = armed.iter().map(|a| a.1.d2(&rpos)).collect();
+            let pack = |cands: &Hunters, k: usize, at: &Vec3| -> Vec<(i32, f32)> {
+                let ours = cands[..k].iter().map(|c| c.2.range_ground).sum::<f32>() / k.max(1) as f32;
+                let of = armed
+                    .iter()
+                    .zip(&gap)
+                    .filter_map(|(&(id, p, reach, speed, u, eid), &now)| {
+                        let near = if speed > 0.0 { reach + ours } else { reach };
+                        let w = if eid == rid { 1.0 } else { in_pack(now.min(p.d2(at)), near, u) };
+                        (w > 0.0).then_some((id, w))
+                    })
+                    .chain(on_walk(cands, k))
+                    .collect::<Vec<_>>();
+                super::econ::merge_kinds(&of)
+            };
             // the fight nearest to won of those asked, for the log of a raider left: (us over them, hunters, seconds, us, them)
             let nearest_won = std::cell::Cell::new((0.0f32, 0usize, 0.0f32, 0.0f32, 0.0f32));
             let wins = |cands: &Hunters, k: usize| -> bool {
                 let Some((t, at, _)) = chase(cands, k) else { return false };
                 let us = super::econ::merge_kinds(&cands[..k].iter().map(|p| (p.2.id, 1.0)).collect::<Vec<_>>());
-                let them: Vec<(i32, f32)> = armed
-                    .iter()
-                    .filter_map(|&(id, p, reach, speed, u, _)| {
-                        let (dist, near) = (p.d2(&at), reach + speed * t);
-                        (dist <= near + u).then(|| (id, if u > near { (near / u).powi(2) } else { 1.0 }))
-                    })
-                    .chain(on_walk(cands, k))
-                    .collect();
-                let them = super::econ::merge_kinds(&them);
+                let them = pack(cands, k, &at);
                 let (a, b) = fight(&us, &them);
                 if a / b.max(f32::EPSILON) > nearest_won.get().0 {
                     nearest_won.set((a / b.max(f32::EPSILON), k, t, a, b));
@@ -4085,20 +4099,10 @@ impl Brain {
                 // nothing on ours (rs050: t=689 s after an Instigator, saved=1973 taken over the whole chase; the Flea and
                 // a Pawn died at it far from base): `run_down` refuses it
                 let Some((t, at, until)) = chase(cands, picked.len()) else { return None };
-                // what of theirs is at the raider by then: every armed enemy whose reach plus its run in that time covers
-                // it, an unseen one for the share of the disc it may have crossed that does. (Counting only what reaches it
-                // while the fight lasts, as their army hearing of the hunt at its first shot, was tried: hunts sent rose from
-                // 348-707 a game to 1,906-4,871, metal lost by 15:00 from 5,200-7,800 to 10,900-14,400, three of four seeds
-                // ended sooner; sims hk_0..3 against ns_0..3)
-                let them: Vec<(i32, f32)> = armed
-                    .iter()
-                    .filter_map(|&(id, p, reach, speed, u, _)| {
-                        let (dist, near) = (p.d2(&at), reach + speed * t);
-                        (dist <= near + u).then(|| (id, if u > near { (near / u).powi(2) } else { 1.0 }))
-                    })
-                    .chain(on_walk(cands, picked.len()))
-                    .collect();
-                let them = super::econ::merge_kinds(&them);
+                // what of theirs is in the fight then. (Counting only what reaches the meeting while the fight lasts, without
+                // those that go along with the raider, was tried: hunts sent rose from 348-707 a game to 1,906-4,871, metal
+                // lost by 15:00 from 5,200-7,800 to 10,900-14,400, three of four seeds ended sooner; hk_0..3, ns_0..3)
+                let them = pack(cands, picked.len(), &at);
                 let (a, b) = fight(&us, &them);
                 if a <= b {
                     return None;
@@ -11233,6 +11237,21 @@ mod tests {
     }
 }
 
+/// How much of a foe is in the fight at a raider: 1 when its guns cover it or a hunter of ours that stands off it, from
+/// `gap` away with `near` its reach and ours together; one unseen, for the share of the disc of radius `unsure` it may be
+/// in that lies so near. `gap` is taken now, to the raider or to the meeting, whichever is nearer: some leave its pack and
+/// others join it, and over 10-50 s the two even out. By metal on v1a102 and v1a103 (each raider looked at again later)
+/// this comes to 0.98-1.06 of what was then there, all that could have come to 1.09-2.33, their own reach alone to 0.52-0.69
+fn in_pack(gap: f32, near: f32, unsure: f32) -> f32 {
+    if gap > near + unsure {
+        0.0
+    } else if unsure > near {
+        (near / unsure).powi(2)
+    } else {
+        1.0
+    }
+}
+
 /// The fewest of `top` hunters, nearest first, that win their fight; 0 when no size asked does. Asked of all of them, then
 /// of half, a quarter and so on to the nearest one, and from the first size that wins halved down to the fewest.
 /// More hunters are not always stronger: the meeting waits for the farthest of them, and every foe that can be there by
@@ -11257,10 +11276,10 @@ fn fewest_that_win(top: usize, wins: impl Fn(usize) -> bool) -> usize {
 
 /// Whether a hunt under way stands as it was weighed. With nothing new to it, it does. News waits until the hunt is
 /// `REDECIDE_FRAMES` old (owner, 2026-12-11: "you are allowed to redecide every 10 seconds max"), unless it changes the
-/// hunt's own fight: one of its hunters died (`lost`), or a foe it was not weighed with can be in the fight before then.
-/// `news`: each such foe's distance to the fight, and how far it reaches and runs in the time left
+/// hunt's own fight: one of its hunters died (`lost`), or a foe it was not weighed with is in the fight by the test it was weighed by (`in_pack`).
+/// `news`: each such foe's distance to the fight, and how near it is in it
 fn hunt_stands(age: i32, news: &[(f32, f32)], lost: bool) -> bool {
-    !lost && (news.is_empty() || age < REDECIDE_FRAMES && news.iter().all(|&(d, run)| d > run))
+    !lost && (news.is_empty() || age < REDECIDE_FRAMES && news.iter().all(|&(d, near)| in_pack(d, near, 0.0) == 0.0))
 }
 
 /// Hands the places of `n` to `next` from the shortest walk up, the first of equals first, as sorting all their walks
@@ -11538,7 +11557,21 @@ mod hunt_tests {
 
 #[cfg(test)]
 mod fewest_tests {
-    use super::fewest_that_win;
+    use super::{fewest_that_win, in_pack};
+
+    /// Goblin #21434's case: an army 2,000 away that could run there in the 40 s of the hunters' walk isn't in its fight
+    #[test]
+    fn a_far_army_is_not_in_a_lone_raiders_fight() {
+        assert_eq!(in_pack(2000.0, 250.0 + 350.0, 0.0), 0.0);
+    }
+
+    /// The opposite: what stands by it is counted whole, and one unseen that may stand by it for its share
+    #[test]
+    fn a_raiders_company_is_in_its_fight() {
+        assert_eq!(in_pack(550.0, 250.0 + 350.0, 0.0), 1.0);
+        let unseen = in_pack(900.0, 600.0, 1200.0);
+        assert!(unseen > 0.0 && unseen < 1.0, "{unseen}");
+    }
 
     /// Grunt #7021's case: the nearest few are on it before its friends are, everyone together only after them
     #[test]

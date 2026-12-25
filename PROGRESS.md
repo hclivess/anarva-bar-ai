@@ -7,6 +7,46 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: v1a104 lost, and hunts forecast who is really beside the raider
+
+**v1a104, real 4v4, Pinewood Derby, 4 Armada against 4 Cortex (BARb hard_aggressive), 4dd402c: LOST at 20:31** (v1a98,
+the same sides: 27:05; one game each). Full account: [docs/spectator/v1a104.md](docs/spectator/v1a104.md).
+
+| at | extractors, ours / theirs | army metal | metal/s |
+|---|---|---|---|
+| 5:00 | 7 / 9 | 781 / 2,278 | 22 / 26 |
+| 10:00 | 5 / 10 | 1,950 / 5,420 | 19 / 32 |
+| 15:00 | 4 / 10 | 1,732 / 8,462 | 17 / 36 |
+| 20:00 | 0 / 15 | 42 / 11,617 | 4 / 51 |
+
+- **The opening lost it.** There are two or three metal spots a team here. Of the first five minutes' metal, team 0 put 635
+  into energy, 590 into its plant, 300 into builders and 276 into fighters; team 2 1,150 into two labs and 480 into
+  builders, and had no army at 5:00. Team 1's Vehicle Plant stood at 0:33, team 0's at 3:04, from the same stores: team 0
+  built three Solar Collectors, two Wind Turbines, a radar and a Tidal Generator 58 s away first, and threw away 10,040
+  energy before 3:00. Being worked on.
+- The other large faults: four Commanders (10,800 metal), each logged as staying with seconds to live; 36 builders (7,165);
+  three Vehicle Plants never ordered again, while team 3's Commander stood with `no work` and 651-991 of 1,000 metal from
+  17:00 to 20:24; teams 0 and 3 fell while team 2 kept 12 units on its own extractors.
+- **Hunts did not lose it**, as I first thought: 246 fights sent were forecast to lose 35,963 metal and kill 39,826; they
+  lost 5,950 and killed 32,059 (`fight_close.py`). The forecast of what a hunt meets is far too fearful, in this game too.
+
+**Fixed: a hunt no longer expects every foe that could come** (`in_pack`). A foe is in the fight when its reach and our
+hunters' overlap where the raider is or will be met; one whose place is less sure than that counts for the share of its
+possible places that are. A new foe calls a running hunt off only when it is that near, where before it had only to be able
+to get there. Measured on v1a102 and v1a103, metal really beside the raider 10, 30 and 50 s later against the forecast: the
+new count is right within half to twice in 65-83% of cases and sums to 0.98-1.06 of the truth; the old, 41-84% and
+1.09-2.33.
+
+| replayed, same record | hunts sent | `no win` | `not worth it` |
+|---|---|---|---|
+| v1a102 team 1, to 15:00 | 43 to 156 | 9,112 to 4,194 | 690 to 4,272 |
+| v1a103 team 0, to 16:00 | 21 to 194 | 7,598 to 4,749 | 0 to 421 |
+| v1a103 team 1, to 16:00 | 25 to 160 | 8,058 to 4,916 | 1 to 497 |
+
+These are replayed decisions, made without the change to calling hunts off; not results. Tests: a far army is not in a lone
+raider's fight, a raider's company is, and a running hunt stands when the newcomer is far; each was seen failing on a
+mutated copy. To watch in the next game: the metal hunts lose, since the hk practice games lost more when they hunted more.
+
 ## 2026-12-25: v1a103 lost, and why raiders are left to eat our extractors
 
 **v1a103, real 4v4, Angel Crossing 1.5.1, 4 Cortex against 4 Legion (BARb hard_aggressive), f9ea145: LOST at 29:07**
@@ -34,10 +74,10 @@ and [TACTICS.md](TACTICS.md).
 lost, though the nearest few could win before the raider's friends came. Now it asks all, half, a quarter and so on. The
 tests fail on the old search, and hold that a pack too strong at any size is still left. Same record replayed (v1a102, team
 1, to 15:00): hunts sent 17 to 43, `no win` 9,512 to 9,112. Those are replayed decisions, not results. Engine questions to
-16:00 of v1a103: team 0 about the same; team 1 up by some 5,600, about 350 a minute, as more units are given orders. Our own look-ups were
+16:00 of v1a103: team 0 about the same; team 1 up by some 5,300, about 350 a minute, as more units are given orders. Our own look-ups were
 not compared past the first minute, and both versions fail the asking gate there.
 
-**Found, not fixed yet: a hunt expects every foe that could come.** The remaining refusals count every armed foe that could
+**Found (fixed since, see above): a hunt expects every foe that could come.** The remaining refusals count every armed foe that could
 reach the meeting in the 30-80 s until the hunters are there: 5,000-9,000 of strength for the one Goblin (335). Scored from
 the logs of v1a102 and v1a103 (the places of the raiders listed each 10 s stand for their army; those no longer listed
 later are left out, so this is a sample):
