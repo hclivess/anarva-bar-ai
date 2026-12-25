@@ -7,6 +7,38 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: a job past certain death was still the best job; v1a114 lost at 20:55
+
+v1a114, Pinewood Derby, 4 Legion Anarvā against 4 Armada BARb hard_aggressive, code 3b9ab52 (the pooled advanced lab): lost at 20:55
+(v1a111, same map and sides, 18:15). Extractors ours / theirs 9/9 at 5:00, 8/9 at 10:00, 6/10 at 15:00, 1/15 at 20:00. Lost 43,328 metal,
+killed 11,929. Spectator: [v1a114.md](docs/spectator/v1a114.md).
+
+- **Pooling did not get a lab built.** The allies' orders counted (`asked` above 0 in 90 of 153 prices), but the lab was worth
+  something in only four of them, all before 4:00, and was planned behind far extractors whose builders died. After 4:00 it was never worth it.
+  Simple constructors ordered from allies: four delivered, 34 to 57 s after the order; T1's two never came.
+- **Extractors stopped by dead builders.** Ordered 77 times, built 10, none finished from 4:10 to 16:33, though our army was the larger
+  until about 11:30. All 34 Construction Bots died, most on the way to (4400,960), (3680,1360) and (2320,1536), sent there by all four teams in turn.
+- **The cause fixed:** where the towers' fire on the way was as much as the builder's health, only the builder's price was taken off the
+  job, not the job. T1 7:35: 700 health through 2,415 damage to an extractor still priced 4,255. Trips by what their order forecast, v1a110 to v1a114:
+
+  | forecast on the way | builder died | extractor built | sent elsewhere |
+  |---|---|---|---|
+  | certain death by towers | 84 | 13 | 164 |
+  | some tower fire | 18 | 9 | 93 |
+  | more than half lost to moving foes | 20 | 1 | 19 |
+  | none | 147 | 288 | 941 |
+
+  Replayed with the recorded games: v1a114 T1 to 9:00, 1 of 37 first picks changed (the extractor through 2,415 damage, 7:08), and the
+  deadly job is gone from the order of 7:35; v1a113 T1 to 14:00, 9 of 102 changed, first picks that are extractors 37 to 34. So the
+  fix is real and small. One first pick still goes through certain death there, a job worth 0 (`corexp@6832,1152`, 12:02): not looked into.
+  An earlier death at the same spot warns of little (15 of 119 unforecast deaths had one, 10 of 281 finished trips), so sharing the places
+  where builders died among allies was not built.
+
+  Fire now takes the same share of the job as of the builder (`fire_loss`), as moving foes already did (`way_loss`). Still open: the
+  147 that died with no fire forecast, and a wreck's reclaim, which still loses only the builder (`dies` in `reclaim`).
+- **Our dead fought for them:** Phobos in enemy hands killed 6,660 metal of ours, their second-largest killer. BARb resurrects
+  what we lose near it (24 units by the spectator's count; that they were ours is inferred). Not fixed.
+
 ## 2026-12-25: a team game's end was told as its first Commander's death
 
 Owner, of the live page's "Lost at 16:23" on a 42:26 game: "you cannot even count time". The harness called a game decided when any
@@ -15,6 +47,7 @@ counters all stopped at the first Commander of v1a96 to v1a113. Now a side has t
 the page and `swing.py` take the end from one place (`game_files.game_end`): v1a113 42:26, v1a112 24:18, v1a110 40:02, v1a95 (a 1v1)
 unchanged at 26:20. The older team games' killed / lost counters stay cut in their records; v1a114 was already running and has them
 cut too. Tests: `GameEnd` in `tool_tests.py`. The harness's own change is seen in a game first in v1a115.
+A server started before an edit also stored its old answer as the new code's; stored pages now carry the running code's mark (`LiveStamp`).
 
 ## 2026-12-25: v1a113 lost at 42:26, our longest 4v4; our Commanders shot our own labs
 
@@ -51,7 +84,7 @@ line. The new test fails without the change and holds the opposite cases (a seco
 the full tests, the gate, `perf_check`.
 Not covered: labs caught in a Commander's death blast, and shots of other units (26 `[ANV-OWNFIRE]` lines in v1a113). Everything else the spectator saw: `docs/spectator/v1a113.md`.
 
-## 2026-12-25: one advanced lab paid for by the whole team (v1a112's fault; not yet seen in a real game)
+## 2026-12-25: one advanced lab paid for by the whole team (v1a112's fault; v1a114 played it and never began a lab)
 
 Owner: "no resource pooling for the advanced lab? still no cooperation?" In v1a112 the allies paid 414 (T0), 29 (T2) and 430
 (T1) metal for advanced constructors, and none came. Two causes:

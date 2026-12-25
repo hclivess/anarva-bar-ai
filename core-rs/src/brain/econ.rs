@@ -999,9 +999,26 @@ fn way_loss(met: f32, stake: f32, value: f32) -> f32 {
     met * (stake + value.max(0.0))
 }
 
+/// What `dmg` of fire on the way and at the site takes off a job worth `value`, for a builder of `health` worth `stake`: the
+/// share of its health is the share lost of both
+fn fire_loss(dmg: f32, health: f32, stake: f32, value: f32) -> f32 {
+    way_loss((dmg / health.max(f32::EPSILON)).min(1.0), stake, value)
+}
+
 #[cfg(test)]
 mod way_tests {
-    use super::{Vec3, met_on, share_met, way_loss};
+    /// v1a114 T1 7:35: the Construction Bot's way to (4400,960) took 2,415 damage of its 700 health, and the extractor there
+    /// was still priced 4,255, the highest of its jobs. Certain death leaves nothing of any job; a tenth of its health takes a tenth; no fire
+    /// takes nothing
+    #[test]
+    fn a_job_past_certain_death_is_worth_nothing() {
+        let after = |dmg: f32, value: f32| value - fire_loss(dmg, 700.0, 583.0, value);
+        assert!(after(2415.0, 4255.0 + 583.0) < 0.0);
+        assert!((after(70.0, 4000.0) - (3600.0 - 58.3)).abs() < 1.0);
+        assert_eq!(after(0.0, 4000.0), 4000.0);
+    }
+
+    use super::{Vec3, fire_loss, met_on, share_met, way_loss};
     use crate::brain::put_off;
 
     // the owner's game of 2026-12-23: the Advanced Construction Vehicle #4587 (2150 hp, 46 a second) at (5248,2096) on its
@@ -6840,7 +6857,6 @@ impl Brain {
         // and it died there at 5:01 with our army 770 against 454)
         if b.speed > 0.0 {
             let stake = self.at_stake(g, eco, b);
-            let mine = self.priced(b, eco);
             // the way to a site is weighed once for all the jobs there (a spot's extractor, its energy kinds, its towers share
             // one route): only the seconds built there differ. And a job already worth nothing is never taken, so its way
             // is not weighed (bb10 31:00: `route_fire` 44,898 times a game minute, one route per job)
@@ -6876,11 +6892,11 @@ impl Brain {
                 if dmg <= 0.0 {
                     continue;
                 }
-                let risk = if dmg >= b.health {
-                    stake
-                } else {
-                    mine * dmg / b.health.max(f32::EPSILON)
-                };
+                // a builder shot dead on its way builds nothing: the job goes with it, in the share of its health the fire
+                // takes. Only the builder was taken off before, so the richer the spot the surer a builder was sent to die
+                // for it: v1a114 T1 7:35, 700 health through 2,415 damage to `legmex@4400,960 v=4255`; over v1a110 to
+                // v1a114 84 extractor trips read as sure death ended with the builder dead and 13 with an extractor
+                let risk = fire_loss(dmg, b.health, stake, p.value);
                 p.value -= risk;
                 p.risk += risk;
                 p.face -= risk;
