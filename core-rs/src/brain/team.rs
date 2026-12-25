@@ -547,7 +547,7 @@ impl Brain {
     }
 
     /// Whether an ally has a lab of the tier above `d` is of, or is building one: its constructors are ordered there
-    fn ally_above(&self) -> bool {
+    pub(crate) fn ally_above(&self) -> bool {
         self.ally_labs.iter().any(|l| self.def(l.def).is_some_and(|d| self.tier_above(d)))
     }
 

@@ -392,21 +392,31 @@ fn worst_met(mut by: Vec<(f32, i32)>, lost: impl Fn(&[(i32, f32)]) -> f32) -> f3
 }
 
 /// What of a decision's shortage one job closes, in metal: an energy maker the energy gap, an extractor or converter the metal
-/// gap up to what it brings in before it is lost (`brings`), and what multiplies the builders (a lab, a turret) either. A job that
-/// loses more than this is not carried out (`Brain::jobs`): staying short costs less.
+/// gap up to what it brings in before it is lost (`brings`). A lab or a turret makes neither: what its constructors or its build
+/// power bring in is in its price already. Counted as closing the whole gap, an Advanced Bot Lab losing 4,186 was ordered against a
+/// gap of 15,210 while an ally's stood ordered (practice 4v4 lab4, T1 8:33), and 8 Advanced Aircraft Plants in v1a113. A job
+/// that loses more than this is not carried out (`Brain::jobs`): staying short costs less.
 fn gap_answered(makes_energy: bool, makes_metal: bool, gap_e: f32, gap_m: f32, brings: f32) -> f32 {
     if makes_energy {
         gap_e
     } else if makes_metal {
         gap_m.min(brings)
     } else {
-        gap_e + gap_m
+        0.0
     }
+}
+
+/// Whether the next tier is due whatever its lab's price: theirs stands at it, or metal is thrown that our tier can't spend. Not
+/// while an ally has or is building such a lab (`ally`): its constructors are ordered there, and one of our own is built only
+/// where its price pays. Read for each team alone, three teams decided on an Advanced Vehicle Plant each at -4,075 to -16,170
+/// (v1a112, 4v4 on Angel Crossing, 16:22-21:02)
+fn tier_due(theirs: f32, next: f32, spill: f32, ally: bool) -> bool {
+    !ally && (theirs >= next || spill > 0.0)
 }
 
 #[cfg(test)]
 mod gap_tests {
-    use super::gap_answered;
+    use super::{gap_answered, tier_due};
 
     /// The owner's game at 32:37: energy short by 31, metal by 114,577. The reactor that loses 4,298 answers 31 of it.
     #[test]
@@ -420,7 +430,27 @@ mod gap_tests {
     fn a_shortage_is_still_answered_by_what_closes_it() {
         assert!(24.0 < gap_answered(true, false, 5000.0, 0.0, f32::INFINITY));
         assert!(300.0 < gap_answered(false, true, 31.0, 114577.0, 500.0));
-        assert!(400.0 < gap_answered(false, false, 31.0, 1000.0, f32::INFINITY));
+    }
+
+    /// lab4 T1 8:33: metal short by 15,210, the Advanced Bot Lab losing 4,186 closes none of it
+    #[test]
+    fn a_lab_closes_no_gap() {
+        assert!(4186.0 > gap_answered(false, false, 0.0, 15210.0, f32::INFINITY));
+    }
+
+    /// v1a112 18:18: an ally's advanced plant is coming, so ours waits for a price that pays
+    #[test]
+    fn an_allys_advanced_lab_serves_the_side() {
+        assert!(!tier_due(2.0, 2.0, 0.0, true));
+        assert!(!tier_due(1.0, 2.0, 500.0, true));
+    }
+
+    /// The opposite: with none on our side, theirs or metal thrown still makes the tier due, and nothing else does
+    #[test]
+    fn the_first_advanced_lab_is_still_due() {
+        assert!(tier_due(2.0, 2.0, 0.0, false));
+        assert!(tier_due(1.0, 2.0, 500.0, false));
+        assert!(!tier_due(1.0, 2.0, 0.0, false));
     }
 }
 
@@ -5826,7 +5856,7 @@ impl Brain {
             // Due on theirs alone, our store stood full from 7:00 and 5,346 metal was thrown by 14:00 with every tier-2
             // lab held, BARb on tier 1 until its Advanced Bot Lab at 11:51; we lost at 14:11 (sim mw1). The same-map
             // winners' first tier-2 lab at 6:40-10:10
-            let due = theirs >= next || eco.spill_m > 0.0;
+            let due = tier_due(theirs, next, eco.spill_m, self.ally_above());
             if let Some((t, short)) = lab_e {
                 if due && stand < self.h {
                     let mut v: Vec<i32> = up.iter().copied().filter(|&i| self.def(i).is_some_and(|d| tier(d) == next)).collect();

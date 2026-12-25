@@ -136,6 +136,9 @@ time our metal leaves idle, and past that in place of our own output where they 
 team that orders from an ally's lab, also one still being built, owes the constructor's price; that debt is ranked with its
 own jobs (`team::debt`, `Brain::priorities`) and paid each second while it is among the work that runs first
 (`Brain::pay_on`). v1a112: paid only from leftovers, 414, 29 and 430 metal, and no constructor came.
+While an ally has or is building such a lab, theirs standing at the tier or metal
+thrown away doesn't make ours due (`tier_due`), and a lab closes no metal or energy gap (`gap_answered`): a second one is built
+only where its own price pays (v1a112: three teams decided on one each at -4,075 to -16,170).
 
 **Note:** `[face=... frame= bp= free= owed= disp= kept= dm= left= eFree= made= stakes= us= en=]` (jobs/lab.rs:372).
 **Citations:** rs028, rs078, rs080, rs081, rs082, rs083, rs085, rs087, rs088, rs098, rs163, rs206, rs242, rs249, rs259.

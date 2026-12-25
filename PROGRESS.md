@@ -7,6 +7,35 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25, late: no advanced lab at a loss beside an ally's
+
+Practice 4v4s in memory on v1a114's Pinewood Derby tape, 4 Legion v 4 BARb `hard_aggressive`, 20 minutes, one seed each. They
+show mechanisms, they are not results. `lab4` is bb3c803, `lab5` has this change.
+
+**Found in lab4.** The shared advanced lab goes up (T0, ordered 3:30, standing 12:44; T1 gets an advanced constructor 15:29), but
+the other teams order their own beside it, all logged as worth 0: T1 8:33 and 19:04, T2 16:41, T3 17:28. The 0 hid a loss: T1's
+at 8:33 was priced at -4,186 and carried out as the least bad answer to "metal short". Two causes:
+
+1. A lab or turret counted as closing the whole metal and energy gap (15,210 there). It makes neither, and what its
+   constructors bring in is in its price already. In real games: 9 labs in v1a113 (8 Advanced Aircraft Plants), 3 in v1a114.
+2. The next tier was due for each team alone, though the lab's price already asked for an ally's (`ally_above`). v1a112
+   16:22-21:02: T0, T1 and T2 decided on advanced plants 24 times at -4,075 to -16,170.
+
+**Changed.** `gap_answered` gives a lab and a turret nothing of a gap (metal thrown away is still answered up to their cost);
+`tier_due` is false while an ally has or is building such a lab. One of our own is then built where its price pays. A team with no
+ally lab, and every 1v1, decides on the tier as before.
+
+**lab5 against lab4:** no advanced lab ordered at a loss (4 before); T0's stands at 10:37 (12:44). Two teams still ordered one each
+before either stood (T2 6:25, T0 6:45), both at a positive price.
+
+**Still open, and the largest fault:** 4-9 extractors for four teams all game and none upgraded by 20:00, in both. In lab4 T1's
+advanced constructor #5736 came 15:30, first found both own spots "unpriced" with no reason logged, repaired a Wind Turbine for
+15 s, then ordered the upgrade at (448,704) (worth 3,993). The upgrade's draw (8.3 metal a second against an income of 6.9) stood
+behind a Construction Bot and Satyrs for more than half the time (`[ANV-PRIO]`: first 79 s, behind 101 s), and it wasn't done by 20:00.
+
+Checked: `gap_tests` 5 passed, the two new ones for the fault fail on the old rules; comment gate. Not run: full tests, `gate.py`,
+`perf_check`, a real game. Not installed yet (waits for BAR to close).
+
 ## 2026-12-25: the allies' wishes for a shared advanced lab are back with the last two fixes
 
 Asked: at 5:00 of v1a114 (4v4, Pinewood Derby, Legion) nine extractors stood on our side, an upgrade was worth about
