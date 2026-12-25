@@ -118,6 +118,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | 39c2755 turn1 | each stop of a raid measured once |
 | a17013b keep2 | four repeated measurings kept: extractor spots, walks to work, raid rows, the split's trips |
 | 7a3eae1 any1 | a hunt's "is anything of ours nearer" stops at the first found; its two askers named apart |
+| cfeedf2 arm1 | who answers a raid is looked for from the raid outwards |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -144,6 +145,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | turn1 | 67,761,062 | 6,352,912 | 29,153,764 | 1,915,704 |
 | keep2 | 67,623,632 | 6,341,388 | 29,112,140 | 1,914,354 |
 | any1 | 66,736,067 | 6,133,490 | 28,996,318 | 1,909,879 |
+| arm1 | 66,676,089 | 6,131,159 | 28,971,045 | 1,909,434 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -167,10 +169,27 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | turn1 | 1,458,946 | 472,176 | 1,065,228 | 272,636 |
 | keep2 | 1,385,909 | 386,191 | 1,043,834 | 246,885 |
 | any1 | 1,382,809 | 383,330 | 1,031,080 | 235,825 |
+| arm1 | 1,357,549 | 372,111 | 1,024,815 | 234,958 |
 
-The limit is 35,000 a minute. After any1 the distances break it in 31 of 31 minutes of
+The limit is 35,000 a minute. After arm1 the distances break it in 31 of 31 minutes of
 v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 17 and 3 (near11: 22 and 26).
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with any1's askers by line and by decision.
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with arm1's askers by line and by decision.
+
+**arm1: who answers a raid is looked for from the raid outwards** (`Armed` in `brain/mod.rs`; `rescue_target` and `safety`
+in `brain/econ.rs`).
+
+- **Decision changed: none.** Two askers measured every armed unit of ours: who already answers the raiders at a building,
+  and whether one of ours kills the raiders before a builder dies. Our armed units that move, aircraft and commander too,
+  are laid out in squares once a world update, and both askers read outwards from the raid.
+- **Showing case:** raiders at several buildings while the army stands elsewhere. **Opposite cases:** a unit hunting one of
+  the raiders from far away still counts (read off the hunts), and so does a long-ranged one that has them in range.
+- Named questions 1,382,809 to 1,357,549 in v1a80 (1.8% fewer) and 1,031,080 to 1,024,815 in v1a94 (0.6%). The two askers fell
+  from 63,554 to 36,794 and from 36,357 to 28,376.
+- **Why more is left than hoped:** how far to look is set by our longest range and our fastest unit, so one artillery piece or
+  one aircraft widens it for all. And a "no" still measures everyone inside that distance.
+- The orders are identical to any1's in both replays (9,330 and 9,204).
+- 344 tests pass, one of them new. It was seen failing with a long range left out and with the first in time not taken.
+- 113 lines in and 40 out, tests included. Not played, not installed.
 
 **any1: whether anything is nearer, not which is nearest** (`Near::any` in `brain/est/walk.rs`, `hunt` in `brain/army.rs`).
 
