@@ -379,6 +379,7 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
         EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED => {
             // a unit that came to us is ours, finished
             if i(1) == g.team {
+                b.received(g, i(0));
                 b.on_finished(g, i(0));
             } else if b.world.own.contains_key(&i(0)) {
                 // one of ours that went to another team is lost to us (rs194: the Cortex commander captured our Bot Lab)

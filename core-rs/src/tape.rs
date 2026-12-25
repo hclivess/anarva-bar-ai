@@ -246,6 +246,9 @@ pub fn shared(id: c_int, key: &str, live: impl FnOnce() -> Vec<f64>) -> Vec<f64>
         return (0..n).map(|_| a.get_n(&mut j)).collect();
     }
     let v = live();
+    // counted as the replay counts it (`answer`): read uncounted, the replay of 10a8287 told 29,465 questions where the
+    // game had told 29,461, every decision the same
+    engine_add(0);
     if recording(id) {
         let mut a = Ans::default();
         a.n(v.len() as f64);

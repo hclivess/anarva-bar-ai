@@ -7,6 +7,77 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: allies order advanced constructors from one shared advanced lab
+
+Owner: "learn to share t2 lab and share advanced constructors, cooperate". Every 4v4 until now had three to five advanced labs
+of ours, none shared (v1a99: five, 14,100 metal).
+
+**The decision.** A team that weighs an advanced lab now weighs, beside its own, the constructors an ally's lab could make for
+it. It orders one there when that is worth more, the lab's holder takes the order only where it is worth more for its cost
+than the lab's own best pick, the constructor is handed over when finished, and the buyer pays its cost out of what its own
+jobs don't need. How: [decision-chain.md](docs/wiki/decision-chain.md).
+
+**Two faults and two holes found in the first practice game, all closed:** the practice world ran one frame behind
+the AIs and dropped what an ally had just told (practice only; `told_by`); an order the lab had begun was weighed again and
+given up; one whose half-built constructor died was waited for forever; one finished between two looks was never paid (this last has no
+test of its own).
+All 8 new tests fail with their rule broken (one run, 320 passed, 8 failed); 328 pass as written.
+
+**Practice, 20 minutes, Angel Crossing, tape v1a97, seed 1** (one seed: a hint, not a verdict):
+
+| at 20:00, our four teams together | before (10a8287) | first try | as committed |
+|---|---|---|---|
+| metal income a second | 110.8 | 88.4 | 131.3 |
+| army, metal | 19,875 | 10,665 | 22,195 |
+| metal killed | 28,196 | 20,027 | 22,412 |
+| metal lost | 44,314 | 50,037 | 42,503 |
+| ordered from an ally's lab, delivered | - | 4, 2 | 4, 4 (after 13 to 93 s) |
+
+**Not solved:**
+- Still no Advanced Metal Extractor in any of the three. That is the next work.
+- Team 0 ordered a spy bot (125 metal, 8,500 energy) as a reclaimer: energy was being thrown away, so it cost nearly nothing.
+- Team 2 built its own Advanced Aircraft Plant at 14:35 though team 1 had begun one by 11:00.
+- Two allies may order at one lab in the same round; the wait told doesn't count other allies' orders not begun yet; aircraft,
+  transports and basic constructors aren't shared yet.
+
+**Tools:**
+- `tools/team_logs.py`: a practice game writes each team's log to its own file, and the three closing tools read only team 0's.
+- `tools/lab_close.py` (each order: asked, waited, delivered) and the gate `loner`.
+- The gate `duplab` counts each allied team alone: v1a99's four Aircraft Plants read as one team's second at 0:57.
+- **Real games ran with BAR's whole interface loaded.** The list of widgets to switch off was read only beside the script, and
+  the second checkout our games are played from has none. All 247 loaded, and the chat widget kept our 250,000 log lines until
+  LuaUI was full (v1a99, 27:16). The list is read beside the game's own record too now, and a game that finds none says so.
+- The HUNG note names what the game was stuck in, no longer always the AI (`hung_in`).
+
+## 2026-12-25: v1a99, four against four on Salt Reef, lost at about 29:43
+
+Four Legion against four BARb hard_aggressive Cortex, 10a8287 ([page](docs/spectator/v1a99.md)). The end is read from the
+Commanders' deaths (T3 27:13, T0 27:14, T1 28:27, T2 about 29:43): the harness wrote no result, because the interface's Lua
+memory reached its 1,536 MB at 27:16. The run's HUNG note blames our AI's update; the log shows it still playing. The cause
+is found and closed (the entry above).
+
+To 27:00 we lost 66,496 metal and killed 32,004. Income was level at 10:00 (91 against 97 metal/s), 83 against 199 at 20:00.
+Extractors 40 against 42 at 10:00, 18 against 73 at 20:00, none of ours ever advanced. Faults by metal lost:
+
+1. **The armies fought one at a time.** Team 1's base fell from 20:14 to 20:42, 11,752 metal, while its three allies held
+   14,600 of army. At 19:49 all four judged the same kind of raider, three of them the same Thug, "no win", each with its own
+   45 to 61 fighters. That they never add up their forces is the spectator's inference and fits the hunt's code, which
+   weighs only `free`, our own fighters. Next to be worked on.
+2. **Thugs killed at least 29,251 metal of ours, and we killed 48 of them.** 182 of 182 Satyrs died (10,920 metal).
+3. **Five advanced labs, 14,100 metal, none shared**, no advanced constructor and no upgraded extractor. Noctuas and
+   Mosquitos, 12,490 metal, all lost.
+4. Team 3 blocked its own Vehicle Plant at 10:33. Team 1 asked 75,294 questions in its first minute. Both open.
+
+Help between allies went against 61 raiders, 42 of them died, and only three were sent after 15:23.
+
+Gates changed by it:
+
+- `deserted` missed team 1's fall, because one unit sent at 20:46, after the base was gone, counted as help. Help now counts
+  only when it was sent before the middle one of that minute's losses had fallen. It fires three times on v1a99 now (21:00,
+  26:00, 27:00) and still not on v1a96. Test: `test_help_sent_after_the_fall_is_no_help`.
+- `loner` is new: a team began its own advanced lab after an ally had begun one, and never asked an ally for a constructor.
+- Open: `duplab` reads our four teams as one and told a second lab that was another team's.
+
 ## 2026-12-25: allies help a falling ally and don't walk to the same metal spot
 
 Owner: "fix the game between runs" / "cooperate". Both are answers to v1a98 (below).

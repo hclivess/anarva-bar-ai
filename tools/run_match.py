@@ -155,22 +155,25 @@ def seed_widgets(out):
     """Only the harness runs in LuaUI. A headless game draws nothing, yet BAR's ~240 interface widgets loaded and grew
     with the units: LuaUI reached its 1.5 GB limit at 15:17 of the 16-AI rs278 and died (OOM), ~120 MB a game minute
     after the harness was off. The harness asks the engine itself and uses none of them. BAR reads LuaUI/Config/BYAR.lua
-    (`order`, 0 = off) and turns on any widget it doesn't list, so the list comes from the newest game's own BYAR.lua (BAR
-    writes every widget it knows there at exit): a widget new to the game runs one game, then is off. Hidden widgets and
-    the widget selector always load (barwidgets.lua)."""
+    (`order`, 0 = off) and turns on any widget it doesn't list, so the list comes from the BYAR.lua of the games played
+    before, beside this one and in this checkout (BAR writes every widget it knows there at exit): a widget new to the
+    game runs one game, then is off. Only this checkout's games were read, and played from a second checkout there were
+    none: all 247 widgets loaded in v1a95 to v1a99, and v1a99's LuaUI was full at 27:16, with no result told. All games
+    are read, not the newest: one that was killed can leave a short list. Hidden widgets and the widget selector always
+    load (barwidgets.lua)."""
     cfg = os.path.join(out, "LuaUI", "Config", "BYAR.lua")
     if os.path.exists(cfg):
         return
-    runs = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runs")
-    names, newest = set(), 0.0
-    for path in glob.glob(os.path.join(runs, "*", "g*", "LuaUI", "Config", "BYAR.lua")):
-        t = os.path.getmtime(path)
-        if t <= newest:
-            continue
+    here = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runs")
+    beside = os.path.dirname(os.path.dirname(os.path.abspath(out)))
+    names = set()
+    for path in {p for runs in (here, beside) for p in glob.glob(os.path.join(runs, "*", "g*", "LuaUI", "Config", "BYAR.lua"))}:
         with open(path, encoding="utf-8", errors="replace") as fh:
             m = re.search(r"\border = \{(.*?)\n\t\}", fh.read(), re.S)
         if m:
-            newest, names = t, set(re.findall(r'\["(.+?)"\] = -?\d+', m.group(1)))
+            names |= set(re.findall(r'\["(.+?)"\] = -?\d+', m.group(1)))
+    if not names:
+        print("no game before this one lists BAR's widgets: all of them load, and LuaUI fills up in a long game")
     names.discard("AI Test Harness")
     os.makedirs(os.path.dirname(cfg), exist_ok=True)
     with open(cfg, "w", encoding="utf-8") as f:
@@ -178,6 +181,19 @@ def seed_widgets(out):
         for n in sorted(names):
             f.write("\t\t[%s] = 0,\n" % json.dumps(n, ensure_ascii=False))
         f.write("\t},\n}\n")
+
+
+def hung_in(out):
+    """Why a game's tape stopped, from its log. The note blamed the AI each time; in v1a99 LuaUI ran out of memory at 27:16
+    and took the harness with it, the game played on to 29:43, and nothing was left to tell its end or quit."""
+    with open(os.path.join(out, "infolog.txt"), encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = re.search(r"\[f=(-?\d+)\].*\[handle=LuaUI\]\[OOM\]", line)
+            if m:
+                s = int(m.group(1)) // 30
+                return (f"LuaUI out of memory since {s // 60}:{s % 60:02d} and the harness dead with it (not the AI's fault: "
+                        f"the game may have ended with nobody to tell it)")
+    return "the game stuck in the AI's update (the tape holds every question up to it: replay it with decide)"
 
 
 def main():
@@ -250,8 +266,7 @@ def main():
                 for line in f.read().decode("utf-8", "replace").splitlines():
                     if line.startswith("F "):
                         last = line[2:]
-            msg = (f"HUNG: the tape stopped at update {last} for {HANG_S} s, the game stuck in the AI's update; killed "
-                   f"(the demo is lost; the tape holds every question up to the hung job search: replay it with decide)")
+            msg = f"HUNG: the tape stopped at update {last} for {HANG_S} s, {hung_in(args.out)}; killed (the demo is lost)"
             print(msg, flush=True)
             # kept beside the game for swing.py and overview.py, which don't see this output
             with open(os.path.join(args.out, "HUNG"), "w") as f:

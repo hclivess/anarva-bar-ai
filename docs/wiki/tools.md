@@ -23,7 +23,8 @@ team sizes: the most frequent pair over every replay in `ref/lib/*` (any format)
 sixteen tapes would hold the disk and the frame). `batch.py` and `swing.py` take the same three.
 A hang is caught here: a tape that stops growing for 120 s (`HANG_S`) while the game runs is a game stuck in the AI's
 update. The engine waits on the AI, so the harness can't read STOP; run_match kills the game and writes `HUNG` beside it
-with the last update on the tape. swing.py prints it with the result and check_game.py prints it as the first FAIL.
+with the last update on the tape and what the game was stuck in (`hung_in`): the AI's update, or LuaUI out of memory, which
+takes the harness with it (v1a99: from 27:16, the game over at 29:43 with nobody to tell it). swing.py prints it with the result and check_game.py prints it as the first FAIL.
 
 ### `batch.py`: a batch of games with a scoreboard
 Runs games through `run_match.py` (Anarvā alternates teams), prints a scoreboard and writes `results.json`. Under the
@@ -548,11 +549,20 @@ closes another version's forecasts (a `decide` replay) against the same truth. `
 whose base it was (the nearest site ordered), and when it died (`[ANV] killed … u=`); then the minutes a team fell while an
 ally's army stayed away (the gate `deserted`).
 
+### `lab_close.py`: constructors bought of an ally's advanced lab
+
+`python -I tools/lab_close.py runs/<run>`: each constructor a team asked of an ally's lab (`[ANV-TEAM] buy`), the wait the lab
+told and the seconds until it came (`got`); then each advanced lab a team began after an ally's without ever asking one
+(the gate `loner`).
+
 ### `share_close.py`: what our allied teams sent each other
 
 `python -I tools/share_close.py runs/<run>`: metal and energy each team gave and got (`[ANV-TEAM] send`); the gifts whose
 giver had none left at the harness's next look (the forecast said it would never need it); and each look at which one of
 our teams stood empty beside an ally whose store was full (the gate `unshared`).
+
+All three of these read every team's log through `team_logs.py`: a real game writes them into one `infolog.txt`, a practice
+game writes each other team's into `infolog_t<N>.txt`, and reading only the first told no order of a game that had eight.
 
 ### `finish_close.py`, `claim_close.py`, `bomb_close.py`: three more forecasts closed
 

@@ -6193,6 +6193,14 @@ impl Play {
         if any { with & !without } else { 0 }
     }
 
+    /// The frame up to which what our allied AIs told is read: the brains run in the frame after the world's
+    /// (`examples/play.rs`: `advance_to(f - 1)`, then the update of `f`). Read at the world's own frame, all an ally told
+    /// in the same frame was left out as not told yet: its labs seemed gone and three orders at them were taken back (sim
+    /// lab1_ac, f=21210, 21885 and 23640)
+    pub fn told_by(&self) -> i32 {
+        self.frame + 1
+    }
+
     pub fn answer_for(&mut self, team: i32, key: &str, name: &str) -> Option<String> {
         let args: Vec<f64> = key.split(' ').skip(1).filter_map(|s| s.trim_end_matches('d').parse().ok()).collect();
         if name.starts_with("Unit_") && !name.starts_with("UnitDef_") && name != "Unit_getMax" {
@@ -6256,17 +6264,23 @@ impl Play {
             }
             // what our allied AIs lack: they run in this process as in a game
             "shared" if key.starts_with("Anv_allyNeeds ") => {
-                let v = crate::brain::team::needs(self.ally.get(t).copied().unwrap_or(-1), team, self.frame);
+                let v = crate::brain::team::needs(self.ally.get(t).copied().unwrap_or(-1), team, self.told_by());
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
             }
             // the raiders our allied AIs hunt
             "shared" if key.starts_with("Anv_allyHunts ") => {
-                let v = crate::brain::team::hunted(self.ally.get(t).copied().unwrap_or(-1), team, self.frame);
+                let v = crate::brain::team::hunted(self.ally.get(t).copied().unwrap_or(-1), team, self.told_by());
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
             }
             // the spots our allied AIs' builders walk to
             "shared" if key.starts_with("Anv_allyTrips ") => {
-                let v = crate::brain::team::trips(self.ally.get(t).copied().unwrap_or(-1), team, self.frame);
+                let v = crate::brain::team::trips(self.ally.get(t).copied().unwrap_or(-1), team, self.told_by());
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
+            }
+            // our allied AIs' labs, and what they ask of ours
+            "shared" if key.starts_with("Anv_allyLabs ") || key.starts_with("Anv_allyOrders ") => {
+                let read = if key.starts_with("Anv_allyLabs ") { crate::brain::team::labs } else { crate::brain::team::orders };
+                let v = read(self.ally.get(t).copied().unwrap_or(-1), team, self.told_by());
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("	")
             }
             "shared" => n(0.0),
@@ -6505,6 +6519,25 @@ impl Play {
                     self.teams[team as usize].cur[r] -= x;
                     self.teams[to].cur[r] += x;
                     c.ret_isExecuted = true;
+                }
+            }
+            // a unit given to an ally stops where it stands and is theirs; both are told (`NETMSG_AI_SHARE`)
+            COMMAND_SEND_UNITS => {
+                let c = &mut *(data as *mut SSendUnitsCommand);
+                let (to, u) = (c.receivingTeamId, if c.unitIds_size > 0 { *c.unitIds } else { -1 });
+                let alive = self.units.values().any(|x| x.team == to);
+                if let Some(x) = self.units.get_mut(&u).filter(|x| x.team == team && x.built && alive && to != team) {
+                    x.team = to;
+                    x.queue.clear();
+                    x.trip = None;
+                    let (def, pos) = (x.def, x.pos);
+                    self.sight_changed(team, def);
+                    self.sight_changed(to, def);
+                    self.truth.push(format!("given {} {team} {u} {def} {:.0} {:.0} {to}", self.frame, pos[0], pos[2]));
+                    for t in [team, to] {
+                        self.ev(t, vec![11.0, u as f64, to as f64]);
+                    }
+                    c.ret_sentUnits = 1;
                 }
             }
             COMMAND_SEND_START_POS => {
@@ -6928,6 +6961,27 @@ mod tests {
         let gives = |enemies: usize, allies: usize| (enemies as f32) < allies as f32 / 2.0;
         assert!(!gives(counts(&[0, 1, 1])[1], 2));
         assert!(gives(counts(&[0, 1, 1, 1])[1], 3));
+    }
+
+    /// What an allied AI told in the frame the brains run in is read in that same frame, and what a later frame tells is not
+    #[test]
+    fn what_an_ally_told_this_frame_is_read() {
+        let mut last: std::collections::BTreeMap<String, String> = Default::default();
+        last.insert("Map_getWidth".into(), "n64".into());
+        last.insert("Map_getHeight".into(), "n64".into());
+        let mut p = Play::new(Facts { last, feat_by_name: Default::default(), first_pos: Vec::new() }, 2, 1);
+        p.ally = vec![0, 0];
+        // the update of frame 11 runs with the world stepped to 10
+        p.frame = 10;
+        let mut told = |frame| {
+            let at = crate::game::Vec3 { x: 100.0, y: 0.0, z: 100.0 };
+            let lab = crate::brain::team::AllyLab { ally: 0, team: 1, frame, lab: 40, def: 1, at, wait: 0.0, making: -1, room: [0.0; 2] };
+            crate::brain::team::labs_are(0, 1, frame, vec![lab]);
+            p.answer_for(0, "Anv_allyLabs 0", "shared").unwrap_or_default()
+        };
+        assert!(told(11).starts_with("n10"));
+        assert_eq!(told(12), "n0");
+        crate::brain::team::forget();
     }
 
     /// A basic Solar and an advanced one hit for 100 at frame 0, 60 and 120 through the world's own hits: the basic one

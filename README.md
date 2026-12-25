@@ -162,7 +162,7 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `stall` | energy runs out |
 | `spill` | metal is thrown away because the store is full |
 | `t2`, `t3` | there is no advanced lab by 30:00, or no top-tier one by 54:00 |
-| `duplab` | a second lab of the same kind is begun before 32:00 |
+| `duplab` | one team begins a second lab of the same kind before 32:00 |
 | `eaten` | a lab is recycled sooner or more often than winners do |
 | `rebought` | a recycled lab is built again more often than winners do |
 | `door` | a building blocks a lab's exit |
@@ -202,7 +202,8 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `misjudged` | a fight expected to pay off lost more than it killed |
 | `overrated` | all such fights together lost more than they killed |
 | `unshared` | one of our teams had no metal or energy, two looks running, beside an ally whose store was full |
-| `deserted` | one of our teams lost most of its base within a minute while an ally's army stayed away |
+| `deserted` | one of our teams lost most of its base within a minute while an ally's army stayed away, or came too late |
+| `loner` | one of our teams built its own advanced lab after an ally had begun one, and never asked an ally for a constructor |
 | `bombed` | two or more bomber runs together lost more metal than they took |
 | `unclosed` | a fight was never compared with its forecast |
 | `marched` | a main-army attack expected to pay off lost more than it destroyed |

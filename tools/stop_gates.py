@@ -186,6 +186,7 @@ import composition  # noqa: E402
 import fight_close  # noqa: E402
 import raid_stop  # noqa: E402
 import help_close  # noqa: E402
+import lab_close  # noqa: E402
 import share_close  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -202,6 +203,7 @@ def map_of(g00):
     m = re.search(r"mapname\s*=\s*([^;]+);", text, re.I)
     return m.group(1).strip() if m else MAP
 BUILT = re.compile(r"\[ANV\] built (\w+) t=(\d+)s")
+OF_TEAM = re.compile(r"@t(\d+)\s*$")   # whose line it is: every line of ours ends with its team
 LOST = re.compile(r"\[ANV\] lost (\w+) t=(\d+)s")   # a finished unit of ours lost (`Brain::on_destroyed`)
 LOST_FRAME = re.compile(r"\[ANV\] lost frame (\w+) t=(\d+)s")   # a frame of ours lost unfinished (`Brain::on_destroyed`)
 STALL = re.compile(r"\]\[f=0*(\d+)\] .*?\[ANV-STALL\] f=(\d+) energy begins (.*)")
@@ -224,7 +226,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -350,13 +352,14 @@ class Watch:
             self.other += 1
             self.first.append(u)
 
-    def lab(self, u, s, place):
-        """a lab of ours begun or finished: a second of the same kind before 40:00 fails `duplab`"""
+    def lab(self, u, s, place, team=""):
+        """a lab begun by one of our teams: its second of the same kind before 32:00 fails `duplab`. Each team has its own:
+        four allies with an Aircraft Plant each were read as one team with a second at 0:57 (v1a99)"""
         d = self.f.get(u)
         if not (d and d.get("fac") and d["static"]):
             return
         seen = self.__dict__.setdefault("labsat", {})
-        first = seen.setdefault(u, place)
+        first = seen.setdefault((team, u), place)
         if first != place and place is not None and s < DUPLAB_AT:
             self.fail("duplab", s, f"a second {u} before 32:00", f"{u} at {place} ({clock(s)}); the first at {first}")
 
@@ -414,16 +417,18 @@ class Watch:
             fm = FRAME.search(line)
             if fm:
                 self.now = max(self.now, int(fm.group(1)) // 30)
+            team = OF_TEAM.search(line)
+            team = team.group(1) if team else ""
             m = LOST.search(line)
-            if m and m.group(1) in self.__dict__.get("labsdone", {}):
-                self.labsdone[m.group(1)] -= 1
-                if self.labsdone[m.group(1)] <= 0:
-                    self.__dict__.get("labsat", {}).pop(m.group(1), None)   # none standing: the next begun is a first
+            if m and (team, m.group(1)) in self.__dict__.get("labsdone", {}):
+                self.labsdone[(team, m.group(1))] -= 1
+                if self.labsdone[(team, m.group(1))] <= 0:
+                    self.__dict__.get("labsat", {}).pop((team, m.group(1)), None)   # none standing: the next begun is a first
             # a lab frame lost unfinished with none of its kind finished standing: the next begun is a first (sim gate
             # 2026-12-11: the Advanced Bot Lab's frame died at 13:42, the one begun at 13:48 read as a second)
             m = LOST_FRAME.search(line)
-            if m and self.__dict__.get("labsdone", {}).get(m.group(1), 0) <= 0:
-                self.__dict__.get("labsat", {}).pop(m.group(1), None)
+            if m and self.__dict__.get("labsdone", {}).get((team, m.group(1)), 0) <= 0:
+                self.__dict__.get("labsat", {}).pop((team, m.group(1)), None)
             m = BUILT.search(line)
             if m:
                 u, s = m.group(1), int(m.group(2))
@@ -445,9 +450,9 @@ class Watch:
                     # standing ones only: a lab rebuilt after the first was lost (`[ANV] lost`) is not a second (sim gate:
                     # the Aircraft Plant killed by raiders at 5:36, its rebuild done at 8:23)
                     done = self.__dict__.setdefault("labsdone", {})
-                    done[u] = done.get(u, 0) + 1
-                    if done[u] > 1 and s < DUPLAB_AT:
-                        self.fail("duplab", s, f"a second {u} before 32:00", f"{u} number {done[u]} standing at {clock(s)}")
+                    done[(team, u)] = done.get((team, u), 0) + 1
+                    if done[(team, u)] > 1 and s < DUPLAB_AT:
+                        self.fail("duplab", s, f"a second {u} before 32:00", f"{u} number {done[(team, u)]} standing at {clock(s)}")
                 if d and d.get("fac") and d["static"] and d["tl"] >= 2:
                     self.t2_at = min(getattr(self, "t2_at", s), s)
                 if d and d.get("fac") and d["static"] and d["tl"] >= 3:
@@ -461,7 +466,7 @@ class Watch:
                 if place not in self.sites:
                     self.sites.add(place)
                     self.ordered = True
-                    self.lab(site[0], int(m.group(1)) // 30, site[1])
+                    self.lab(site[0], int(m.group(1)) // 30, site[1], team)
                     self.opening(site[0], int(m.group(1)) // 30)
             if self.com is None:
                 m = FIRSTU.search(line)
@@ -850,6 +855,7 @@ def check(path, mapname=MAP, back=False):
     bombed(w, text)
     unshared(w, text)
     deserted(w, text)
+    loner(w, text)
     lean(w, text)
     asking(w, text)
     dud(w, text, os.path.dirname(path))
@@ -994,6 +1000,16 @@ def unshared(w, text):
                    f"{'metal' if r == 'm' else 'energy'}: team {poor} empty beside team {rich}, two looks running")
             return
         last[r] = f
+
+
+def loner(w, text):
+    """`loner`: a team of ours finished an advanced lab of its own begun after an ally's, and had never asked an ally for a
+    constructor (owner, 2026-12-25: "learn to share t2 lab and share advanced constructors"). v1a99: team 3 began one
+    by 10:00; the others began theirs after it, five in all, and no team upgraded an extractor (`lab_close.py`)"""
+    for s, t, lab, ally, since in lab_close.alone(text):
+        w.fail("loner", s, "a team of ours built its own advanced lab after an ally had begun one",
+               f"team {t} finished {lab}; team {ally} had begun one by {since // 60}:{since % 60:02}, and no ally was ever asked")
+        return
 
 
 def deserted(w, text):

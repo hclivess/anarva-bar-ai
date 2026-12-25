@@ -128,6 +128,8 @@ def steps(run):
          "game needs its capture)", PY + [t("gone_close.py"), os.path.join("runs", run)], ROOT, None),
         ("help_close", "raiders at an ally's base our teams went to help against, and who fell alone beside an ally's army",
          PY + [t("help_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("lab_close", "constructors our teams bought of an ally's advanced lab, and labs built where an ally's could serve",
+         PY + [t("lab_close.py"), os.path.join("runs", run)], ROOT, None),
         ("share_close", "what our allied teams sent each other, the gifts regretted, and who stood empty beside a full ally",
          PY + [t("share_close.py"), os.path.join("runs", run)], ROOT, None),
         ("bomb_close", "each bomber run: what it was forecast to kill and lose against what it did, "

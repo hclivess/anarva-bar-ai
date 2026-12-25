@@ -14196,7 +14196,7 @@ impl Brain {
     /// One constructor of kind `cv` from the lab at `lab`, net: its first job's gain less its cost
     fn constructor_value(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def) -> f32 {
         // one constructor: its first job's gain less its cost (the factory's pick of the next unit)
-        self.constructor_stream(g, eco, lab_def, lab, cv)
+        self.constructor_stream(g, eco, lab_def, lab, cv, 0.0)
             .first()
             .copied()
             // with no job left for it, it gains nothing and costs all it costs
@@ -14214,7 +14214,7 @@ impl Brain {
                     .iter()
                     .filter_map(|&o| self.def(o))
                     .filter(|d| d.mobile && d.builder && !d.is_armed())
-                    .map(|c| (c.id, self.constructor_stream(g, eco, lab_def, lab, c)))
+                    .map(|c| (c.id, self.constructor_stream(g, eco, lab_def, lab, c, 0.0)))
                     .collect(),
             )
         })
@@ -14223,8 +14223,9 @@ impl Brain {
     /// Each further constructor's gain from this lab (gross of its cost), the 1st, 2nd, ... as the lab makes them; asked
     /// once a frame per (lab, site, constructor, prices): a lab option asks it for what it makes, for what each of our labs
     /// keeps, at face and for the plan - each a walk over every spot (rs108: `lab=72068/1848` ms/calls at 12:00, 86-96% of
-    /// the builders' time, 84-91 s of real time a game minute)
-    fn constructor_stream(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def) -> std::rc::Rc<Vec<f32>> {
+    /// the builders' time, 84-91 s of real time a game minute). `wait`: the seconds before the lab can begin the first, 0
+    /// for our own and what an ally's lab has before ours (`Brain::buy`)
+    pub(crate) fn constructor_stream(&self, g: &Game, eco: &Eco, lab_def: &Def, lab: Vec3, cv: &Def, wait: f32) -> std::rc::Rc<Vec<f32>> {
         let _all = TimeOnDrop::new(self, "lab.cvall");
         // valued once an update, on the economy as the update found it, as a player assigns all their builders from one
         // look: keyed on every economy figure, each builder's pick changed them and the next builder valued every
@@ -14236,12 +14237,12 @@ impl Brain {
             lab.x as i32,
             lab.z as i32,
             cv.id,
-            u64::from(eco.p_m == 1.0),
+            u64::from(eco.p_m == 1.0) | (wait as u64) << 1,
         );
         // kept until the pick's news (`Forget::News`, `spot_news_key`): every pick weighs the same constructor alike until
         // then. Per frame, nothing was ever reused: the builders pick one at a time, about one pick every other frame
         // (rs266 38:00 replayed: 966 picks, 26620 constructor values computed a game minute - 27 a pick)
-        self.memo(&self.cv_cache, key, "lab.cv", std::rc::Rc::new(Vec::new()), || self.constructor_value_now(g, eco, lab_def, lab, cv, None))
+        self.memo(&self.cv_cache, key, "lab.cv", std::rc::Rc::new(Vec::new()), || self.constructor_value_now(g, eco, lab_def, lab, cv, None, wait))
     }
 
     /// Each further wreck worker's gain (a builder with no build options: a Lazarus, a Graverobber), out of the lab at `lab`
@@ -14419,7 +14420,7 @@ impl Brain {
     /// Vehicle done alone at 2:47; the same-map winners' commanders on the plant for their first, done at 1:31-1:46).
     /// Asked only when a builder weighs the lab while it makes a constructor, so not kept
     pub(crate) fn constructor_gain_own(&self, g: &Game, eco: &Eco, lab_def: &Def, lab_id: i32, lab: Vec3, cv: &Def) -> f32 {
-        self.constructor_value_now(g, eco, lab_def, lab, cv, Some(lab_id)).first().copied().unwrap_or(0.0).max(0.0)
+        self.constructor_value_now(g, eco, lab_def, lab, cv, Some(lab_id), 0.0).first().copied().unwrap_or(0.0).max(0.0)
     }
 
     /// What a constructor `cv` out of the lab `lab_def` at `lab` is weighed by at every spot, whatever the spot: its build
@@ -14957,6 +14958,7 @@ impl Brain {
         lab: Vec3,
         cv: &Def,
         without: Option<i32>,
+        wait: f32,
     ) -> std::rc::Rc<Vec<f32>> {
         let t_head = TimeOnDrop::new(self, "cv.head");
         let h = self.horizon(g);
@@ -14966,9 +14968,10 @@ impl Brain {
         // (it read 0 here: no job, so never made, while 79 of the 110 1v1 winners in runs/replays.db made one)
         if cv.options.is_empty() && (cv.can_resurrect || cv.can_reclaim) {
             drop(t_head);
-            return std::rc::Rc::new(self.wreck_stream(g, eco, lab, cv, cv.build_time / lab_bp.max(f32::EPSILON), h));
+            return std::rc::Rc::new(self.wreck_stream(g, eco, lab, cv, wait + cv.build_time / lab_bp.max(f32::EPSILON), h));
         }
         let mut ask = self.spot_ask(g, eco, lab_def, lab, cv);
+        ask.build += wait;
         let build = ask.build;
         // builders free before the new one is out take the best jobs first: those standing spare (no job of ours, or
         // helping), those whose job ends within the lab's build time, and the constructors labs are making now - a new
@@ -15912,7 +15915,15 @@ impl Brain {
             let Some(lab) = self.def(ldef) else { continue };
             // the news read as the builders' pick reads it: the streams it values are kept on it (`read_news`)
             self.read_news(g, true);
-            let (picks, faces, batches, scout_note) = self.lab_picks(g, &eco, lab, lpos, Some(lid));
+            let (mut picks, faces, mut batches, scout_note) = self.lab_picks(g, &eco, lab, lpos, Some(lid));
+            // a constructor an ally asked for goes first where it is worth more for its cost than our own best (`taken`).
+            // One at a time a lab: the unit behind the ally's is ours to choose
+            let own = picks.first().map_or(0.0, |p| p.0);
+            let ally = super::team::taken(&self.ally_orders, lid, own).filter(|_| !ahead || !self.for_ally.contains_key(&lid));
+            if let Some(o) = ally {
+                picks.insert(0, (o.worth, o.def, "ally"));
+                batches.remove(&o.def);
+            }
             // each pick with its inputs: a fighter's share of its life it can fire on the mix seen (r), its dps on that
             // mix, hp and cost (rs066: Pawns first all game and the line could not show whether the reach acted)
             let them = self.enemy_mix();
@@ -16027,6 +16038,12 @@ impl Brain {
             if let Some(&(v, def, what)) = picks.first().filter(|p| p.0 > 0.0) {
                 // proposed, not ordered: command gives a plant its unit (`next_phase`)
                 self.proposed.push((lid, lpos, def));
+                // whose it is: an ally's, or ours
+                match ally {
+                    Some(o) => _ = self.for_ally.insert(lid, (o.buyer, o.def)),
+                    None if !ahead => _ = self.for_ally.remove(&lid),
+                    None => {}
+                }
                 // the raid worth it is bought for, booked when it is begun (`prey_bought`)
                 if let Some(pv) = self.def(def).map(|d| self.our_raid_one(d)) {
                     self.lab_prey.insert(lid, (def, pv));

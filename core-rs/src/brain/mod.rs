@@ -1107,6 +1107,14 @@ pub struct Brain {
     pub high: Vec<(i32, [f32; 2])>,
     /// When we last looked whether an ally can use what our jobs leave over (`Brain::share`)
     pub shared_at: Option<i32>,
+    /// Our allies' labs and what they ask of ours, as last read (`Brain::read_labs`)
+    pub ally_labs: Vec<team::AllyLab>,
+    pub ally_orders: Vec<team::Order>,
+    /// lab of ours -> the ally it builds a constructor for, and which (`team::taken`)
+    pub for_ally: BTreeMap<i32, (i32, i32)>,
+    /// the constructor we asked an ally's lab for, and the metal and energy still owed to its team
+    pub bought: Option<team::Order>,
+    pub owed: Option<(i32, [f32; 2])>,
     /// lab -> (the unit it builds now, the frame its last unit was done or -1, the frames between a unit done and the
     /// next begun summed, how many): the lab's gap between units, measured from its own units' events (`on_created`,
     /// `on_finished`); the economy model draws a lab and its helpers only while a unit is under way (`sim_state_ix`).
@@ -2160,6 +2168,11 @@ impl Brain {
             prio_key: None,
             high: Vec::new(),
             shared_at: None,
+            ally_labs: Vec::new(),
+            ally_orders: Vec::new(),
+            for_ally: BTreeMap::new(),
+            bought: None,
+            owed: None,
             lab_gap: BTreeMap::new(),
             lab_prey: BTreeMap::new(),
             help_end: BTreeMap::new(),
@@ -5101,6 +5114,10 @@ impl Brain {
                     self.found_nothing.remove(&h);
                     self.help_due.insert(h);
                 }
+                // built for an ally: it goes to them, and no branch of ours is given it
+                if self.deliver(g, lab, u, &d) {
+                    return;
+                }
             }
         }
         // command gives it to its branch: only that branch orders it (`chain`)
@@ -5126,8 +5143,13 @@ impl Brain {
                 .filter(|o| o.done)
                 .filter_map(|o| self.def(o.def).filter(|l| l.factory && !l.mobile).map(|l| (o.id, o.pos, l.xsize as f32 * 4.0, l.zsize as f32 * 4.0)))
                 .collect();
+            // an ally's lab too: what it built for us stands in its yard when it becomes ours, and must clear it
+            let theirs = self.ally_labs.iter().filter(|l| l.lab != 0).filter_map(|l| {
+                self.def(l.def).map(|d| (l.lab, l.at, d.xsize as f32 * 4.0, d.zsize as f32 * 4.0))
+            });
+            let labs: Vec<(i32, Vec3, f32, f32)> = labs.into_iter().chain(theirs).collect();
             for (lid, lp, x, z) in labs {
-                let face = g.unit_facing(lid);
+                let face = self.world.ally_face.get(&lid).copied().unwrap_or_else(|| g.unit_facing(lid));
                 let (hx, hz) = if face % 2 == 0 { (x, z) } else { (z, x) };
                 if (at.x - lp.x).abs() > hx || (at.z - lp.z).abs() > hz {
                     continue;
@@ -6012,6 +6034,8 @@ impl Brain {
         // a party member lost: the rest may be standing at the leg waiting for it (asked after it leaves our units)
         let gather = self.army.raid.contains_key(&u);
         self.lab_gap.remove(&u);
+        // a dead lab owes its ally nothing: the ally reads it gone and asks elsewhere (`Brain::buy`)
+        self.for_ally.remove(&u);
         self.lab_prey.remove(&u);
         self.help_end.remove(&u);
         self.counted_on.remove(&u);

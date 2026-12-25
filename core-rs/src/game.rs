@@ -2846,6 +2846,18 @@ impl Game {
         self.order(-1, COMMAND_SEND_RESOURCES, &mut c, || format!("{res} {amount:.0} {to}"));
         c.ret_isExecuted
     }
+    /// Gives unit `u` to an ally's team; whether the engine took it: a dead team, or one at its unit limit, gets none. The
+    /// answer is taped, for what we do with the unit after hangs on it
+    #[track_caller]
+    pub fn send_unit(&self, u: c_int, to: c_int) -> bool {
+        let mut ids = [u];
+        let mut c = SSendUnitsCommand { unitIds: ids.as_mut_ptr(), unitIds_size: 1, receivingTeamId: to, ret_sentUnits: 0 };
+        self.order(-1, COMMAND_SEND_UNITS, &mut c, || format!("{u} {to}"));
+        let sent = c.ret_sentUnits as f64;
+        let _reader = crate::cause::Reader::new();
+        let told = crate::tape::shared(self.id, &format!("Anv_sentUnit {u} {to}"), || vec![sent]);
+        sent > 0.0 || told.first().is_some_and(|&n| n > 0.0)
+    }
 }
 
 /// The engine's wind walk as a chain over the length (see `Game::wind_chain`), `per` bins a wind unit between min and

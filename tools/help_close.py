@@ -8,9 +8,12 @@ was left to fall alone.
   kept, no ally sent fighters to its ground in that minute or the one before, and an ally's army was worth more than what
   fell. Whether that army could have come in time is not judged here: read it from the map.
 """
-import pathlib
+import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import team_logs
 
 STATS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d+) .*?army_m=(\d+) static_m=(\d+)")
 HELP = re.compile(r"\[ANV-TEAM\] f=(\d+) help #(\d+) (\S+) at \((-?\d+),(-?\d+)\) n=(\d+).*?@t(\d+)")
@@ -34,6 +37,8 @@ def helps(text):
                     "died": dead if dead is not None and dead >= f else None})
     return out
 
+LOST = re.compile(r"\[ANV\] lost \S+ t=(\d+)s.*?@t(\d+)")
+
 
 def deserted(text):
     """The minutes a team of ours fell alone: (frame, team, metal of buildings lost, metal kept, the ally, its army)"""
@@ -43,6 +48,9 @@ def deserted(text):
         if int(t) in ours:
             looks.setdefault(int(f), {})[int(t)] = (int(army), int(static))
     came = helps(text)
+    fell = {}
+    for s, t in LOST.findall(text):
+        fell.setdefault(int(t), []).append(int(s) * 30)
     frames = sorted(looks)
     out = []
     for i in range(1, len(frames)):
@@ -52,7 +60,11 @@ def deserted(text):
             kept = now[t][1]
             lost = was[t][1] - kept
             army, ally = max(((a, o) for o, (a, _) in was.items() if o != t), default=(0, None))
-            if lost > kept and army > lost and not any(h["to"] == t and since <= h["f"] <= frames[i] for h in came):
+            # help sent when the middle one of that minute's losses had fallen came too late to count. v1a99: team 1's base
+            # fell from 20:14 to 20:42, and one unit sent there at 20:46 passed it
+            mid = sorted(f for f in fell.get(t, []) if frames[i - 1] < f <= frames[i])
+            until = mid[len(mid) // 2] if mid else frames[i]
+            if lost > kept and army > lost and not any(h["to"] == t and since <= h["f"] <= until for h in came):
                 out.append((frames[i], t, lost, kept, ally, army))
     return out
 
@@ -60,9 +72,7 @@ def deserted(text):
 def main():
     """Prints a run's help and who was left alone"""
     sys.stdout.reconfigure(encoding="utf8")
-    p = pathlib.Path(sys.argv[1])
-    p = p / "infolog.txt" if (p / "infolog.txt").exists() else p / "g00" / "infolog.txt"
-    text = p.read_text(encoding="utf8", errors="replace")
+    text = team_logs.read(sys.argv[1])
     hs = helps(text)
     dead = sorted((h["died"] - h["f"]) / 30 for h in hs if h["died"] is not None)
     print(f"help sent to allies: {len(hs)} raiders, {len(dead)} of them died" +

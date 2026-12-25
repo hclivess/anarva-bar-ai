@@ -7,9 +7,12 @@ they should have sent.
   look: the forecast said none of its jobs would ever need it.
 - Not sent: each look at which one of our teams had nothing while an ally's store was full (`apart`; the gate `unshared`).
 """
-import pathlib
+import os
 import re
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import team_logs
 
 STATS = re.compile(r"\[HARNESS\] stats f=(\d+) dead=false team=(\d+) .*? m_inc=([\d.]+) e_inc=([\d.]+) "
                    r"m=(-?\d+)/(\d+) e=(-?\d+)/(\d+)")
@@ -69,9 +72,7 @@ def regrets(text):
 def main():
     """Prints a run's gifts and what was left unshared"""
     sys.stdout.reconfigure(encoding="utf8")
-    p = pathlib.Path(sys.argv[1])
-    p = p / "infolog.txt" if (p / "infolog.txt").exists() else p / "g00" / "infolog.txt"
-    text = p.read_text(encoding="utf8", errors="replace")
+    text = team_logs.read(sys.argv[1])
     ss, bad, gap = sends(text), regrets(text), apart(text)
     for r, name in (("m", "metal"), ("e", "energy")):
         mine = [s for s in ss if s["res"] == r]

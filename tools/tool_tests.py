@@ -23,6 +23,7 @@ import gates  # noqa: E402
 import hold_check  # noqa: E402
 import bomb_close  # noqa: E402
 import help_close  # noqa: E402
+import lab_close  # noqa: E402
 import share_close  # noqa: E402
 import stop_gates  # noqa: E402
 
@@ -955,6 +956,65 @@ class ABlockedDoorIsTold(unittest.TestCase):
         self.assertEqual(self.fails("[ANV-WALL] f=18840 u=9 corllt at (6016,6544) walls ground in"), {})
 
 
+class OnlyTheHarnessLoads(unittest.TestCase):
+    """BAR's interface widgets are off in our games, also when the game is played from another checkout than the one its
+    record goes to (v1a99: all 247 loaded, LuaUI full at 27:16, no result told); the harness stays on."""
+
+    def test_the_games_beside_this_one_tell_the_widgets(self):
+        import run_match
+        with tempfile.TemporaryDirectory() as d:
+            before = os.path.join(d, "runs", "a", "g00", "LuaUI", "Config")
+            os.makedirs(before)
+            with open(os.path.join(before, "BYAR.lua"), "w", encoding="utf8") as f:
+                f.write('return {\n\torder = {\n\t\t["A Widget Of Nobody"] = 7,\n\t\t["AI Test Harness"] = 3,\n\t},\n}\n')
+            out = os.path.join(d, "runs", "b", "g00")
+            run_match.seed_widgets(out)
+            with open(os.path.join(out, "LuaUI", "Config", "BYAR.lua"), encoding="utf8") as f:
+                text = f.read()
+        self.assertIn('["A Widget Of Nobody"] = 0', text)
+        self.assertIn('["AI Test Harness"] = 1', text)
+        self.assertNotIn('["AI Test Harness"] = 0', text)
+
+
+class AStoppedGameNamesItsCause(unittest.TestCase):
+    """The HUNG note blamed the AI for v1a99, whose interface was out of memory. A log without that still names the AI."""
+
+    def cause(self, line):
+        """What the note says of a game whose log ends with this line"""
+        import run_match
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "infolog.txt"), "w", encoding="utf8") as f:
+                f.write(line + "\n")
+            return run_match.hung_in(d)
+
+    def test_a_full_interface_is_named(self):
+        self.assertIn("LuaUI", self.cause(
+            "[t=00:20:37.1][f=0049088] Fatal: [spring_lua_alloc_log_error][handle=LuaUI][OOM] synced=0"))
+
+    def test_else_it_is_the_ai(self):
+        self.assertIn("AI's update", self.cause("[ANV-GO] f=9 u=1 armmex@1,2 v=3 t=4"))
+
+
+class EachTeamHasItsLabs(unittest.TestCase):
+    """The gate `duplab` counts each allied team's labs alone: four allies with an Aircraft Plant each read as one team with
+    a second at 0:57 (v1a99, 4v4 on Salt Reef). A second lab of one team is still told."""
+
+    def fails(self, *teams):
+        """Whether `duplab` fails when each of these teams finishes an Aircraft Plant, one after the other"""
+        w = stop_gates.Watch()
+        w.against = lambda secs: ("-", True)
+        w.f = {"legap": dict(fac=True, static=True, builder=True, tl=1)}
+        w.feed("".join(f"[t=00:00:01.0][f=0000745] Skirmish AI <Anarva>: [ANV] built legap t={24 + i}s @t{t}\n"
+                       for i, t in enumerate(teams)))
+        return "duplab" in w.fails
+
+    def test_one_for_each_team_is_no_second(self):
+        self.assertFalse(self.fails(3, 1, 0, 2))
+
+    def test_a_teams_second_is_told(self):
+        self.assertTrue(self.fails(3, 1, 3))
+
+
 class RaidsAreClosed(unittest.TestCase):
     """Every raid party's forecast is closed: the ones that died to the last unit never were (cor_n59_0-7, 51 of 178)."""
 
@@ -1071,6 +1131,59 @@ class AlliesHelp(unittest.TestCase):
         h, = help_close.helps(self.log(came, dead))
         self.assertEqual((h["by"], h["to"], h["died"]), (2, 1, 29120))
         self.assertIsNone(help_close.helps(self.log(came))[0]["died"])
+
+    def test_help_sent_after_the_fall_is_no_help(self):
+        """v1a99: team 1's base fell from 20:14, the one unit went at 20:46"""
+        lost = [f"[ANV] lost armsolar t={s}s by=corthud at=(3300,900) ~mod.rs:1 @t1" for s in (970, 980, 990)]
+        late = "[ANV-TEAM] f=30300 help #9 corak at (3310,950) n=1 ~army.rs:1 @t2"
+        self.assertEqual(self.fails(self.log(*lost, late)), [("deserted", 1020)])
+        self.assertEqual(self.fails(self.log(*lost, late.replace("30300", "29200"))), [])
+
+
+class TeamLogs(unittest.TestCase):
+    """A practice game keeps each allied team's lines in a log of its own: all of them are read (sim lab1_ac told none of
+    the seven constructors team 3 asked for)"""
+
+    def test_every_teams_log_is_read(self):
+        import tempfile
+        import team_logs
+        with tempfile.TemporaryDirectory() as d:
+            g = os.path.join(d, "g00")
+            os.mkdir(g)
+            for name, line in (("infolog.txt", "a@t0"), ("infolog_t3.txt", "b@t3")):
+                with open(os.path.join(g, name), "w", encoding="utf8") as f:
+                    f.write(line)
+            self.assertEqual(team_logs.read(d).split(), ["a@t0", "b@t3"])
+            self.assertEqual(team_logs.read(g).split(), ["a@t0", "b@t3"])
+
+
+class SharedLab(unittest.TestCase):
+    """The gate `loner` on v1a99's advanced labs: team 3 had begun one by 10:00, team 0 began its own at 13:00."""
+
+    BUILT = ["[ANV-FRAMES] f=18000 n=1 legaap@2072,7608:0.08:2668:3 @t3", "[ANV] built legavp t=967s @t0",
+             "[ANV-FRAMES] f=23400 n=1 legavp@1048,4792:0.10:2242:6 @t0", "[ANV] built legaap t=1081s @t3"]
+    BUY = "[ANV-TEAM] f=27000 buy legacv from=2 lab=#40 net=900 worth=1.20 wait=20 ~team.rs:1 @t0"
+
+    def fails(self, *lines):
+        """What `loner` tells of them"""
+        told = []
+        w = type("W", (), {"fail": lambda _, gate, secs, what, evidence: told.append((gate, secs))})()
+        stop_gates.loner(w, "\n".join(lines))
+        return told
+
+    def test_an_advanced_lab_beside_an_allys_never_asked_is_told(self):
+        self.assertEqual(self.fails(*self.BUILT), [("loner", 967)])
+
+    def test_one_lab_or_an_ally_asked_first_passes(self):
+        self.assertEqual(self.fails(*self.BUILT[:2]), [])
+        # both begun within one minute's list: neither could have waited for the other
+        self.assertEqual(self.fails(*self.BUILT[:2], self.BUILT[2].replace("23400", "18000"), self.BUILT[3]), [])
+        self.assertEqual(self.fails(*self.BUILT, self.BUY), [])
+
+    def test_an_order_is_closed_by_the_constructor_it_brought(self):
+        got = "[ANV-TEAM] f=28500 got legacv #77 after=50 ~team.rs:1 @t0"
+        self.assertEqual(lab_close.orders(self.BUY + "\n" + got)[0]["took"], 50)
+        self.assertIsNone(lab_close.orders(self.BUY)[0]["took"])
 
 
 class GatesToldOnce(unittest.TestCase):

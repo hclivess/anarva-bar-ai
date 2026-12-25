@@ -102,6 +102,15 @@ more is worth to it. A team whose forecast never touches part of its store sends
 allies don't fill the same gap, and a need ends with the seconds it was forecast for. The gate is `unshared`, the closing
 tool `share_close.py`.
 
+**One advanced lab serves the allies.** Each team tells its labs, standing and coming, with the seconds until each is free. A
+team weighs an advanced constructor from an ally's lab as it weighs one of its own (the extractors it would upgrade, over
+its cost, from when it would arrive), and asks for it where it pays (`Brain::buy`). The lab's owner makes it only where the
+order is worth more for its metal than its own best unit (`team::taken`). The buyer sends the price once the lab is at work
+on it, and the finished constructor is handed over. What an ally's lab could make is also weighed against a lab of our own
+(`from_allies`): a lab that passes our order over is counted no more. Known limits: two allies may order at one lab in the
+same round, the wait does not count other allies' orders, and aircraft and transports are not shared yet. The gate is
+`loner`, the closing tool `lab_close.py`.
+
 **Raiders at an ally's base** are hunted as ours are (`raid_ground(true)`): the first team to go tells the others
 (`team::hunting`), and they leave that raider to it. Ours are met first as before. The gate is `deserted`, the closing tool
 `help_close.py`.
@@ -110,4 +119,4 @@ tool `share_close.py`.
 it; the others' plans let the spot go (`its next site taken by an ally's builder`). A builder not done by its own forecast
 holds it no longer.
 
-Not shared yet: the advanced lab, constructors, transports.
+Not shared yet: aircraft, transports, basic constructors.

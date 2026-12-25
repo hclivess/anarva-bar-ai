@@ -417,6 +417,10 @@ impl Brain {
                 // `made=6511 v=5807` with the metal's other use left out (owner's game on Otago, 2026-12-06,
                 // `lab:armhp@8416,1216`), and Hovercraft Platforms went up on land maps (owner, 2026-12-06: "a lab where
                 // you produce nothing is completely worthless unlike a build turret"; sim self68: 1 Bot Lab, 12 turrets)
+                // - a lab of a tier we have none of, where an ally has one or builds one: its constructors can be bought
+                // there, and our own labs make units of the metal left. In v1a96 (4v4, Salt Reef) five advanced labs went
+                // up in our four teams, each weighed as if no ally had any
+                let (ally_v, ally_m, ally_e) = self.from_allies(g, eco, d, flow * left, e_free * left);
                 let alt = if turret.is_finite() && flow > 0.0 {
                     self.world
                         .own
@@ -447,7 +451,8 @@ impl Brain {
                                 let out = if ld.id == d.id {
                                     made
                                 } else {
-                                    self.lab_output_value(g, eco, ld, lp, flow * left, e_free * left, tt + tb, left)
+                                    let (m, e) = (flow * left - ally_m, (e_free * left - ally_e).max(0.0));
+                                    self.lab_output_value(g, eco, ld, lp, m, e, tt + tb, left) + ally_v
                                 };
                                 (made - out + flow / ldm * ld.build_speed * turret, out)
                             })
