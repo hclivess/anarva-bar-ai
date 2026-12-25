@@ -3276,24 +3276,36 @@ impl Brain {
     /// (`Brain::ally_spots`)
     fn ally_shares(&self, g: &Game, x: &Extractors) -> std::rc::Rc<Vec<f32>> {
         let at = |p: &Vec3| (p.x as i32, p.z as i32);
-        let allied: Vec<Vec3> = self.world.ally_bld.values().filter(|a| self.def(a.0).is_some_and(|d| d.is_mex())).map(|a| a.1).collect();
+        // (us first, then each ally with a Commander: the extractors of one without hold a spot for nobody who picks)
+        let teams: Vec<i32> =
+            std::iter::once(g.team).chain(self.world.ally_home.keys().map(|id| self.world.ally_team.get(id).copied().unwrap_or(-1))).collect();
         let homes: Vec<Vec3> = std::iter::once(self.home).chain(self.world.ally_home.values().copied()).collect();
+        let (allied, whose): (Vec<Vec3>, Vec<i32>) = self
+            .world
+            .ally_bld
+            .iter()
+            .filter(|(_, a)| self.def(a.0).is_some_and(|d| d.is_mex()))
+            .map(|(id, a)| (a.1, self.world.ally_team.get(id).copied().unwrap_or(-1)))
+            .unzip();
         // (the lists end to end, each with its length: one extractor changing owner is a change too)
         let key: Vec<(i32, i32)> = [homes.len(), x.ours.len(), x.theirs.len(), allied.len()]
             .iter()
             .map(|&n| (n as i32, 0))
+            .chain(teams.iter().chain(&whose).map(|&t| (t, 0)))
             .chain(homes.iter().chain(x.ours.iter().map(|o| &o.0)).chain(&x.theirs).chain(&allied).map(at))
             .collect();
         if self.ally_spots.borrow().0 != key {
             let r = g.extractor_radius();
-            let on = |s: &Vec3, l: &[Vec3]| l.iter().any(|p| p.d2(s) < r);
             let spots: Vec<(Vec3, OnSpot)> = self
                 .spots
                 .iter()
                 .map(|s| {
-                    let who = if on(&s.pos, &allied) {
-                        OnSpot::Ally
-                    } else if on(&s.pos, &x.theirs) || x.ours.iter().any(|o| o.0.d2(&s.pos) < r) {
+                    let ally = allied.iter().position(|p| p.d2(&s.pos) < r);
+                    let who = if let Some(i) = ally {
+                        teams.iter().position(|&t| t == whose[i]).map_or(OnSpot::Other, OnSpot::Team)
+                    } else if x.ours.iter().any(|o| o.0.d2(&s.pos) < r) {
+                        OnSpot::Team(0)
+                    } else if x.theirs.iter().any(|p| p.d2(&s.pos) < r) {
                         OnSpot::Other
                     } else {
                         OnSpot::Free
@@ -3301,7 +3313,7 @@ impl Brain {
                     (s.pos, who)
                 })
                 .collect();
-            *self.ally_spots.borrow_mut() = (key, std::rc::Rc::new(ally_shares(&spots, homes[0], &homes[1..])));
+            *self.ally_spots.borrow_mut() = (key, std::rc::Rc::new(ally_shares(&spots, &homes)));
         }
         self.ally_spots.borrow().1.clone()
     }
@@ -16764,35 +16776,58 @@ impl Extractors {
 #[derive(Clone, Copy, PartialEq)]
 enum OnSpot {
     Free,
-    Ally,
+    /// the team by its place in `homes`: 0 is ours
+    Team(usize),
     Other,
 }
 
-/// When an ally would take each spot itself, as a share of the time played: `k / (n + 1)` for the `k`-th free spot from the
-/// start of the ally nearest to it, with `n` extractors of allies on that ally's side. That ally took `n` in the time
-/// played and is at the next one now, and goes on at that pace. Never (infinite) for a spot nearer our `home`, or one that
-/// is taken. At the start of a game every spot on an ally's side is the ally's at once; one an ally has left for ten
-/// minutes is ours for about as long again
-fn ally_shares(spots: &[(Vec3, OnSpot)], home: Vec3, allies: &[Vec3]) -> Vec<f32> {
+/// When an ally would take each spot itself, as a share of the time played: `k / (n + 1)` for the `k`-th free spot that
+/// falls to an ally holding `n`. That ally took `n` in the time played and is at the next one now, and goes on at that
+/// pace. Never (infinite) for a spot that falls to us, or one that is taken. One an ally has left for ten minutes is ours
+/// for about as long again.
+///
+/// The free spots fall to the teams in turn: the team holding fewest is next, counting the extractors it has and the spots
+/// already its, and takes the one nearest its start (`homes`, ours first; of teams holding as few, the nearest pair goes
+/// first). Every ally reads the same starts and extractors and so comes to the same split. Each spot was the nearest
+/// start's before, and in v1a101 (4v4, Pinewood Derby) team 2 stood 434 from team 3, which was nearer to all three spots
+/// of their corner: team 2 read every one of them worth nothing at 0:00, opened with an Aircraft Plant and never built an
+/// extractor in 18:54
+fn ally_shares(spots: &[(Vec3, OnSpot)], homes: &[Vec3]) -> Vec<f32> {
     let mut out = vec![f32::INFINITY; spots.len()];
-    // (each ally: its extractors there, its free spots by how far they lie)
-    let mut side: Vec<(usize, Vec<(f32, usize)>)> = vec![(0, Vec::new()); allies.len()];
-    for (i, (p, who)) in spots.iter().enumerate() {
-        let near = allies.iter().enumerate().map(|(a, h)| (h.d2(p), a)).min_by(|x, y| x.0.total_cmp(&y.0));
-        let Some((d, a)) = near.filter(|n| n.0 < home.d2(p)) else { continue };
-        match who {
-            OnSpot::Ally => side[a].0 += 1,
-            OnSpot::Free => side[a].1.push((d, i)),
-            OnSpot::Other => {}
+    let mut stand = vec![0usize; homes.len()];
+    for (_, who) in spots {
+        if let OnSpot::Team(t) = who {
+            stand[*t] += 1;
         }
     }
-    for (n, mut free) in side {
-        free.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
-        for (k, (_, i)) in free.into_iter().enumerate() {
-            out[i] = (k + 1) as f32 / (n + 1) as f32;
+    // (each team: the free spots by how far they lie, farthest first, so its nearest is popped)
+    let mut free: Vec<Vec<(f32, usize)>> = homes
+        .iter()
+        .map(|h| {
+            let mut l: Vec<(f32, usize)> =
+                spots.iter().enumerate().filter(|(_, s)| s.1 == OnSpot::Free).map(|(i, s)| (h.d2(&s.0), i)).collect();
+            l.sort_by(|x, y| y.0.total_cmp(&x.0).then(y.1.cmp(&x.1)));
+            l
+        })
+        .collect();
+    let mut gone = vec![false; spots.len()];
+    let mut got = vec![0usize; homes.len()];
+    loop {
+        for l in &mut free {
+            while l.last().is_some_and(|s| gone[s.1]) {
+                l.pop();
+            }
+        }
+        let next = (0..homes.len())
+            .filter_map(|t| free[t].last().map(|&(d, i)| (stand[t] + got[t], d, i, t)))
+            .min_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)).then(x.2.cmp(&y.2)));
+        let Some((_, _, i, t)) = next else { return out };
+        gone[i] = true;
+        got[t] += 1;
+        if t > 0 {
+            out[i] = got[t] as f32 / (stand[t] + 1) as f32;
         }
     }
-    out
 }
 
 #[cfg(test)]
@@ -16805,12 +16840,13 @@ mod ally_tests {
         Vec3 { x, y: 100.0, z: 1000.0 }
     }
 
-    /// Seconds until the ally at 5000 takes each of the spots at 1500, 4000 and 4500, ours being at 1000, when it has
-    /// `n` more extractors beside its start and the game is `frame` old
+    /// Seconds until the ally at 5000 takes each of the spots at 1500, 4000 and 4500, ours being at 1000, when each of us
+    /// has `n` more extractors beside its start and the game is `frame` old
     fn takes(n: usize, frame: i32) -> Vec<f32> {
         let mut spots = vec![(at(1500.0), OnSpot::Free), (at(4000.0), OnSpot::Free), (at(4500.0), OnSpot::Free)];
-        spots.extend((0..n).map(|i| (at(5000.0 + i as f32), OnSpot::Ally)));
-        let x = Extractors { ours: Vec::new(), theirs: Vec::new(), ally: ally_shares(&spots, at(1000.0), &[at(5000.0)]).into() };
+        spots.extend((0..n).map(|i| (at(5000.0 + i as f32), OnSpot::Team(1))));
+        spots.extend((0..n).map(|i| (at(1000.0 - i as f32), OnSpot::Team(0))));
+        let x = Extractors { ours: Vec::new(), theirs: Vec::new(), ally: ally_shares(&spots, &[at(1000.0), at(5000.0)]).into() };
         (0..3).map(|i| x.ally_takes(i, frame)).collect()
     }
 
@@ -16832,9 +16868,33 @@ mod ally_tests {
     // and one taken by anybody is nobody's to wait for, and without allies nothing is
     #[test]
     fn a_taken_spot_and_a_game_alone_have_no_ally_to_wait_for() {
-        let s = ally_shares(&[(at(4000.0), OnSpot::Other), (at(4500.0), OnSpot::Free)], at(1000.0), &[at(5000.0)]);
+        let s = ally_shares(&[(at(4000.0), OnSpot::Other), (at(4500.0), OnSpot::Free)], &[at(1000.0), at(5000.0)]);
         assert_eq!(s, vec![f32::INFINITY, 1.0]);
-        assert_eq!(ally_shares(&[(at(4500.0), OnSpot::Free)], at(1000.0), &[]), vec![f32::INFINITY]);
+        assert_eq!(ally_shares(&[(at(4500.0), OnSpot::Free)], &[at(1000.0)]), vec![f32::INFINITY]);
+    }
+
+    /// Which of `spots` fall to the first of `homes`
+    fn ours(spots: &[(Vec3, OnSpot)], homes: &[Vec3]) -> Vec<bool> {
+        ally_shares(spots, homes).iter().zip(spots).map(|(s, p)| p.1 == OnSpot::Free && s.is_infinite()).collect()
+    }
+
+    // v1a101 (4v4, Pinewood Derby): team 2 at 942 and team 3 at 508 shared a corner whose spots all lay nearer team 3, and
+    // team 2 never had an extractor. Both read the same split, each its own side of it
+    #[test]
+    fn two_allies_in_one_corner_share_its_spots() {
+        let free = [(at(416.0), OnSpot::Free), (at(552.0), OnSpot::Free), (at(640.0), OnSpot::Free)];
+        assert_eq!(ours(&free, &[at(942.0), at(508.0)]), vec![false, false, true]);
+        assert_eq!(ours(&free, &[at(508.0), at(942.0)]), vec![true, true, false]);
+        // and once team 3 holds two, the last is team 2's, near as it is to team 3
+        let held = [(at(416.0), OnSpot::Free), (at(552.0), OnSpot::Team(1)), (at(640.0), OnSpot::Team(1))];
+        assert_eq!(ours(&held, &[at(942.0), at(508.0)]), vec![true, false, false]);
+    }
+
+    // the opposite: starts well apart keep the spots beside them, however the spots are listed
+    #[test]
+    fn starts_apart_keep_their_own_spots() {
+        let free = [(at(4800.0), OnSpot::Free), (at(1200.0), OnSpot::Free), (at(5300.0), OnSpot::Free), (at(700.0), OnSpot::Free)];
+        assert_eq!(ours(&free, &[at(1000.0), at(5000.0)]), vec![false, true, false, true]);
     }
 }
 

@@ -111,6 +111,11 @@ on it, and the finished constructor is handed over. What an ally's lab could mak
 same round, the wait does not count other allies' orders, and aircraft and transports are not shared yet. The gate is
 `loner`, the closing tool `lab_close.py`.
 
+**Metal spots are shared out** (`ally_shares`): the free ones fall to the allied teams in turn, the team holding fewest
+extractors next, each taking the one nearest its start. Every team works out the same split from the same facts, so none has
+to be told. A spot left to an ally becomes ours as the time played goes on and it stays empty. By nearness alone, one of two
+teams in a corner got no spot at all (v1a101).
+
 **Raiders at an ally's base** are hunted as ours are (`raid_ground(true)`): the first team to go tells the others
 (`team::hunting`), and they leave that raider to it. Ours are met first as before. The gate is `deserted`, the closing tool
 `help_close.py`.

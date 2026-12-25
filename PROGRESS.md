@@ -7,6 +7,56 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: allied teams share the metal spots out; joined armies tried and set aside
+
+Owner: "i said that 4 teammates only built 3 of them on 20 minutes..." / "cooperate".
+
+**The spots.**
+
+- **Found (v1a101):** a spot nearer an ally's start than ours was the ally's, for the share `k/(n+1)` of the time played. At
+  0:00 no time is played, so it was worth nothing to us. Team 2 started 434 from team 3, nearer to none of the three spots of
+  their corner: it opened with an Aircraft Plant and never built an extractor.
+- **Now** (`ally_shares`): the free spots fall to the teams in turn. The team holding fewest is next and takes the one nearest
+  its start; extractors standing count for the team that owns them. An ally still loses a spot it leaves for long.
+- **The other side, tested:** starts well apart keep their own spots.
+- **Not covered:** a spot that team's builders can't reach still falls to it. A team that has lost its extractors is next
+  again, so a spot beside our base can fall to a far ally until the time played makes it ours.
+- **New gate `nomex`:** a team without an extractor a minute after an ally held two. It fires on v1a101 (2:00) and on none of
+  v1a96 to v1a100.
+
+- **Checked:** the four faults put into it on purpose were each caught by its tests. Not played yet, in memory or real.
+
+**The armies: tried, not in the code.** Kept as `runs/kept/joint_armies/joint.patch`.
+
+- **Found, and still open:** each team weighs a raider with its own fighters only. Raiders refused for "no win", and those of
+  them refused by two or more of our teams within 10 s: v1a98 274 and 215, v1a99 609 and 524, v1a100 271 and 220. In v1a99 at
+  13:38 the four teams had 73, 48, 35 and 47 fighters free.
+- **Tried:** a raider our own fighters can't beat was weighed again with those the allies have free. Ours were promised to it
+  and set out only when every ally's fighter counted on was promised too.
+- **It didn't act.** Practice 4v4 on Angel Crossing (`runs/sim/joint_ac`, seed 1, 20 minutes): 128 raiders weighed, 550 asks,
+  15 goes, and no raider that two teams set out for.
+- **The likely reason,** read from the logs of two raiders: every team weighed the fight for itself and took the fewest fighters
+  that win by a hair (#2309: 1,729 against 1,688). A look later the raider had moved and the others found "no win".
+- **The game ended worse** than the version before (`lab1c_ac`) at 20:00: income 43.8 against 131.3, metal lost 51,183 against
+  42,503, killed 21,903 against 22,412. That version also lacked the pace fix, and one game each decides nothing.
+- **Next design:** one team makes the plan and names the fighters, and the others send those named, as the chain of command
+  has it inside one team.
+
+
+## 2026-12-25: v1a101, four against four on Pinewood Derby, lost at 18:54
+
+Four Legion against four Armada BARb hard_aggressive, code 5606b5e. The quickest 4v4 loss so far. Spectator's page:
+[v1a101.md](docs/spectator/v1a101.md).
+
+- **Too little metal:** 11 extractors by four teams in the whole game, all lost; team 2 had none (above). From 4:00 the metal
+  stores stood near empty at 3 to 10 metal a second a team, with the energy stores full.
+- **No advanced constructor was made,** so the pace fix was not tested. Three Advanced Aircraft Plant frames were lost.
+- **One army at a time:** team 1 lost 20 Satyrs from 12:56 to 13:41 while the other three stayed home. All four together were
+  worth 4,084 against 8,085, so joining might not have won it.
+- **Lost for nothing seen:** all 69 Noctuas, 45 Satyrs, 19 Mosquitos and 7 Decurions died. 17 Construction Aircraft were lost
+  with no attacker named; what killed them is open.
+
+
 ## 2026-12-25: an extractor is timed at the pace our own switch gives it
 
 Owner: "dont forget to invest heavily into metal extractor upgrades first (build math around it if needed)" / "keep in mind

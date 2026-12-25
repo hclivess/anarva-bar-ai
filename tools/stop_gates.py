@@ -226,7 +226,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -855,6 +855,7 @@ def check(path, mapname=MAP, back=False):
     bombed(w, text)
     unshared(w, text)
     deserted(w, text)
+    nomex(w, text)
     loner(w, text)
     lean(w, text)
     asking(w, text)
@@ -1010,6 +1011,31 @@ def loner(w, text):
         w.fail("loner", s, "a team of ours built its own advanced lab after an ally had begun one",
                f"team {t} finished {lab}; team {ally} had begun one by {since // 60}:{since % 60:02}, and no ally was ever asked")
         return
+
+
+TECHM = re.compile(r"\[HARNESS\] tech f=(\d+) team=(\d+) .*?mex=(\d+)/(\d+)")
+
+
+def nomex(w, text):
+    """`nomex`: a team of ours has had no extractor while an ally of ours held two or more at the look (a minute) before:
+    the metal spots are not shared out. v1a101: team 3 took all three spots of the corner it shared with team 2, and
+    team 2 had none in 18:54 (owner, 2026-12-25: "4 teammates only built 3 of them on 20 minutes")"""
+    ours = {int(t) for t in help_close.OURS.findall(text)}
+    looks = {}
+    for f, t, basic, up in TECHM.findall(text):
+        if int(t) in ours:
+            looks.setdefault(int(f), {})[int(t)] = int(basic) + int(up)
+    had, before = set(), {}
+    for f in sorted(looks):
+        now = looks[f]
+        had |= {t for t, n in now.items() if n}
+        rich = max(before, key=before.get, default=None)
+        for t in sorted(set(now) - had):
+            if rich is not None and before[rich] >= 2:
+                w.fail("nomex", f // 30, "a team of ours has no extractor beside an ally with several",
+                       f"team {t} has never had one; team {rich} held {before[rich]} a minute before")
+                return
+        before = now
 
 
 def deserted(w, text):

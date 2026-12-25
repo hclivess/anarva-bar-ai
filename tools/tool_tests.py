@@ -1095,6 +1095,28 @@ class AlliesShare(unittest.TestCase):
         self.assertEqual(share_close.regrets(self.log((400, 0), (90, 300)) + "\n" + gift), [])
 
 
+class SpotsShared(unittest.TestCase):
+    """The gate `nomex` on v1a101's opening: team 2 without an extractor beside team 3."""
+
+    def fails(self, *looks):
+        """What `nomex` tells of our teams 2 and 3 and BARb's 5 holding `looks` extractors, a minute apart"""
+        out = ["[ANV-SIM] f=150 @t2", "[ANV-SIM] f=150 @t3"]
+        for i, held in enumerate(looks):
+            out += [f"[HARNESS] tech f={1800 * i} team={t} lab=0/0/0 mex={n}/0 conv=0/0 fus=0" for t, n in zip((2, 3, 5), held)]
+        told = []
+        w = type("W", (), {"fail": lambda _, gate, secs, what, evidence: told.append((gate, secs))})()
+        stop_gates.nomex(w, "\n".join(out))
+        return told
+
+    def test_a_team_without_one_beside_an_ally_with_several_is_told(self):
+        self.assertEqual(self.fails((0, 0, 0), (0, 2, 3), (0, 3, 3)), [("nomex", 120)])
+
+    def test_a_late_first_one_a_lost_one_and_the_enemys_pass(self):
+        self.assertEqual(self.fails((0, 0, 0), (0, 2, 3), (1, 3, 3)), [])
+        self.assertEqual(self.fails((0, 0, 0), (1, 2, 3), (0, 3, 3)), [])
+        self.assertEqual(self.fails((0, 0, 0), (0, 1, 3), (0, 1, 3)), [])
+
+
 class AlliesHelp(unittest.TestCase):
     """The gate `deserted` on v1a98's 16:00-17:00: team 1's base fell beside three allies' armies."""
 

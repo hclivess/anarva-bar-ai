@@ -323,6 +323,9 @@ pub struct World {
     /// take, as allies split the patches of a shared box by side (v2a02: both of ours planned the same patch, team 1's
     /// commander walked to (1872,1776) beside team 0's (1936,1760) site, 580 from its own start)
     pub ally_home: BTreeMap<i32, Vec3>,
+    /// the team of each allied commander and extractor (`ally_home`, `ally_bld`), by id: who holds how many metal spots
+    /// (`ally_shares` in econ.rs)
+    pub ally_team: BTreeMap<i32, i32>,
     /// units of ours a decision wants read where they stand at the next world read (`refresh` takes it empty): the
     /// decision waits for the read instead of asking the engine itself (`Brain::builders`, a walker past its time)
     pub wanted: std::collections::BTreeSet<i32>,
@@ -866,6 +869,7 @@ impl World {
             self.ally_face.retain(|id, _| fr.contains(id));
             self.ally_mob.retain(|id| fr.contains(id));
             self.ally_home.retain(|id, _| fr.contains(id));
+            self.ally_team.retain(|id, _| fr.contains(id));
             for id in fr {
                 if self.ally_bld.contains_key(&id) || self.ally_mob.contains(&id) {
                     continue;
@@ -873,6 +877,9 @@ impl World {
                 let d = g.unit_def(id);
                 if d < 0 {
                     continue;
+                }
+                if defs.get(d).is_some_and(|x| x.commander || x.is_mex()) {
+                    self.ally_team.insert(id, g.unit_team(id));
                 }
                 if defs.get(d).is_some_and(|x| !x.mobile) {
                     let at = g.unit_pos(id);
