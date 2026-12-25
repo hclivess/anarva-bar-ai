@@ -7,6 +7,22 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a shared lab that is only coming is still wished for
+
+Why v1a115's shared advanced lab was dropped after it was ordered. A team told its allies a wish of 0 as soon as any of
+them had an advanced lab standing **or coming**, and those wishes are part of the holder's own price of that lab, which it
+weighs again on the way. Ordering the lab took away what made it worth ordering.
+
+- **T1**: ordered at 7:40 worth 4,820; 6,074 at 7:42, -2,282 at 7:44; all three allies' wishes read 0 by 7:55.
+- **T2**: ordered at 6:46 worth 1,485; two of three wishes were 0 by 6:53. It was not dropped for that: at 6:54 its price
+  still held 7,072 of wishes, and the lab was refused for 14 energy lacking at 233 s when a foe had it weighed again. At the
+  next pick it was worth 1,631, behind an extractor. That refusal is **not fixed**.
+- **Now** (`team::still_wished`): the wish ends when an ally's advanced lab stands. A team still never orders a second
+  one while an ally's is standing or coming (`asked_of`, unchanged).
+- Checked: `a_coming_lab_is_still_wished_for` fails on the old rule and passes now; 23 team tests; comment gate. Not checked:
+  its effect in a game, the full tests, the gate.
+- Energy refusals of builders' jobs in v1a115 are mostly small and near: medians of 37-71 energy at 9-14 s.
+
 ## 2026-12-26: v1a115, Angel Crossing, lost at 21:20; the side's army counts the allies' fighters
 
 **v1a115** (Angel Crossing 1.5.1, 4 Armada Anarvā against 4 Cortex BARb hard_aggressive, code 49242d6): lost at 21:20. The

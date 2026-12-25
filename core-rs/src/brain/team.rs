@@ -475,6 +475,15 @@ pub fn gift(spare: f32, ours: f32, allies: &[(i32, f32, f32)]) -> Option<(i32, f
     (x > 0.0).then_some((*team, x))
 }
 
+/// Whether a wish for the constructors of a lab of the tier above is still told, from our allies' labs of that tier
+/// (`AllyLab::lab`, 0 while it is only coming): till one stands. Its holder weighs the lab again all the way there, on
+/// these wishes: silenced as soon as it was ordered, they took their own part out of its price, and the lab was dropped
+/// for it (v1a115, Angel Crossing, T1's Advanced Vehicle Plant, ordered at 4,820 at 7:40 and -2,282 at 7:44; all three
+/// allies' wishes at 0 by 7:55, and the side had no advanced lab all game)
+fn still_wished(above: impl IntoIterator<Item = i32>) -> bool {
+    above.into_iter().all(|lab| lab == 0)
+}
+
 impl Brain {
     /// Tells our allies our labs: the finished ones with the seconds until each can begin one more unit, and those a
     /// builder of ours is sent to
@@ -548,16 +557,22 @@ impl Brain {
 
     /// Whether an ally has a lab of the tier above `d` is of, or is building one: its constructors are ordered there
     pub(crate) fn ally_above(&self) -> bool {
-        self.ally_labs.iter().any(|l| self.def(l.def).is_some_and(|d| self.tier_above(d)))
+        self.labs_above().next().is_some()
+    }
+
+    /// Our allies' labs of the tier above ours, those only coming too (`AllyLab::lab` 0)
+    fn labs_above(&self) -> impl Iterator<Item = &AllyLab> {
+        self.ally_labs.iter().filter(|l| self.def(l.def).is_some_and(|d| self.tier_above(d)))
     }
 
     /// Tells our allies what the constructors of a lab of the tier above would gain us, so whoever weighs such a lab counts
     /// them (`asked_of`). The lab is any our builders can put up, its constructors walking from the nearest ally's base;
-    /// the metal is what comes in over the horizon. Nothing is wished for with such a lab of ours or an ally's there or coming
+    /// the metal is what comes in over the horizon. Nothing is wished for with such a lab of ours or an ally's standing; one
+    /// only coming is still wished for (`still_wished`)
     fn tell_wish(&self, g: &Game, eco: &econ::Eco) {
         let h = self.horizon(g);
         // (one of ours standing already: no lab is a tier above it, `tier_above`)
-        let labs: std::collections::BTreeSet<i32> = if self.ally_above() {
+        let labs: std::collections::BTreeSet<i32> = if !still_wished(self.labs_above().map(|l| l.lab)) {
             Default::default()
         } else {
             let of = |o: &crate::world::Own| self.def(o.def).filter(|d| o.done && d.builder && d.mobile);
@@ -1233,6 +1248,15 @@ mod team_tests {
         assert_eq!(due(Some((2, 7, left)), 3, 7, price), price);
         assert_eq!(due(Some((2, 7, left)), 2, 8, price), price);
         assert_eq!(due(None, 2, 7, price), price);
+    }
+
+    /// v1a115, 7:40: ordering the side's advanced lab silenced the wishes that made it worth ordering, and it was dropped
+    /// on the way. A lab only coming leaves them told; one that stands ends them, as orders go to it
+    #[test]
+    fn a_coming_lab_is_still_wished_for() {
+        assert!(still_wished([]));
+        assert!(still_wished([0]) && still_wished([0, 0]));
+        assert!(!still_wished([31330]) && !still_wished([0, 31330]));
     }
 
     /// v1a114, 7:35: four teams had lost builders one after another on the way to the same three spots, each priced as if
