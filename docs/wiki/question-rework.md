@@ -117,6 +117,7 @@ Still the branch, not installed. "Told" is what the owner was told at the time.
 | 2ff97cc walks1 | a walk length kept with the thing it belongs to |
 | 39c2755 turn1 | each stop of a raid measured once |
 | a17013b keep2 | four repeated measurings kept: extractor spots, walks to work, raid rows, the split's trips |
+| 7a3eae1 any1 | a hunt's "is anything of ours nearer" stops at the first found; its two askers named apart |
 
 **The totals told before near6 were wrong by over 99%.** They counted the named questions only. The plain distances
 measured inside our own code stood in no count. The owner: "39.9 million???? hidden???". They are sums in our own code,
@@ -142,6 +143,7 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | walks1 | 73,166,584 | 6,731,909 | 30,113,248 | 1,968,600 |
 | turn1 | 67,761,062 | 6,352,912 | 29,153,764 | 1,915,704 |
 | keep2 | 67,623,632 | 6,341,388 | 29,112,140 | 1,914,354 |
+| any1 | 66,736,067 | 6,133,490 | 28,996,318 | 1,909,879 |
 
 | Version | v1a80: named questions | again | v1a94: named questions | again |
 |---|---|---|---|---|
@@ -164,10 +166,30 @@ Derby, to 41:55). "Again" is a question whose answer was asked for before.
 | walks1 | 1,478,365 | 491,159 | 1,075,617 | 282,590 |
 | turn1 | 1,458,946 | 472,176 | 1,065,228 | 272,636 |
 | keep2 | 1,385,909 | 386,191 | 1,043,834 | 246,885 |
+| any1 | 1,382,809 | 383,330 | 1,031,080 | 235,825 |
 
-The limit is 35,000 a minute. After keep2 the distances break it in 31 of 31 minutes of
-v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 19 and 3 (near11: 22 and 26).
-The live page shows all of this under *Churn* (`tools/question_counts.py`), with keep2's askers by line and by decision.
+The limit is 35,000 a minute. After any1 the distances break it in 31 of 31 minutes of
+v1a80 and 40 of 41 of v1a94 (near11: 31 and 40); the named questions alone in 17 and 3 (near11: 22 and 26).
+The live page shows all of this under *Churn* (`tools/question_counts.py`), with any1's askers by line and by decision.
+
+**any1: whether anything is nearer, not which is nearest** (`Near::any` in `brain/est/walk.rs`, `hunt` in `brain/army.rs`).
+
+- **Decision changed: none.** A hunt asks whether anything of ours a raider can shoot is nearer to it than its own home.
+  The search stops at the first place that qualifies. Before, it measured a whole ring more to put them in order.
+- **Showing case:** a raider beside our extractors. **Opposite case:** a raider with nothing of ours nearer than its home:
+  the answer is no only after everything in range is measured.
+- **The saving is small:** 1,385,909 to 1,382,809 named questions in v1a80 (0.2%), 1,043,834 to 1,031,080 in v1a94 (1.2%).
+  Distances 1.3% and 0.4% fewer.
+- **The forecast missed.** I put the ceiling at 6% and 4%, all of `hunt.raider`'s share. In v1a80 most raiders are the
+  opposite case, which I had not counted first. Count the share of yes answers before building a search that stops at yes.
+- The orders are identical to keep2's in both replays (9,330 and 9,204).
+- 343 tests pass. The search's test was seen failing with the stop taken out and with it a ring too soon.
+- 89 lines in and 42 out, tests included. Not played, not installed.
+
+Named questions a game minute after any1. Over 35,000: 17 of 31 minutes in v1a80, 3 of 41 in v1a94.
+
+- v1a80: 1:101 2:4 3:6 4:14 5:12 6:7 7:10 8:5 9:8 10:10 11:19 12:29 13:44 14:57 15:33 16:28 17:48 18:46 19:27 20:54 21:85 22:67 23:63 24:60 25:82 26:60 27:68 28:65 29:67 30:80 31:88
+- v1a94: 1:142 2:7 3:6 4:10 5:26 6:13 7:25 8:11 9:14 10:23 11:21 12:22 13:37 14:25 15:21 16:13 17:12 18:9 19:16 20:12 21:21 22:14 23:27 24:17 25:19 26:11 27:30 28:13 29:23 30:16 31:10 32:20 33:22 34:25 35:28 36:27 37:29 38:24 39:21 40:30 41:68
 
 **keep2: four lengths measured again and again are kept** (`brain/est/walk.rs`, `est/place.rs`, `command.rs`, `econ.rs`).
 
