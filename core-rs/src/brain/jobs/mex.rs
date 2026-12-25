@@ -200,8 +200,8 @@ impl Brain {
                     let back = if towered { left } else { f.back };
                     let again = (left - safe - back - tb).max(0.0);
                     let (spot_kept, spot_met) = Self::spot_odds(f.life, tb, left);
-                    // on an ally's side it is ours only until the ally would take it: what it brings after, the team has anyway
-                    let spot_kept = spot_kept.min((takes - tt - tb).max(0.0));
+                    // on an ally's side each second counts by the odds the ally hasn't built there by then (`ally_leaves`)
+                    let spot_kept = spot_kept.min(super::super::econ::ally_leaves(takes, tt + tb, h));
                     // where we don't hold it, it still stands until they come for it, as ours have stood this game
                     let unheld = unheld_secs(stands_for, left - safe, won * again, towered || f.guarded);
                     let kept = (safe + (left - safe) * held + (1.0 - held) * unheld).min(spot_kept);

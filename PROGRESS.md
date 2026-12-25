@@ -7,6 +7,41 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: v1a112 lost at 24:19; a spot an ally "would take" was worth nothing and stood empty
+
+Angel Crossing 1.5.1, four Armada against four Cortex BARb hard_aggressive, code 3420176 (page: `docs/spectator/v1a112.md`,
+written by the spectator). Extractors ours / theirs: 23/20 at 5:00, 33/30 at 10:00, 21/52 at 15:00, 7/59 at 20:00 (v1a109,
+the same map and sides: 20/22, 26/34, 15 min 20/55, 10/70). Ahead to 10:00, then lost: 80,143 metal of ours, among it
+Janus 43 of 43 (10,320), Blitz 85 of 85 (9,350), Construction Vehicles 65 of 65 (8,775), all four Commanders. No advanced
+lab of ours ever stood. 19,775 of the metal has no named killer.
+
+**The fault fixed here is v1a111's** (it was not in v1a112's code). A free spot on an ally's side counted for us only to
+the second the ally was forecast to take it (`ally_takes`). v1a111 team 3 at 2:11: `ally=44`, own build done in 146 s, so
+`kept=0`, and its builder was turned away 3 s from (2320,1488). All four teams ordered that spot in turn; nobody ever built.
+
+The forecast closed over v1a106-v1a111 (once per team, spot and 30 s; "taken" is another team of ours building there):
+
+| 3,403 readings with `kept=0` | ally built by the time told | within twice it | later | never |
+|---|---|---|---|---|
+| | 804 (24%) | 333 (10%) | 554 (16%) | 1,712 (50%) |
+
+`kept=0` can have other causes too, so this is not the error of the cap alone. Over all 6,129 readings with an ally time `a`,
+the share of spots an ally had built on within 400 s (`a` as a share of the time played):
+
+| `a` / time played | really | cut at `a` said | `s/(a+s)` says |
+|---|---|---|---|
+| 0.1-0.2 | 0.61 | 1.00 | 0.81 |
+| 0.2-0.4 | 0.54 | 0.98 | 0.70 |
+| 0.4-0.8 | 0.49 | 0.68 | 0.57 |
+| 0.8-2 | 0.43 | 0.40 | 0.44 |
+
+Now each second counts by the odds `a/(a+s)` that the spot is still free (`ally_leaves`, econ.rs), in the builder's job, a
+lab's constructor and the opening plan alike. It is still too fearful for the spots nearest an ally, and at 60-150 s it is
+further off than the cut was for the groups under 0.4. A spot an ally's builder is really walking to is dropped as before
+(`ally_going`). Replayed to 5:00: v1a111 team 3's readings go from worth 0 to 108 s on average; v1a112 team 0's stay near
+150-160 s. Two tests, not run on the old code (the function is new). Not run: the whole test set, the gate, perf_check.
+The older verdict "the ally cap doesn't keep extractors down" is open again: the next games show which holds.
+
 ## 2026-12-25: v1a111 lost at 18:15; four Aircraft Plant openings, bought for a plane that only hits planes
 
 Pinewood Derby V1, four Legion against four Armada BARb hard_aggressive, code 8e4958a ([spectator](docs/spectator/v1a111.md)).

@@ -649,7 +649,7 @@ struct SpotWalks(Vec<((i32, i32, u32, u32), std::rc::Rc<[f32]>)>);
 impl SpotWalks {
     /// The walk of constructor kind `con` from the lab at `at` to each of `spots` (the open ones of extractor kind
     /// `mex`), by `ask` the first time and as answered then after that
-    fn of(&mut self, mex: i32, con: i32, at: Vec3, spots: &[(Vec3, f32, f32)], ask: impl Fn(Vec3) -> f32) -> std::rc::Rc<[f32]> {
+    fn of(&mut self, mex: i32, con: i32, at: Vec3, spots: &[(Vec3, f32, f32, f32)], ask: impl Fn(Vec3) -> f32) -> std::rc::Rc<[f32]> {
         let key = (mex, con, at.x.to_bits(), at.z.to_bits());
         if let Some((_, w)) = self.0.iter().find(|(k, _)| *k == key) {
             return w.clone();
@@ -672,7 +672,7 @@ mod spot_walks_tests {
     /// v1a80's first minute: ten orders with the same lab at the same place ask its walks once, not ten times
     #[test]
     fn orders_with_one_lab_ask_its_walks_once() {
-        let spots = [(at(100.0, 0.0), 2.0, 0.0), (at(0.0, 300.0), 2.0, 0.0)];
+        let spots = [(at(100.0, 0.0), 2.0, 0.0, 0.0), (at(0.0, 300.0), 2.0, 0.0, 0.0)];
         let asked = std::cell::Cell::new(0);
         let mut w = SpotWalks::default();
         for _ in 0..10 {
@@ -688,7 +688,7 @@ mod spot_walks_tests {
     /// The opposite: a lab at another place, another constructor or another extractor's spots is a walk of its own
     #[test]
     fn another_lab_place_or_kind_is_asked_anew() {
-        let spots = [(at(100.0, 0.0), 2.0, 0.0)];
+        let spots = [(at(100.0, 0.0), 2.0, 0.0, 0.0)];
         let mut w = SpotWalks::default();
         let near = w.of(1, 2, at(0.0, 0.0), &spots, |p| p.d2(&at(0.0, 0.0)));
         let far = w.of(1, 2, at(-100.0, 0.0), &spots, |p| p.d2(&at(-100.0, 0.0)));
@@ -11516,7 +11516,7 @@ impl Brain {
                 // frame's own, the same for every plan. Asked again in each plan, each spot walked every unit and asked
                 // the engine whether it can be built (rs266 1:00 replayed: `plans.expand=439/275` of a 462 ms frame)
                 // (with when our constructors standing would have each: the crew's time, `crew_done`)
-                let open_spots: std::cell::RefCell<Option<(i32, Vec<(Vec3, f32, f32)>)>,
+                let open_spots: std::cell::RefCell<Option<(i32, Vec<(Vec3, f32, f32, f32)>)>,
                 > =
                     std::cell::RefCell::new(None);
                 // and the walks to them from each place an order puts a lab at, asked once for all the round's orders
@@ -11957,13 +11957,13 @@ impl Brain {
                             let mut cache = open_spots.borrow_mut();
                             if cache.as_ref().is_none_or(|c| c.0 != mx.id) {
                                 let x = self.extractors(g);
-                                // (one on an ally's side only until the ally would take it)
-                                let mut open: Vec<(Vec3, f32, f32)> = self
+                                // (each with when our crew has it, and when an ally is told to take it)
+                                let mut open: Vec<(Vec3, f32, f32, f32)> = self
                                     .spots
                                     .iter()
                                     .enumerate()
                                     .filter(|(_, sp)| self.spot_open_in(g, sp, mx.id, &x))
-                                    .map(|(i, sp)| (sp.pos, sp.metal, h.min(x.ally_takes(i, g.frame))))
+                                    .map(|(i, sp)| (sp.pos, sp.metal, h, x.ally_takes(i, g.frame)))
                                     .collect();
                                 // the constructors we have take these spots anyway, one after another, nearest home
                                 // first, each when its job in hand is done: a lab's constructors bring a spot forward
@@ -12035,10 +12035,10 @@ impl Brain {
                                 .collect();
                             let open = cache.as_ref().map_or(&[][..], |c| &c.1[..]);
                             let walks = spot_walks.borrow_mut().of(mx.id, cd.id, at, open, |pos| self.walk_own(cd, pos, at, 0.0));
-                            let mut spots: Vec<(f32, f32, f32)> = open
+                            let mut spots: Vec<(f32, f32, f32, f32)> = open
                                 .iter()
                                 .zip(walks.iter())
-                                .map(|(&(pos, metal, crew_done), &walk_s)| {
+                                .map(|(&(pos, metal, crew_done, takes), &walk_s)| {
                                     let by_order = mexes
                                         .iter()
                                         .filter(|(p, _)| p.d2(&pos) < r)
@@ -12048,6 +12048,7 @@ impl Brain {
                                         walk_s,
                                         metal * mx.extracts,
                                         by_order,
+                                        takes,
                                     )
                                 })
                                 .collect();
@@ -12071,11 +12072,11 @@ impl Brain {
                                 .filter(|d| d.is_finite() && *d <= h)
                                 .fold(free, f32::max);
                             let mut made_free: Vec<f32> = vec![order_end; out.builders];
-                            for (walk_s, gm, by_order) in spots {
+                            for (walk_s, gm, by_order, takes) in spots {
                                 // the plan's own constructor, when one is free before a new one would be out
                                 if let Some(c) = made_free.iter_mut().filter(|c| **c < free + each).min_by(|a, b| a.total_cmp(b)) {
                                     let done = *c + walk_s + tb;
-                                    let gain = (by_order - done).max(0.0);
+                                    let gain = ally_leaves(takes, done, by_order);
                                     let net = gm * eco.p_m * spot_held * gain - mx.value(ev);
                                     if net > 0.0 {
                                         *c = done;
@@ -12086,7 +12087,7 @@ impl Brain {
                                 }
                                 // one constructor per spot, made one after another, sent where it gains
                                 let done = free + each + walk_s + tb;
-                                let gain = (by_order - done).max(0.0);
+                                let gain = ally_leaves(takes, done, by_order);
                                 let lost = lab_m * each * eco.use_m * (1.0 - (free + each).min(h) / h);
                                 let net = gm * eco.p_m * spot_held * gain - paid - lost;
                                 if net > 0.0 {
@@ -14856,8 +14857,8 @@ impl Brain {
                 };
                 let again = (left - safe - back - tb).max(0.0);
                 let (spot_kept, spot_met) = Self::spot_odds(life, tb, left);
-                // (and on an ally's side only until the ally would take it, as the builder's job has it)
-                let spot_kept = spot_kept.min((takes - tt - tb).max(0.0));
+                // (and on an ally's side by the odds the ally leaves it free, as the builder's job has it)
+                let spot_kept = spot_kept.min(ally_leaves(takes, tt + tb, a.h));
                 let unheld = unheld_secs(stands_for, left - safe, won * again, towered || raid_at <= 0.0);
                 let kept = (safe + (left - safe) * held + (1.0 - held) * unheld).min(spot_kept);
                 let rebuild = if again > 0.0 {
@@ -16929,6 +16930,25 @@ impl Extractors {
     }
 }
 
+/// Of the seconds `from`..`to` from now, how many a free spot is worth to us when an ally is told to take it in `takes`
+/// (`Extractors::ally_takes`): each second counts by the odds `takes / (takes + s)` that it is still free then; all of
+/// them where no ally would take it, none where the ally takes it at once. What it brings after, the team has anyway.
+/// A cut at `takes` took the forecast for certain: v1a111 (4v4, Pinewood) team 3 read `ally=44 kept=0` at 2:11, its
+/// builder 3 s from the spot (2320,1488), turned away, and nobody built there all game. Over v1a106-111, 3,403 readings
+/// `kept=0`: an ally built by the time told in 24%, never in 50%
+pub(crate) fn ally_leaves(takes: f32, from: f32, to: f32) -> f32 {
+    if to <= from || !from.is_finite() {
+        return 0.0;
+    }
+    if !takes.is_finite() {
+        return to - from;
+    }
+    if takes <= 0.0 {
+        return 0.0;
+    }
+    takes * ((takes + to) / (takes + from)).ln()
+}
+
 /// Whose extractor stands on a spot (`ally_shares`)
 #[derive(Clone, Copy, PartialEq)]
 enum OnSpot {
@@ -17020,6 +17040,24 @@ mod ally_tests {
     fn an_allys_opening_spots_are_left_to_it() {
         assert_eq!(takes(0, 0), vec![f32::INFINITY, 0.0, 0.0]);
         assert!(takes(2, 40 * 30)[2] < 14.0);
+    }
+
+    // v1a111 team 3, 2:11: 44 s told, built in 146 s, 20 minutes to go after it. It was worth 0 and stood empty all game
+    #[test]
+    fn a_spot_an_ally_may_leave_is_worth_a_builder() {
+        let v = super::ally_leaves(44.0, 146.0, 1346.0);
+        assert!(v > 60.0 && v < 200.0, "{v}");
+    }
+
+    // the opposites: the ally's own opening spots stay worth nothing to us, one nobody takes counts whole, a sooner ally
+    // leaves us less, and nothing is gained after the end
+    #[test]
+    fn a_spot_the_ally_takes_at_once_is_left_to_it() {
+        assert_eq!(super::ally_leaves(0.0, 60.0, 1800.0), 0.0);
+        assert_eq!(super::ally_leaves(f32::INFINITY, 60.0, 1800.0), 1740.0);
+        assert!(super::ally_leaves(30.0, 60.0, 1800.0) < super::ally_leaves(300.0, 60.0, 1800.0));
+        assert_eq!(super::ally_leaves(300.0, 1800.0, 60.0), 0.0);
+        assert_eq!(super::ally_leaves(300.0, f32::INFINITY, f32::INFINITY), 0.0);
     }
 
     // and one taken by anybody is nobody's to wait for, and without allies nothing is
