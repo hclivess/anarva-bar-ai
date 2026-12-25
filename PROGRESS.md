@@ -7,10 +7,40 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-25: v1a108 lost at 19:10; extractor trips are called off on the way
+
+Pinewood Derby, four Legion against four Cortex BARb hard_aggressive, code c76bb1e. Spectator's page:
+`docs/spectator/v1a108.md`. Metal is plain metal cost.
+
+- **Result:** lost 31,168 metal, killed 8,934. The shortest of these team games but one (v1a101, 18:54).
+- **c76bb1e did not raise the count.** Extractors ours/theirs, v1a107 in brackets: 5:00 6/9 (7/9), 8:00 6/10 (6/10),
+  10:00 3/10 (7/10), 15:00 2/14 (4/10). All five outer frames begun were shot.
+- **Most trips are called off on the way.** New extractors chosen to 10:00: v1a108 34, of them 7 built, 25 turned to
+  something else, 2 builders dead. v1a107 22, 6 built, 16 turned.
+- **What calls them off:** 9 of the 25 "walk stopped" under a newly seen foe; of 7 of them read line by line, 5 had
+  `frame=0.00` (no frame stands), one a risk on its own, one the enemy's extractor there. The rest: replanned, or not traced.
+- **That forecast tells nothing apart** (v1a96-108, 350 trips that ended with a raider able to be there first, 237 built):
+  told no frame stands, 72% built (39 trips); told it stands, 60% (257). By the seconds open to a raid: under 15 s 83%,
+  15-30 72%, 30-60 68%, 60-120 58%, over 120 8%; about one lost per 130 s. Trips called off
+  are not in these figures.
+- **Fix** (`raid_comes`, econ.rs): the chance a raid comes in those seconds, at the rate ours are lost in this game, for the
+  frame and for the builder's risk, in the builder's job and in the lab's worth of a constructor. Their tower or defender at
+  the spot counts as there. Too fearful before for short waits, too hopeful for long ones; it goes both ways.
+- **Second fix** (`spots_before`): the time other builders need was worked out at the speed of walking constructors, so a
+  team with aircraft alone divided by nothing (`other=15770583040`, T3 2:14) and its Commander took every spot itself.
+- **Disproved:** that an ally reckoned to come first keeps the count down. It alone decided 10 refusals here, 7 of them
+  really ordered by the ally in time. (The spectator's page counts 42 of 58 refusals to 2:00 with an ally first: those spots
+  were refused for other reasons too.)
+- **v1a107's shared lab frame crawled** because the team building it had 1-2 extractors (about 4 metal/s) and paid from 3:00
+  to 20:00 also for a second Bot Lab, an Aircraft Plant and some 60 fighters. Here it was at 0.12 after 4:19 and shot. Open.
+- **Checked:** `frame_tests`, `stood_tests`, the comment gate; the new test fails without the fix. **Not run:** the full
+  tests, the gate, `perf_check`, a replay. Not yet judged in a game.
+
 ## 2026-12-25: why four teams had 4 extractors, and the fix
 
 Owner: "most importantly you ... had 4 extreactors for the entire team the whole game again" / "you will stop nothing with
-4 extractors". Measured on the picks of v1a104-107 and the losses of v1a96-107 (all real 4v4s). Not yet judged in a game.
+4 extractors". Measured on the picks of v1a104-107 and the losses of v1a96-107 (all real 4v4s). Judged in v1a108: the count did not
+rise (above).
 
 - **From 1:29 to 5:02 four teams finished no extractor** (v1a107), with open spots on their lists at a value of 0 or less;
   Wind Turbines worth about 0 went up instead. The same-map 1v1 winners have 5-6 extractors each at 5:00.

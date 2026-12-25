@@ -1,7 +1,7 @@
 //! The builder's mex jobs: kind `mex` of `JOB_KINDS`, weighed for each option in `Brain::jobs`.
 
 use crate::brain::Brain;
-use crate::brain::econ::{Eco, Pick, TimeOnDrop, energy_rate, exposure, frame_deal, unheld_secs};
+use crate::brain::econ::{Eco, Pick, TimeOnDrop, energy_rate, frame_deal, raid_comes, unheld_secs};
 use crate::brain::jobs::{JobCtx, Then};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
@@ -279,7 +279,7 @@ impl Brain {
                 // extractor 480 from home read below its cost and left the opening too, rs171 decide f=0).
                 let _m5 = TimeOnDrop::new(self, "mex.risk");
                 let other = if b.commander {
-                    self.other_builder_at(g, s.pos, bid, &free, self.con_build_secs(d))
+                    self.other_builder_at(g, s.pos, bid, &free, d.build_time)
                 } else {
                     f32::INFINITY
                 };
@@ -349,7 +349,9 @@ impl Brain {
                 // (f=7021-7876) with energy short and metal full (6:00: m=1611/1650 e=15/1600); the same-map winners'
                 // commander built Solars at home from 3:40 (57d1df6a, Hellontoast, 3:41-6:05, 5 Solars). Here its spot's
                 // record and its hold against their whole raid (above); the walk and where it stands are `com_risk_rel`'s
-                let risk = self.at_stake(g, eco, b) * ((1.0 - held_b) * exposure(reach, tt + tb)).max(spot_met);
+                // (the chance a raid comes while it walks and builds, not the time one could: `raid_comes`)
+                let comes = raid_comes(reach, tt + tb, stands_for, towered || f.guarded);
+                let risk = self.at_stake(g, eco, b) * ((1.0 - held_b) * comes).max(spot_met);
                 drop(_r4);
                 // a foe there before it is done meets the frame, not the extractor: its few hit points, and what of ours is in
                 // time for those (`spot_held` with the frame's health by then), as every other building's frame is weighed
@@ -362,7 +364,7 @@ impl Brain {
                 // (asked only of a spot whose metal is worth its cost with the frame standing: at any price of metal the
                 // others are a loss already)
                 let pays = gm * kept > paid + rebuild + (risk + idle) / eco.p_m.max(f32::EPSILON) + guard_m;
-                let (kept, paid, won_f) = frame_deal(kept, paid, d.value(ev), (reach, tt, tb), !towered && pays, || {
+                let (kept, paid, won_f) = frame_deal(kept, paid, d.value(ev), (reach, tt, tb), comes, !towered && pays, || {
                     let frame = crate::brain::FrameMeet::new(d.health, tt, tb, reach);
                     // an armed builder (the commander) fights for its own frame
                     if b.is_armed() {

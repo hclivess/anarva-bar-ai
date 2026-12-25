@@ -253,7 +253,7 @@ Cached per frame by a hash of the economy (rs108). What one more constructor add
 - **Energy jobs:** `lives x (useful x pe + (rate - useful) x e_floor) x left - cost - the constructor's value lost` (rs033).
 - **Extractor jobs** (open spots from `cv_open_spots`, econ.rs:7125): spots in bound order with an early stop; upgrades
   over weaker extractors. The same raid terms as a builder's extractor (raid_first, spot_held, retake, kept, rebuild),
-  the metal capped by `want x left + room`, the risk `constructor value x (1 - held) x exposure` (rs057, rs107, rs159).
+  the metal capped by `want x left + room`, the risk `constructor value x (1 - held) x raid_comes` (rs057, rs107, rs159).
   A spot is one job, of the kind worth most there (a Metal Extractor or a Twilight): a job of each kind, the schedule
   gave the new constructor the same spot twice (v1a02, 2026-12-08); a kind whose value at the straight line can't beat
   the spot's best is passed over without its walk. Both prices (face and the plan's) are worked out in the same pass.

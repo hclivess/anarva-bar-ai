@@ -169,6 +169,14 @@ died. `spot_odds` then gives, under that mean life, two values:
 
 `kept` is capped by the first.
 
+### The chance a raid comes while we build (`raid_comes`, econ.rs)
+
+`1 - e^(-(travel + build - reach) / mex_life)`: `reach` the seconds until a raider could be at the spot, `mex_life` how long an
+extractor of ours stands per loss in this game. Their tower or defender at the spot counts as there (`exposure`). It is the
+share of frames met (`frame_deal`) and of the builder's risk, for the builder and for the lab that would make one.
+Measured on v1a96-108: 83% of extractors built at under 15 s open to a raid, 72%, 68%, 58% (60-120 s), 8% beyond, whatever
+the frame forecast said; before, a raider that could come was read as there.
+
 ### A spot we don't hold (`unheld_secs`, `mex_life`, econ.rs)
 
 Once a raider could be there, the part of the time we don't hold a spot is not lost at once. An extractor there is

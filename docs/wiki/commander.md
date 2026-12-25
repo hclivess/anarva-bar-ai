@@ -133,7 +133,7 @@ An extractor job carries its own terms ([builders.md](builders.md)); for the com
   built no extractor all game).
 - **Its hold out there.** `held_b = spot_held` against `raid_by` over the time it is out: walk there, build, walk home
   (rs249 0:36: their whole army at once held it at its home share before their first lab was up; rs075 late in a game).
-- **Risk** = `stake x max((1 - held_b) x exposure(reach, travel + build), met)`, `met` the spot's own record. Risk and
+- **Risk** = `stake x max((1 - held_b) x raid_comes(reach, travel + build), met)`, `met` the spot's own record. Risk and
   idle time go back to metal (`/ pM`) before the price, or pM counts twice (rs269 f=6285: `risk=2058` against 1352 metal
   kept, every free middle spot below zero).
 

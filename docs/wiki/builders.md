@@ -249,7 +249,7 @@ reach  = min(their raider's arrival, foe_reach)
 held_b = constructor: its own hold at the spot (a hidden extractor, its builder seen, rs111);
          commander: the hold against whatever of theirs reaches the spot before it is home again (raid_by over the walk
          out, the build and the walk back; rs075, rs249)
-risk   = at_stake(builder) x max((1 - held_b) x exposure(reach, travel + build), met)      (rs038, rs182)
+risk   = at_stake(builder) x max((1 - held_b) x raid_comes(reach, travel + build), met)    (rs038, rs182, v1a108)
 idle   = an upgrade's lost output while the old one is replaced
 ge     = energy_flow: the upkeep is met by building energy, priced only until that producer stands (rs179)
 cost   = paid + rebuild + (risk + idle) / pM + guard_m   (risk is priced in metal once, rs269)

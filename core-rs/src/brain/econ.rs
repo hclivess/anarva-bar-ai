@@ -23,6 +23,20 @@ pub(crate) fn exposure(reach: f32, busy: f32) -> f32 {
     ((busy - reach).max(0.0) / busy.max(f32::EPSILON)).min(1.0)
 }
 
+/// The chance a raid comes to a building place before a job there is done: a raider could be there `reach` seconds from now,
+/// the job takes `busy`, and ours have stood `life` seconds each this game before they came for one (`Brain::mex_life`).
+/// `there`: theirs stand at it already, so every second is under fire.
+/// That a raider could be there was read as its being there: over v1a96-v1a108 (13 real 4v4s) 350 extractor trips ended with
+/// a raider able to come first, 237 built; those told that no frame would stand were built 72% of the time, those told it
+/// would, 60%. By the seconds they stood open to a raid it is 83% (under 15 s), 72%, 68%, 58% (60-120 s) and 8%, about one
+/// lost per 130 s. v1a108 T0 #26874 turned back 64 s into a 75 s walk at `frame=0.00`; 7 of 34 trips to 10:00 built
+pub(crate) fn raid_comes(reach: f32, busy: f32, life: f32, there: bool) -> f32 {
+    if there || life <= 0.0 {
+        return exposure(reach, busy);
+    }
+    1.0 - (-(busy - reach).max(0.0) / life).exp()
+}
+
 /// The ground a commander seeing `los` sweeps in `secs` where the unseen raid can already be: all within its sight, at the pace
 /// the two close, `own` the commander's. A raid that can be anywhere is met by the share of its ground swept (`raid_met`),
 /// not at every place
@@ -1496,18 +1510,18 @@ mod foe_way_tests {
 }
 
 /// What a spot's yield `kept` and its extractor's cost `paid` come to when a raider is there `reach` seconds from now, the
-/// builder in `tt` and the build takes `tb`: a raider there before the frame is done meets the frame, and only the share
-/// `holds` of them stands, one that dies costing what went in by then. (yield, cost, share that stands.) `worth`: whether
+/// builder in `tt` and the build takes `tb`: a raider there before the frame is done meets the frame with chance `comes`
+/// (`raid_comes`), and only the share `holds` of those met stands, one that dies costing what went in by then. (yield, cost, share that stands.) `worth`: whether
 /// the spot pays with its frame standing; at any price of metal the others are a loss already, so nothing is asked of
 /// them. One reading for the builder that goes (`job_mex`) and the lab that would make another builder (`weigh_spot`):
 /// v1a88 (Comet Catcher, 1v2) f=27814, the lab counted 73 open spots as jobs and bought a Construction Bot with 15
 /// builders standing spare, each of which refused those spots at `frame=0.00 kept=0`
-pub(super) fn frame_deal(kept: f32, paid: f32, value: f32, (reach, tt, tb): (f32, f32, f32), worth: bool, holds: impl FnOnce() -> f32) -> (f32, f32, f32) {
+pub(super) fn frame_deal(kept: f32, paid: f32, value: f32, (reach, tt, tb): (f32, f32, f32), comes: f32, worth: bool, holds: impl FnOnce() -> f32) -> (f32, f32, f32) {
     if !worth || reach >= tt + tb {
         return (kept, paid, 1.0);
     }
     let done = ((reach - tt) / tb.max(f32::EPSILON)).clamp(0.0, 1.0);
-    let w = holds();
+    let w = 1.0 - comes * (1.0 - holds());
     (kept * w, paid * w + value * done * (1.0 - w), w)
 }
 
@@ -1536,9 +1550,16 @@ fn first_nearer(open: &[Vec3], from: Vec3, at: Vec3) -> usize {
     open.iter().filter(|p| from.d2(p) < d).count()
 }
 
+/// The seconds a builder of `speed` is at the `n` open spots it builds first, each of build time `work`: at its own speed, a
+/// Construction Aircraft's too. At the speed of our walking constructors a team with aircraft alone divided by nothing: v1a108
+/// T3 2:14 `other=15770583040`, twice that one spot further, so its Commander was to build every spot itself
+fn spots_before(n: usize, work: f32, speed: f32) -> f32 {
+    n as f32 * work / speed.max(f32::EPSILON)
+}
+
 #[cfg(test)]
 mod stood_tests {
-    use super::{first_nearer, stood_per_loss, unheld_secs};
+    use super::{first_nearer, spots_before, stood_per_loss, unheld_secs};
     use crate::game::Vec3;
 
     // v1a107 T0 1:41: two extractors stood some 80 s, none lost, nothing of ours at the spot: its 75 metal is repaid
@@ -1565,25 +1586,47 @@ mod stood_tests {
         let open = [at(100.0), at(500.0), at(900.0)];
         assert_eq!(first_nearer(&open, at(0.0), at(900.0)), 2);
         assert_eq!(first_nearer(&open, at(0.0), at(100.0)), 0);
+        // at its own speed (an aircraft's 50), and one that builds faster is there sooner
+        assert_eq!(spots_before(2, 1800.0, 50.0), 72.0);
+        assert!(spots_before(2, 1800.0, 90.0) < spots_before(2, 1800.0, 50.0));
     }
 }
 
 #[cfg(test)]
 mod frame_tests {
-    use super::frame_deal;
+    use super::{frame_deal, raid_comes};
 
     // the raider is there 5 s after the builder, 10 s before the extractor stands, and nothing of ours holds the frame
     #[test]
     fn a_spot_whose_frame_a_raider_shoots_down_yields_nothing() {
-        assert_eq!(frame_deal(400.0, 60.0, 60.0, (25.0, 20.0, 15.0), true, || 0.0), (0.0, 20.0, 0.0));
+        assert_eq!(frame_deal(400.0, 60.0, 60.0, (25.0, 20.0, 15.0), 1.0, true, || 0.0), (0.0, 20.0, 0.0));
+    }
+
+    // v1a108 T0 #26874: 11 s from its spot, 20 s to build, a Thug 5 s from it by the clock and none at it: ours stood some
+    // 400 s each, so the walk is not thrown away
+    #[test]
+    fn a_raider_that_could_come_is_not_one_that_is_there() {
+        let comes = raid_comes(5.0, 31.0, 400.0, false);
+        let (kept, paid, _) = frame_deal(400.0, 60.0, 60.0, (5.0, 11.0, 20.0), comes, true, || 0.0);
+        assert!(kept > 350.0 && paid <= 60.0, "{kept} {paid}");
+    }
+
+    // the opposites: theirs at the spot shoot all the while, and a place long open to a raid, or where ours fall in
+    // seconds, is met
+    #[test]
+    fn one_that_is_there_or_has_long_to_come_is_met() {
+        assert_eq!(raid_comes(0.0, 31.0, 400.0, true), 1.0);
+        assert!(raid_comes(5.0, 31.0, 10.0, false) > 0.9);
+        assert!(raid_comes(20.0, 420.0, 130.0, false) > 0.9);
+        assert_eq!(raid_comes(35.0, 31.0, 130.0, false), 0.0);
     }
 
     // the opposites: one that comes after the extractor stands takes nothing and asks nothing, and a frame we hold is whole
     #[test]
     fn a_spot_built_before_the_raider_comes_keeps_its_yield() {
-        assert_eq!(frame_deal(400.0, 60.0, 60.0, (35.0, 20.0, 15.0), true, || unreachable!()), (400.0, 60.0, 1.0));
-        assert_eq!(frame_deal(400.0, 60.0, 60.0, (f32::INFINITY, 20.0, 15.0), true, || unreachable!()), (400.0, 60.0, 1.0));
-        assert_eq!(frame_deal(400.0, 60.0, 60.0, (25.0, 20.0, 15.0), true, || 1.0), (400.0, 60.0, 1.0));
+        assert_eq!(frame_deal(400.0, 60.0, 60.0, (35.0, 20.0, 15.0), 1.0, true, || unreachable!()), (400.0, 60.0, 1.0));
+        assert_eq!(frame_deal(400.0, 60.0, 60.0, (f32::INFINITY, 20.0, 15.0), 1.0, true, || unreachable!()), (400.0, 60.0, 1.0));
+        assert_eq!(frame_deal(400.0, 60.0, 60.0, (25.0, 20.0, 15.0), 1.0, true, || 1.0), (400.0, 60.0, 1.0));
     }
 }
 
@@ -5414,7 +5457,8 @@ impl Brain {
         .map(|(t, i)| (made[i].0.id, t, made[i].3))
     }
 
-    /// How long our constructor takes to build `d`: the quickest builder of what our labs (or the commander's labs) make
+    /// How long our constructor takes to build `d`: the quickest builder of what our labs (or the commander's labs) make,
+    /// aircraft too: without them a team with an Aircraft Plant alone had no builder and divided by nothing (`spots_before`)
     pub(crate) fn con_build_secs(&self, d: &Def) -> f32 {
         let com = self.def(self.our_com);
         let labs: Vec<&Def> = {
@@ -5441,7 +5485,7 @@ impl Brain {
             .iter()
             .flat_map(|l| l.options.iter().filter_map(|&u| self.def(u)))
             .filter(|u| {
-                u.builder && u.mobile && !u.commander && !u.flies && u.options.contains(&d.id)
+                u.builder && u.mobile && !u.commander && u.options.contains(&d.id)
             })
             .map(|u| u.build_speed)
             .fold(0.0, f32::max);
@@ -5454,7 +5498,8 @@ impl Brain {
     ///   another. Counted by its walk alone, a constructor at work elsewhere had every spot of the map: v1a107 (Pinewood
     ///   Derby, 4v4), of 47 extractors the commanders left to another by 12:00, 6 were ever gone to; the four teams had 4
     ///   extractors from 10:00 to 15:00
-    pub(crate) fn other_builder_at(&self, g: &Game, at: Vec3, me: i32, open: &[Vec3], each: f32) -> f32 {
+    /// `work`: the build time of what goes on each of them
+    pub(crate) fn other_builder_at(&self, g: &Game, at: Vec3, me: i32, open: &[Vec3], work: f32) -> f32 {
         let have = self
             .world
             .own
@@ -5471,7 +5516,7 @@ impl Brain {
                                 .map_or(0.0, |x| (x.cost_m / q.spend - seconds(g.frame - q.job_frame)).max(0.0)),
                             _ => 0.0,
                         };
-                        busy + first_nearer(open, q.pos, at) as f32 * each + self.walk_own(d, q.pos, at, 0.0)
+                        busy + spots_before(first_nearer(open, q.pos, at), work, d.build_speed) + self.walk_own(d, q.pos, at, 0.0)
                     })
             })
             .fold(f32::INFINITY, f32::min);
@@ -14824,8 +14869,10 @@ impl Brain {
                 // (`frame_deal`). A spot worth nothing even without it was passed over at its bound
                 let raw = s.metal * (d.extracts - ox);
                 let frame = reach.map(|r| (r, tt, tb)).filter(|_| !towered);
+                // (their gun or defenders there have come already; else the chance one comes, as the builder reckons it)
+                let comes = |r: f32| raid_comes(r, tt + tb, stands_for, towered || raid_at <= 0.0);
                 let (kept, paid, _) = frame.map_or((kept, d.value(ev), 1.0), |t| {
-                    frame_deal(kept, d.value(ev), d.value(ev), t, true, || {
+                    frame_deal(kept, d.value(ev), d.value(ev), t, comes(t.0), true, || {
                         let met = crate::brain::FrameMeet::new(d.health, tt, tb, t.0);
                         self.frame_held_memo(s.pos, d, &raid, en_raid, whole, met)
                     })
@@ -14834,7 +14881,7 @@ impl Brain {
                 // the spot's record is what happened with whatever guard we had: not discounted by the hold again (rs182)
                 let risk = cv.value(ev)
                     * ((1.0 - held)
-                        * exposure(reach.map_or(raid_at, |r| r.min(raid_at)), tt + tb))
+                        * comes(reach.map_or(raid_at, |r| r.min(raid_at))))
                     .max(spot_met);
                 let lost = risk.max(cv.value(ev) * (1.0 - lives(tt + tb)));
                 let got = self.ask_worth(a, m, tt + tb, left, p_m);
