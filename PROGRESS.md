@@ -10,7 +10,20 @@ and [TACTICS.md](TACTICS.md).
 ## 2026-12-26: a hunt counts the foes its way passes; v1a151 lost at 22:24
 
 **v1a151** (Angel Crossing, our 4 Armada v 4 Cortex `BARb:hard_aggressive`, code 01e3ebd): LOST at 22:24 (f=40325). The
-faults, by metal, are in [docs/spectator/v1a151.md](docs/spectator/v1a151.md).
+faults, by metal, from [docs/spectator/v1a151.md](docs/spectator/v1a151.md) (lost 81,380, killed 14,497; to 20:00 the most lost
+and the least killed of the five games on this map; extractors 26 to 17 between 8:00 and 12:00, theirs 26 to 45; first
+upgrade 11:33, 19 ordered, 7 built, 6 lost):
+
+1. buildings lost with the bases 25,683, 15,172 of it after 18:00;
+2. constructors 15,540: all 97 built were lost, the walks told 45.6 deaths, 65 came;
+3. fighters whose hunt was priced without foes we knew of 15,398 (told 2,622, there 4,859 at the middle). Of these 94, 59 died
+   after their hunt had ended, about 21 s later: a better price alone doesn't reach them;
+4. Commanders told to `stay` till dead 10,800;
+5. posts too weak and fighters swapped 9,411.
+
+**What 01e3ebd did there** (one game, no verdict): 104 hunts called off, 349 hunters let go, each with a post sent; 42 foes
+(6,061) died round those posts within 60 s, 74 of our fighters (11,916) too. Nobody came to 31 posts, a stronger force to 33.
+**Its fault: fighters went hunt, post, hunt within 60 s 204 times, against 12 in v1a150**; 189 of the 349 reached the post.
 
 **The fault worked on: hunts sent into a much bigger force than told.** Asked of v1a145, 147, 148 and 150, by replaying each
 team with a dump of every foe it knew of every 5 s, set beside where its hunters died:
