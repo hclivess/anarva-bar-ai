@@ -637,13 +637,40 @@ def fallback(run, per, teams, n_anv):
 _RANGE = {}  # unit name -> its longest weapon's range, from the deep capture's weapon defs (read once)
 
 
+def stockpiled(folder):
+    """The weapons fired from a stock of missiles built one by one (nuclear and anti-nuclear missiles, Juno...), named as
+    the deep capture names them, `<unit>_<weapon>`, from the game's own unit files. They hold no ground by standing there:
+    an anti-nuke's missile has a range of 72,000, and one covered the whole map (v1a164, 2026-12-26)."""
+    out = set()
+    for at, _, files in os.walk(folder):
+        for fn in files:
+            if not fn.endswith(".lua"):
+                continue
+            with open(os.path.join(at, fn), encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+            if "stockpile" not in text:
+                continue
+            path = []   # the tables we are inside of
+            for line in text.splitlines():
+                m = re.match(r"\s*\[?[\"']?(\w+)[\"']?\]?\s*=\s*\{", line)
+                if re.match(r"\s*stockpile\s*=\s*(true|1)\b", line) and "weapondefs" in path:
+                    out.add(f"{fn[:-4]}_{path[path.index('weapondefs') + 1]}")
+                opened, shut = line.count("{"), line.count("}")
+                path += ([m.group(1)] if m else []) + ["{"] * (opened - bool(m))
+                if shut:
+                    del path[-shut:]
+    return out
+
+
 def ranges():
+    """Each unit def's longest gun, by name; weapons that hit nothing and missiles from a stock (`stockpiled`) left out."""
     if not _RANGE:
         db = deepdb()
         if db:
-            for n, r in db.execute("SELECT unit, MAX(range) FROM weapondefs WHERE damage > 0 GROUP BY unit"):
-                if (r or 0) > 0:
-                    _RANGE[n] = float(r)
+            stock = stockpiled(os.path.join(ROOT, "ref", "game", "units"))
+            for n, w, r in db.execute("SELECT unit, weapon, range FROM weapondefs WHERE damage > 0"):
+                if (r or 0) > 0 and w not in stock:
+                    _RANGE[n] = max(_RANGE.get(n, 0.0), float(r))
             db.close()
         _RANGE.setdefault("", 0.0)
     return _RANGE
@@ -760,7 +787,8 @@ def coverage(run, pts, sd):
     towers" / "add Area covered: Radars/Sonars" / "add jammer coverage too (from both units and jammer buildings) and
     plasma shield coverage, antinuke coverage and any other coverages"), from the unit history every 5 s
     (live_units_hist.txt or the deep capture), finished units only:
-      cov, cov_u, cov_t  the longest weapon range of an armed unit or tower, of a mobile one, of a tower
+      cov, cov_u, cov_t  map control (owner, 2026-12-26: "SUM OF ALL RANGE COVERED BY UNITS AS A PERCENTAGE OF THE WHOLE
+                         MAP (WITHOUT OVERLAP)"): the longest gun of an armed unit or tower, of a mobile one, of a tower
                          (weapondefs in runs/replays_deep.db)
       cov_<reach>        each reach of REACH (sensors()): radar, jammers (units and buildings alike), seismic, sight,
                          air sight, plasma shields, anti-nuke, anti-air, as a share of the map; sonar and sonar jammers
@@ -1417,11 +1445,17 @@ def winner_built(mapn):
 _WP = Kept(12)
 
 
+TEAMGAME = "our %d teams are added up here, and a 1v1 winner is one player: nothing fair to compare with"
+
+
 def winners(run):
     """Each same-map 1v1 winner's own minute-by-minute economy and army, to draw beside ours: {which, players: [{player,
     replay, seconds, rows: [[t, metal income, energy income, army metal, defence metal, extractors], ...]}]}
-    (runs/replays.db stats). Empty, and `which` says so, on a map the library has no 1v1 on."""
-    mapn = mapname(run)
+    (runs/replays.db stats). Empty, and `which` says so, on a map the library has no 1v1 on, and in a team game: four
+    teams added up stood beside one player there (2026-12-26)."""
+    mapn, mates = mapname(run), len(sides(setup(run))["us"]["teams"])
+    if mates > 1:
+        return {"which": TEAMGAME % mates, "players": []}
     ws = same_map(mapn)
     if (mapn, ws) not in _WP:
         out, db = [], replaydb() if ws else None
@@ -1436,9 +1470,42 @@ def winners(run):
     return _WP[mapn, ws]
 
 
+_TRACKED = Kept(8)   # run -> [bytes of its track read, the deaths in them]
+
+
+def track_deaths(run):
+    """Every death the recorder wrote (`D` rows of live_track.txt, from v1a163 on), as [frame, team, code, x, z, built %,
+    killer's team or None, killer's kind], or None where the game has no track. A running game's file is read on from
+    where the last look ended, whole lines only."""
+    p = os.path.join(RUNS, *(run or "-").split("/"), "g00", "LuaUI", "Config", "live_track.txt")
+    try:
+        size = os.path.getsize(p)
+    except OSError:
+        return None
+    at, rows = _TRACKED.get(run) or (0, [])
+    if size < at:   # played again under its name
+        at, rows = 0, []
+    if size > at:
+        with open(p, "rb") as fh:
+            fh.seek(at)
+            new = fh.read()
+        new = new[:new.rfind(b"\n") + 1]
+        rows = list(rows)
+        for line in new.split(b"\n"):
+            if line.startswith(b"D\t"):
+                c = line.decode("utf-8", "replace").rstrip("\r").split("\t")
+                if len(c) >= 11:
+                    rows.append([int(c[1]), int(c[3]), c[4], int(c[5]), int(c[6]), int(c[7]),
+                                 int(c[9]) if c[9].isdigit() else None, c[10]])
+        _TRACKED[run] = (at + len(new), rows)
+    return rows
+
+
 def deaths(run, sd, P):
     """Every unit killed, as [t, side, code, name, x, z, metal]: the story's names and places. From the deep capture where
-    the game has one (d_unit: who died where, by whom). Else from the unit snapshots, which carry no unit ids: a kind
+    the game has one (d_unit: who died where, by whom), else from the recorder's own rows (`track_deaths`): finished
+    units a foe killed (owner, 2026-12-26: "FIX THE PAGE SHOWING WRONG EXTRACTORS VALUES ETC"; v1a164 at 40:50 the guess
+    below named 173 constructors, 156 had been killed). Else guessed from the unit snapshots, which carry no unit ids: a kind
     fewer than 5 s before has lost that many, the ones farthest from any of that kind that are new to their place. A
     building replaced on its spot is not a loss, and no more are named in 10 s than the harness counted killed (`lost_n`):
     those nearest the enemy, since what we take down ourselves goes too. Pairing each unit with one 5 s later named 1,840
@@ -1457,6 +1524,11 @@ def deaths(run, sd, P):
         db.close()
     if got is not None:
         return got
+    rows = track_deaths(run)
+    if rows:
+        return [[round(f / 30, 1), side[t], d, names.get(d, d), x, z, round(F.get(d, F[""])["cost"])]
+                for f, t, d, x, z, built, kt, kind in rows
+                if built >= 100 and t in side and (side.get(kt, side[t]) != side[t] or kt is None and kind[0] == "~")]
     H = history(run)
     K = H["kinds"]
 
@@ -1659,28 +1731,38 @@ def story(run, D, dead):
 
 
 def problems(D, dead, F, opp):
-    """What cost us the most metal, the largest first: {what, metal, why, t}. Each is a count of metal lost, thrown away or
-    never earned, so they can be ranked; they overlap (a tower lost in a fight is in both) and are not to be summed."""
+    """What cost us the most metal, the largest first: {what, metal, why, t, them, them_why}. Each is a count of metal lost,
+    thrown away or never earned, so they can be ranked; they overlap (a tower lost in a fight is in both) and are not to be
+    summed. `them` is the same count for the enemy (owner, 2026-12-26: "ALSO SHOW THIS COMPARED TO ENEMY TEAM"), None where
+    theirs isn't known."""
     P, sd, out = D["pts"], D["sides"], []
     end = P[-1]["t"]
     for f in F:
         net = f["us"] - f["them"]
         if net > 0:
-            out.append({"what": f"A lost fight {f['area']}".strip() + f" at {mmss(f['t0'])}", "metal": net, "t": f["t0"],
-                        "why": f"{f['us']:,} metal lost for {f['them']:,} killed" + (f": {f['lost_us']}" if f["lost_us"] else "")})
-    last = {}
-    for t, team, code, name, _hp, metal in D.get("dmg") or []:
-        if D["of"].get(team) == "them" and t <= end:
-            e = last.setdefault(name, {})
-            if metal > 0 and "t" not in e:
-                e["t"] = t
-            e[team] = metal
-    if last:
+            out.append({"what": f"A lost fight {f['area']}".strip() + f" at {mmss(f['t0'])}", "t": f["t0"],
+                        "why": f"{f['us']:,} metal lost for {f['them']:,} killed" + (f": {f['lost_us']}" if f["lost_us"] else ""),
+                        "metal": f["us"], "them": f["them"], "them_why": f["lost_them"]})
+
+    def deadliest(sk):
+        last = {}
+        for t, team, code, name, _hp, metal in D.get("dmg") or []:
+            if D["of"].get(team) == sk and t <= end:
+                e = last.setdefault(name, {})
+                if metal > 0 and "t" not in e:
+                    e["t"] = t
+                e[team] = metal
+        if not last:
+            return None
         name, e = max(last.items(), key=lambda x: sum(v for k, v in x[1].items() if k != "t"))
         m = round(sum(v for k, v in e.items() if k != "t"))
-        if m > 0 and name not in ("-", "?"):
-            out.append({"what": f"{name} did the most damage to us", "metal": m, "t": e.get("t", 0),
-                        "why": f"{m:,} metal of damage, first at {mmss(e.get('t', 0))}"})
+        return (name, m, e.get("t", 0)) if m > 0 and name not in ("-", "?") else None
+    worst, best = deadliest("them"), deadliest("us")
+    if worst:
+        name, m, t = worst
+        out.append({"what": f"{name} did the most damage to us", "metal": m, "t": t,
+                    "why": f"{m:,} metal of damage, first at {mmss(t)}", "them": best[1] if best else None,
+                    "them_why": f"our {best[0]} did the most to them" if best else ""})
     W = (D.get("winners") or {}).get("players") or []
     short = mins = 0
     first = None
@@ -1697,17 +1779,29 @@ def problems(D, dead, F, opp):
             first = p["t"] if first is None else first
     if short:
         out.append({"what": "Metal income under every same-map winner's", "metal": round(short), "t": first,
-                    "why": f"for {mmss(mins)} of the game, first at {mmss(first)}, against {D['winners']['which']}"})
+                    "why": f"for {mmss(mins)} of the game, first at {mmss(first)}, against {D['winners']['which']}", "them": None, "them_why": ""})
     ex = P[-1]["us"].get("m_excess") or 0
     if ex >= 1:
         t = next((p["t"] for p in P if (p["us"].get("m_excess") or 0) >= 1), end)
-        out.append({"what": "Metal thrown away with full stores", "metal": round(ex), "t": t, "why": f"first at {mmss(t)}"})
+        out.append({"what": "Metal thrown away with full stores", "metal": round(ex), "t": t, "why": f"first at {mmss(t)}",
+                    "them": round(P[-1]["them"].get("m_excess") or 0), "them_why": ""})
     T = deffacts()
-    for what, is_it in (("extractors", _is_mex), ("constructors", lambda n: T.get(n, T[""])["builder"] and not T[n]["static"] and not re.match(r"(arm|cor|leg)com", n))):
-        ds = [d for d in dead if d[1] == "us" and d[0] <= end and is_it(d[2])]
+
+    def group(n):
+        f = T.get(n, T[""])
+        return "commander" if re.match(r"(arm|cor|leg)com", n) else "extractor" if _is_mex(n) else "building" if f["static"] else \
+            "constructor" if f["builder"] else "fighter" if f["armed"] else "other unit"
+    lost = {}
+    for d in dead:
+        if d[0] <= end:
+            lost.setdefault(group(d[2]), {}).setdefault(d[1], []).append(d)
+    named = {"commander": "Commander", "building": "other building", "other unit": "unarmed unit"}
+    for g, by in lost.items():
+        ds, foes, what = by.get("us", []), by.get("them", []), named.get(g, g)
         if ds:
-            out.append({"what": f"{len(ds)} {what if len(ds) > 1 else what[:-1]} lost", "metal": sum(d[6] for d in ds), "t": ds[0][0],
-                        "why": f"first at {mmss(ds[0][0])}"})
+            out.append({"what": f"{len(ds)} {what}{'s' if len(ds) > 1 else ''} lost", "metal": sum(d[6] for d in ds), "t": ds[0][0],
+                        "why": f"first at {mmss(ds[0][0])}", "them": sum(d[6] for d in foes),
+                        "them_why": f"{len(foes)} of theirs" + (f", first at {mmss(foes[0][0])}" if foes else "")})
     out.sort(key=lambda p: -p["metal"])
     return out
 
@@ -1722,13 +1816,23 @@ def movetypes():
     return _MV
 
 
-def issue_measures(run, text, rows, result, sd):
+EACH_TEAMS = ("dup_labs", "labs", "energy_before_lab", "mex_first_min", "mex_count")   # a player's own opening
+
+
+def issue_measures(run, text, rows, result, sd, built=None):
     """What the run shown says on each ask of the issues opened by hand (docs/issues_manual.json; owner, 2026-12-08:
     "transfer a visualisation of them to the web interface? you are ignoring everything otherwise or regressing"): per
-    measure key, {"v": what this game did, "ok": True/False/None (None: no verdict from one game)}. Our side only (team 0's
-    `[ANV] built`); the same-map winners where the database has the same fact."""
+    measure key, {"v": what this game did, "ok": True/False/None (None: no verdict from one game)}. Our side only (its
+    `[ANV] built` lines); the same-map winners where the database has the same fact. In a team game the opening and the
+    labs are told team by team (`EACH_TEAMS`: four teams' first labs read as "the same twice"), the rest for our teams
+    together, and no 1v1 winner stands beside either (v1a165, 2026-12-26). `built`: one team's own, for that."""
     T, MV, names, ud = techdefs(), movetypes(), unit_names(run), deffacts()
-    built = [(int(t), u) for u, t in as_log(text).all(r"\[ANV\] built (\S+) t=(\d+)s", "ANV")]
+    mates = {}
+    if built is None:
+        told = as_log(text).all(r"\[ANV\] built (\S+) t=(\d+)s(?: @t(\d+))?", "ANV")
+        built = [(int(t), u) for u, t, _ in told]
+        for u, t, who in told:
+            mates.setdefault(who, []).append((int(t), u))
     mm = lambda s: f"{s // 60}:{s % 60:02d}"  # noqa: E731
     first = lambda f: next(((t, u) for t, u in built if f(u)), None)  # noqa: E731
     count = lambda f: sum(1 for _, u in built if f(u))  # noqa: E731
@@ -1791,7 +1895,7 @@ def issue_measures(run, text, rows, result, sd):
                               if cs else "sight coverage not recorded"), "ok": None}
     # against the same-map winners where they built the same thing: each winner's first one (or "none in their m:ss
     # game"), and the verdict: ours no later than the latest winner who did, none at all when every winner built one
-    ws, which = winner_built(mapname(run))
+    ws, which = winner_built(mapname(run)) if len(sd["us"]["teams"]) < 2 else ([], "")
     is_t2mex = lambda u: is_mex(u) and T.get(u, (1,))[0] >= 2  # noqa: E731
     is_radar = lambda u: bool(d(u).get("static") and d(u).get("radar", 0) > 0 and not d(u).get("fac"))  # noqa: E731
     is_scout = lambda u: bool(d(u) and not d(u).get("static") and not d(u).get("builder")  # noqa: E731
@@ -1807,6 +1911,15 @@ def issue_measures(run, text, rows, result, sd):
         ours = next((t for t, u in built if f(u)), None)
         if did:
             out[k]["ok"] = ours is not None and ours <= max(did)
+    if len(mates) > 1:
+        each = {who: issue_measures(run, text, rows, result, sd, mates[who]) for who in sorted(mates)}
+        for k, m in out.items():
+            if k in EACH_TEAMS:
+                oks = [e[k]["ok"] for e in each.values()]
+                out[k] = {"v": " | ".join(f"team {who}: {e[k]['v']}" for who, e in each.items()),
+                          "ok": None if None in oks else all(oks)}
+            elif k != "result":
+                m["v"] += f" (our {len(mates)} teams together)"
     return out
 
 
@@ -1947,6 +2060,8 @@ def topics(run, sd):
     with the enemy (v1a164 26:35, 4v4: "13 vs 76 extractors" on the page, 37 against 49 on the map)."""
     H, F = history(run), deffacts()
     W, spots, which = winner_topics(mapname(run))
+    if len(sd["us"]["teams"]) > 1:   # one player's extractors are no measure of four teams' (as in `winners`)
+        W, which = [], TEAMGAME % len(sd["us"]["teams"])
     kinds, ours = H["kinds"], tuple(sd["us"]["teams"])
 
     def look(i):

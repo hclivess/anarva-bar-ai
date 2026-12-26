@@ -672,6 +672,86 @@ class LivePage(unittest.TestCase):
             t = self.live.topics(run, sd)
             self.assertEqual([t[s]["mex_held"][-1][1] for s in ("us", "them")], [us, them])
 
+    def facts(self):
+        """The facts of the few unit defs these tests lose, in place of the deep capture's"""
+        got = {n: dict(tl=1, fac=False, static=st, builder=b, armed=a, air=False, radar=0, sight=0, range=0, cost=c, speed=0, move="")
+               for n, st, b, a, c in (("", False, False, False, 0), ("legmex", True, False, False, 50),
+                                      ("legcom", False, True, True, 2700), ("corak", False, False, True, 60))}
+        self.swap("deffacts", lambda: got)
+
+    def test_losses_are_the_recorded_ones(self):
+        """owner, 2026-12-26: "FIX THE PAGE SHOWING WRONG EXTRACTORS VALUES ETC": the losses were guessed from two looks at
+        the units, though the recorder writes each death. Only finished units a foe killed count: not one of ours taken
+        down by ourselves, not a frame, not one nobody hit; one named by its last hit alone (`~`) does. The enemy's stand
+        beside ours ("ALSO SHOW THIS COMPARED TO ENEMY TEAM")."""
+        self.facts()
+        run = self.play("losses")
+        track = self.path(run, "LuaUI", "Config", "live_track.txt")
+        self.put(track, "F\t30\n"
+                 "D\t600\t1\t0\tlegmex\t900\t1200\t100\t9\t1\tcorak\n"
+                 "D\t660\t2\t0\tlegmex\t900\t1200\t100\t-\t-\t~corak\n"
+                 "D\t690\t3\t0\tlegmex\t900\t1200\t40\t9\t1\tcorak\n"
+                 "D\t720\t4\t0\tlegmex\t900\t1200\t100\t8\t0\tlegcom\n"
+                 "D\t750\t5\t0\tlegmex\t900\t1200\t100\t-\t-\t-\n"
+                 "D\t780\t9\t1\tcorak\t900\t1200\t100\t8\t0\tlegcom\n"
+                 "D\t810\t10\t1\tlegmex\t900\t1200\t100\t8\t0\tlegcom\nD\t840\t1")
+        D = self.seen(run)
+        self.assertEqual([[d[0], d[1], d[2], d[6]] for d in D["deaths"]],
+                         [[20, "us", "legmex", 50], [22, "us", "legmex", 50], [26, "them", "corak", 60], [27, "them", "legmex", 50]])
+        row = [p for p in D["story"]["problems"] if "extractor" in p["what"]]
+        self.assertEqual([(p["what"], p["metal"], p["them"]) for p in row], [("2 extractors lost", 100, 50)])
+        with open(track, "a", encoding="utf-8") as fh:   # a running game: the half-written line is read once it is whole
+            fh.write("1\t0\tlegmex\t900\t1200\t100\t9\t1\tcorak\n")
+        self.assertEqual(len(self.live.track_deaths(run)), 8)
+
+    def test_a_stockpiled_missile_covers_no_ground(self):
+        """v1a164, 2026-12-26: an anti-nuke's missile, 72,000 far, made its side hold the whole map. The weapon fired from a
+        stock is left out; the same unit's gun, and a unit without a stock, keep their range."""
+        import sqlite3
+        db = sqlite3.connect(os.path.join(self.runs, "replays_deep.db"))
+        db.execute("CREATE TABLE weapondefs (unit, weapon, range, damage)")
+        db.executemany("INSERT INTO weapondefs VALUES (?, ?, ?, ?)", (
+            ("armx", "armx_rocket", 72000, 500), ("armx", "armx_gun", 300, 20), ("army", "army_rocket", 900, 50)))
+        db.commit()
+        db.close()
+        for unit, stock in (("armx", "\t\t\t\tstockpile = true,\n"), ("army", "")):
+            self.put(os.path.join(self.live.ROOT, "ref", "game", "units", "a", unit + ".lua"),
+                     "return {\n\t%s = {\n\t\tweapondefs = {\n\t\t\tgun = {\n\t\t\t\tdamage = { default = 20 },\n\t\t\t},\n"
+                     "\t\t\trocket = {\n\t\t\t\tcustomparams = {\n\t\t\t\t\tx = 1,\n\t\t\t\t},\n%s\t\t\t},\n\t\t},\n\t},\n}\n" % (unit, stock))
+        self.swap("_RANGE", {})
+        self.assertEqual(self.live.ranges(), {"armx": 300, "army": 900, "": 0})
+
+    def test_each_team_has_its_own_opening(self):
+        """v1a165, 2026-12-26: two allies with one Bot Lab each were told as one player with the same lab twice. A team that
+        does build its second one is still told."""
+        self.swap("techdefs", lambda: {"leglab": (1, True, True)})
+        run = self.play("openings")
+        sd = self.live.sides(self.live.setup(run))
+        text = lambda last: "".join(f"[t=00:00:01.0][f=0000745] Skirmish AI <Anarva>: [ANV] built {u} t={t}s @t{w}\n"  # noqa: E731
+                                    for u, t, w in (("legmex", 30, 0), ("leglab", 60, 0), ("leglab", 70, 2), last))
+        m = self.live.issue_measures(run, text(("legmex", 90, 2)), [], None, sd)
+        self.assertTrue(m["dup_labs"]["ok"])
+        self.assertIn("team 0: 1 extractors by 4:00", m["mex_count"]["v"])
+        self.assertIn("team 2: 1 extractors by 4:00", m["mex_count"]["v"])
+        self.assertFalse(self.live.issue_measures(run, text(("leglab", 90, 2)), [], None, sd)["dup_labs"]["ok"])
+
+    def test_four_teams_are_not_set_beside_one_winner(self):
+        """2026-12-26: a 4v4's four incomes added up were judged against the players who won 1v1 there. Alone, we still are."""
+        import sqlite3
+        db = sqlite3.connect(os.path.join(self.runs, "replays.db"))
+        db.execute("CREATE TABLE stats (replay_id, team, minute, m_inc, e_inc, army, def, mex)")
+        db.commit()
+        db.close()
+        run = self.play("mates", mapn=self.OTHER)
+        self.assertEqual(len(self.live.winners(run)["players"]), 2)
+        with open(self.path(run, "script.txt"), encoding="utf-8") as fh:
+            text = fh.read()
+        self.put(self.path(run, "script.txt"), text.replace(
+            "mapname=", "[ai2]\n{\nshortname=Anarva;\nteam=2;\n}\n[team2]\n{\nallyteam=0;\nside=Legion;\n}\nmapname="))
+        self.forget()
+        self.assertEqual(self.live.winners(run)["players"], [])
+        self.assertIn("2 teams", self.live.winners(run)["which"])
+
     def test_the_page_says_which_barb_it_is(self):
         """owner, 2026-12-25: "why doesnt it say on the page what barb it is"; and one whose script names no level is said
         to be unknown, never passed off as one"""

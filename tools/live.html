@@ -80,7 +80,7 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
 .prob li{padding:6px 0 7px;border-bottom:1px solid var(--line)}
 .prob .l{display:flex;gap:10px;align-items:baseline}.prob .l b{flex:1;font-weight:600}
 .prob .m{font-family:var(--disp);white-space:nowrap}
-.prob .b{height:4px;background:var(--bad);border-radius:0 2px 2px 0;margin:3px 0;min-width:2px}
+.prob .b.t{background:var(--them)!important}.prob .b{height:4px;background:var(--us);border-radius:0 2px 2px 0;margin:3px 0;min-width:2px}
 .prob .y{color:var(--mut);font-size:13px}
 .more{margin-top:8px;font-size:13px}
 .mom{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:0 24px}
@@ -208,7 +208,7 @@ dialog::backdrop{background:rgb(0 0 0/.35)}
   </div>
   <div>
     <section class="sec" id="now"><div class="hd"><h2 id="nowt"></h2><p id="nowwho"></p></div><div id="figs"></div></section>
-    <section class="sec" id="probs"><div class="hd"><h2>Largest problems</h2><p>by the metal each cost us</p></div><div id="problist"></div></section>
+    <section class="sec" id="probs"><div class="hd"><h2>Largest problems</h2><p>by the metal each cost us, and the same count for the enemy; rows overlap</p></div><div id="problist"></div></section>
     <section class="sec" id="unitsec"><div class="hd"><h2>Units on the field</h2><p>point at a kind to find it on the map</p></div><div class="counts" id="counts" tabindex="0" role="region" aria-label="Units on the field"></div></section>
   </div>
 </div>
@@ -326,9 +326,9 @@ const ST={
  dt_heavy:{t:'Taken: heavy units',u:'',p:'damage taken by mobile units with health above the median mobile unit of the game, in metal of what was hit; cumulative'},
  killed_n:{t:'Units killed',u:'',p:'enemy units killed, by count (an enemy kill only, frozen when the game is decided)'},
  lost_n:{t:'Units lost',u:'',p:'own units killed by the enemy, by count'},
- cov:{t:'Covered: weapons',u:'%',p:'share of the map in weapon range of an armed unit or tower, overlap counted once'},
- cov_u:{t:'Covered: units',u:'%',p:'in weapon range of a mobile armed unit, overlap counted once'},
- cov_t:{t:'Covered: towers',u:'%',p:'in weapon range of a tower, overlap counted once'},
+ cov:{t:'Map control',u:'%',p:'share of the map in gun range of an armed unit or tower, overlap counted once; stockpiled missiles left out'},
+ cov_u:{t:'Map control: units only',u:'%',p:'in weapon range of a mobile armed unit, overlap counted once'},
+ cov_t:{t:'Map control: towers only',u:'%',p:'in weapon range of a tower, overlap counted once'},
  cov_aa:{t:'Covered: anti-air',u:'%',p:'share of the map in range of a weapon kept to aircraft, overlap counted once'},
  cov_shield:{t:'Covered: shields',u:'%',p:'share of the map under a plasma shield, overlap counted once'},
  cov_anuke:{t:'Covered: anti-nuke',u:'%',p:'share of the map an anti-nuke protects (its coverage range), overlap counted once'},
@@ -491,15 +491,15 @@ function renderFigs(){
  $('#nowt').textContent=`At ${mm(t)}`;if(!p||p.t>t+10){put($('#figs'),'<p class=mut>No figures recorded at this time.</p>');return}
  const W=winners().filter(w=>w.seconds>=t),mex=s=>{const q=last(extractors(s),t);return q?q[1]:null};
  const rng=k=>{const v=W.map(w=>last(w.rows,t)).filter(Boolean).map(r=>r[k]).filter(v=>v!=null);return v.length?[Math.min(...v),Math.max(...v)]:null};
- const rows=[['Metal income',p.us.minc,p.them.minc,1],['Energy income',p.us.einc,p.them.einc,2],['Army',p.us.army,p.them.army,3],['Buildings',p.us.static,p.them.static],['Extractors',mex('us'),mex('them'),5],['Metal killed',p.us.killed,p.them.killed]];
+ const rows=[['Metal income',p.us.minc,p.them.minc,1],['Energy income',p.us.einc,p.them.einc,2],['Army',p.us.army,p.them.army,3],['Buildings',p.us.static,p.them.static],['Extractors',mex('us'),mex('them'),5],['Map control, %',p.us.cov,p.them.cov],['Metal killed',p.us.killed,p.them.killed]].filter(r=>r[1]!=null||r[2]!=null);
  const any=winners().length;
  put($('#nowwho'),any?W.length?`against ${W.length===any?'the '+plural(any,'winner'):`${W.length} of ${any} winners`} on this map`+(W.length<any?'; the others had won':''):`every winner on this map had won by ${mm(Math.max(...winners().map(w=>w.seconds)))}`:esc((D.winners||{}).which||''));
  put($('#figs'),`<table class=fig><thead><tr><th></th><th><i class="sw us"></i>${esc(NM.us)}</th><th class=bar></th><th><i class="sw them"></i>${esc(NM.them)}</th>${W.length?'<th>Players who won here</th>':''}</tr></thead><tbody>`+rows.map(([n,a,b,k])=>{
   const r=k&&W.length?rng(k):null,low=r&&a!=null&&a<r[0],s=a+b>0?100*a/(a+b):50;
   return `<tr><th scope=row>${n}</th><td>${fmt(a)}${low?`<span class=under>under ${D.winners.players.length>1?'them all':'the winner'}</span>`:''}</td><td class=bar><i aria-hidden=true ${U(`${n}: ours is ${Math.round(s)}% of both`)}><b style="width:${s}%"></b><b></b></i></td><td>${fmt(b)}</td>${W.length?`<td class=w>${r?(fmt(r[0])===fmt(r[1])?fmt(r[0]):`${fmt(r[0])} to ${fmt(r[1])}`):''}</td>`:''}</tr>`}).join('')+'</tbody></table>')}
 let ALLP=false;
-function renderProblems(){const L=(D.story&&D.story.problems)||[],mx=Math.max(1,...L.map(p=>p.metal||0)),S=ALLP?L:L.slice(0,5);
- put($('#problist'),L.length?`<ol class=prob>${S.map(p=>`<li><div class=l>${tb(p.t)}<b>${esc(p.what)}</b><span class=m>${p.metal?fmt(p.metal):''}</span></div>${p.metal?`<div class=b style="width:${100*p.metal/mx}%"></div>`:''}<div class=y>${esc(p.why)}</div></li>`).join('')}</ol>${L.length>5?`<button class=more id=allp>${ALLP?'Show the five largest':`Show all ${L.length}`}</button>`:''}`:`<p class=mut>None found${D.status==='live'?' so far':''}.</p>`);
+function renderProblems(){const L=(D.story&&D.story.problems)||[],mx=Math.max(1,...L.map(p=>Math.max(p.metal||0,p.them||0))),S=ALLP?L:L.slice(0,5);
+ put($('#problist'),L.length?`<ol class=prob>${S.map(p=>`<li><div class=l>${tb(p.t)}<b>${esc(p.what)}</b><span class=m>${p.metal?fmt(p.metal):''}${p.them!=null?`<span class=y> / ${fmt(p.them)}</span>`:''}</span></div>${p.metal?`<div class=b style="width:${100*p.metal/mx}%"></div>`:''}${p.them!=null?`<div class="b t" style="width:${100*p.them/mx}%"></div>`:''}<div class=y>${esc(p.why)}${p.them_why?`<br>${esc(NM.them)}: ${esc(p.them_why)}`:''}</div></li>`).join('')}</ol>${L.length>5?`<button class=more id=allp>${ALLP?'Show the five largest':`Show all ${L.length}`}</button>`:''}`:`<p class=mut>None found${D.status==='live'?' so far':''}.</p>`);
  const b=$('#allp');if(b)b.onclick=()=>{ALLP=!ALLP;renderProblems()}}
 const moments=()=>(D.story&&D.story.moments)||[];
 let MOM=null; // the moment gone to: its place is ringed on the map
@@ -508,7 +508,7 @@ function renderMoments(){const M=moments();
  $('#momnote').textContent=M.length?'the color is the side it helped; choose a time to go there':''}
 function renderCharts(){const c=(t,k,i,extra=[])=>{const s=k==='mex'?{us:extractors('us'),them:extractors('them'),guess:[]}:series(k);
   return line(t,'',[{n:NM.us,c:'var(--us)',side:'us',pts:s.us},{n:NM.them,c:'var(--them)',side:'them',pts:s.them}].concat(k==='army'&&D.anarvas<=1&&s.guess.length?[{n:'our guess of theirs',c:'var(--guess)',dash:1,wild:1,pts:s.guess}]:[],i?ourWinners(i):[]),'',{key:'main '+k,nokey:1})};
- put($('#maincharts'),c('Metal income','minc',1)+c('Army, in metal','army',3)+c('Metal killed','killed')+c('Energy income','einc',2)+c('Extractors','mex',5)+c('Buildings, in metal','static'))}
+ put($('#maincharts'),c('Metal income','minc',1)+c('Army, in metal','army',3)+c('Metal killed','killed')+c('Energy income','einc',2)+c('Extractors','mex',5)+c('Map control, % of the map','cov')+c('Buildings, in metal','static'))}
 
 // ---------- the battlefield ----------
 // Every kind of unit is drawn with the game's own icon in its side's color (owner, 2026-12-24, of the shapes in twelve

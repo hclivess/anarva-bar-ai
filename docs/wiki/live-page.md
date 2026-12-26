@@ -18,12 +18,12 @@ moment. Every table and log is behind a title further down. All of it, and what 
 | Section | What it shows | From |
 |---|---|---|
 | Header | the result or the clock, the map, both sides with their factions and BARb's level (`hard aggressive`), for a finished game when the last Commander died and to when the replay goes on after it, and in a sentence who led and since when | `[HARNESS] RESULT` and `stats`, the start script; `story.head` |
-| At m:ss | metal and energy income, army, buildings, extractors and metal killed of both sides at the moment shown, beside the players who won a 1v1 on the same map at that minute (or a line saying our library has none) | `[HARNESS] stats`, `runs/replays.db`; `winners` |
-| Largest problems | what cost us most, ranked by metal: fights lost, constructors and extractors lost, income under every same-map winner's, stalls | `story.problems` |
+| At m:ss | metal and energy income, army, buildings, extractors, map control and metal killed of both sides at the moment shown, beside the players who won a 1v1 on the same map at that minute (or a line saying our library has none; never in a team game, where one winner stands against several teams added up). Map control is the share of the map within weapon range of at least one unit or tower, each place counted once; missiles that must be stockpiled don't count | `[HARNESS] stats`, `runs/replays.db`; `winners` |
+| Largest problems | what cost us most, ranked by metal, with the enemy's same count beside it (second bar and number): fights lost, fighters, constructors, extractors, Commanders and other buildings lost, income under every same-map winner's (1v1 only), stalls | `story.problems` |
 | What decided it | the lead changing hands, the costliest fights and where, the first tech 2 and 3 labs; each a jump to its time | `story.moments` |
 | Battlefield | the map's own picture (`/map.png?run=`, made once a map by `map_picture.py`, kept in `runs/maps/`; the recorded heights where the map isn't installed), every unit at the moment shown (the game's own icon for its kind, in its side's color; every icon on the field is named under the map, and beside the unit when zoomed in), zoom and drag; what was lost lately, our orders (scouts, retreats, the army's target), start box and starts, each switched on or off | `live_map.txt`, `live_units_hist.txt`, `[ANV-START]`, `[ANV-SCOUT]`, `[ANV-SAFE]` |
 | Units on the field | every kind each side has, by role; point at a kind and its marks light up on the map while the rest fade | `live_units_hist.txt` |
-| The game over time | metal income, energy income, army, extractors, metal killed and lost, with the same-map winners in grey; click a chart to go to that time | `live_series.txt`, `runs/replays.db` |
+| The game over time | metal income, energy income, army, extractors, map control, metal killed and lost, with the same-map winners in grey (1v1 only); click a chart to go to that time | `live_series.txt`, `runs/replays.db` |
 | More figures | one small chart per stat, every 10 game seconds, in groups: Economy, Combat and movement, Build power, Conversion and reclaim, Produced and wasted, Sight and sensors; a stat the game lacks is named on one line; totals by team | `live_series.txt` (further stats from games of 2026-12-08 on); older: unit history x defs, `[ANV-SIM] conv=` |
 | What Anarva decided: timeline | what each lab made, what was finished, the builders' choice, the army's action, scouts, retreats | `[ANV-FAC]`, `[ANV]`, `[ANV-PICK]`, `[ANV-ARMY]` |
 | What Anarva decided: charts | the army's inputs (ours, BARb as we reckoned it, BARb real, budget), builders' choices and lab output per minute, compute time per part | `[ANV-ARMY]`, `[ANV-PICK]`, `[ANV-FAC]`, `[ANV-TIME]` |
@@ -53,9 +53,11 @@ time, and behind that every decision, gate, note and log. See [Watching a game l
 
 `story` in `data.json` (`/api/view/story`) is the first screen's reading of the game: `head` {text, who, since}; `lead`
 [from, to, us/them/even], a side leading while it has both the higher metal income and the larger army; `moments` {t, t1,
-kind (fight, lead, tier), side, x, z, title, text}; `problems`, the costliest first. `deaths` is [t, side, code, name, x, z,
-metal] per unit killed: from the deep capture where there is one, else from the unit snapshots held to the harness's own
-count of losses, so never more than were lost. `winners` is {which, players: [{player, replay, seconds, rows}]}, and
+kind (fight, lead, tier), side, x, z, title, text}; `problems`, the costliest first: {what, metal, why, t} and the enemy's `them` (metal) and `them_why`. `deaths` is [t, side, code, name, x, z,
+metal] per unit killed: from the deep capture where there is one, else the deaths the recorder wrote (`live_track.txt`: finished
+units killed by a foe; before v1a166 a death without a known killer, 10-15% of the metal, is left out), else from the unit
+snapshots held to the harness's own count of losses. The issues' opening measures (labs, first extractors, energy before the
+lab) are told team by team; the others say that our teams are added up. `winners` is {which, players: [{player, replay, seconds, rows}]}, and
 `live` the runs being played now.
 
 The sides come from the game's start script (`[teamN]` ally team and faction, `[aiN]` who plays it): ours is team 0's

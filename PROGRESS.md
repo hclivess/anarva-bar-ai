@@ -7,6 +7,24 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: the live page's numbers are the recorded ones, beside the enemy's, with map control
+
+Owner: "FIX THE PAGE SHOWING WRONG EXTRACTORS VALUES ETC" / "ALSO SHOW THIS COMPARED TO ENEMY TEAM: Largest problems by the
+metal each cost us" / "ALSO ADD MAP CONTROL".
+
+- **Losses** were guessed from unit snapshots; now they are the deaths the recorder wrote. v1a164 to 40:50: 56 extractors of
+  ours, 7,810 metal, exactly the record; constructors 155 of 156 (one at the cut-off). Deaths whose killer isn't known
+  (10-15% of the metal) are left out in games before v1a166.
+- **Largest problems** has the enemy's same count beside ours. v1a165: 921 fighters, 247,672 metal, against 357, 83,505.
+- **Map control**: share of the map in weapon range, each place once. Stockpiled missiles had made it 100%. v1a165: level to
+  10:00, then ours 22-30% and theirs 63-75% from 19:00 to 38:00.
+- **Four teams were added up** and set beside one 1v1 winner, and the issues' opening measures counted four teams as one. No
+  winner is shown in team games now, and each team has its own opening (v1a165 T0 built 11 labs, T2 3).
+- Tests: four in `LivePage`, each seen failing on the older code; 27 pass. The page was looked at in both themes.
+- Not done: the Gates card's opening row, the checklist rows and the decision timeline may still mix our four teams; the map's
+  three layers (Losses, Our orders, Starts) are as they were. After a code change the page shows the old numbers for up to
+  about a minute while it works a game out again, and doesn't say so.
+
 ## 2026-12-26: the watcher says what the owner had to point out
 
 Owner: "pause real games im gonna play some", "work on your observability of the game meanwhile". No real game is started until
