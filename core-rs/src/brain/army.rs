@@ -3846,6 +3846,8 @@ impl Brain {
                 .map(|d| (d.id, 1.0))
                 .collect::<Vec<_>>(),
         );
+        // our allies' fighters, who stand against that army beside the rest of ours
+        let allies = self.ally_mix();
         let mut given: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
         // whom each hunt given was weighed against in full, by raider: no news to it later (`counted`)
         let mut against: BTreeMap<i32, BTreeSet<i32>> = BTreeMap::new();
@@ -4445,42 +4447,20 @@ impl Brain {
             // ... and no more than leaves the rest of ours beating their army: under the square law each one more cuts
             // the hunt's loss without end, so the best count was every unit we had. 41 went after one Incisor 48 s off
             // (`us=14415 them=4584`), the army left at home read `ours=663 enemy=13514`, and their army took the
-            // commander at 13:22 (sim hq1 f=22957-24059)
+            // commander at 13:22 (sim hq1 f=22957-24059). Theirs is the army of all their teams, so our allies' armies stand
+            // with the rest of ours
             let holds = |k: usize| -> bool {
                 if their_army.is_empty() {
                     return true;
                 }
-                let rest = super::econ::merge_kinds(
-                    &free.iter().filter(|x| !cands[..k].iter().any(|c| c.0 == x.0)).map(|x| (x.2.id, 1.0)).collect::<Vec<_>>(),
-                );
+                let mut left: Vec<(i32, f32)> =
+                    free.iter().filter(|x| !cands[..k].iter().any(|c| c.0 == x.0)).map(|x| (x.2.id, 1.0)).collect();
+                left.extend(allies.iter().copied());
+                let rest = super::econ::merge_kinds(&left);
                 let (a, b) = fight(&rest, &their_army);
                 a > b
             };
-            let n = if want == 0 || pass == 0 || !holds(want) {
-                want
-            } else {
-                // the most that leave the rest holding, by halving: the more go, the weaker the rest
-                let (mut lo, mut hi) = (want, top);
-                while lo < hi {
-                    let mid = (lo + hi + 1) / 2;
-                    if holds(mid) {
-                        lo = mid;
-                    } else {
-                        hi = mid - 1;
-                    }
-                }
-                let (mut lo, mut hi) = (want, lo);
-                while lo < hi {
-                    let mid = (lo + hi) / 2;
-                    if net(mid + 1) > net(mid) {
-                        lo = mid + 1;
-                    } else {
-                        hi = mid;
-                    }
-                }
-                // more can also lose what fewer win (`fewest_that_win`), so the halving can end on a count worth less
-                if net(lo) >= net(want) { lo } else { want }
-            };
+            let n = if want == 0 || pass == 0 { want } else { hunters_sent(want, top, holds, net) };
             if let Some((saved, loss, t, a, b, at, until)) = (n > 0).then(|| price(cands, n)).flatten() {
                 if saved <= loss {
                     let lp = loss_parts.get();
@@ -11552,6 +11532,42 @@ fn fewest_that_win(top: usize, wins: impl Fn(usize) -> bool) -> usize {
     hi
 }
 
+/// How many of `top` hunters go, `want` the fewest that win: the count worth most (`net`), of those that leave the rest
+/// beating their army (`holds`). Where the rest doesn't beat it with all of ours at home either (`holds(0)`), keeping some
+/// back holds nothing, and what they are worth at home is in `net` already. Until 2026-12-26 the fewest went then: in a 4v4
+/// one team's rest never beats four armies, so nearly every hunt went at a hair over the foe, and the 76 fighters v1a126 lost
+/// on hunts to 16:00 had been sent at a median of 1.08 of the foe's strength (v1a123 1.15, v1a124 1.12)
+fn hunters_sent(want: usize, top: usize, holds: impl Fn(usize) -> bool, net: impl Fn(usize) -> f32) -> usize {
+    let most = if !holds(0) {
+        top
+    } else if !holds(want) {
+        want
+    } else {
+        // the most that leave the rest holding, by halving: the more go, the weaker the rest
+        let (mut lo, mut hi) = (want, top);
+        while lo < hi {
+            let mid = (lo + hi + 1) / 2;
+            if holds(mid) {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        lo
+    };
+    let (mut lo, mut hi) = (want, most);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if net(mid + 1) > net(mid) {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    // more can also lose what fewer win (`fewest_that_win`), so the halving can end on a count worth less
+    if net(lo) >= net(want) { lo } else { want }
+}
+
 /// Whom a hunt was weighed against in full, of the foes `(id, gap, near, unsure)` (`in_pack`): they are no news to it when
 /// they come into sight or step over to our side. Only those in sight on our side were remembered until 2026-12-26: of 221
 /// hunts of v1a123 (replayed) weighed again for one "new in its fight", 189 had only foes in it that were known before they were
@@ -11718,6 +11734,17 @@ mod hunt_tests {
         assert!(!answers(true, true, false), "on another errand");
         assert!(!answers(false, false, false), "lost, or no longer the army's");
         assert!(!answers(true, false, true), "we hunt that raider ourselves");
+    }
+
+    /// v1a126: with an army at home that can't hold anyway, the count is the one worth most, not the fewest that win; one
+    /// that does hold still keeps what holds it (sim hq1), and a walk that costs more than it saves still keeps the count low
+    #[test]
+    fn more_than_the_fewest_go_where_the_rest_holds_nothing() {
+        let best_at = |b: usize| move |k: usize| -(k as f32 - b as f32).abs();
+        assert_eq!(hunters_sent(3, 12, |_| false, best_at(8)), 8, "nothing is held by keeping them back");
+        assert_eq!(hunters_sent(3, 12, |k| k <= 5, best_at(8)), 5, "the rest holds with five gone and no more");
+        assert_eq!(hunters_sent(3, 12, |k| k <= 2, best_at(8)), 3, "it holds until the fewest go: no more than those");
+        assert_eq!(hunters_sent(3, 12, |_| false, best_at(1)), 3, "each one more costs more than it saves");
     }
 
     /// v1a125: a pack razing a base is hunted though few raiders are caught; a fight that costs more than all it saves,

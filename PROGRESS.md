@@ -7,7 +7,44 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
-## 2026-12-26: a hunt's fight is paid only when it is fought (not yet judged in a real game)
+## 2026-12-26: more than the fewest hunters go where the rest at home holds nothing (not yet judged in a real game)
+
+- **Fault.** By 16:00 v1a126 lost 76 fighters on hunts, sent at a median of 1.08 of the foe's strength (v1a123: 54 at 1.15;
+  v1a124: 63 at 1.12). The spectator: 104 hunts under 1.1 to 1 lost 2,270 metal and 15 had their raider die.
+- **Why.** `hunt` finds the count worth most, but only while the units left behind beat *all* enemy armies. One team of four
+  never does, so the fewest that win by a hair went.
+- **Decision.** `hunters_sent`: our allies' fighters stand with the rest; where that doesn't beat their army with every unit
+  at home either, the count worth most goes. Readers: only the hunt's count, and through it its price and its refusal.
+- **Opposites kept:** an army at home that holds keeps what holds it (sim hq1); a walk that costs more keeps the count low.
+- **Test** `more_than_the_fewest_go_where_the_rest_holds_nothing`: fails on the old rule, passes with the new.
+- **Replay to 20:00, four teams, old -> new:** v1a126 hunts 341 -> 325, hunters each 3.30 -> 3.64, median strength 1.14 -> 1.21,
+  under 1.2 to 1 188 -> 146. v1a125 1,397 -> 1,282, 4.00 -> 4.41, 1.11 -> 1.14, 884 -> 739. A moderate effect: most hunts still
+  go near even, because no more fighters are free or the longer walk outweighs them (not split).
+- **Not run:** full tests, gate.py, perf_check.
+
+## 2026-12-26: v1a126, Pinewood Derby, 4 Legion v 4 Armada (8bcf78c): lost at 19:58, 31 of 31 4v4s lost
+
+- Same map and sides: v1a123 27:08, v1a120 29:49, v1a117 33:17. Spectator: docs/spectator/v1a126.md.
+- Extractors ours/theirs: 6/9 at 6:00, 8/9 at 10:00, 8/9 at 14:00, 4/10 at 18:00, 0/13 at 20:00. No upgrade finished.
+- Army ours/theirs: 3,600/3,875 at 10:00, 2,750/7,690 at 14:00, 1,900/10,148 at 16:00.
+- **8bcf78c did not visibly help.** Raider metal killed per hunter metal lost to 19:51: 0.65, v1a123 1.04. One game, no verdict.
+- **Where the metal went** (metal from the 2-minute snapshots; "rest" = income + 4,000 start - army - defences - lost - store):
+
+| at 14:00 | income | army | static | lost | rest |
+|---|---|---|---|---|---|
+| v1a126 ours / theirs | 27,306 / 32,490 | 2,750 / 7,690 | 7,301 / 12,724 | 6,762 / 3,850 | 14,468 / 12,226 |
+| v1a123 ours / theirs | 26,616 / 23,844 | 4,190 / 6,564 | 3,370 / 12,003 | 10,826 / 3,919 | 12,205 / 5,356 |
+| v1a125 ours / theirs | 63,306 / 62,706 | 19,781 / 20,060 | 17,832 / 30,437 | 9,360 / 1,729 | 20,312 / 14,432 |
+
+  Income is about level; we lose 1.8 to 5 times as much and turn less into what stands. Build power was used 33-47% in v1a126.
+- By 14:00 it lost 22 of 29 Phobos and 20 of 25 Satyrs, most to Maces, nearly all within 30 s of an order to hunt.
+
+## 2026-12-26: disproved: allies' armies held against the foes' rest make whole-army attacks pay
+
+- Tried in `eval` (`runs/kept/whole_attack/allies_hold_rest_2026-12-26.patch`). Replay of v1a125, four teams to 35:00: looks worth
+  attacking 0 -> 1 of 318. Taken out. In almost every look the guard and what comes to help it already outweigh our body.
+
+## 2026-12-26: a hunt's fight is paid only when it is fought (v1a126: no help seen, one game)
 
 **The fault.** A hunt goes when what it saves beats what it costs. What it saves was multiplied by the share of raiders
 our hunts catch (`hunt_book`, 0.09-0.18 in v1a125); what the fight costs was charged in full, as if a raider that got

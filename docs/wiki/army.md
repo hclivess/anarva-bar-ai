@@ -560,6 +560,9 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
   against 474).
 - **Targets:** every armed or builder mobile ground enemy in sight or on radar on our side, not already hunted (rs090: a
   Rezzer raising our dead).
+- **How many** (`hunters_sent`): the count worth most, of those that leave the rest at home, our allies' fighters with it,
+  beating their army. Where it doesn't beat it with every unit home either, any count may go (v1a126: the fewest that win
+  by a hair went and died).
 - **Hunters:** free members (not away) faster than the raider, nearest first; the fewest that pass the time test and
   beat what can reach the raider are found by halving over the counts (the force model asked log2(n) times, not once per
   count: v1a12 at 17:00 asked `hunt.force` 14,239 times a minute with 38 members at home; replayed with halving, 1,316),
