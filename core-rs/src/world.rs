@@ -313,6 +313,8 @@ pub struct World {
     pub ally_new: Vec<(i32, Vec3, i32)>,
     /// an allied building went since the last look: the ground it stood on is open (`Brain::ground_seen`)
     pub ally_gone: bool,
+    /// our allies' buildings that fell since the last look (def, place): what raiders razed of theirs (`Brain::razes_read`)
+    pub ally_fell: Vec<(i32, Vec3)>,
     /// our allies' mobile units and their kinds, by id: known, so the kind is not asked again
     pub ally_mob: BTreeMap<i32, i32>,
     /// each allied commander's place when first seen, its start: the spots nearer an ally's start than ours are its to
@@ -855,10 +857,12 @@ impl World {
             let fr: std::collections::BTreeSet<i32> =
                 g.friendly_units().into_iter().filter(|id| !self.own.contains_key(id)).collect();
             let gone = &mut self.ally_gone;
-            self.ally_bld.retain(|id, _| {
+            let fell = &mut self.ally_fell;
+            self.ally_bld.retain(|id, b| {
                 let stands = fr.contains(id);
                 *gone |= !stands;
                 if !stands {
+                    fell.push(*b);
                     g.falls(*id);
                 }
                 stands

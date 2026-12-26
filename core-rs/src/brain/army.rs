@@ -149,6 +149,8 @@ pub struct Army {
     /// from them (`catch_share`)
     pub hunted: BTreeMap<i32, (f32, f32)>,
     pub hunt_book: std::collections::VecDeque<(f32, f32, bool)>,
+    /// how much of what raiders were told to raze they did raze, this game (`Razes::share`)
+    pub razes: Razes,
     /// where a hunt meets its raider and the frame it leaves there (raider -> (place, frame, stops)), for a hunt that
     /// meets it at one of our buildings on its way rather than runs it down from behind: the hunters walk there, and the
     /// hunt stands while the raider is out of sight until then (`Brain::hunt`). `stops`: the buildings its forecast tour
@@ -3937,6 +3939,8 @@ impl Brain {
         // (its stops only when a count of ours wins and is priced: `stops`)
         type Alone = (std::cell::OnceCell<Vec<(Stop, Vec3)>>, bool, Vec<(f32, f32)>, Option<Tour>, Vec<std::cell::OnceCell<f32>>);
         let mut looked: BTreeMap<i32, std::rc::Rc<Alone>> = BTreeMap::new();
+        // the whole tour each raider priced this round was told to raze, booked after the round (`Razes::tell`)
+        let tours: std::cell::RefCell<BTreeMap<i32, f32>> = Default::default();
         // The length of a hunter's walk to a place, asked of the ground once a round for all of one move type on one piece
         // of ground, each hunter timed by its own reach and speed: raiders' tours go to the same buildings of ours, and
         // the counts tried by halving are the same hunters again (v1a80 replayed to 31:11: 269,366 walks to the stops and
@@ -4436,7 +4440,11 @@ impl Brain {
                     - rd.value(ev))
                 .max(0.0);
                 pt[2] = saved - pt[0] - pt[1];
-                let kept = tour_takes(stops.get_or_init(|| left_alone(false)), t, h);
+                // - of that tour, the part raiders have carried out so far this game (`Razes::share`)
+                let stops = stops.get_or_init(|| left_alone(false));
+                let whole = tour_takes(stops, 0.0, h);
+                tours.borrow_mut().insert(rid, whole);
+                let kept = tour_takes(stops, t, h) * self.army.razes.share(f, whole);
                 saved += kept;
                 pt[3] = kept;
                 // and what it denies by standing there: the spots in its reach make nothing while it stays - our
@@ -4548,9 +4556,10 @@ impl Brain {
                 }
                 told.insert(rid, (t, a / b.max(f32::EPSILON)));
                 said.insert(rid, format!(
-                    "[ANV-HUNT] f={f} {} #{rid} at ({:.0},{:.0}) n={} saved={saved:.0} loss={loss:.0} t={t:.0} us={a:.0} them={b:.0} stayed={:.0} met={:.0},{:.0} caught={:.0}/{:.0} parts={:?}",
+                    "[ANV-HUNT] f={f} {} #{rid} at ({:.0},{:.0}) n={} saved={saved:.0} loss={loss:.0} t={t:.0} us={a:.0} them={b:.0} stayed={:.0} met={:.0},{:.0} caught={:.0}/{:.0} razed={:.0}/{:.0} parts={:?}",
                     rd.name, rpos.x, rpos.z, hs.len(), (f - self.army.came.get(&rid).copied().unwrap_or(f)) as f32 / FPS, at.x, at.z,
-                    self.army.hunt_book.iter().filter(|x| x.2).count(), self.army.hunt_book.len(), parts.get().map(|x| x.round())
+                    self.army.hunt_book.iter().filter(|x| x.2).count(), self.army.hunt_book.len(),
+                    self.army.razes.came, self.army.razes.told_by(f), parts.get().map(|x| x.round())
                 ));
                 // the forecast: what dies of theirs is the raider and its pack (`pt[0]`, `pt[2]`), what dies of ours `loss`,
                 // both at the hunts' measured catch (`pt[5]`); the rest of `saved` is what of ours it keeps standing
@@ -4662,6 +4671,9 @@ impl Brain {
         // Reapers at (3900,2400) read `not worth it: saved=838 loss=1937`, while those raiders turned a Construction
         // Vehicle from four builds in 39 s, none finished (sim shot23 f=28327-29348, the `unfinished` stop at 16:18)
         {
+            for (rid, whole) in tours.into_inner() {
+                self.army.razes.tell(rid, f, whole, h);
+            }
             let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
             let ended: Vec<(i32, (f32, f32))> = self
                 .army
@@ -11781,6 +11793,81 @@ fn catch_share(book: &std::collections::VecDeque<(f32, f32, bool)>, secs: f32, o
     dead / all
 }
 
+/// The raiders' told razing closed against what they razed, the whole side's buildings. A raider left alone was priced as
+/// razing one building of ours after another until the horizon, each of a pack the same ones: v1a131's 348 raiders were
+/// told 857,608 and razed 18,868 metal, and that alone paid for hunts over 30 s off. Not one raider's own record tells
+/// more: over v1a125-132 those that had razed before razed no more afterwards than the rest
+#[derive(Default)]
+pub struct Razes {
+    /// raiders whose tour was told: from which frame, how much a frame, until which frame (the horizon it was told to)
+    open: BTreeMap<i32, (i32, f32, i32)>,
+    /// told by the ended ones, for the time they had, and what they all razed
+    told: f32,
+    pub came: f32,
+    /// the whole tours told, and how many
+    tours: (f32, f32),
+}
+
+impl Razes {
+    /// Raider `id` told at `f` to raze `whole` within `h` seconds: its first telling holds until it ends
+    pub fn tell(&mut self, id: i32, f: i32, whole: f32, h: f32) {
+        if h > 0.0 && !self.open.contains_key(&id) {
+            let frames = (h * FPS).max(1.0);
+            self.open.insert(id, (f, whole / frames, f + frames as i32));
+            self.tours = (self.tours.0 + whole, self.tours.1 + 1.0);
+        }
+    }
+
+    /// A building worth `v` razed by `id`; nothing where no tour of its was told
+    pub fn razed(&mut self, id: i32, v: f32) {
+        if self.open.contains_key(&id) {
+            self.came += v;
+        }
+    }
+
+    /// What was told to be razed by frame `f`, each raider for the time it has had
+    pub fn told_by(&self, f: i32) -> f32 {
+        self.told + self.open.values().map(|&(from, rate, until)| rate * (f.min(until) - from) as f32).sum::<f32>()
+    }
+
+    /// Ends the tours of raiders gone (`lives` says who is not) and those whose horizon passed
+    pub fn close(&mut self, f: i32, lives: impl Fn(i32) -> bool) {
+        let told = &mut self.told;
+        self.open.retain(|&id, &mut (from, rate, until)| {
+            let on = f < until && lives(id);
+            if !on {
+                *told += rate * (f.min(until) - from) as f32;
+            }
+            on
+        });
+    }
+
+    /// The part of a told tour a raider carries out: razed over told, beside one tour (the mean of those told, this one's
+    /// `whole` among them) taken as carried out, so the first raider of a game counts in full
+    pub fn share(&self, f: i32, whole: f32) -> f32 {
+        let one = (self.tours.0 + whole) / (self.tours.1 + 1.0);
+        ((self.came + one) / (self.told_by(f) + one).max(f32::EPSILON)).min(1.0)
+    }
+}
+
+impl Brain {
+    /// At each world read: our allies' buildings that fell with a told raider in reach of them are razed (their killer
+    /// isn't told to us), and the tours of raiders gone are ended
+    pub(super) fn razes_read(&mut self, f: i32) {
+        for (d, at) in std::mem::take(&mut self.world.ally_fell) {
+            let v = self.def(d).map_or(0.0, |d| d.value(self.defs.e_per_m));
+            let by = self.army.razes.open.keys().copied().find(|id| {
+                self.world.enemies.get(id).is_some_and(|e| self.def(e.def).is_some_and(|r| e.pos.d2(&at) <= r.range_ground))
+            });
+            if let Some(id) = by {
+                self.army.razes.razed(id, v);
+            }
+        }
+        let enemies = &self.world.enemies;
+        self.army.razes.close(f, |id| enemies.contains_key(&id));
+    }
+}
+
 /// What a hunt saves and what it costs, both at its chance to catch (`catch_share`). The time away from the body is paid
 /// caught or not.
 fn at_share(saved: f32, fight: f32, away: f32, share: f32) -> (f32, f32) {
@@ -11815,6 +11902,29 @@ mod hunt_tests {
         assert!(at(5.0, 2.0) > 0.5);
         let none = super::catch_share(&Default::default(), 5.0, 2.0);
         assert!(none > 0.0 && none < 1.0, "{none}");
+    }
+
+    /// v1a131: 348 raiders told to raze 857,608 razed 18,868, and each next one was told its whole tour again. Raiders that
+    /// razed little make the next one's told tour little. The opposite: the first raider counts in full, and raiders that do
+    /// raze what they were told (sim gh3's Incisor, eight extractors in 80 s) keep the tour whole
+    #[test]
+    fn a_raider_razes_what_raiders_have_razed() {
+        let mut idle = super::Razes::default();
+        assert_eq!(idle.share(0, 1000.0), 1.0);
+        let mut real = super::Razes::default();
+        for id in 0..20 {
+            idle.tell(id, 0, 1000.0, 100.0);
+            real.tell(id, 0, 1000.0, 100.0);
+            real.razed(id, 1000.0);
+        }
+        idle.razed(3, 500.0);
+        // one never told of is no part of it
+        idle.razed(99, 50_000.0);
+        assert!(idle.share(3000, 1000.0) < 0.1, "{}", idle.share(3000, 1000.0));
+        assert_eq!(real.share(3000, 1000.0), 1.0);
+        // one gone half way is held to half its tour
+        idle.close(1500, |id| id != 0);
+        assert!((idle.told_by(3000) - 19_500.0).abs() < 1.0, "{}", idle.told_by(3000));
     }
 
     /// v1a122: a raider three teams of ours refused one by one, each with too few, is hunted by them together, and by no

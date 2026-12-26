@@ -7,6 +7,48 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a133 lost at 22:49; a raider razes what raiders have razed this game
+
+**v1a133** (4 Armada, Angel Crossing against 4 Cortex BARb hard_aggressive, 25bbe86): **lost**, 38 of 38 4v4s. Same map: v1a130
+20:50, v1a127 18:40, v1a124 24:20, v1a121 29:05. The spectator's report is `docs/spectator/v1a133.md`; its counts were not made
+again. Lost 63,645 metal, killed 22,502.
+
+| at | extractors ours/theirs | army ours/theirs | metal a second | static |
+|---|---|---|---|---|
+| 4:00 | 15/20 | 1,015/1,288 | 59/47 | 3,360/3,841 |
+| 8:00 | 26/31 | 3,108/7,077 | 65/75 | 5,765/12,263 |
+| 12:00 | 23/45 | 6,378/14,061 | 65/117 | 6,661/21,120 |
+| 16:00 | 10/65 | 7,695/21,457 | 31/172 | 3,182/39,321 |
+| 20:00 | 8/73 | 6,115/30,257 | 29/269 | 1,990/65,167 |
+
+Two upgrades, at 11:47 and 13:56, by one constructor. The largest faults: Commanders told `stay` till dead (11,650); hunters (10,410
+lost for 4,018 of raiders); team 2's labs fell while its body of 2-3 was sent to (4272,688) (8,723); builders sent to die at
+extractors (7,090); metal never spent, 6,208 in store at 20:00: team 3 had no lab from 9:45 to its end with a full store, its Bot
+Lab ordered at a value of -440 and not built. The denied spots no longer grow with the walk (rank correlation .90 to .05); the razing
+was then 66% of what paid for a hunt over a minute off.
+
+**The hunts' price, second part.** A raider's razing was told as its whole tour of our buildings until the horizon. Both sides below
+in converted value (metal + energy / 70) a hunt, back-tested over the hunts of each game:
+
+| game | told | with one share learnt from all raiders | with the raider's own record too | came |
+|---|---|---|---|---|
+| v1a125 | 2,493 | 139 | 143 | 25 |
+| v1a130 | 764 | 98 | 105 | 22 |
+| v1a131 | 2,564 | 256 | 275 | 34 |
+| v1a132 | 2,643 | 276 | 268 | 11 |
+
+Now the told tour counts at the share raiders have carried out this game (`Razes`: razed over told, each raider for the time it had,
+beside one average tour taken as carried out). A game's first raider still counts in full. An ally's fallen building counts as razed
+when a raider with a told tour has it in range, for its killer isn't told to us. **Disproved: a raider's own record tells more.** Those that had
+razed before came to 7, 23, 24 and 3 afterwards, the rest to 30, 22, 37 and 11. **Still too hopeful**, 4 to 25 times in the back-test.
+Test `a_raider_razes_what_raiders_have_razed`: failed with the share held at 1, passes now.
+
+Replayed to 24:00, hunters sent over 30 s and under 10 s: v1a131 5,622 to 4,824 and 1,127 to 1,396; v1a132 1,555 to 1,338 and 449 to
+499; v1a133 1,076 to 962 and 182 to 136. So 11-14% fewer far hunters, no more: the raider's own worth, its pack and the builder's work pay
+for the rest. A replay keeps the recorded losses, so it can't show what this wins. 113 lines added, 3 removed in army.rs.
+
+Not run: the full tests, `gate.py`, `perf_check`.
+
 ## 2026-12-26: v1a132 lost at 22:54; a raider denies the free spots in its reach, not in our walk's
 
 **v1a132** (4 Legion, Pinewood Derby against 4 Armada BARb hard_aggressive, 6b24f84): **lost**, 37 of 37 4v4s. Same map: v1a129

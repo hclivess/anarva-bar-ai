@@ -3226,6 +3226,7 @@ impl Brain {
         self.read_walks(g);
         self.read_calls(g);
         self.read_scouts(g);
+        self.razes_read(g.frame);
         self.new_epoch(g, f);
         self.job_done("w.refresh", tw);
         let tw = std::time::Instant::now();
@@ -6285,6 +6286,11 @@ impl Brain {
         self.leave_claim.remove(&u);
         self.walk_best.remove(&u);
         // a finished unit of ours killed by one of theirs: its kind's metal lost (`did`)
+        // a building (or the commander, a stop of a raider's tour too) razed by a raider whose tour was told
+        if let Some(d) = self.world.own.get(&u).and_then(|o| self.def(o.def)).filter(|d| !d.mobile || d.commander) {
+            let v = d.value(self.defs.e_per_m);
+            self.army.razes.razed(attacker, v);
+        }
         if let Some(by) = self.world.enemies.get(&attacker).map(|e| e.def) {
             let lost = self
                 .world
