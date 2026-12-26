@@ -37,6 +37,15 @@ pub(crate) fn raid_comes(reach: f32, busy: f32, life: f32, there: bool) -> f32 {
     1.0 - (-(busy - reach).max(0.0) / life).exp()
 }
 
+/// The chance that what we put up stands: a raider we see comes to it with chance `came` (`Brain::threat_came`) and is the
+/// fight we win `fight` of, and where that one does not come it stands as often as raids not seen leave it (`else_stands`,
+/// `Raids::stands`). That a raider could be there was read as its being there: over v1a134 to v1a137 (four real 4v4s) 895
+/// building orders were told that the frame stands under .05 of the time and 38% were finished; 66% where no raider was
+/// seen, 31% where one was (the builder died on 21%). Wind Turbines and Solars at home read as lost for certain
+pub(crate) fn stands_if_met(fight: f32, came: f32, else_stands: f32) -> f32 {
+    came * fight + (1.0 - came) * else_stands
+}
+
 /// The ground a commander seeing `los` sweeps in `secs` where the unseen raid can already be: all within its sight, at the pace
 /// the two close, `own` the commander's. A raid that can be anywhere is met by the share of its ground swept (`raid_met`),
 /// not at every place
@@ -1719,7 +1728,17 @@ mod stood_tests {
 
 #[cfg(test)]
 mod frame_tests {
-    use super::{frame_deal, raid_comes};
+    use super::{frame_deal, raid_comes, stands_if_met};
+
+    // v1a134-v1a137: a frame no one of ours holds, a raider seen that comes one time in two: it stands half the time, not
+    // never. The opposites: theirs at the site (rs088, a lab frame beside a Grunt) is the fight in full, and one that never
+    // comes leaves what the raids not seen leave
+    #[test]
+    fn a_raider_seen_far_off_does_not_doom_a_frame_and_one_at_the_site_does() {
+        assert_eq!(stands_if_met(0.0, 0.5, 1.0), 0.5);
+        assert_eq!(stands_if_met(0.0, 1.0, 1.0), 0.0);
+        assert_eq!(stands_if_met(0.2, 0.0, 0.7), 0.7);
+    }
 
     // the raider is there 5 s after the builder, 10 s before the extractor stands, and nothing of ours holds the frame
     #[test]
@@ -6899,6 +6918,20 @@ impl Brain {
             // value: a Radar at (3696,2336) read `v=838 [won=0.00 place=0.57 done=0.00]` with Thud #2156 on the ground,
             // killed 2 frames after it was begun, ordered again 48 beside and killed again in 9 (sim tw45 f=16398-16943,
             // the unfinished stop at 9:42). A raid that only could come keeps the delay (self69 above: none came)
+            // - each as often as the raid comes: a tower over the site or a unit of theirs at it is there, one we see on
+            // its way came as often as such did this game, and one we don't see comes at this game's rate
+            // (`stands_if_met`)
+            let came = if towered || turn < p.busy && !self.defenders(p.pos, 0.0).is_empty() {
+                1.0
+            } else if turn < p.busy {
+                self.threat_came(turn)
+            } else {
+                0.0
+            };
+            let open = (p.busy - reach).max(0.0);
+            let met = won;
+            let won = stands_if_met(won, came, self.raids.stands(g.frame, won, open));
+            let won_place = stands_if_met(won_place, came, self.raids.stands(g.frame, won_place, open));
             let lost = if turn < p.busy && !towered {
                 eco.cost(pd) * done * (1.0 - won) + p.value.max(0.0) * (1.0 - won)
             } else if reach < p.busy {
@@ -6915,7 +6948,7 @@ impl Brain {
             p.risk += lost;
             p.face -= lost;
             p.note.push_str(&format!(
-                "[frame_risk={lost:.0} won={won:.2} place={won_place:.2} done={done:.2} back={back:.0} again={again:.2} tw={}]",
+                "[frame_risk={lost:.0} met={met:.2} came={came:.2} won={won:.2} place={won_place:.2} done={done:.2} back={back:.0} again={again:.2} tw={}]",
                 towered as u8
             ));
             // a lab done before the raid comes still meets it, standing: it is kept at the share of that fight won by
@@ -6943,12 +6976,9 @@ impl Brain {
                 // .55 and .65 were told to stand for the next 600 s and .81 and .80 did; from 20:00 on .33 and .38, and
                 // .77 and .81 did. So raids come as often as this game has shown (`Raids`), and each one is this fight:
                 // .77 and .80 told, the squared miss down from .309 to .184 and .216
-                // - one we see on its way, or a tower of theirs over the place, is no chance: the fight in full
-                let up = if towered || turn < p.busy {
-                    fight
-                } else {
-                    self.raids.stands(g.frame, fight, h - p.busy)
-                };
+                // - one at the place, or a tower of theirs over it, is no chance: the fight in full; one we see on its way
+                // is that fight as often as such came (`came`)
+                let up = stands_if_met(fight, came, self.raids.stands(g.frame, fight, h - p.busy));
                 p.fight = Some(fight);
                 // what its death costs us is what it cost us: metal the store was throwing away is no loss when the
                 // building made of it dies. At its face value, with the store full and no lab standing, every lab

@@ -7,6 +7,46 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a138 lost at 37:52; a raider that could come to a building site isn't one that is there
+
+**v1a138** (4 Legion, Pinewood Derby against 4 Armada BARb hard_aggressive, 6048c7d): **lost**, 43 of 43 4v4s. Same map:
+v1a135 21:01, v1a132 22:54, v1a129 22:20. One game, so the longer stand is no verdict on 6048c7d.
+
+| at | metal a second ours/theirs | army | static | lost | killed |
+|---|---|---|---|---|---|
+| 8:00 | 38/32 | 2,040/2,602 | 5,048/9,064 | 3,541 | 974 |
+| 12:00 | 46/44 | 1,980/4,675 | 7,613/12,247 | 6,455 | 3,157 |
+| 16:00 | 54/50 | 2,460/9,600 | 9,700/16,608 | 12,557 | 4,114 |
+| 20:00 | 47/62 | 7,410/11,888 | 7,991/21,100 | 21,181 | 7,847 |
+| 28:00 | 39/91 | 5,905/20,768 | 9,311/39,359 | 38,571 | 15,256 |
+| 36:00 | 21/181 | 1,540/32,141 | 4,944/73,977 | 70,702 | 25,756 |
+
+Our metal income was level or ahead to 16:00 and our army a quarter of theirs by then: income doesn't become standing value.
+First advanced lab 8:14, first advanced extractor 11:12, eight finished. A second advanced lab at 23:03 (team 3).
+
+**Finding: the forecast that a building's frame stands (`won=`) was far too fearful**, for every building but an extractor.
+Told against finished, v1a134 to v1a137 (each finished building shared among its team's open orders of that kind, so
+approximate): 1,304 orders told under .05, about 7 expected finished, about 455 were (35%; the builder died on 21%). Told over
+.7: 168 orders, 156 expected, 129 finished. Of 880 such low orders whose note could be read: no raider seen 118, 66% finished,
+builder died 3%; a raider seen 648, 31%, 21%. "One could be there" was read as "one is there", the error `raid_comes` ended
+for extractors.
+
+**Fix** (`stands_if_met`): the frame, the finished place and the standing building are lost as often as the raid comes. A tower
+of theirs over the site or a unit of theirs at it: the fight in full, as before (rs088, rs133, tw45). A raider seen on its way:
+as often as such came this game (`threat_came`). None seen: this game's raid rate (`Raids::stands`). The note tells `met=`
+(the fight, the old `won`), `came=` and `won=`. The builder's own risk (`b_risk`) is not changed. +38/-8 lines.
+
+**Checked on the record.** The new forecast for v1a137's orders against what was finished, 288 orders priced by both: squared
+error .251 -> .218, expected finished 37 -> 80 of 124 real. Still too fearful low (130 orders told under .05, 36.5 finished)
+and too hopeful high (53 told over .7, 49.5 expected, 35.6 finished): open. Replay of v1a137's four teams to 14:00: orders
+447 -> 446, at or below 0 35 -> 21, **extractor orders 159 -> 146** (none changed before 5:00), energy 172 -> 165, converters
+35 -> 40, the rest 81 -> 95. Fewer extractors is the harm to watch in the next games.
+
+**Disproved before it was coded**: "a decided need shouldn't be answered by a site sure to be lost". The certainty was this
+wrong forecast. `done=` is how far the frame is built when the raid could first come, not the chance that it is finished.
+
+The new test fails on the old rule; 371 brain tests and the comment gate pass. Full tests, gate.py and perf_check not run.
+
 ## 2026-12-26: v1a137 lost at 28:57; a builder's way counts the foes on it again, and aircraft for one that flies
 
 **v1a137** (4 Cortex, Salt Reef against 4 Armada BARb hard_aggressive, 9f7dae4): **lost**, 42 of 42 4v4s. Same map: v1a134
