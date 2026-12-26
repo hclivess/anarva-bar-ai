@@ -418,7 +418,12 @@ impl Brain {
         // - what we owe an ally's lab for the constructor it builds us is a job like ours, ranked by the same worth (`debt`):
         //   paid from what our own work left, it never was (v1a112, `pay_on`). No unit works on it (-1)
         let debt = self.debt_now(g.frame);
-        if let Some((key, draw, to)) = debt {
+        //   A lab still being built is paid with all that the work ranked above leaves (`paid_sooner`)
+        if let Some((key, draw, to, coming)) = debt {
+            let draw = coming.map_or(draw, |left| {
+                let above = on.iter().filter(|o| o.0 > key).fold([0.0f32; 2], |a, o| [a[0] + o.1[0], a[1] + o.1[1]]);
+                super::team::paid_sooner(draw, left, above, budget)
+            });
             on.push((key, draw, -1, "pay"));
             work.push((-1, self.bought.map_or(0, |o| o.def), i64::from(to)));
         }
@@ -447,7 +452,9 @@ impl Brain {
                         u if self.paced.contains_key(&u) => self.high.iter().any(|h| h.0 == u),
                         u => !self.low.contains(&u),
                     };
-                    (*d, kept.contains(u) && was, *k)
+                    // (a debt to a coming lab draws what is over now, so it is fitted afresh: what ranks below it gives way)
+                    let afresh = *u < 0 && debt.is_some_and(|x| x.3.is_some());
+                    (*d, kept.contains(u) && was && !afresh, *k)
                 })
                 .collect();
         let (lows, used) = high_low(&asked, budget);

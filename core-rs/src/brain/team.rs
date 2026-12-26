@@ -112,6 +112,17 @@ pub fn debt(o: &Order, left: [f32; 2], price: [f32; 2], frame: i32) -> (f32, [f3
     ((1.0 + o.worth) / share, [left[0] / secs, left[1] / secs])
 }
 
+/// What a debt to a lab still being built draws a second: all the budget has over once the work ranked above it (`above`)
+/// is paid, no more than the debt (`left`) within one decision round, and no less than its even share over the told wait
+/// (`draw`, `debt`). The told wait is the pace of the builders on the frame, and paid evenly over it the metal only ever
+/// fed those: v1a147's shared lab stood 385 s at one constructor's pace, its team's store at 0-23 metal and half the build
+/// power idle, while three allies paid 109-215 metal a minute. v1a151's, paid 400-504 a minute, had metal in store, took
+/// 36 helps and stood in 195 s. A debt to a lab that stands is spread as before: its queue sets the time, not our metal
+pub fn paid_sooner(draw: [f32; 2], left: [f32; 2], above: [f32; 2], budget: [f32; 2]) -> [f32; 2] {
+    let round = army::REDECIDE_FRAMES as f32 / FPS;
+    std::array::from_fn(|r| draw[r].max((budget[r] - above[r]).min(left[r] / round)))
+}
+
 /// A lab as its team tells it to its allies
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AllyLab {
@@ -1088,12 +1099,13 @@ impl Brain {
     }
 
     /// What we owe an ally's lab, as a job among our own: its worth per metal over the share still to pay and what it draws
-    /// a second to be paid when the lab is done (`debt`). None without an order
-    pub(crate) fn debt_now(&self, frame: i32) -> Option<(f32, [f32; 2], i32)> {
+    /// a second to be paid when the lab is done (`debt`), the lab's team, and what is left to pay where the lab is still being
+    /// built (`paid_sooner`). None without an order
+    pub(crate) fn debt_now(&self, frame: i32) -> Option<(f32, [f32; 2], i32, Option<[f32; 2]>)> {
         let (o, (_, left)) = (self.bought?, self.owed?);
         let d = self.def(o.def)?;
         let (key, draw) = debt(&o, left, [d.cost_m, d.cost_e], frame);
-        Some((key, draw, o.holder))
+        Some((key, draw, o.holder, (o.lab == 0).then_some(left)))
     }
 
     /// Sends the ally's lab this second's part of what we owe it, while the debt is among the work that runs first
@@ -1608,6 +1620,19 @@ mod team_tests {
         assert!((debt(&o, [250.0, 3000.0], [500.0, 6000.0], 3000).0 - 12.0).abs() < 0.01);
         assert!((debt(&o, [500.0, 6000.0], [500.0, 6000.0], 9000).1[0] - 50.0).abs() < 0.01);
         assert!(debt(&Order { worth: 0.1, ..o }, [500.0, 6000.0], [500.0, 6000.0], 0).0 < 3.3);
+    }
+
+    /// A debt to a lab still being built takes what the work above it leaves, not only its even share over the told wait
+    /// (v1a147: 1.4 metal a second an ally, and a frame at one constructor's pace). Work worth more keeps its full draw,
+    /// and no more is drawn than is owed
+    #[test]
+    fn a_coming_lab_is_paid_from_all_the_better_work_leaves() {
+        let (draw, left) = ([1.4, 20.0], [430.0, 6000.0]);
+        assert_eq!(paid_sooner(draw, left, [2.0, 50.0], [9.0, 200.0]), [7.0, 150.0]);
+        // better work takes all there is: the even share, as before
+        assert_eq!(paid_sooner(draw, left, [12.0, 250.0], [9.0, 200.0]), draw);
+        // nearly paid off: what is left, within the round
+        assert_eq!(paid_sooner([0.1, 1.0], [20.0, 300.0], [0.0, 0.0], [9.0, 200.0]), [2.0, 30.0]);
     }
 
     /// The opposite: a lab our own metal keeps busy has no time for them, and one with time for one takes the best

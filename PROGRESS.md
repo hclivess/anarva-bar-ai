@@ -7,6 +7,41 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a shared lab is paid from all the better work leaves
+
+**Asked:** why the shared advanced lab takes 3 to 6.5 minutes, or is never finished, and the first extractor upgrade
+comes at 11:33-14:51. Measured on v1a147, 149, 150 and 151 (4v4 against BARb hard_aggressive).
+
+| game, lab's team | build | told wait | metal paid a minute by three allies | lab team's store |
+|---|---|---|---|---|
+| v1a147 T3 | 3:45-10:10 | 342 s | 109/187/215/176/101/12 | 0-23 |
+| v1a149 T3 | 5:25-10:50 | 313 s | 254/426/321/117 | 0-19 |
+| v1a150 T0 | 4:55-11:25 | 339 s | 58/318/269/94/111/130/186 | 0-53 |
+| v1a151 T2 | 4:35-7:50 | 304 s | 406/400/504/104 | 78-481 |
+
+- **The told wait was one constructor's pace** (25,200 build time over 340 s is 75 build power), and an ally's debt was
+  spread evenly over it. So the metal only fed that one constructor, the lab's team stood on an empty store with about
+  half its build power idle, and the wait came true. v1a151, whose store held metal, gave the frame 36 helps to 12:00.
+  That the metal is what brought the helpers is read from four games, not proven.
+- **Disproved:** "allies send almost no metal to the shared lab". That counted `send` lines only; `pay` lines carried
+  541-1,414 metal in seven labs' build windows.
+- **Changed:** a debt to a lab still being built draws what the budget has over once all work ranked above it is paid
+  (`team::paid_sooner`), never under its even share, never over what is owed within a round. A debt to a standing lab is
+  spread as before. Work ranked below the debt gives way for that time.
+- **Replayed to the lab's end:** the metal the debt is planned to draw, a second at the middle: v1a147 T0 1.6 -> 6.9;
+  v1a149 T0 3.8 -> 7.9, T1 1.7 -> 7.5, T2 2.3 -> 4.0. v1a147 T1 and T2 owed nothing in the replay, old or new. A replay
+  sends no payments, so whether the lab stands sooner is for the next game to say.
+- Its test fails without the change. `brain::team` 38 passed, comment gate PASS. The whole test set, `gate.py` and
+  `perf_check` were not run.
+
+**Where the metal goes to 8:00** (metal of finished units, ours / theirs; theirs is the force to hold against, not the
+yardstick, and no same-map player was measured): the totals are about equal (v1a151 22,135 / 21,576; v1a150 14,489 /
+14,659; v1a149 24,398 / 24,127), but ours goes to labs and turrets (6,110 / 2,240; 2,450 / 2,240; 3,750 / 2,330) and
+theirs to fighters (4,130 / 7,079; 5,566 / 6,769; 5,926 / 8,107). v1a148 began six advanced labs and finished none.
+
+**Fighters dead within 60 s of their hunt's end, without a new order:** v1a147 81, v1a149 164, v1a150 41, v1a151 74. The
+largest single cause, a hunt weighed again, is 26, 84, 22 and 34 of them: many causes, no single fix.
+
 ## 2026-12-26: a hunt counts the foes its way passes; v1a151 lost at 22:24
 
 **v1a151** (Angel Crossing, our 4 Armada v 4 Cortex `BARb:hard_aggressive`, code 01e3ebd): LOST at 22:24 (f=40325). The

@@ -139,7 +139,8 @@ rs206), the commander's risk ([commander.md](commander.md)), and one site per la
 **One advanced lab for the team.** An ally's orders count in our lab's worth and in its frame's rank (`asked=`): for the lab
 time our metal leaves idle, and past that in place of our own output where they are worth more a metal (`team::wished`). A
 team that orders from an ally's lab, also one still being built, owes the constructor's price; that debt is ranked with its
-own jobs (`team::debt`, `Brain::priorities`) and paid each second while it is among the work that runs first
+own jobs (`team::debt`, `Brain::priorities`; to a lab still being built, with all that the work ranked above it leaves,
+`team::paid_sooner`) and paid each second while it is among the work that runs first
 (`Brain::pay_on`). v1a112: paid only from leftovers, 414, 29 and 430 metal, and no constructor came.
 What the lab begins next is the one that brings most a second in the yard, an ally's order or its own best (`Brain::yard_pace`,
 `team::taken`): what is left to pay comes at the lab's own rates plus what the buyer pays. By worth per cost alone v1a129's #5903
