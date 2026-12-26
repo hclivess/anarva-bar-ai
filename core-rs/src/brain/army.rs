@@ -4421,8 +4421,14 @@ impl Brain {
                 // f=39697)
                 let bk = self.army.hunt_book;
                 let rv = rd.value(ev);
-                saved *= (bk[1] + rv) / (bk[0] + rv).max(f32::EPSILON);
-                pt[5] = (bk[1] + rv) / (bk[0] + rv).max(f32::EPSILON);
+                // ... and so is what the fight costs us: a raider that got away was not fought to the end either. The time
+                // away is paid caught or not. Charged in full against a saving at a tenth, a pack razing a base was let
+                // be: over v1a125's 5,286 raider-minutes refused as not worth it, 3,426 pay with both sides at the share;
+                // and its 76 raiders hunted to their death were told to cost 61,381 and cost 1,026
+                let share = (bk[1] + rv) / (bk[0] + rv).max(f32::EPSILON);
+                let lp = loss_parts.get();
+                let (saved, loss) = at_share(saved, lp[0] + lp[2], lp[1], share);
+                pt[5] = share;
                 parts.set(pt);
                 Some((saved, loss, t, a, b, at, until))
             };
@@ -4433,7 +4439,9 @@ impl Brain {
             // builder sent from site to site the pair held). Each one more is one more gun on the raider and less of
             // ours lost to it, as long as what it adds beats what it costs; the gain shrinks as the count grows, so the
             // best count is found by halving on the step from one count to the next
-            let net = |k: usize| price(cands, k).map_or(f32::NEG_INFINITY, |p| p.0 - p.1);
+            // the count is for the fight that does happen, so it weighs that fight's whole loss, not its share: at the
+            // share the walk would outweigh it and the fewest that win by a hair would go again
+            let net = |k: usize| price(cands, k).map_or(f32::NEG_INFINITY, |p| p.0 - loss_parts.get().iter().sum::<f32>());
             // ... and no more than leaves the rest of ours beating their army: under the square law each one more cuts
             // the hunt's loss without end, so the best count was every unit we had. 41 went after one Incisor 48 s off
             // (`us=14415 them=4584`), the army left at home read `ours=663 enemy=13514`, and their army took the
@@ -11682,6 +11690,12 @@ fn tour_takes(stops: &[(Stop, Vec3)], t: f32, h: f32) -> f32 {
     taken
 }
 
+/// What a hunt saves and what it costs, both at the share of raiders our hunts catch (`hunt_book`): a raider that got
+/// away saved us nothing, and was not fought to the end either. The time away from the body is paid either way.
+fn at_share(saved: f32, fight: f32, away: f32, share: f32) -> (f32, f32) {
+    (saved * share, fight * share + away)
+}
+
 #[cfg(test)]
 mod hunt_tests {
     /// v1a122: a raider three teams of ours refused one by one, each with too few, is hunted by them together, and by no
@@ -11704,6 +11718,19 @@ mod hunt_tests {
         assert!(!answers(true, true, false), "on another errand");
         assert!(!answers(false, false, false), "lost, or no longer the army's");
         assert!(!answers(true, false, true), "we hunt that raider ourselves");
+    }
+
+    /// v1a125: a pack razing a base is hunted though few raiders are caught; a fight that costs more than all it saves,
+    /// or a walk that costs more than the share of it, is not
+    #[test]
+    fn a_hunts_fight_is_paid_only_when_it_is_fought() {
+        let goes = |saved, fight, away| {
+            let (s, l) = at_share(saved, fight, away, 0.14);
+            s > l
+        };
+        assert!(goes(6464.0, 1401.0, 295.0), "the medians of the raiders refused in v1a125");
+        assert!(!goes(1401.0, 6464.0, 0.0), "a fight that costs more than it saves");
+        assert!(!goes(13805.0, 7430.0, 1400.0), "a walk that costs more than the share of the fight brings");
     }
 
     /// v1a123: a foe the hunt was weighed against comes into sight, and the hunt stands

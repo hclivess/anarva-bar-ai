@@ -7,6 +7,60 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a hunt's fight is paid only when it is fought (not yet judged in a real game)
+
+**The fault.** A hunt goes when what it saves beats what it costs. What it saves was multiplied by the share of raiders
+our hunts catch (`hunt_book`, 0.09-0.18 in v1a125); what the fight costs was charged in full, as if a raider that got
+away had been fought to the end. The comment at the log line already said "both at the hunts' measured catch".
+
+**Measured** (`[ANV-HUNT] not worth it` lines; one raider in one minute counted once):
+
+| game | refused as not worth it | pay with both sides at the share | median our/their strength of those |
+|---|---|---|---|
+| v1a122 | 7,822 | 4,925 | 1.06 |
+| v1a123 | 504 | 410 | 1.03 |
+| v1a124 | 1,999 | 1,727 | 1.04 |
+| v1a125 | 5,286 | 3,426 | 1.06 |
+
+Told loss against lost, v1a125: 76 raiders hunted to their death, told 61,381 at their first hunt, lost 1,026; 452 not
+caught, told 435,909, lost 10,438. The told figure is in converted value and holds the time away too, so this is no clean
+ratio; hunters that died within 10 s after their hunt ended (about 8,000) are not in it. A first count left out the
+hunts whose hunters all died, as those log no end; this one has them.
+
+**The rule now** (`at_share`, army.rs): share x saved > share x (fight + blast) + away. How many go is still chosen on the
+whole fight loss, so parties don't shrink. Test `a_hunts_fight_is_paid_only_when_it_is_fought`: fails on the old rule,
+passes now, with two opposite cases (a fight dearer than all it saves; a walk dearer than the share).
+
+**Replay of v1a125, four teams to 35:00:** hunts sent 1,464 -> 2,679, `not worth it` 34,674 -> 11,237, let go for a new
+weighing 3,539 -> 6,886. The replay's world is the recorded one: it can't say whether these hunts win.
+
+**What it does not fix:** v1a125 T1 f=57427 beside T0's falling base stays refused (1,453 against 2,180: the time away,
+1,400). **Risk:** most of the new hunts are near-even fights, and more hunts mean more of them let go.
+Not run: the full tests, `gate.py`, `perf_check`.
+
+## 2026-12-26: v1a125, Salt Reef 1.1, 4 Cortex v 4 Armada (b579b01): lost, our side fell at 34:51
+
+The 30th 4v4 lost of 30 (v1a122, same map and sides: 40:18). Report: [v1a125.md](docs/spectator/v1a125.md).
+Lost 164,724 metal, killed 58,824. Extractors ours v theirs: 25/22 at 4:00, 36/31 at 8:00, 43/50 at 12:00, 19/52 at 20:00.
+b579b01's change can't be seen in play: hunts held a median 10 s of 48 told (v1a122: 10 of 43).
+
+**Our army was the larger from 16:00 to 26:00 and the lead was never used** (metal, ours v theirs): 23,430/19,612 at
+16:00, 34,118/25,304 at 22:00, 38,428/32,898 at 25:00, 35,687/62,270 at 30:00. In those minutes they killed 2-8 times what we did.
+
+**Why the whole army doesn't attack.** Half minutes in which one team's whole army outweighs the least guarded target
+(strength; walk and gathering not counted, so an upper bound): v1a119 60 of 74, v1a120 7 of 49, v1a121 2 of 47, v1a122
+42 of 71, v1a123 2 of 45, v1a124 0 of 39, v1a125 34 of 60. Yet 189 of 190 looks in v1a125 from 16:00 to 26:40 found no
+attack that pays, often with more killed than lost: one team is charged with a raid on its home by all four foes' remaining
+army (`home_lost` up to 8,304), and allies' armies count neither at home nor in holding the field. Open.
+
+**Corrected: "the army next door stood back" (v1a122).** T0 had 19,541 metal of army within 1,500 of T2's falling base and
+sent 58 units (f=67327), then dropped the hunt at f=67417; `retreat` covered 8-24 units, not 25,725. T1's #14661 was
+defending T1's own ground. What holds: the main body weighs only its own team's ground, and an ally's Commander or
+fighters under attack call nobody.
+
+**Measured, not coded: a builder given to an ally that has none.** Over v1a119-v1a125, 75 team-minutes without a builder
+while an ally had four or more; at most 8,278 metal in store and 2,370 of income over them.
+
 ## 2026-12-26: disproved: a foe's course tells who will be in a hunt's fight
 
 **Question.** After b579b01, 167 hunts in v1a123's replay were still opened again, mostly for known foes that had walked
