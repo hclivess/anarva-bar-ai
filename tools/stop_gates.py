@@ -329,9 +329,7 @@ class Watch:
         self.now = 0            # the latest game second read
         self.fails = {}         # gate -> {gate, when, what, evidence}
         self.judged = set()     # composition windows judged
-        self.other = 0          # buildings of another kind than an extractor so far
-        self.mex = 0
-        self.first = []         # the opening's buildings, in the order begun
+        self.begun = {}         # team -> the opening's buildings, in the order begun
         self.sites = set()      # places (x, z) ordered: one building a place
         self.com = None         # our commander's unit id (the first unit ordered)
         self.boosted = None     # when the commander first assisted a lab
@@ -341,16 +339,17 @@ class Watch:
         self.stats = {}         # second -> our stats then (the harness's truth)
         self.mexn = {}          # second -> our extractors then
 
-    def opening(self, u, s):
-        if extractor(u):
-            self.mex += 1
-            self.first.append(u)
-            if self.mex > MEXES and self.other < FIRST:
-                self.fail("opening", s, f"extractor {self.mex} before {FIRST} other buildings",
-                          f"{u} at {clock(s)}; first buildings {', '.join(self.first)}"[:240])
-        elif self.other < FIRST:
-            self.other += 1
-            self.first.append(u)
+    def opening(self, u, s, team=""):
+        """A building begun by one of our teams: its extractor past `MEXES` before `FIRST` others fails `opening`. Each team
+        opens for itself: the first extractors of four allies were counted as one player's four (v1a164 0:00, 2026-12-26)."""
+        first = self.begun.setdefault(team, [])
+        if sum(not extractor(b) for b in first) >= FIRST:
+            return
+        first.append(u)
+        mex = sum(extractor(b) for b in first)
+        if extractor(u) and mex > MEXES:
+            self.fail("opening", s, f"extractor {mex} before {FIRST} other buildings",
+                      f"{(team + ': ').lstrip(': ')}{u} at {clock(s)}; first buildings {', '.join(first)}"[:240])
 
     def lab(self, u, s, place, team=""):
         """a lab begun by one of our teams: its second of the same kind before 32:00 fails `duplab`. Each team has its own:
@@ -443,7 +442,7 @@ class Watch:
                                   f"{u} done at {clock(s)}; the commander's first assist to a lab "
                                   + (clock(self.boosted) if self.boosted is not None else "none before it"))
                 if d and d["static"] and not u.endswith("com") and not self.ordered:
-                    self.opening(u, s)
+                    self.opening(u, s, team)
                 if d and d.get("fac") and d["static"]:
                     # every finished lab counts too: a second lab begun by an order no line names was missed (v1a52's four
                     # Bot Labs, v1a40's two Vehicle Plants)
@@ -467,7 +466,7 @@ class Watch:
                     self.sites.add(place)
                     self.ordered = True
                     self.lab(site[0], int(m.group(1)) // 30, site[1], team)
-                    self.opening(site[0], int(m.group(1)) // 30)
+                    self.opening(site[0], int(m.group(1)) // 30, team)
             if self.com is None:
                 m = FIRSTU.search(line)
                 if m:

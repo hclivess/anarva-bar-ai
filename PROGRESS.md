@@ -18,9 +18,11 @@ tools/live.py), the page has buttons to choose the team, and the flags from thes
   of something 63% / 61, 67, 72, 72%; held home while larger 9:55 / 10:23, 13:20, 9:12, 7:10; raid parties beaten 7 of 49 /
   3 of 12, 1 of 10, 0 of 8, 4 of 19. An army line says itself whether it changed (`kept`), so mixing did not spoil that.
 - Held by `test_what_each_team_decided_is_told_apart` (fails on the code before; one team alone reads as before).
-- Still the side's: the decision tree (438,275 rows), builders' retreats, the marks on the map. Still one player for four:
-  the stop gate for the opening (`tools/stop_gates.py`, `opening`).
-- Not run: the whole tool tests, gate.py.
+- Still the side's: the decision tree (438,275 rows), builders' retreats, the marks on the map. The stop gate `opening` took
+  four allies' first extractors for one player's (v1a164 0:00); it now counts each team's own (tests `Opening`; the limit is unchanged).
+- What it shows at once in v1a165: teams 0, 2 and 3 stood without metal while throwing energy away at 14:00, 15:00 and
+  17:00, team 2 in 7 of its 48 minutes (14-19:00, 21:00), its extractors down from 13 to 7. v1a164: 9 such team-minutes.
+- All 149 tool tests pass; gate.py not run.
 
 ## 2026-12-26: the list of what went wrong can be read again
 

@@ -1452,6 +1452,29 @@ class SpotsShared(unittest.TestCase):
         self.assertEqual(self.fails((0, 0, 0), (0, 1, 3), (0, 1, 3)), [])
 
 
+class Opening(unittest.TestCase):
+    """The gate `opening` on v1a164's: each of four teams' own first extractors, counted as one player's four."""
+
+    def fails(self, *begun):
+        """How often `opening` fails on (team, building) begun in this order"""
+        w = stop_gates.Watch.__new__(stop_gates.Watch)
+        w.begun, told = {}, []
+        w.fail = lambda gate, secs, what, evidence: told.append(evidence)
+        for i, (team, u) in enumerate(begun):
+            w.opening(u, 10 * i, team)
+        return told
+
+    def test_allies_first_extractors_are_not_one_players(self):
+        self.assertEqual(self.fails(*[(t, "legmex") for t in ("@t0", "@t1", "@t2", "@t3") for _ in range(3)]), [])
+
+    def test_one_teams_fourth_before_three_others_is_told(self):
+        got = self.fails(("@t0", "legsolar"), *[("@t1", "legmex")] * 4)
+        self.assertEqual(len(got), 1)
+        self.assertTrue(got[0].startswith("@t1: legmex"), got)
+        self.assertEqual(len(self.fails(*[("", "legmex")] * 4)), 1)
+        self.assertEqual(self.fails(*[("", "legsolar")] * 3, *[("", "legmex")] * 4), [])
+
+
 class SlowLab(unittest.TestCase):
     """The gate `slowlab` on v1a97's first advanced lab: 118 s forecast, done after 390."""
 
