@@ -3809,12 +3809,18 @@ impl Brain {
             .collect();
         // Weighed largest first: the raider with the most of their armed units at it, its pack, as the hunt's fight there
         // is priced (`price`: every armed one of theirs whose reach and run covers the meeting). In the order of their ids,
-        // the oldest raider took the hunters first whatever came with the others. A raider hunted already comes first among
-        // equals, so its hunters are not handed back and forth within one pack
+        // the oldest raider took the hunters first whatever came with the others.
+        // Once hunts are under way, a raider none of ours hunts weighs by what came to its pack since they were weighed
+        // (`Claim`): what stood there then lost to them then. By the whole pack, every change of a few units dealt the
+        // hunters out anew: they kept a raider 4-10 s (median) and left it alive, 600-1,050 away, for one worth the same
+        // (gain 0.85-1.10 of the old) and as far, 1,250-2,100 from the first (v1a144, v1a145)
         let mut raiders = raiders;
+        // what each raider hunted until now holds its hunters by, and what stands at each raider, for the pool below
+        let claims: BTreeMap<i32, f32>;
+        let packs: BTreeMap<i32, Vec<(i32, f32)>>;
         {
             let tick = (2 * super::SLOW) as f32 / FPS;
-            let armed_seen: Vec<(Vec3, f32, f32)> = self
+            let armed_seen: Vec<(Vec3, f32, f32, i32)> = self
                 .world
                 .enemies
                 .values()
@@ -3822,11 +3828,23 @@ impl Brain {
                 .filter_map(|e| {
                     self.def(e.def)
                         .filter(|d| d.is_armed() && d.mobile)
-                        .map(|d| (e.pos, self.world.reach(e.id, d) + d.speed * tick, d.value(ev)))
+                        .map(|d| (e.pos, self.world.reach(e.id, d) + d.speed * tick, d.value(ev), e.id))
                 })
                 .collect();
-            let pack = |p: Vec3| -> f32 { armed_seen.iter().filter(|a| a.0.d2(&p) <= a.1).map(|a| a.2).sum() };
+            packs = raiders
+                .iter()
+                .map(|r| (r.0, armed_seen.iter().filter(|a| a.0.d2(&r.1) <= a.1).map(|a| (a.3, a.2)).collect()))
+                .collect();
+            let pack = |id: i32| -> f32 { packs[&id].iter().map(|a| a.1).sum() };
             let hunted: BTreeSet<i32> = was.values().copied().collect();
+            claims = raiders.iter().filter(|r| hunted.contains(&r.0)).map(|r| (r.0, pack(r.0))).collect();
+            // what a raider is weighed by: its pack where it is hunted, else the most that is new there to any of those hunts
+            let weight = |id: i32| -> f32 {
+                if claims.is_empty() || claims.contains_key(&id) {
+                    return pack(id);
+                }
+                claims.keys().map(|e| came_since(&packs[&id], &seen_now, self.army.hunt_saw.get(e).map(|s| &s.1))).fold(0.0, f32::max)
+            };
             // A raider our hunters already fight - one of them within its reach or it within theirs - is weighed before any
             // pack: a hunter taken off it mid-fight leaves the rest to it. Weighed by pack alone, three of four hunters on
             // the Instigator #1169 at (1281,3387) were sent to #1302's pack when it came into sight, and it killed the two
@@ -3840,15 +3858,15 @@ impl Brain {
                 })
                 .map(|(_, &e)| e)
                 .collect();
-            let mut keyed: Vec<(bool, f32, bool, (i32, Vec3, &Def))> = raiders
+            // among equals the larger pack, then the older raider
+            let mut keyed: Vec<(bool, f32, f32, (i32, Vec3, &Def))> = raiders
                 .into_iter()
-                .map(|r| (fought.contains(&r.0), pack(r.1), hunted.contains(&r.0), r))
+                .map(|r| (fought.contains(&r.0), weight(r.0), pack(r.0), r))
                 .collect();
             keyed.sort_by(|a, b| {
-                b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)).then(b.2.cmp(&a.2)).then(a.3 .0.cmp(&b.3 .0))
+                b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)).then(b.2.total_cmp(&a.2)).then(a.3 .0.cmp(&b.3 .0))
             });
-            let keyed: Vec<(f32, bool, (i32, Vec3, &Def))> = keyed.into_iter().map(|k| (k.1, k.2, k.3)).collect();
-            raiders = keyed.into_iter().map(|k| k.2).collect();
+            raiders = keyed.into_iter().map(|k| k.3).collect();
         }
         let mut new: Vec<(i32, i32)> = Vec::new();
         let mut meets: Vec<(i32, (Vec3, i32, Vec<Vec3>))> = Vec::new();
@@ -3970,7 +3988,12 @@ impl Brain {
                 .or_insert_with(|| self.walk_len(d, from, at));
             crate::brain::est::walk::secs_over(len, straight, reach, d.speed)
         };
+        // the hunters another hunt still has a claim on while this raider is weighed, and the raiders weighed so far
+        let mut aside: Vec<(i32, Vec3, &Def)> = Vec::new();
+        let mut done: BTreeSet<i32> = BTreeSet::new();
         for (pass, &(rid, rpos, rd)) in [0, 1].into_iter().flat_map(|p| raiders.iter().map(move |r| (p, r))) {
+            free.append(&mut aside);
+            done.insert(rid);
             if let Some(&by) = in_fight.get(&rid).filter(|&&by| by != rid) {
                 if pass == 0 {
                     said.insert(rid, format!("[ANV-HUNT] f={f} {} #{rid} at ({:.0},{:.0}) in the fight of the hunt on #{by}", rd.name, rpos.x, rpos.z));
@@ -3981,6 +4004,18 @@ impl Brain {
             if pass == 1 {
                 let Some(hs) = given.get(&rid) else { continue };
                 free.extend(free0.iter().filter(|x| hs.contains(&x.0)).copied());
+            }
+            // a hunt weighed again has the first claim on its own hunters (`claimed`): another raider weighed before it
+            // takes them only for what came since, worth more than what they hunt; what it doesn't need is free after it
+            if pass == 0 {
+                let kept: BTreeSet<i32> = claims
+                    .iter()
+                    .filter(|(e, _)| !done.contains(e))
+                    .filter(|(e, &v)| claimed(v, came_since(&packs[&rid], &seen_now, self.army.hunt_saw.get(e).map(|s| &s.1)), one_fight((rid, &packs[&rid]), (**e, &packs[e]))))
+                    .map(|(&e, _)| e)
+                    .collect();
+                let (held, rest): (Vec<_>, Vec<_>) = free.drain(..).partition(|x| was.get(&x.0).is_some_and(|e| kept.contains(e)));
+                (aside, free) = (held, rest);
             }
             // only who can hurt it hunts it: an anti-air Valiant "won" against a Rover through an aircraft in its pack, and
             // the hunt was to last until 0 damage a second had killed it (v1a110: 1,539 hunts to 15:00 at over 100,000)
@@ -4510,7 +4545,7 @@ impl Brain {
                     return true;
                 }
                 let mut left: Vec<(i32, f32)> =
-                    free.iter().filter(|x| !cands[..k].iter().any(|c| c.0 == x.0)).map(|x| (x.2.id, 1.0)).collect();
+                    free.iter().chain(&aside).filter(|x| !cands[..k].iter().any(|c| c.0 == x.0)).map(|x| (x.2.id, 1.0)).collect();
                 left.extend(allies.iter().copied());
                 let rest = super::econ::merge_kinds(&left);
                 let (a, b) = fight(&rest, &their_army);
@@ -11769,6 +11804,25 @@ fn hunt_stands(age: i32, news: &[(f32, f32)], lost: bool) -> bool {
     !lost && (news.is_empty() || age < REDECIDE_FRAMES && news.iter().all(|&(d, near)| in_pack(d, near, 0.0) == 0.0))
 }
 
+/// What came to a raider's pack since a hunt was weighed: the worth of those of `pack` (id, worth) on our side now
+/// (`here`) and not then (`saw`, what the hunt was weighed on; none kept: all of it is new)
+fn came_since(pack: &[(i32, f32)], here: &BTreeSet<i32>, saw: Option<&BTreeSet<i32>>) -> f32 {
+    pack.iter().filter(|(id, _)| here.contains(id) && saw.is_none_or(|s| !s.contains(id))).map(|p| p.1).sum()
+}
+
+/// Whether a hunt weighed again keeps its hunters from another raider: unless what came there since (`came`) is worth more
+/// than the pack they hunt (`hunts`). What stood there when the hunt was weighed lost to it then, and a walk half made is
+/// thrown away for nothing: 1,414 of 1,517 raiders left between 18:00 and 20:00 were alive, the next worth the same (v1a145)
+/// Within one fight (`one`, `one_fight`) nobody has a claim: whoever hunts either raider meets both
+fn claimed(hunts: f32, came: f32, one: bool) -> bool {
+    !one && came <= hunts
+}
+
+/// Whether two raiders, each with its pack, stand in one fight: one is in the other's pack
+fn one_fight(a: (i32, &[(i32, f32)]), b: (i32, &[(i32, f32)])) -> bool {
+    a.1.iter().any(|p| p.0 == b.0) || b.1.iter().any(|p| p.0 == a.0)
+}
+
 /// Hands the places of `n` to `next` from the shortest walk up, the first of equals first, as sorting all their walks
 /// would, until it says no more. `least(i)` is never over `walk(i)`: a place is walked to only once the line to it is no
 /// longer than the next walk handed out, so the far ones nobody reads are never asked (`Brain::hunt`, the stops)
@@ -12005,6 +12059,38 @@ fn at_share(saved: f32, fight: f32, away: f32, share: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod hunt_tests {
+    /// v1a145 T0 18:00-20:00: the pack beside a hunt's raider lost a unit to sight, another's, there all along, weighed
+    /// more, and the hunters were sent 1,400 away to it, a new raider every 4 s
+    #[test]
+    fn a_hunt_keeps_its_hunters_from_what_stood_there() {
+        let here: BTreeSet<i32> = [1, 2, 3, 4].into();
+        let saw: BTreeSet<i32> = [1, 2, 3, 4].into();
+        let other = [(2, 220.0), (3, 220.0), (4, 220.0)];
+        assert!(claimed(300.0, came_since(&other, &here, Some(&saw)), false));
+        // a lesser raid that is new doesn't take them either
+        assert!(claimed(300.0, came_since(&[(5, 200.0)], &[1, 5].into(), Some(&saw)), false));
+    }
+
+    /// Two raiders of one pack are one fight: the hunt on the one takes the other's hunters, or neither wins it
+    #[test]
+    fn one_pack_is_hunted_together() {
+        let (a, b) = ([(1, 220.0), (2, 220.0)], [(2, 220.0)]);
+        assert!(one_fight((1, &a), (2, &b)) && one_fight((2, &b), (1, &a)));
+        assert!(!claimed(440.0, 0.0, one_fight((2, &b), (1, &a))));
+        assert!(!one_fight((1, &a), (3, &[(3, 220.0)])));
+    }
+
+    /// The opposite case: a push that marched onto our side since outweighs the small raid, and takes its hunters, also one
+    /// known before while it stood on theirs (it is not in what the hunt was weighed on)
+    #[test]
+    fn a_push_that_came_since_takes_the_hunters() {
+        let saw: BTreeSet<i32> = [1].into();
+        let push = [(7, 600.0), (8, 600.0)];
+        assert!(!claimed(300.0, came_since(&push, &[1, 7, 8].into(), Some(&saw)), false));
+        // still on their side it has not come
+        assert!(claimed(300.0, came_since(&push, &[1].into(), Some(&saw)), false));
+    }
+
     /// A hunter for `waits_for`
     fn hunter(id: i32, left: f32, secs: f32, held: bool) -> Hunter {
         Hunter { id, left, secs, held }

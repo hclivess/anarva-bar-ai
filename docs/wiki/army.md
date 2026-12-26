@@ -583,6 +583,10 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
   army frame (`army_parts`), not at the round 10 s on (sim seed_od54c_8: hunters walked past a dead Banisher into two
   Goliaths for 9 s, four Lunkheads lost; od62 over seeds 0-9: trade 0.73 against 0.65, Goliath kills of ours 360
   against 474).
+- **Weighed again** (news in its fight, `hunt_stands`): it has the first claim on its own hunters (`claimed`). Another
+  raider takes them only if what came to its pack on our side since that hunt was weighed (`came_since`) is worth more
+  than the pack they hunt, or if both stand in one fight (`one_fight`). Before, raiders went by the armed worth around
+  them, and hunters changed raider every 4-10 s, 600-1,050 short of the old one, for one worth the same (v1a144, v1a145).
 - **Targets:** every armed or builder mobile ground enemy in sight or on radar on our side, not already hunted (rs090: a
   Rezzer raising our dead).
 - **How many** (`hunters_sent`): the count worth most, of those that leave the rest at home, our allies' fighters with it,

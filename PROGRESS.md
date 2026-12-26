@@ -7,6 +7,37 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a hunt weighed again keeps its own hunters; v1a147 lost at 22:43
+
+**v1a147** (4 Legion v 4 Armada `hard_aggressive`, Pinewood Derby, 9bd74d9): LOST, `RESULT winners=1`, the last Commander at 22:38. 52 of 52 4v4s lost (v1a96-147).
+
+**The fault, measured** (`[ANV-SENT]` joined to `[ANV-STANCE] hunt`): about 95 of the 100 fighters near the falling bases of v1a145 (18:00-20:00) were in hunts and moving, the nearest foe
+typically 550-1,000 away. Their raider was changed before they reached it:
+
+| run, minutes | changes | raider kept (median) | away at start, at change | under 400 at the change | kept under 10 s |
+|---|---|---|---|---|---|
+| v1a145 8-16 | 1,985 | 10 s | 955, 802 | .21 | .48 |
+| v1a145 16-18 | 1,240 | 8 s | 1,119, 988 | .11 | .55 |
+| v1a145 18-20 | 1,517 | 4 s | 781, 726 | .16 | .67 |
+| v1a144 8-16 | 2,399 | 7 s | 1,158, 1,048 | .09 | .61 |
+| v1a147 8-16 | 1,096 | 10 s | 719, 706 | .24 | .48 |
+| v1a147 18-20 | 281 | 5 s | 780, 681 | .31 | .63 |
+
+- The raider left was still alive in 90-98% of the changes from 8:00 on (v1a145); the next one stood 1,250-2,100 from it and as far from the hunter as the old one.
+- The next hunt's told gain was a coin toss against the old one's (higher in .30-.53, median ratio .85-1.04 in v1a145), and others took over the raider left in 0-20% (v1a144-146).
+- **Why:** a hunt with news is weighed again; raiders were served by the armed worth around them, from one pool, so every small shift dealt all freed hunters out anew.
+
+**The rule now** (`claimed`, `came_since`, `one_fight` in army.rs): a hunt weighed again has the first claim on its own hunters. Another raider takes them only if what came to its pack on our side since that
+hunt was weighed is worth more than the pack they hunt, or if both raiders stand in one fight. A raider dead, gone or not worth it frees them as before.
+Tests: three new in `hunt_tests` (26 pass); each fails with its rule taken out, the opposite case (a push that marched in since) too.
+**Not claimed:** that this wins fights. An earlier test disproved that called-off orders hold the army in place; whether hunts now arrive, and trade better, v1a148 shows (raider kept, share under 400 at a change).
+Not run: the whole test set, tool tests, gate.py, perf_check, a replay.
+
+**v1a146's report** ([notes](docs/spectator/v1a146.md); Salt Reef, 50a0fad, before the line's foe forecast was mended): lost 169,713 metal, killed 52,662; Commanders 15:26, 28:44, 31:53, 35:34. Extractors ours/theirs
+24/20 at 4:00, 33/32 at 8:00, 31/47 at 12:00, 17/69 at 20:00; 14 Advanced Metal Extractors built of 41 ordered, all lost, 0 of 25 Advanced Exploiters. Constructors to 12:00: 51 built, 23 lost. Shared lab 10:57-30:59, 20 of
+20 constructors delivered. Largest faults (they overlap): bases falling from 28:00 96,513 for 23,471; hunts 41,526 for 11,855; middle game 26,926 for 10,293; constructors at work till dead 26,590 (141 of 204); Commanders
+told `stay` till dead 10,800. One stretch of the line was told .44 of their army, .08 came: the fault 9bd74d9 mends. Escorts: 43 went, 0 `on` lines, cause not found.
+
 ## 2026-12-26: a stretch of the front line meets only the foes that come to it; v1a146 lost at 35:34
 
 **v1a146 LOST at 35:34** (4 Cortex v 4 Armada `hard_aggressive`, Salt Reef 1.1, on 50a0fad): the 51st 4v4 lost of 51
