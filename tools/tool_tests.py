@@ -1367,7 +1367,17 @@ class WayClose(unittest.TestCase):
                "x [ANV-WAY] f=300 u=4 from=0 secs=10 walked=10 told=0.000 died=0 @t0", "x [ANV-WALK] f=300 u=4 died=1"]
         walks = way_close.read(log)
         self.assertEqual(walks, [(2, 121.0, 90.0, 0.7, 1), (0, 10.0, 10.0, 0.0, 0)])
-        self.assertEqual(way_close.rows(walks)[-1], ("told 0.50-1.00", 1, 90.0, 0.7, 1))
+        name, n, secs, told, died = way_close.rows(walks)[-1]
+        self.assertEqual((name, n, secs, died), ("told 0.50-1.00", 1, 90.0, 1))
+        self.assertAlmostEqual(told, 0.8955, places=3)
+
+    def test_a_walk_broken_off_is_charged_what_it_walked(self):
+        """v1a145 to v1a153: walks broken off were charged their whole way. A tenth walked is a tenth of the danger; the
+        opposite, one walked to its end, is charged all of it"""
+        import way_close
+        whole = way_close.charged((0, 100.0, 100.0, 0.5, 0))
+        self.assertAlmostEqual(way_close.charged((0, 100.0, 10.0, 0.5, 0)), whole / 10)
+        self.assertAlmostEqual(whole, 0.6931, places=3)
 
 
 if __name__ == "__main__":

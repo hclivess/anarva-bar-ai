@@ -7,6 +7,47 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a builder's way borrows its danger from the ground beside it; v1a152 lost at 40:26, v1a153 at 23:28
+
+**The forecast.** `WayDeaths` tells the chance that a builder dies on its way to foes nobody saw, by twentieths of the way
+between the starts. Each twentieth knew its own deaths only, so one beside a deadly one read as safe until somebody died there.
+
+- **The yardstick was wrong first.** `way_close.py` charged a walk broken off with the danger of its whole length. On the
+  seconds walked, v1a145 to v1a153 (3,432 walks, 721 deaths) the forecast does tell walks apart: 5.6 deaths per 1,000 s where
+  it told under half the side's rate, 24.5 where it told over four times. The earlier finding that it does not is wrong.
+  But the spread was too wide: the ways told safest died 2.7 times as often as told, the deadliest 0.65 times.
+- **Now** a twentieth counts every other one's record too, divided by one more than the steps between them (`near`).
+  Scored on the tapes, each step told from what was known before it: likelier in 15 of 15 games (log likelihood +36.7 over
+  v1a145-153, +25.8 over v1a132, 134, 136, 138, 140, 142).
+- **Still too low:** 415 deaths told for 551 that came (400 before). This is a modest gain in a forecast, not a won game.
+- **Tried and not taken:** halves of the way each begun with the whole's rate -23.3 (better in 1 of 9); the side's flat rate
+  -11.5; weights falling by a set width (+28.8 to +40.4: as good, but the width would be a constant of ours).
+- Test `the_band_beside_the_deaths_is_not_safe`: fails with a band's own record alone, passes now. The older test's
+  "unwalked ground reads as the side's mean" became "between home and the front". `way_close.py` charges the seconds
+  walked, with its test. Not run: the whole test set, the gate, `perf_check`.
+
+**v1a152** (Salt Reef, 4 Cortex v 4 Armada, 25aeea6): lost at 40:26. Lost 331,414 metal, killed 100,339. Income 89 v 73 at 8:00,
+then 86 v 117 at 12:00 and 153 v 285 at 20:00; basic extractors flat at 31 from 6:00 to 10:00, then taken back by Pawns.
+Largest faults: fighters under a post 122,966; buildings 105,901; builders 48,830; hunters 25,869; fighters without an order or
+on an intercept 17,048. 718 of 934 posts met nobody. 368 fighters (81,813) died within 60 s of their hunt's end, 258 of them
+on a post; 279 call-offs for a defence freed 1,502 hunters, and that raider came near the post in 46. Deaths under a hunt fell
+(141 against 350 in v1a149) as 2d4f235 meant, but all deaths did not. [Spectator](docs/spectator/v1a152.md).
+
+**v1a153** (Pinewood Derby, 4 Legion v 4 Cortex, 1e8239f): lost at 23:28. Lost 47,622, killed 12,472. Army 1,660 v 6,539 at 12:00
+though as much was bought for fighters to 8:00. The shared lab got 2,600 metal from the allies (1,179 in v1a150) and still
+stood only at 14:52: its owner ranked it last behind its own fighters, and began an Advanced Vehicle Plant (v=254,260) at 6:49
+beside its Advanced Bot Lab at 29% (finishing it was worth 6,707). [Spectator](docs/spectator/v1a153.md).
+
+- Labs after 5:00 gave little to 20:00: v1a153 Aircraft Plant 2,876 metal of units, Hovercraft Platform 1,525, Vehicle Plant 196;
+  v1a150 Bot Lab 120. In v1a151 and v1a152 each team built an Aircraft Plant of its own.
+- Hunts told at even odds trade no worse than others (killed per lost 6.9 below 1.05, 4.3 to 6.6 above; "killed" counts any foe
+  that died near the raider, so the ratio flatters). Even odds are not shown to be the leak.
+
+**Why builders refuse extractors at our own spots** (v1a149, 151, 152, 4:00-12:00). Not, as I thought, a kept time told too short:
+it is known foes on the way (alone the cause of 33, 95 and 63 refusals). Those are mostly told right: of 58 walks told 75% or more
+deadly, 52 died. Foes stand between our builders and our spots and nobody clears them; hunts already count the spots a raider
+denies, and fail for "no win".
+
 ## 2026-12-26: a shared lab is paid from all the better work leaves
 
 **Asked:** why the shared advanced lab takes 3 to 6.5 minutes, or is never finished, and the first extractor upgrade

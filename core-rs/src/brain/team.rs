@@ -592,8 +592,9 @@ pub struct WayDeaths {
 }
 
 impl WayDeaths {
-    /// The deaths a second `out` of the way: the band's own record, begun with one death in the side's mean time to one, so
-    /// a band nobody walked reads as the side's mean and not as safe; all of it by how much deadlier the game is lately
+    /// The deaths a second `out` of the way: the record there (`near`), begun with one death in the side's mean time to one,
+    /// so ground nobody walked near reads as the side's mean and not as safe; all of it by how much deadlier the game is
+    /// lately
     fn rate(&self, out: f32) -> f32 {
         let i = band(out);
         self.pace * self.per * (self.died[i] + 1.0) / (self.secs[i] + self.per).max(f32::EPSILON)
@@ -614,14 +615,23 @@ fn way_deaths(v: &[f64]) -> [WayDeaths; 2] {
     let of = |v: &[f64]| {
         let mut d = WayDeaths { pace: v[0] as f32, ..Default::default() };
         for i in 0..BANDS {
-            d.secs[i] = v[1 + i] as f32;
-            d.died[i] = v[1 + BANDS + i] as f32;
+            d.secs[i] = near(&v[1..], i);
+            d.died[i] = near(&v[1 + BANDS..], i);
         }
-        let died: f32 = d.died.iter().sum();
-        d.per = if died > 0.0 { d.secs.iter().sum::<f32>() / died } else { 0.0 };
+        let died = v[1 + BANDS..].iter().sum::<f64>() as f32;
+        d.per = if died > 0.0 { v[1..1 + BANDS].iter().sum::<f64>() as f32 / died } else { 0.0 };
         d
     };
     if v.len() == 2 * WAY_ROW { [of(&v[..WAY_ROW]), of(&v[WAY_ROW..])] } else { Default::default() }
+}
+
+/// What `of` counts in band `i` and near it, each other band for the less the farther it is: who kills in one band walks
+/// and shoots into the next. By its own record alone a band beside a deadly one read as safe until somebody died in it:
+/// over v1a145 to v1a153, where less than half the side's pace was told, 40 deaths told and 90 came. With its neighbours'
+/// the next deaths were likelier told in 15 of 15 games (log likelihood +37 over those nine, +26 over six of v1a132-142).
+/// Tried and worse: halves of the way each begun with the whole's rate (-23, better in one game of nine)
+fn near(of: &[f64], i: usize) -> f32 {
+    of[..BANDS].iter().enumerate().map(|(j, x)| x / (1 + i.abs_diff(j)) as f64).sum::<f64>() as f32
 }
 
 /// The band of a place `out` of the way from our start (0) to theirs (1)
@@ -1948,8 +1958,8 @@ mod team_tests {
     }
 
     /// v1a127: 11 builders of four teams were sent 15 times to the extractor at (4064,4064) in the middle, the walk there
-    /// priced as one inside the base. The way to where ours die is dearer than one at home; ground nobody walked reads as
-    /// the side's mean, neither safe nor certain death
+    /// priced as one inside the base. The way to where ours die is dearer than one at home; ground nobody walked reads
+    /// between the two, neither safe nor certain death
     #[test]
     fn the_way_to_where_builders_die_is_the_dearer_one() {
         forget();
@@ -1959,8 +1969,24 @@ mod team_tests {
         }
         let d = way_deaths(&walks(0))[0];
         let (home, front, new) = (d.dies(0.0, 0.2, 10.0), d.dies(0.4, 0.5, 10.0), d.dies(0.8, 0.9, 10.0));
-        assert!(front > 2.0 * new && new > 2.0 * home && home > 0.0, "{home} {new} {front}");
-        assert!((new - (1.0 - (-10.0 * d.pace).exp())).abs() < 1e-4, "{new}");
+        assert!(front > 2.0 * home && front > new && new > home && home > 0.0, "{home} {new} {front}");
+        forget();
+    }
+
+    /// v1a145 to v1a153: 90 builders died where 40 were told, in bands beside the deadly ones where nobody had died yet. The
+    /// band next to the deaths is nearly as dear as theirs, though walked as often unharmed as home; the opposite: home, far
+    /// from them, stays much the safer
+    #[test]
+    fn the_band_beside_the_deaths_is_not_safe() {
+        forget();
+        for _ in 0..10 {
+            walked(0, false, 100.0, (0.0, 0.04), None);
+            walked(0, false, 100.0, (0.61, 0.64), None);
+            walked(0, false, 50.0, (0.66, 0.69), Some(0.67));
+        }
+        let d = way_deaths(&walks(0))[0];
+        let (home, beside, front) = (d.rate(0.02), d.rate(0.62), d.rate(0.67));
+        assert!(beside > 2.0 * home && front > beside, "{home} {beside} {front}");
         forget();
     }
 

@@ -564,6 +564,9 @@ builders lost and to what, and the spots ordered most often. Run by hand; it jud
 it dies on the way: walks, seconds walked, deaths told, deaths that came. A walk broken off by a new job was told for its whole
 length and counts only the seconds walked, so a team that changes its mind often reads as told too many deaths.
 
+A walk is charged the danger told for the seconds it walked, not for its whole way: one broken off by a new job was never at
+risk on the rest (until 2026-12-26 it was charged whole).
+
 ### `help_close.py`: who helped a falling ally, and who fell alone
 
 `python -I tools/help_close.py runs/<run>`: each raider at an ally's base that a team sent fighters to (`[ANV-TEAM] help`),
