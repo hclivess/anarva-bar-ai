@@ -1010,6 +1010,10 @@ mod only_walk_tests {
     }
 }
 
+/// A foe a builder may meet on its way (`way_foes`): where, its way a second, its reach, its fire on the builder, and the
+/// speed it hunts at when it flies (0: on the ground)
+type WayFoe = (Vec3, Vec3, f32, f32, f32);
+
 /// When a builder walking `way` at `speed`, then `stand` seconds at its end, first comes within `r` of a foe that stands at
 /// `at` and goes on by `vel` a second, and how many of those seconds it is in that reach; None: the two never meet. Each stretch of the walk is read as the
 /// foe sees it, a straight line past it (`chord_span`)
@@ -1034,6 +1038,36 @@ fn met_on(way: &[Vec3], speed: f32, stand: f32, at: Vec3, vel: Vec3, r: f32) -> 
         t += dt;
     }
     first.map(|f| (f, secs))
+}
+
+/// When an aircraft of theirs that flies `chase` a second and shoots `r` far first has a builder in reach that takes `way` at
+/// `speed` and then stands `stand` seconds, and the seconds it has it there: it turns to what it hunts and stays with it, so
+/// it is met as soon as its reach and what it can have flown by then cover the way to the builder, not where a straight
+/// course would cross the builder's (`met_on`). None: the builder is done before it can come
+fn met_by_flyer(way: &[Vec3], speed: f32, stand: f32, at: Vec3, chase: f32, r: f32) -> Option<(f32, f32)> {
+    let mut t = 0.0f32;
+    let mut first = None;
+    // along: the builder's own course, stretch by stretch, and the stand at its end
+    let walked = way.windows(2).map(|w| (w[0], w[1], w[0].d2(&w[1]) / speed.max(f32::EPSILON)));
+    for (from, to, dt) in walked.chain(way.last().map(|&e| (e, e, stand))) {
+        if first.is_none() {
+            let on = |s: f32| Vec3::new(from.x + (to.x - from.x) * s, from.y, from.z + (to.z - from.z) * s);
+            let has = |s: f32| on(s).d2(&at) <= r + chase * (t + dt * s);
+            if has(0.0) {
+                first = Some(t);
+            } else if has(1.0) {
+                // the moment is found by halving, to a frame of the stretch
+                let (mut lo, mut hi) = (0.0f32, 1.0f32);
+                while (hi - lo) * dt > 1.0 / FPS && (lo + hi) / 2.0 > lo && (lo + hi) / 2.0 < hi {
+                    let mid = (lo + hi) / 2.0;
+                    if has(mid) { hi = mid } else { lo = mid }
+                }
+                first = Some(t + dt * hi);
+            }
+        }
+        t += dt;
+    }
+    first.map(|f| (f, t - f)).filter(|m| m.1 > 0.0)
 }
 
 /// The share of a builder of `hp` lost on a walk to the foes it meets there: `by` is each one's chance to be met and the
@@ -1074,8 +1108,26 @@ mod way_tests {
         assert_eq!(after(0.0, 4000.0), 4000.0);
     }
 
-    use super::{Vec3, fire_loss, met_on, share_met, way_loss};
+    use super::{Vec3, fire_loss, met_by_flyer, met_on, share_met, way_loss};
     use crate::brain::put_off;
+
+    /// v1a137: 17 of 50 Construction Aircraft were shot down by Falcons, none of them counted on the way. One 3,000 off
+    /// that flies three times as fast has a builder on a way of 4,000 long before it is there, though it flies the other
+    /// way now; a job 200 away, done in 4 s, is over before it can come
+    #[test]
+    fn a_fighter_catches_a_flying_builder_far_from_it_but_not_one_soon_done() {
+        let falcon = at(0.0, 3000.0);
+        let far = [at(0.0, 0.0), at(4000.0, 0.0)];
+        let (first, secs) = met_by_flyer(&far, 100.0, 0.0, falcon, 300.0, 700.0).expect("caught on the long way");
+        assert!((7.0..10.0).contains(&first), "first at {first}");
+        assert!((first + secs - 40.0).abs() < 0.1, "stays with it to the end: {secs}");
+        // a straight course away from it never crosses the builder's
+        assert!(met_on(&far, 100.0, 0.0, falcon, at(0.0, 300.0), 700.0).is_none());
+        let near = [at(0.0, 0.0), at(200.0, 0.0)];
+        assert!(met_by_flyer(&near, 100.0, 2.0, falcon, 300.0, 700.0).is_none());
+        // and it is caught while it stands there building, if that takes long enough
+        assert!(met_by_flyer(&near, 100.0, 60.0, falcon, 300.0, 700.0).is_some_and(|m| m.0 > 2.0));
+    }
 
     // the owner's game of 2026-12-23: the Advanced Construction Vehicle #4587 (2150 hp, 46 a second) at (5248,2096) on its
     // way to (1280,320), an extractor worth 15,293 over 453 s, the builder 701 metal at 12.33
@@ -6976,7 +7028,13 @@ impl Brain {
             // (`com_risk_rel`). The Advanced Construction Vehicle #4587 was sent 102 s west for `cormoho@1280,320 v=15293
             // risk=0`, their tanks (`corraid`) and Thugs known by it, and was killed among them at (4797,1812) (the
             // owner's game of 2026-12-23, f=27842-28621)
-            let movers = if b.commander || b.flies { Vec::new() } else { self.way_foes(b) };
+            // - and for a builder that flies, their aircraft that can hurt it; the anti-air on the ground is `route_fire`'s,
+            // counted there once. Until 2026-12-26 none was: 17 of 50 Construction Aircraft fell to Falcons in v1a137, 18 of
+            // 41 in v1a134
+            let mut movers = if b.commander { Vec::new() } else { self.way_foes(b) };
+            if b.flies {
+                movers.retain(|f| f.4 > 0.0);
+            }
             let set_out = self.out_of(&o.pos);
             for p in out.iter_mut() {
                 // (a job under way is asked what their fire adds whatever it is worth now: `foe_undoes`)
@@ -6987,7 +7045,7 @@ impl Brain {
                     Some(w) => (w.1, w.2),
                     None => {
                         let w = self.route_fire(g, b, o.pos, p.pos);
-                        let met = self.way_met(g, b, b.health, (o.pos, p.pos), (w.0, 0.0), &movers);
+                        let met = self.way_met(g, b, b.health, (o.pos, p.pos), 0.0, &movers);
                         ways.push((p.pos, w, met));
                         (w, met)
                     }
@@ -7142,31 +7200,39 @@ impl Brain {
         out
     }
 
-    /// Their fighters on the ground that can hurt builder `b` and that we know the place of (in sight, on radar, or standing
-    /// where nobody has looked since: `World::stands`), each as (where, its way a second, its reach, its fire on it). Read
-    /// once for all the places a builder weighs
-    fn way_foes(&self, b: &Def) -> Vec<(Vec3, Vec3, f32, f32)> {
+    /// Their fighters on the ground, and for a builder that flies their aircraft too, that can hurt builder `b` and that we
+    /// know the place of (in sight, on radar, or standing where nobody has looked since: `World::stands`), each as (where,
+    /// its way a second, its reach, its fire on it, the speed it hunts at: 0 for one on the ground). Read once for all the
+    /// places a builder weighs
+    fn way_foes(&self, b: &Def) -> Vec<WayFoe> {
         self.world
             .enemies
             .values()
             .filter(|e| self.world.stands(e, &self.defs))
             .filter_map(|e| {
-                let d = self.def(e.def).filter(|d| d.mobile && !d.flies && d.is_armed() && (!d.builder || d.commander))?;
+                let d = self.def(e.def).filter(|d| d.mobile && (!d.flies || b.flies) && d.is_armed() && (!d.builder || d.commander))?;
                 let vel = if e.stood() { Vec3::default() } else { Vec3::new(e.vel.x * FPS, 0.0, e.vel.z * FPS) };
-                Some((e.pos, vel, self.defs.range_vs(d, b), self.defs.dps(d, b)))
+                Some((e.pos, vel, self.defs.range_vs(d, b), self.defs.dps(d, b), if d.flies { d.speed } else { 0.0 }))
             })
             .filter(|f| f.2 > 0.0 && f.3 > 0.0)
             .collect()
     }
 
     /// The share of builder `b`, `hp` left, lost to `foes` (`way_foes`) on its walk from `from` to `to`: each met where its
-    /// own way and the walk cross (`met_on`). One that moves is there as often as a raider read as coming that many seconds
+    /// own way and the walk cross (`met_on`), an aircraft where it can have flown to it (`met_by_flyer`). One that moves is there as often as a raider read as coming that many seconds
     /// ahead did come this game (`threat_came`): a raider passing by far off takes little, one that stands on the road is
-    /// there. The walk takes `walk` seconds and is followed by `stand` at its end: 0 for a job being priced, whose site is
+    /// there. The walk is followed by `stand` seconds at its end: 0 for a job being priced, whose site is
     /// its own to price (`exposure`). One too far off to meet it in that time at both their speeds is left out before the
     /// route is asked
-    fn way_met(&self, g: &Game, b: &Def, hp: f32, (from, to): (Vec3, Vec3), (walk, stand): (f32, f32), foes: &[(Vec3, Vec3, f32, f32)]) -> f32 {
-        let near = |f: &&(Vec3, Vec3, f32, f32)| from.d2(&f.0) <= f.2 + b.speed * walk + f.1.d2(&Vec3::default()) * (walk + stand);
+    fn way_met(&self, g: &Game, b: &Def, hp: f32, (from, to): (Vec3, Vec3), stand: f32, foes: &[WayFoe]) -> f32 {
+        if foes.is_empty() {
+            return 0.0;
+        }
+        // asked here, never given by the caller: from 2026-12-23 to 26 the job's price gave the seconds under their towers'
+        // fire for it, 0 on most ways, so every foe not in reach of where the builder set out was left out before the
+        // route was read, and an army coming up the road cost nothing
+        let walk = self.travel_secs(g, b, from, to);
+        let near = |f: &&WayFoe| from.d2(&f.0) <= f.2 + b.speed * walk + f.1.d2(&Vec3::default()).max(f.4) * (walk + stand);
         if !foes.iter().any(|f| near(&f)) {
             return 0.0;
         }
@@ -7176,9 +7242,13 @@ impl Brain {
         let by = foes
             .iter()
             .filter(near)
-            .filter_map(|&(at, vel, r, dps)| {
-                let (first, secs) = met_on(&route, b.speed, stand, at, vel, r)?;
-                let came = if vel.x == 0.0 && vel.z == 0.0 { 1.0 } else { self.threat_came(first) };
+            .filter_map(|&(at, vel, r, dps, chase)| {
+                let (first, secs) = if chase > 0.0 {
+                    met_by_flyer(&route, b.speed, stand, at, chase, r)?
+                } else {
+                    met_on(&route, b.speed, stand, at, vel, r)?
+                };
+                let came = if chase <= 0.0 && vel.x == 0.0 && vel.z == 0.0 { 1.0 } else { self.threat_came(first) };
                 Some((came, secs * dps))
             })
             .collect();
@@ -7201,7 +7271,8 @@ impl Brain {
                 // the reach against this builder's own kind (`range_vs`): a Crasher's on the ground is 0, on aircraft
                 // 760-800, so nothing that fires only at aircraft was on a Construction Aircraft's way (3,080 of them
                 // lost to Crashers at 10:00-16:00, sims vx1-8)
-                let t = self.def(e.def).filter(|t| t.is_armed() && (!t.mobile || b.flies))?;
+                // (their aircraft are `way_foes`': they come to it, and hold no place)
+                let t = self.def(e.def).filter(|t| t.is_armed() && (!t.mobile || b.flies && !t.flies))?;
                 let r = self.defs.range_vs(t, b);
                 // a builder that flies meets their walkers' anti-air too, which no raid on the ground counts. One out of
                 // sight is anywhere within its walk since: it has a place in its reach for that reach's share of the ground
@@ -9026,8 +9097,7 @@ impl Brain {
                 };
                 let (work, at_risk) = match site {
                     Some((p, stand)) => {
-                        let walk = self.walk_own(d, o.pos, p, d.build_distance);
-                        let met = self.way_met(g, d, hp, (o.pos, p), (walk, stand), &self.way_foes(d));
+                        let met = self.way_met(g, d, hp, (o.pos, p), stand, &self.way_foes(d));
                         cover_why += &format!(" way_met={met:.2}");
                         (super::put_off("job", o.task_v, 2.0 * t_go, self.horizon(g)), way_loss(met, self.at_stake(g, &eco, d), o.task_v))
                     }

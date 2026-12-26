@@ -7,6 +7,58 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a137 lost at 28:57; a builder's way counts the foes on it again, and aircraft for one that flies
+
+**v1a137** (4 Cortex, Salt Reef against 4 Armada BARb hard_aggressive, 9f7dae4): **lost**, 42 of 42 4v4s. Same map: v1a134
+27:32, v1a131 29:59, v1a128 37:35. The spectator's report is `docs/spectator/v1a137.md`: lost 94,989 metal, killed 23,029.
+
+| at | extractors ours/theirs | metal a second | metal produced | army | static | killed/lost |
+|---|---|---|---|---|---|---|
+| 6:00 | 37/28 | 98/64 | 15,943/15,146 | 3,376/5,173 | | 138/663 |
+| 10:00 | 42/35 | 98/88 | 36,834/32,539 | 10,011/13,121 | 15,259/16,555 | 558/4,011 |
+| 14:00 | | 84/131 | 59,188/58,352 | 15,769/23,449 | 19,732/26,568 | 1,825/10,667 |
+| 18:00 | 21/64 | 117/194 | 79,012/93,233 | 21,186/33,160 | 21,193/44,517 | 3,604/18,224 |
+
+We were ahead on metal to 10:00 and lost seven times what we killed. Largest faults (spectator, they overlap): bases that fell
+beside an ally's army 47,913 lost for 10,057; Commanders told `stay` until dead 17,252 with their blasts; builders whose last job
+was an extractor 12,155; hunters 9,733 for 4,057; Construction Aircraft 6,210. Nine extractors upgraded, seven at an ally's,
+seven lost, the first at 15:44. Team 1 ordered a second advanced plant 44 s after team 0's stood.
+
+**The side's shared builder life (6a9ab8f) did not stop the losses**: 57 Construction Aircraft built, 54 lost (v1a134 41/41,
+v1a131 43/43, v1a128 82/82). Killers: Falcon 17, Whistler 15, unnamed 11, Crossbow 6. *Correction*: `life=` in the `[ANV-FAC]`
+note is the life at the lab, not at the site (`weigh_spot`), so counting `inf` there (9f7dae4: 74 of 97, 48) can't judge the
+site's price. The site's own life isn't logged yet. The spectator finds the told life 3 to 6 times too long.
+
+**Trips of the Construction Aircraft that died in the end**, danger told against deaths: v1a137 209 trips, told 31.1, 42 died;
+v1a134 100, 18.4, 25; v1a131 188, 29.5, 36. In v1a137, 108 trips ordered at value 0 had 27 deaths (25%), the other 101 had 15
+(15%). 192 of its 730 orders were at exactly 0: the least bad answer of a decided need, also where the site is told lost for
+certain (corwin at (1112,5432) f=16895: `won=0.00 place=0.00 done=0.00`). That is open.
+
+**Fix: what the way to a job costs in foes met on it** (`way_met`, read by the job's price and by the safety code):
+- aircraft of theirs count for a builder that flies (`way_foes`, `met_by_flyer`): met as soon as their reach and what they can
+  have flown cover the way to it. Before, no mover was read for a flying builder, and an aircraft in sight counted as a tower
+  where it stood (`route_fire`, which now leaves aircraft out, so each counts once; anti-air on the ground stays there);
+- **a bug since c2166c0 (2026-12-23), for builders on the ground too**: the job's price gave the seconds under tower fire for the
+  walk's time, 0 on most ways, so a foe not in reach of where the builder set out was dropped before the route was read.
+  `way_met` now asks the walk's time itself and no caller can give a wrong one.
+
+Test `a_fighter_catches_a_flying_builder_far_from_it_but_not_one_soon_done`: fails with the old rule, holds the opposite case
+(a job done before the fighter can come loses nothing). The wrong walk time has no test of its own: no test can build a `Brain`.
+Replay of v1a137 to 14:00 (each team against the recorded world): notes of a loss on the way 95 to 338 (team 2, which flies,
+0 to 147), orders 403 to 447, extractor orders 154 to 158, orders at 0 or less 31 to 35. So it moves where builders go and does
+not end the orders at 0. 370 `brain::` tests and the comment gate pass; the full tests, `gate.py` and `perf_check` were not run.
+
+### Measured before v1a137, not written down until now
+
+- **Hunts ended without a new order** (v1a133 to 136, whole games): 302 units and about 41,300 metal died after their hunt ended;
+  about half within 10 s. Reasons by metal: new foes in its fight 19,802, the raider home 6,784.
+- **Hunts by told strength** (raiders worth 700 or more): 888 hunts told up to 1.1 to 1 lost 19,696 metal, 458 up to 1.2 lost
+  5,072, 401 up to 1.4 lost 6,521, 263 up to 1.8 lost 4,959. What each band killed isn't measured.
+- **Energy thrown away**: v1a136 threw away 47,267 by 6:00 with all four stores full; through converters that is about 675 metal,
+  6% of what we had produced, so it wasn't taken first.
+- **Lost by 10:00**: v1a133 fighters 4,991 metal, builders 2,815; v1a134 builders 2,655, fighters 1,945; v1a135 fighters 3,650,
+  builders 1,200; v1a136 fighters 4,515, builders 2,580.
+
 ## 2026-12-26: v1a136 lost at 27:17; a constructor is priced by how long the whole side's lived
 
 **v1a136** (4 Armada, Angel Crossing against 4 Cortex BARb hard_aggressive, f8e519f): **lost**, 41 of 41 4v4s. Same map: v1a133
