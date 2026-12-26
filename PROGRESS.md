@@ -7,6 +7,60 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: one front line for the whole team; v1a143 lost at 43:12
+
+Owner: "this constructor protection can be generalized as a continuous line on the front line consisting of either units or
+units and turrets" / "that way you only protect the frontline and that includes every unit and building behind it".
+
+**v1a143** (4 Cortex on Salt Reef v 4 Armada of BARb hard_aggressive, 67d5b2d, the escort walking with its constructor):
+**lost at 43:12**, the 48th 4v4 lost of 48. Metal lost 267,772, killed 69,822. From the spectator
+([v1a143.md](docs/spectator/v1a143.md)), not checked again unless said:
+
+- Extractors ours/theirs: 38/30 at 8:00, 31/65 at 18:00, 20/70 at 20:00, 12-16 to 40:00. Upgrades: 46 ordered, 22 built.
+- Escorts: a fighter stood between a walking constructor and the nearest foe in 29% of the looks (v1a142: 6%); while it
+  worked, in 3%. Of 18 escorted constructors that died, 5 fell before the job and 13 after (v1a142: 8 of 12 before).
+- The gap is still open: 10 of 165 enemy crossings of x=3500 met a ground fighter of ours within 600.
+- Largest losses: T0's and T2's bases from 40:00 (114,758 for 12,705); hunts of 9 units and more (54,352); an army larger than
+  theirs not used 26:00-30:00, T0 choosing an attack 9 times and holding none for 20 s; two bases taken 15:00-20:00.
+- **Checked and mostly not so: "an escort gets an order every second or two".** `[ANV-ESCORT] on` was written before
+  `army_move` drops a move to the same place. Of 1,260 lines 254-395 can have been sent (places farther apart than a reach of
+  380 or 180), a median of 8-16 s apart. The line is written now only when the order
+  went out. Still open: up to 6-12 a minute to one unit.
+
+**The change.** Each army defended its own extractors or start, so nobody stood where the foes come through. Now every team
+works out the same line in front of all the team owns, from the ways the enemy walks to it, and weighs each stretch beside
+its own fronts, with the allies who can come counted in. How it works, the military terms and the limits:
+[front-line.md](docs/wiki/front-line.md). An army under fire also weighs the fight with the allies who can fire on the same
+foes in time, no longer alone.
+
+**Tests** (`line_tests`, 6): one gap is one stretch worth all behind it; open ground is several, each way once; none on their
+half; worth is what lies behind; which foe is past it. And each team has its part of
+what the four win together. Three broken versions of the code each failed their own test (a whole way counted, their half
+offered, ways counted twice). The sixth test has not been run against broken code. 390 brain tests and the comment gate pass.
+
+**Replayed** (recorded games to 14:00, where the enemy doesn't react to what we change): the first version showed two faults,
+both changed:
+
+- each army counted the other three as standing there already, so its own part came to 0.01-0.04 and nearly all stayed home;
+- the line jumped 1,500 as our commonest fighter changed.
+
+After: on Pinewood (v1a141) T0 and T2 draw nearly the same line, at (1672,1672) and later (2771,1304), near where 100 of 151
+foes came through. **But armies still seldom choose it:** T0 5 times to 14:00, T2 never; the part of the fight an army adds is
+0.03 in the middle, 0.17 at most. On Salt Reef (v1a143) the same figures are 0.06 and 0.41. v1a144 shows whether it acts.
+
+**Forecasts, asked by the owner ("does your in memory forecasting work?"):** partly. `sim_check`, 30 s ahead, mean miss: v1a87
+521 metal and 1,217 energy, v1a95 466 and 922. In a 4v4 it mixes the four teams' lines, so its figure for v1a143 (667 and
+1,853) means nothing: the tool has to split by team first (open).
+
+**Lines:** 448 added (366 the new `line.rs`, tests and comments included), 12 removed. It replaces no rule yet.
+
+**Not run:** the whole test set, the tool tests, `gate.py`, `perf_check` (the daily run is overdue).
+
+Also measured before this, not written down until now: how long a hunt stood before it was ended, median seconds (joined while in a
+fight / near home / elsewhere): v1a134 1/4/10, v1a136 2/5/11, v1a137 1/4/10, v1a138 5/7/10. And v1a130, us/them: metal
+produced by 10:00 28,034/30,645, army 4,837/11,154, towers 6,277/14,143, lost 9,464/1,544; 73,797 of 320,066 energy
+thrown away by 8:00.
+
 ## 2026-12-26: the escort walks with its constructor; v1a142 lost at 23:53
 
 **v1a142** (4 Armada, Angel Crossing against 4 Cortex, 28b1525): lost at 23:53 (v1a139 33:28, v1a136 27:17, v1a133 22:49,

@@ -390,6 +390,8 @@ stands for the place), once a pass for every unit of theirs.
    threat = guard_in(front, span), each enemy counted at the front of our building nearest it (rs241),
             the unseen part only at the front nearest their base (rs239)
    gain   = share(our army + our towers there, threat) - share(our towers there, threat)
+   the team's line: each stretch of it is weighed the same way, its worth all that lies behind it for the four teams, and
+            the allies who can be there as soon as we counted with the towers ([front-line.md](front-line.md))
    front  = the largest worth x gain above 0, else home
    ```
    Logs `[front ours= x,z:all(army= seen=) ...]` and `[held x,z:w=worth(top building=v)/g=gain/c=cost/m=met/k=killable[/o=onward/s=stay] ...]` (`o` and `s` where the front was walked to: one that could not be the best is not).

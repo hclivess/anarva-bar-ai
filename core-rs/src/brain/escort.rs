@@ -202,8 +202,13 @@ impl Brain {
             })
             .collect();
         for (u, b, to) in on {
-            g.log(&format!("[ANV-ESCORT] f={} on #{u} with=#{b} to=({:.0},{:.0})", g.frame, to.x, to.z));
+            // told only where the order went out: `army_move` drops one to the same place, and v1a143's 1,260 lines read as
+            // an order every 2 s where 254-395 can have been sent
+            let before = g.last_sent_at(u);
             self.army_move(g, u, to, "escort");
+            if g.last_sent_at(u) != before {
+                g.log(&format!("[ANV-ESCORT] f={} on #{u} with=#{b} to=({:.0},{:.0})", g.frame, to.x, to.z));
+            }
         }
     }
 

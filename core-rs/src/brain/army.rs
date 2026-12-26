@@ -268,6 +268,12 @@ pub struct Army {
     pub escort: BTreeMap<i32, i32>,
     pub escorts: BTreeMap<i32, super::escort::Escort>,
     pub escort_new: BTreeSet<i32>,
+    /// the team's front line (`Brain::line_up`), what it was worked out from, and the frame it was last looked at
+    pub line: Vec<super::line::Stretch>,
+    pub line_key: super::line::LineKey,
+    pub line_at: Option<i32>,
+    /// the kind of fighter the line is drawn for
+    pub line_kind: Option<i32>,
     /// when the party was sent to its spot: the spot is done once looked at since with no building of theirs there
     pub raid_sent: i32,
     /// the party out as it was sent: the worth and the loss it was weighed at, and each member with its value
@@ -6714,7 +6720,9 @@ impl Brain {
             .scale(1.0 / us.len() as f32);
         // the way the formation faces: from the target to us, or for a held place from the enemy's base to it
         let (fx, fz) = if line {
-            (target.x - self.enemy_home.x, target.z - self.enemy_home.z)
+            // on the team's line, towards where the foe's way comes from there: their base may lie round a corner
+            let from = self.army.line.iter().find(|s| s.at.d2(&target) <= f32::EPSILON).map_or(self.enemy_home, |s| s.from);
+            (target.x - from.x, target.z - from.z)
         } else {
             (c.x - target.x, c.z - target.z)
         };
@@ -7318,6 +7326,7 @@ impl Brain {
 
     /// The tick's start: the members, the wedged, the spacing, the hunt and the scout; the members free to decide
     fn army_start(&mut self, g: &mut Game, tp: &mut std::time::Instant) -> Vec<i32> {
+        self.line_up(g);
         let alive: Vec<i32> = self
             .army
             .members
@@ -9831,9 +9840,18 @@ impl Brain {
                 // our base, the front there read `w=15134 ... k=133132`, and the commander died at home (sim seed_od11_3
                 // f=26137-27210: 10 Construction Bots, 9 LLTs, 5 Rectors lost, `held: nothing of theirs seen ...`)
                 let mut bare = false;
-                let (target, mode) = if here > ours.strength() && guard(self.home, 0.0).strength() < here {
+                // our allies who can fire on them before their fire has killed us here fight beside us: the line is held by
+                // four armies of 2-6 fighters each, and one weighed alone goes home from every fight the four would win
+                let beside = if here > ours.strength() {
+                    let mut all = us.clone();
+                    all.extend(self.allies_by(c, ours.hp / (g_here.dps + hidden.dps).max(f32::EPSILON)));
+                    self.force_of(&all, &self.enemy_mix()).strength()
+                } else {
+                    ours.strength()
+                };
+                let (target, mode) = if here > beside && guard(self.home, 0.0).strength() < here {
                     (self.home, "retreat")
-                } else if here > ours.strength() {
+                } else if here > beside {
                     (self.home, "defend")
                 } else if let Some((_, p, m)) = best {
                     (p, m)
@@ -9992,17 +10010,19 @@ impl Brain {
                         .filter(|d| d.mobile && d.is_armed() && !d.flies)
                         .map(|d| d.speed)
                         .fold(f32::MAX, f32::min);
-                    let front = cand
+                    // not where a tower of theirs fires on us as we stand there
+                    let clear = |p: Vec3| {
+                        !alive
+                            .iter()
+                            .filter_map(|u| self.world.own.get(u))
+                            .filter_map(|m| self.def(m.def))
+                            .any(|md| self.tower_covers(p, md))
+                    };
+                    let mut front = cand
                         .into_iter()
                         // the front our army can stand at: not inside an enemy tower's reach, where it is shot and can't answer
                         // the whole tower line (rs068: defend (4320,1840) n=49 under a Twin Guard)
-                        .filter(|&p| {
-                            !alive
-                                .iter()
-                                .filter_map(|u| self.world.own.get(u))
-                                .filter_map(|m| self.def(m.def))
-                                .any(|md| self.tower_covers(p, md))
-                        })
+                        .filter(|&p| clear(p))
                         // and where we beat what can meet us by the time we are there: a front we lose is not held, it is given
                         // (rs078: `defend (5520,3904) n=41 ours=6859 enemy=11230` 4000 out by BARb's base, 2826 lost for 220
                         // 11:47-13:08; after a retreat the next decision sent it back, `defend (5152,4144) n=16 ours=2231`)
@@ -10161,6 +10181,50 @@ impl Brain {
                     // the same front as walking them all. The walks on from one front to the others, the largest worth first,
                     // end once they reach what the force coming can kill (`killable`): more changes nothing. Every front was
                     // walked to every other, those we lose too (v1a80 replayed to 31:11: 78,356 walks, 23,160 in one minute)
+                    // the team's line (`line.rs`): each stretch is worth all that lies behind it, whichever of the four teams
+                    // owns it, and is held by what stands there and the allies who can come as soon as we. What we add is
+                    // our part of what we and those who can come win together over what stands there (`line::part`), so a
+                    // stretch held already draws nobody, and one that none can hold alone is held where the four can. v1a141: 63 of 151 foes through the one gap of
+                    // Pinewood met nobody, the four armies each at its own extractors
+                    let line = &self.army.line;
+                    // the stretch a foe comes to, if it is not through it already: worked out once a foe
+                    let to_line: std::cell::RefCell<crate::det::HashMap<(u32, u32), Option<usize>>> = Default::default();
+                    let comes_to = |q: Vec3| -> Option<usize> {
+                        *to_line.borrow_mut().entry((q.x.to_bits(), q.z.to_bits())).or_insert_with(|| {
+                            (0..line.len())
+                                .min_by(|&a, &b| line[a].at.d2(&q).total_cmp(&line[b].at.d2(&q)))
+                                .filter(|&k| !crate::brain::line::past(&line[k], q))
+                        })
+                    };
+                    for (i, s) in line.iter().enumerate().filter(|(_, s)| clear(s.at)) {
+                        let p = s.at;
+                        let t = self.walk_group(body_defs.iter().copied(), c, p, 0.0, speed);
+                        let threat = guard_in(p, span.max(t), 0.0, None, false, &|q| comes_to(q) == Some(i), comes_to(self.enemy_home) == Some(i), 0.0);
+                        // the allies who can be there as soon as we, and of them those who are there now (in `st`)
+                        let allies = self.force_of(&self.allies_by(p, t), &mix);
+                        let standing = self.force_of(&self.allies_by(p, 0.0), &mix);
+                        let coming = Force { dps: (allies.dps - standing.dps).max(0.0), hp: (allies.hp - standing.hp).max(0.0) };
+                        let mut st = armed
+                            .iter()
+                            .filter(|a| a.0.d2(&p) <= a.1)
+                            .fold(standing, |f, a| Force { dps: f.dps + a.2, hp: f.hp + a.3 });
+                        for &(q, d) in &self.ally_towers {
+                            if let Some(d) = self.def(d).filter(|d| q.d2(&p) <= d.range_ground) {
+                                st = Force { dps: st.dps + self.dps_vs(d, &mix), hp: st.hp + d.health };
+                            }
+                        }
+                        let with = Force { dps: st.dps + coming.dps + ours.dps, hp: st.hp + coming.hp + ours.hp };
+                        let gain = crate::brain::line::part(st.strength(), with.strength(), ours.strength(), coming.strength(), threat.strength(), &share);
+                        let met = guard(p, t).strength().max(threat.strength());
+                        let keep = if met <= 0.0 { 1.0 } else { (1.0 - (met / with.strength().max(f32::EPSILON)).powi(2)).max(0.0) };
+                        let cost = army_m * (1.0 - keep.sqrt());
+                        // no more than what comes can shoot down in the time we would take to come back (as `killable` above)
+                        let killable = threat.dps * span.max(t) * built.1 / built.0.max(f32::EPSILON);
+                        let worth = s.worth.min(killable);
+                        held_log.push(format!("{:.0},{:.0}:w={worth:.0}(line={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/k={killable:.0}/a={:.0}", p.x, p.z, s.worth, allies.strength()));
+                        let most = if met >= with.strength() { 0.0 } else { worth * gain - cost };
+                        front.push((p, most, (worth, killable, gain, cost), Vec::new(), threat.strength(), st.dps, st.hp));
+                    }
                     let front = best_first(&front.iter().map(|x| x.1).collect::<Vec<_>>(), |k| {
                         let (p, _, (worth, killable, gain, cost), on, threat, dps, hp) = &front[k];
                         let mut onward = 0.0f32;

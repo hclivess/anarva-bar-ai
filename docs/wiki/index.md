@@ -51,6 +51,7 @@ lines). The work is spread over frames by count, never by the clock, for the sam
 | [safety-retreat.md](safety-retreat.md) | A builder (commander included) under fire or about to be: hold, fight, leave, cloak |
 | [commander.md](commander.md) | Everything specific to the commander: D-gun, its risk in jobs, cloak, as a target, as something to protect |
 | [army.md](army.md) | The force model (square law) and the army tick: attack, raid, intercept, post, skip, defend, retreat, hunt |
+| [front-line.md](front-line.md) | One front line for the whole team: how it is worked out, who stands on it, the military terms |
 | [scouting.md](scouting.md) | Sending one member to look at their base |
 | [logs.md](logs.md) | Every `[ANV-...]` log tag, where it is written and what its fields mean |
 | [open-gaps.md](open-gaps.md) | Every fixed constant, threshold or inherited fallback still in the code |

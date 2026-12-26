@@ -1,0 +1,366 @@
+//! One front line for the whole team: the stretches of ground the enemy must come through to reach what we own.
+//!
+//! Owner, 2026-12-26: "this constructor protection can be generalized as a continuous line on the front line consisting of
+//! either units or units and turrets" / "that way you only protect the frontline and that includes every unit and building
+//! behind it". On Pinewood Derby (v1a141) 100 of 151 enemy ground fighters first crossed x=2200 through one gap 200 wide,
+//! and 63 met no fighter of ours within 600: each army stood at its own extractors or its own start.
+//!
+//! The line is worked out from the ways the enemy walks to every group of buildings the team owns, the same way by each
+//! of our teams, so that they choose the same ground without asking each other. Each stretch is worth all that lies behind
+//! it, and the army's front choice (`army.rs`, `[held …]`) weighs it beside our own extractors and start.
+
+use super::army::REDECIDE_FRAMES;
+use super::{Brain, Def, FPS};
+use crate::game::{Game, Vec3};
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A square of the grid the line is worked out on
+type Cell = (i32, i32);
+
+/// One way of theirs to one group of ours: what the group cost (the same number on every team, it says where the line
+/// goes), what it is worth to this team (what the stretch is held for), and the course, their end first
+pub struct Way {
+    pub cost: f32,
+    pub worth: f32,
+    pub pts: Vec<Vec3>,
+}
+
+/// A stretch of the line: where its fighters stand, where the foe comes from there, what lies behind it (each way once),
+/// and how many ways come through
+#[derive(Clone, Debug)]
+pub struct Stretch {
+    pub at: Vec3,
+    pub from: Vec3,
+    pub worth: f32,
+    pub ways: usize,
+}
+
+/// The square `p` lies in, `side` wide
+fn cell_of(p: Vec3, side: f32) -> Cell {
+    ((p.x / side).floor() as i32, (p.z / side).floor() as i32)
+}
+
+/// A course as points no farther than `step` apart, its own points among them
+fn steps(pts: &[Vec3], step: f32) -> Vec<Vec3> {
+    let mut out: Vec<Vec3> = pts.first().copied().into_iter().collect();
+    for w in pts.windows(2) {
+        let n = (w[0].d2(&w[1]) / step).ceil().max(1.0) as i32;
+        let leg = w[1].sub(&w[0]);
+        out.extend((1..=n).map(|k| w[0].add(&leg.scale(k as f32 / n as f32))));
+    }
+    out
+}
+
+/// The line: the fewest squares of ground, each held by one body whose fighters cover `cover` around them, that every way
+/// goes through once it is among what we own (`owned`) and on our side (`ours`: nearer a start of ours than of theirs).
+///
+/// A way counts from where it first comes beside a square of ours, on to its end: the line stands in front of the outermost
+/// thing, not on the open map ahead. A way that never comes to our side is no stretch: what stands on their half isn't
+/// covered by a line. The square holding the ways to the most cost goes first, the most forward of equals, then the most
+/// of what is left, until none is. So one gap gives one stretch and an open map several; nothing says which map has passages.
+pub fn stretches(ways: &[Way], owned: &[Vec3], cover: f32, ours: &dyn Fn(Vec3) -> bool) -> Vec<Stretch> {
+    // two squares side by side are as wide as the body in their middle covers, corner to corner
+    let side = cover / std::f32::consts::SQRT_2;
+    let step = side / 2.0;
+    let near: BTreeSet<Cell> = owned
+        .iter()
+        .map(|&p| cell_of(p, side))
+        .flat_map(|(x, z)| (-1..=1).flat_map(move |i| (-1..=1).map(move |j| (x + i, z + j))))
+        .collect();
+    // whose side a square is on is asked once a square, not once a point: the ways share their first legs
+    let mut on_ours: BTreeMap<Cell, bool> = BTreeMap::new();
+    // each block of two by two squares: the ways through it, each with its first point there and how far along that is
+    let mut blocks: BTreeMap<Cell, BTreeMap<usize, usize>> = BTreeMap::new();
+    let courses: Vec<Vec<Vec3>> = ways.iter().map(|w| steps(&w.pts, step)).collect();
+    for (i, c) in courses.iter().enumerate() {
+        let Some(first) = c.iter().position(|&p| near.contains(&cell_of(p, side))) else {
+            continue;
+        };
+        for (k, &p) in c.iter().enumerate().skip(first) {
+            let q = cell_of(p, side);
+            if !*on_ours.entry(q).or_insert_with(|| ours(p)) {
+                continue;
+            }
+            for b in [(q.0 - 1, q.1 - 1), (q.0 - 1, q.1), (q.0, q.1 - 1), q] {
+                blocks.entry(b).or_default().entry(i).or_insert(k);
+            }
+        }
+    }
+    let mut left: BTreeSet<usize> = blocks.values().flat_map(|b| b.keys().copied()).collect();
+    let mut out = Vec::new();
+    while !left.is_empty() {
+        // (cost of the ways through it, minus how far along they are): the greatest, the first block of equals
+        let mut best: Option<(f32, f32, &BTreeMap<usize, usize>)> = None;
+        for b in blocks.values() {
+            let (mut cost, mut along, mut n) = (0.0f32, 0.0f32, 0.0f32);
+            for (i, k) in b.iter().filter(|(i, _)| left.contains(i)) {
+                cost += ways[*i].cost;
+                along += *k as f32;
+                n += 1.0;
+            }
+            if n <= 0.0 {
+                continue;
+            }
+            let along = along / n;
+            if best.as_ref().map_or(true, |x| cost > x.0 || (cost == x.0 && along < x.1)) {
+                best = Some((cost, along, b));
+            }
+        }
+        let Some((_, _, b)) = best else { break };
+        let through: Vec<(usize, usize)> = b.iter().filter(|(i, _)| left.contains(i)).map(|(i, k)| (*i, *k)).collect();
+        // on a way, so that it can be walked to: the point of theirs nearest the middle of them all
+        let mid = through
+            .iter()
+            .fold(Vec3::default(), |a, &(i, k)| a.add(&courses[i][k]))
+            .scale(1.0 / through.len() as f32);
+        let Some(&(i, k)) = through
+            .iter()
+            .min_by(|a, b| courses[a.0][a.1].d2(&mid).total_cmp(&courses[b.0][b.1].d2(&mid)))
+        else {
+            break;
+        };
+        // the foe comes from the point of that way a body's width before it
+        let back = (cover / step).ceil() as usize;
+        out.push(Stretch {
+            at: courses[i][k],
+            from: courses[i][k.saturating_sub(back)],
+            worth: through.iter().map(|x| ways[x.0].worth).sum(),
+            ways: through.len(),
+        });
+        for (i, _) in through {
+            left.remove(&i);
+        }
+    }
+    out
+}
+
+/// What one army adds to a stretch: its part, by strength, of what it and the allies who can come (`coming`) add
+/// together to what stands there already (`there`), against `threat`. `share` is the part of a fight a force wins.
+///
+/// Weighed as the last to come, every team took the others for there already and its own part for nothing: on Pinewood
+/// g=0.01-0.04 for each of four, and all stayed home (v1a141 replayed, f=5467-18667).
+pub fn part(there: f32, all: f32, ours: f32, coming: f32, threat: f32, share: &dyn Fn(f32, f32) -> f32) -> f32 {
+    if threat <= 0.0 || ours <= 0.0 {
+        return 0.0;
+    }
+    (share(all, threat) - share(there, threat)).max(0.0) * ours / (ours + coming)
+}
+
+/// Whether a foe at `q` is past the stretch: on our side of it, along the way it comes. It is then the buildings' front
+/// that meets it, not the line
+pub fn past(s: &Stretch, q: Vec3) -> bool {
+    (q.x - s.at.x) * (s.at.x - s.from.x) + (q.z - s.at.z) * (s.at.z - s.from.z) > 0.0
+}
+
+/// What the line was worked out from: worked out again only when one of these changed
+#[derive(Clone, PartialEq, Default)]
+pub struct LineKey {
+    path: i32,
+    cover: u32,
+    theirs: Vec<(i32, i32)>,
+    groups: Vec<(Cell, i32)>,
+}
+
+impl Brain {
+    /// The team's front line as it stands now (`stretches`), kept in `army.line` until what it is worked out from changes:
+    /// a building of ours or an ally's in a square that had none (or a square's first one gone), a start of theirs found,
+    /// the ground kind they field most of, or our commonest fighter. At most once in `REDECIDE_FRAMES`, and only when every
+    /// way is known: a line of half the ways would leave the rest open and move the army twice.
+    ///
+    /// Our constructors' sites aren't in it, though our own could be: an ally's aren't told before their frame stands, and
+    /// teams that see different things would each hold their own line.
+    pub fn line_up(&mut self, g: &mut Game) {
+        if self.army.line_at.is_some_and(|f| g.frame - f < REDECIDE_FRAMES) {
+            return;
+        }
+        // their walkers' move type: that of the ground kind they field most of
+        let Some(path) = self
+            .enemy_mix()
+            .iter()
+            .filter_map(|&(d, n)| self.def(d).filter(|d| !d.flies && d.path_type >= 0).map(|d| (n, d.path_type)))
+            .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
+            .map(|x| x.1)
+        else {
+            return;
+        };
+        // how far to its side a fighter stops a foe: to the end of its gun, and what it walks while a foe as fast as it
+        // walks through its sight. The commonest fighter's, ours and the allies', and kept for as long as one of that kind
+        // is fielded: read afresh, the whole line jumped between (1672,1672) and (3192,1656) as the commonest kind changed
+        // (v1a141 replayed, f=3067-13867), and an army on it would have walked after it each time
+        let mut kinds: BTreeMap<i32, i64> = BTreeMap::new();
+        for (_, d, n) in self.own_lists().clumps.iter().map(|&(p, d, n)| (p, d, n as i64)).chain(self.ally_clumps.iter().map(|&(p, d, n)| (p, d, n as i64))) {
+            if self.def(d).is_some_and(|d| !d.commander && !d.flies && d.range_ground > 0.0) {
+                *kinds.entry(d).or_default() += n;
+            }
+        }
+        let drawn_for = self.army.line_kind.filter(|k| kinds.contains_key(k));
+        let commonest = || kinds.iter().max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0))).map(|x| *x.0);
+        let Some((kind, cover)) = drawn_for
+            .or_else(commonest)
+            .and_then(|k| self.def(k))
+            .map(|d| (d.id, d.range_ground + d.los))
+        else {
+            return;
+        };
+        self.army.line_kind = Some(kind);
+        self.army.line_at = Some(g.frame);
+        // every building of the team, by square: the lowest id of a square is where its ways end, on every team the same
+        let mut groups: BTreeMap<Cell, (i32, Vec3, f32, f32)> = BTreeMap::new();
+        let mut put = |id: i32, d: &Def, p: Vec3, worth: f32| {
+            let e = groups.entry(cell_of(p, cover)).or_insert((id, p, 0.0, 0.0));
+            if id < e.0 {
+                (e.0, e.1) = (id, p);
+            }
+            e.2 += d.cost_m;
+            e.3 += worth;
+        };
+        for (&id, o) in &self.world.own {
+            if let Some(d) = self.def(o.def).filter(|d| !d.mobile) {
+                put(id, d, o.pos, self.building_worth(d, &o.pos));
+            }
+        }
+        for (&id, &(d, p)) in &self.world.ally_bld {
+            if let Some(d) = self.def(d).filter(|d| !d.mobile) {
+                put(id, d, p, self.building_worth(d, &p));
+            }
+        }
+        let theirs = self.their_homes();
+        let key = LineKey {
+            path,
+            cover: cover.to_bits(),
+            theirs: theirs.iter().map(|p| (p.x as i32, p.z as i32)).collect(),
+            groups: groups.iter().map(|(c, x)| (*c, x.0)).collect(),
+        };
+        if key == self.army.line_key {
+            return;
+        }
+        let mut ways: Vec<Way> = Vec::new();
+        for &(_, p, cost, worth) in groups.values() {
+            // a group is worth itself once, over the ways that lead to it
+            let routes: Vec<Vec<Vec3>> = theirs.iter().map(|&h| self.walk_route(g, path, h, p, 0.0)).collect();
+            // no way known is either one not walked yet (nothing is kept then) or no way at all (kept as such)
+            let asked = |h: &Vec3| self.kept(&self.walk_routes, &(path, h.x as i32, h.z as i32, p.x as i32, p.z as i32, 0)).is_some();
+            if routes.iter().zip(&theirs).any(|(r, h)| r.is_empty() && !asked(h)) {
+                return;
+            }
+            let n = routes.iter().filter(|r| r.len() > 1).count() as f32;
+            for pts in routes.into_iter().filter(|r| r.len() > 1) {
+                ways.push(Way { cost: cost / n, worth: worth / n, pts });
+            }
+        }
+        let owned: Vec<Vec3> = groups.values().map(|x| x.1).collect();
+        let homes: Vec<Vec3> = std::iter::once(self.home).chain(self.world.ally_home.values().copied()).collect();
+        let nearest = |to: &[Vec3], p: Vec3| to.iter().map(|q| q.d2(&p)).fold(f32::INFINITY, f32::min);
+        let line = stretches(&ways, &owned, cover, &|p| nearest(&homes, p) < nearest(&theirs, p));
+        g.log(&format!(
+            "[ANV-LINE] f={} t={:.0}s cover={cover:.0} groups={} ways={} | {}",
+            g.frame,
+            g.frame as f32 / FPS,
+            groups.len(),
+            ways.len(),
+            line.iter()
+                .map(|s| format!("{:.0},{:.0}:w={:.0}/n={}", s.at.x, s.at.z, s.worth, s.ways))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+        self.army.line = line;
+        self.army.line_key = key;
+    }
+
+    /// The allies' fighters whose guns reach `at` within `t` seconds from where they stand, as (kind, count). Commanders
+    /// aren't: they build, and come to no line. An ally's fighter out on a hunt is counted as one that could come
+    pub(crate) fn allies_by(&self, at: Vec3, t: f32) -> Vec<(i32, f32)> {
+        self.ally_clumps
+            .iter()
+            .filter_map(|&(p, d, n)| self.def(d).map(|d| (p, d, n)))
+            .filter(|(p, d, _)| !d.commander && d.speed > 0.0 && self.walks_by(d, *p, at, d.range_ground, t))
+            .map(|(_, d, n)| (d.id, n as f32))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+
+    /// A point on flat ground
+    fn at(x: f32, z: f32) -> Vec3 {
+        Vec3 { x, y: 0.0, z }
+    }
+
+    /// A way worth `w` over these points
+    fn way(w: f32, pts: &[(f32, f32)]) -> Way {
+        Way { cost: w, worth: w, pts: pts.iter().map(|p| at(p.0, p.1)).collect() }
+    }
+
+    /// Our side is x under 3000
+    fn west(p: Vec3) -> bool {
+        p.x < 3000.0
+    }
+
+    /// Pinewood (v1a141): every way comes through one gap, so one stretch covers all, is worth all, and stands in front
+    /// of the outermost building
+    #[test]
+    fn one_gap_is_one_stretch_worth_all_behind_it() {
+        let ends = [(400.0, 400.0), (400.0, 2600.0), (1800.0, 1100.0)];
+        let ways: Vec<Way> = ends.iter().map(|&e| way(100.0, &[(6000.0, 1100.0), (2200.0, 1100.0), e])).collect();
+        let owned: Vec<Vec3> = ends.iter().map(|e| at(e.0, e.1)).collect();
+        let l = stretches(&ways, &owned, 400.0, &west);
+        assert_eq!(l.len(), 1, "{l:?}");
+        assert_eq!((l[0].worth, l[0].ways), (300.0, 3));
+        assert!(l[0].at.x > 1800.0 && l[0].at.x < 1800.0 + 2.0 * 400.0, "{l:?}");
+        assert!(l[0].from.x > l[0].at.x, "the foe comes from the east: {l:?}");
+    }
+
+    /// Salt Reef and Comet: ways far apart are met on several stretches, every way on one of them and none counted twice
+    #[test]
+    fn open_ground_is_several_stretches() {
+        let ways: Vec<Way> = (0..5).map(|k| k as f32 * 1500.0).map(|z| way(100.0, &[(6000.0, z), (400.0, z)])).collect();
+        let owned: Vec<Vec3> = ways.iter().map(|w| w.pts[1]).collect();
+        let l = stretches(&ways, &owned, 400.0, &west);
+        assert_eq!(l.len(), 5, "{l:?}");
+        assert_eq!(l.iter().map(|s| s.worth).sum::<f32>(), 500.0);
+        assert!(l.iter().all(|s| s.ways == 1));
+    }
+
+    /// Ways that meet only on the enemy's half are no reason to stand there, and a building there is covered by nothing
+    #[test]
+    fn no_stretch_on_their_half() {
+        let ways = [way(100.0, &[(6000.0, 1000.0), (5000.0, 1000.0), (400.0, 0.0)]), way(900.0, &[(6000.0, 1000.0), (5000.0, 1000.0)])];
+        let l = stretches(&ways, &[at(400.0, 0.0), at(5000.0, 1000.0)], 400.0, &west);
+        assert_eq!(l.len(), 1, "{l:?}");
+        assert_eq!(l[0].worth, 100.0);
+        assert!(l[0].at.x < 3000.0);
+    }
+
+    /// A building behind the stretch adds to it, one beside it (its own way in) doesn't
+    #[test]
+    fn worth_is_what_lies_behind() {
+        let one = way(100.0, &[(6000.0, 1000.0), (1500.0, 1000.0)]);
+        let behind = way(50.0, &[(6000.0, 1000.0), (1500.0, 1000.0), (300.0, 1000.0)]);
+        let beside = way(50.0, &[(6000.0, 4000.0), (1500.0, 4000.0)]);
+        let l = stretches(&[one, behind, beside], &[at(1500.0, 1000.0), at(300.0, 1000.0), at(1500.0, 4000.0)], 400.0, &west);
+        assert_eq!(l.iter().map(|s| s.worth).collect::<Vec<_>>(), vec![150.0, 50.0], "{l:?}");
+        assert!(l[0].at.x > 1500.0, "in front of the outermost: {l:?}");
+    }
+
+    /// Four armies that win only together each have a quarter of it, not nothing; one that is there already leaves the
+    /// next nothing to add; with no foe there is nothing to win
+    #[test]
+    fn each_has_its_part_of_what_they_win_together() {
+        let share = |a: f32, b: f32| (a / b).min(1.0);
+        // weighed as the last to come each would add (100 - 100) / 100 = 0 here: the other three count as 150 already
+        assert_eq!(part(0.0, 200.0, 50.0, 150.0, 100.0, &share), 0.25);
+        assert_eq!(part(150.0, 200.0, 50.0, 0.0, 100.0, &share), 0.0);
+        assert_eq!(part(0.0, 50.0, 50.0, 0.0, 100.0, &share), 0.5);
+        assert_eq!(part(0.0, 50.0, 50.0, 0.0, 0.0, &share), 0.0);
+    }
+
+    /// A foe short of the stretch is the line's, one through it is not
+    #[test]
+    fn past_is_our_side_of_it() {
+        let s = Stretch { at: at(2000.0, 1000.0), from: at(2400.0, 1000.0), worth: 1.0, ways: 1 };
+        assert!(!past(&s, at(2300.0, 1400.0)));
+        assert!(past(&s, at(1500.0, 1000.0)));
+    }
+}
