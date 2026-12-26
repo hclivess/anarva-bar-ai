@@ -31,8 +31,8 @@ Largest faults (spectator, they overlap): Commanders and their blasts among our 
 base fell beside team 1's army 20,788; hunters at least 11,012; extractors not held 9,070 (no defence built after 12:25).
 
 **Fix: a team knew only its own dead builders.** The lab prices a constructor by how long one lives on its jobs
-(`builder_life`), from each team's own record. Over v1a125, 128, 131 and 133 to 136, 59 of 97 constructor orders were priced
-at `life=inf`, 46 of those after allies had lost constructors like it. Every Construction Aircraft of v1a134 (41) and v1a131
+(`builder_life`), from each team's own record. Over v1a125, 128, 131 and 133 to 136, 74 of 97 constructor orders were priced
+at `life=inf`, 48 of those after allies had lost constructors like it. Every Construction Aircraft of v1a134 (41) and v1a131
 (43) was shot down, mostly by Falcons; v1a134's team 1 bought one at 8:38 at `life=inf`. The seconds worked and the
 deaths are now one record for the side (`team::lived`, `lives_told`, key `Anv_allyFates`), by band and by ground or air as
 before. A side that lost none still reads no end of life, and allies' safe seconds count with their deaths. The test

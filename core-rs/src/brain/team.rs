@@ -1186,7 +1186,7 @@ impl Brain {
             crate::tape::shared(g.id, &format!("Anv_allyWalks {ally}"), || walks(ally))
         };
         self.way_deaths = way_deaths(&v);
-        // and how long they lived on their jobs, of all four teams' builders too. With each team's own dead only, 46 of
+        // and how long they lived on their jobs, of all four teams' builders too. With each team's own dead only, 48 of
         // the 97 constructors ordered in v1a125, 128, 131 and 133 to 136 were priced as never dying after allies had lost
         // theirs: v1a134's T1 bought a Construction Aircraft at 8:38 at `life=inf`, six of T2's shot down by then
         self.fates = Fates::read(&{
