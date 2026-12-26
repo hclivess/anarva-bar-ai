@@ -3113,6 +3113,30 @@ def folded(F, names):
     return out
 
 
+def flat(P, back=300):
+    """The stretches, a minute or longer, in which our side made no more metal a minute than `back` seconds before while theirs
+    made more: [(from, to, (ours, theirs) a minute before it, (ours, theirs) at its end)]. From the running total of metal made:
+    the income of one look jumps with every wreck reclaimed (v1a159 read 30 against 64 off one spike)"""
+    Q = [p for p in P if all((p.get(k) or {}).get("m_prod") is not None for k in ("us", "them"))]
+    T = [p["t"] for p in Q]
+
+    def made(t, k):
+        a, b = (Q[max(0, bisect.bisect_right(T, x) - 1)][k]["m_prod"] for x in (t - back, t))
+        return (b - a) * 60 / back
+
+    runs, last = [], None
+    for t in T:
+        if t - 2 * back < T[0]:
+            continue
+        if made(t, "us") <= made(t - back, "us") and made(t, "them") > made(t - back, "them"):
+            if runs and runs[-1][1] == last:
+                runs[-1][1] = t
+            else:
+                runs.append([t, t])
+        last = t
+    return [(a, b, *(tuple(made(x, k) for k in ("us", "them")) for x in (a - back, b))) for a, b in runs if b - a >= 60]
+
+
 def flags(D):
     """What is wrong in this game, read off the page's own views (owner, 2026-12-08: "everything that is displayed on the web
     interface should be available through some api so you can read it because obviously you need guidance"). Each flag:
@@ -3140,6 +3164,11 @@ def flags(D):
                 best = (v, u)
         return best
 
+    # our economy stood still while theirs grew: in each of the 4v4s lost in v1a160 and v1a162-165 it began and lasted to the
+    # end (v1a165 from 40:40, 20,439 to 7,401 metal a minute, theirs 24,878 to 45,826), in the won v1a87, 95 and 161 never
+    for a, b, was, now in flat(P):
+        out.append({"part": "economy", "what": "our economy stood still while theirs grew", "when": mm(a),
+                    "evidence": f"until {mm(b)}: metal made a minute {was[0]:,.0f} to {now[0]:,.0f}, theirs {was[1]:,.0f} to {now[1]:,.0f}"})
     # the heavier army stayed at home (owner, 2026-12-26: "you tend to stand passively the whole game"): over the points where
     # ours was at least a fifth heavier (as watch.py counts it), less of it was on their half than of theirs on ours
     H = [p for p in P if (p.get("us") or {}).get("fwd") is not None and (p.get("them") or {}).get("fwd") is not None

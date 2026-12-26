@@ -7,6 +7,30 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a warning when our economy stands still while theirs grows
+
+- Owner: "something broke horribly at 40 mins, repeatedly as in the past games". No flag named it. New flag on the page: our
+  metal made a minute (over five minutes) is no more than five minutes before, and theirs is more, for a minute or longer.
+- It tells the lost games from the won ones. Metal a minute, ours then theirs, before the stretch and at its end:
+
+| game | from - to | ours | theirs |
+|---|---|---|---|
+| v1a160 (lost) | 15:20-24:00 | 4,588 to 2,444 | 4,471 to 17,008 |
+| v1a162 (lost) | 33:50-40:50 | 14,671 to 10,212 | 21,945 to 39,795 |
+| v1a163 (lost) | 10:30-15:20 | 1,421 to 1,373 | 1,488 to 2,494 |
+| v1a164 (lost) | 49:50-60:40 (and 40:20-42:20) | 22,336 to 6,953 | 22,190 to 43,666 |
+| v1a165 (lost) | 40:40-48:00 | 20,439 to 7,401 | 24,878 to 45,826 |
+| v1a87, v1a95, v1a161 (won 1v1s) | none | | |
+
+- The won games are 1v1s and the lost ones 4v4s: no won 4v4 exists to compare with. The stretch is also what losing looks
+  like, so it says when the economy turned, not why.
+- Before it, v1a165 at 30:00: metal made a minute 18,434 v 21,030, but army 85,174 v 43,717 and buildings 69,038 v 146,852. We
+  held our metal in an army that stayed at home, they put it into buildings, and at 40:00 they made 32,496 v 20,402.
+- Not shown: that too little build power is the cause. Ours is a half to a third of theirs from 28:00, but they use 21-37% of
+  theirs after 16:00 and we 45-68% of ours (v1a162, 164, 165).
+- Test `test_an_economy_that_stands_still_is_told`: fails without the flag; both growing, both standing, only ours growing and
+  one reclaimed wreck raise none. Not run: gate.py.
+
 ## 2026-12-26: the page tells our teams' decisions apart
 
 Four teams of ours write into one log. The page read it as one player: a raid's sending was closed by the next end of *any*

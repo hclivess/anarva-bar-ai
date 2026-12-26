@@ -185,7 +185,9 @@ its looks or more (stance thrash), any look whose guard posts held more units th
 another unit, place or minute are one row: `n` how many, `each` every one of them. *Army on the other
 half* (`fwd` of each side in the chart points) is the share of a side's fighters' metal, builders left out, that is nearer the
 middle of the other side's starts than of its own; the flag "the heavier army stayed at home" tells the minutes ours was at
-least a fifth heavier with less of it over there than of theirs on our half.
+least a fifth heavier with less of it over there than of theirs on our half. The flag "our economy stood still while theirs
+grew" (`flat()`) tells each stretch of a minute or longer in which our metal made a minute, over five minutes, was no more than
+five minutes before while theirs was more.
 `/icons.json` is the icon and size of every unit kind, and `/icon/<file>` one picture, both read from the installed game's own
 package (`icons()`, `gamedata/icontypes.lua`); with no game installed the map draws dots in the side's color.
 `/api/view/version` is the version the game belongs to and every game it played (`version()`): in memory the build, read from the folder's name (`seed_<version>_<seed>` or `<version>_<seed>`), with every other version that played the same seeds and how many; in real games the commit in `code.json`. A version with fewer than 4 finished games, or compared with another over fewer than 4 shared seeds, is a flag (`version`): no version is judged on fewer than 4 games (owner, 2026-12-17). The page shows it in *Gates and version*.

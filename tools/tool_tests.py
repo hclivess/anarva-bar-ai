@@ -769,6 +769,22 @@ class LivePage(unittest.TestCase):
         self.assertEqual(told(1300, 1000, 60.0, 5.0), [])
         self.assertEqual(told(1000, 1300, 0.0, 55.0), [])
 
+    def test_an_economy_that_stands_still_is_told(self):
+        """v1a165 from 40:40: our metal a minute fell while theirs rose, and no flag said so. Both growing, both standing, or
+        ours alone growing is not that fault; nor is one wreck reclaimed, which lifts the total once."""
+        def told(ours, theirs, wreck=0):
+            pts, u, t = [], 0.0, 0.0
+            for s in range(0, 1500, 10):
+                late = max(0, s - 600)
+                u, t = u + 10 + ours * late / 100, t + 10 + theirs * late / 100
+                pts.append({"t": s, "us": {"m_prod": u + (wreck if s >= 900 else 0)}, "them": {"m_prod": t}})
+            return [f["when"] for f in self.live.flags({"pts": pts}) if f["what"] == "our economy stood still while theirs grew"]
+        self.assertEqual(told(0, 5), ["10:10"])
+        self.assertEqual(told(5, 5), [])
+        self.assertEqual(told(0, 0), [])
+        self.assertEqual(told(5, 0), [])
+        self.assertEqual(told(5, 5, wreck=50), [])
+
     def test_the_share_of_an_army_past_the_middle(self):
         """Counted by metal, over finished fighters only: a tower, a constructor or a frame past the middle is no army there"""
         self.facts()
