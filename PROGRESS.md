@@ -7,6 +7,50 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a stretch of the front line meets only the foes that come to it; v1a146 lost at 35:34
+
+**v1a146 LOST at 35:34** (4 Cortex v 4 Armada `hard_aggressive`, Salt Reef 1.1, on 50a0fad): the 51st 4v4 lost of 51
+(v1a96-146). Its spectator's report follows in its own step.
+
+**The forecast that missed.** The line was chosen 15 times of 209 in v1a144 and 19 of 539 in v1a145. A stretch is refused when
+the foes met there (`m=`) are as strong as we and the allies near. `m=` counted every foe remembered that could get there, at
+every stretch. Measured against the armed ground foes seen within 800 of the stretch in the next 60 s (what nobody saw isn't
+counted), strength as root of damage a second x health:
+
+| estimate | v1a144 (209, came 3,034): told, mean miss | refused though weaker / held though stronger | v1a145 (539, came 2,387) | refused / held |
+|---|---|---|---|---|
+| all that could come (until now) | 5,292, 3,183 | 87 / 9 | 15,688, 13,384 | 424 / 3 |
+| a measured share of it | 2,050, 1,748 | 20 / 34 | 2,970, 3,493 | 56 / 59 |
+| seen in the last 30 s, near enough | 3,252, 1,218 | 13 / 11 | 7,711, 5,779 | 149 / 14 |
+| standing there now | 648, 2,388 | 0 / 56 | 718, 1,671 | 0 / 63 |
+| heading there by its last two places | 1,151, 1,895 | 0 / 35 | 1,453, 1,119 | 3 / 40 |
+| **each at its nearest place, not unseen longer than its walk** | 2,027, 1,570 | 7 / 23 | 1,645, 1,372 | 3 / 47 |
+
+**Now:** `line::meets` (the last row): a foe is met at a stretch when it can walk there in the time, no other front or stretch
+is nearer to it, and it hasn't been out of sight for longer than its walk there takes. It decides the refusal and the price
+of a stretch (`m=`); `t=` in the log is what the stand is worth being ready for, as before.
+
+- **The other side of it:** 70 stretches of 748 would be held though what came was stronger, 12 before. It errs low (by 1,007
+  and 743 on the mean), most after 12:00 in v1a144 (2,430), where we were outgunned anyway. The army's own retreat test
+  answers those; whether it does so in time is what the next game shows.
+- The table is worked out from the logs' positions, not by the installed code: straight distances, and unseen foes left out.
+- Tests: `a_foe_comes_to_one_stretch` and `a_foe_long_unseen_is_not_on_its_way` fail with the old rule;
+  `a_push_in_sight_is_met_whole` is the opposite case and fails when only foes already in range count.
+- Not run: the whole test set, the tool tests, `gate.py`, `perf_check`, a replay of the change.
+- The ordinary fronts (extractors, labs, start) still count all that could come.
+
+**v1a145's spectator** ([v1a145.md](docs/spectator/v1a145.md)): lost 109,036 metal, killed 32,203; Commanders fell at 13:11,
+24:14, 27:04, 27:29. Extractors ours/theirs 14/20 at 4:00, 30/37 at 12:00, 12/67 at 20:00; upgrades 24 ordered, 8 built (first
+14:51), all lost. Constructors to 12:00: 50 built, 21 lost. Its largest faults, checked by me only where said:
+1. 18:00-20:00: 16,952 lost for 6,411 with 91-105 fighters within 1,200 of the bases falling and 0-24 within 500 of a foe.
+   1,273 refusals had `loss=inf`, typically weighed with 2 fighters.
+2. Commanders told to stay until dead: 10,800, and 6,219 around three of them.
+3. Hunts: 15,234 lost for 3,926; 324 of 858 begun at under 1.1 to 1.
+4. Constructors: 17,530. Walks told under 0.05 of danger: 3.0 deaths told, 19 came.
+5. The refused line (checked: the table above).
+
+From 20:00 metal lay idle (up to 2,888) while the energy hold refused draws, typically 31 energy short 106 s ahead.
+
 ## 2026-12-26: a cloaked Commander's price in the economy forecast; v1a145 lost at 27:29
 
 **v1a145 LOST at 27:29** (4 Armada v 4 Cortex `hard_aggressive`, Angel Crossing 1.5.1, on 129a355): the 50th 4v4 lost of

@@ -44,6 +44,10 @@ worth x what we add x what is left of the horizon after the walk, less what we w
 - An army under fire weighs the fight with the allies who can fire on the same foes before it is dead. Weighed alone, each
   of the four went home from a fight the four would win.
 - The formation faces where the foe's way comes from there, not their base.
+- **What it meets there** (`line::meets`, `m=`): the foes that can walk there in the time, that no other front or stretch is
+  nearer to, and that haven't been out of sight for longer than that walk takes. A stretch where they are as strong as we and
+  the allies near is refused. Until 2026-12-26 every foe that could get there counted at every stretch: 511 of 748 were
+  refused though what came was weaker (v1a144, v1a145). It errs low, so some are held that a stronger foe comes to.
 
 ## The military terms, and what they are here
 

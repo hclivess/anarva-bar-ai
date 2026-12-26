@@ -10196,6 +10196,16 @@ impl Brain {
                                 .filter(|&k| !crate::brain::line::past(&line[k], q))
                         })
                     };
+                    // where a foe may be going, and the foes: their Commander builds and doesn't walk to our line
+                    let places: Vec<Vec3> = fronts.iter().copied().chain(line.iter().map(|s| s.at)).collect();
+                    let (foe_kinds, foes): (Vec<(i32, f32)>, Vec<crate::brain::line::Foe>) = groups
+                        .iter()
+                        .filter_map(|e| self.def(e.def).map(|d| (e, d)))
+                        .map(|(e, d)| {
+                            let speed = if d.commander { 0.0 } else { d.speed };
+                            ((e.def, e.n), crate::brain::line::Foe { pos: e.pos, gone: e.u, range: d.range_ground, speed })
+                        })
+                        .unzip();
                     for (i, s) in line.iter().enumerate().filter(|(_, s)| clear(s.at)) {
                         let p = s.at;
                         let t = self.walk_group(body_defs.iter().copied(), c, p, 0.0, speed);
@@ -10215,13 +10225,17 @@ impl Brain {
                         }
                         let with = Force { dps: st.dps + coming.dps + ours.dps, hp: st.hp + coming.hp + ours.hp };
                         let gain = crate::brain::line::part(st.strength(), with.strength(), ours.strength(), coming.strength(), threat.strength(), &share);
-                        let met = guard(p, t).strength().max(threat.strength());
+                        // what we fight there is what comes there (`line::meets`), not all that could get there (`threat`,
+                        // what the stand is worth being ready for): counted so, the line was refused 511 times of 748
+                        // though we were the stronger there (v1a144, v1a145)
+                        let comes = crate::brain::line::meets(p, &places, &foes, span.max(t));
+                        let met = force_us(&foe_kinds.iter().zip(&comes).filter(|x| *x.1).map(|x| *x.0).collect::<Vec<_>>()).strength();
                         let keep = if met <= 0.0 { 1.0 } else { (1.0 - (met / with.strength().max(f32::EPSILON)).powi(2)).max(0.0) };
                         let cost = army_m * (1.0 - keep.sqrt());
                         // no more than what comes can shoot down in the time we would take to come back (as `killable` above)
                         let killable = threat.dps * span.max(t) * built.1 / built.0.max(f32::EPSILON);
                         let worth = s.worth.min(killable);
-                        held_log.push(format!("{:.0},{:.0}:w={worth:.0}(line={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/k={killable:.0}/a={:.0}", p.x, p.z, s.worth, allies.strength()));
+                        held_log.push(format!("{:.0},{:.0}:w={worth:.0}(line={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/k={killable:.0}/t={:.0}/a={:.0}", p.x, p.z, s.worth, threat.strength(), allies.strength()));
                         let most = if met >= with.strength() { 0.0 } else { worth * gain - cost };
                         front.push((p, most, (worth, killable, gain, cost), Vec::new(), threat.strength(), st.dps, st.hp));
                     }

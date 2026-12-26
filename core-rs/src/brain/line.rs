@@ -146,6 +146,34 @@ pub fn part(there: f32, all: f32, ours: f32, coming: f32, threat: f32, share: &d
     (share(all, threat) - share(there, threat)).max(0.0) * ours / (ours + coming)
 }
 
+/// A foe on the ground as we remember it: where it was last seen, how far it may have walked since, how far it shoots and
+/// its speed
+pub struct Foe {
+    pub pos: Vec3,
+    pub gone: f32,
+    pub range: f32,
+    pub speed: f32,
+}
+
+/// Whether each of `foes` is one the stretch at `at` meets within `t` seconds. It is when
+/// - it can walk to where it shoots at the stretch in that time;
+/// - no other of the `places` we may stand at is nearer to it: it walks to one place, not to all of them;
+/// - it hasn't been out of sight for longer than its walk here takes: had it been coming, it would be here.
+///
+/// Every foe that could get there was counted at every stretch until 2026-12-26. Of 748 stretches weighed in v1a144 and
+/// v1a145, 511 were refused though what came within 60 s was weaker than we and the allies near (told 5,292 and 15,688 on
+/// the mean, came 3,034 and 2,387). By this rule 10 are, told 2,027 and 1,645; held though what came was stronger: 70, 12
+/// before
+pub fn meets(at: Vec3, places: &[Vec3], foes: &[Foe], t: f32) -> Vec<bool> {
+    foes.iter()
+        .map(|e| {
+            // along: straight, to say who is near; a walk each would be asked for every foe at every stretch
+            let d = e.pos.d2(&at);
+            d <= e.range + e.speed * t && e.gone <= d + e.range && places.iter().all(|q| q.d2(&e.pos) >= d)
+        })
+        .collect()
+}
+
 /// Whether a foe at `q` is past the stretch: on our side of it, along the way it comes. It is then the buildings' front
 /// that meets it, not the line
 pub fn past(s: &Stretch, q: Vec3) -> bool {
@@ -296,6 +324,36 @@ mod line_tests {
     /// Our side is x under 3000
     fn west(p: Vec3) -> bool {
         p.x < 3000.0
+    }
+
+    /// A foe last seen at `x` that may have walked `gone` since: a Grunt's reach and speed, about
+    fn foe(x: f32, gone: f32) -> Foe {
+        Foe { pos: at(x, 0.0), gone, range: 300.0, speed: 60.0 }
+    }
+
+    /// One foe between three stretches is met at the nearest alone, not in full at each (v1a145: 0.07 of what was told came)
+    #[test]
+    fn a_foe_comes_to_one_stretch() {
+        let places = [at(0.0, 0.0), at(2000.0, 0.0), at(4000.0, 0.0)];
+        let n: usize = places.iter().map(|&p| meets(p, &places, &[foe(2600.0, 0.0)], 60.0)[0] as usize).sum();
+        assert_eq!(n, 1);
+        assert!(meets(places[1], &places, &[foe(2600.0, 0.0)], 60.0)[0]);
+    }
+
+    /// One not seen for longer than its walk here isn't coming; one that may be on its way is
+    #[test]
+    fn a_foe_long_unseen_is_not_on_its_way() {
+        let p = at(0.0, 0.0);
+        assert_eq!(meets(p, &[p], &[foe(1500.0, 5000.0), foe(1500.0, 900.0)], 60.0), [false, true]);
+    }
+
+    /// The opposite case: a push seen just now is met whole, by the stretch it comes to and by one it stands at
+    #[test]
+    fn a_push_in_sight_is_met_whole() {
+        let p = at(0.0, 0.0);
+        let push: Vec<Foe> = (0..20).map(|i| foe(i as f32 * 100.0, 0.0)).collect();
+        assert!(meets(p, &[p, at(9000.0, 0.0)], &push, 60.0).iter().all(|&m| m));
+        assert!(!meets(p, &[p], &[foe(6000.0, 0.0)], 60.0)[0], "too far to be here in the time");
     }
 
     /// Pinewood (v1a141): every way comes through one gap, so one stretch covers all, is worth all, and stands in front
