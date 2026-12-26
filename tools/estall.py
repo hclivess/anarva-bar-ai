@@ -45,7 +45,7 @@ def flows(line):
         except ValueError:
             continue
         planned = any(q.startswith(">") for q in p[11:])
-        out.append((start, e, left, p[10], planned))
+        out.append((start, e, left, p[10].rstrip("-"), planned))  # "-": on low build priority
     return out
 
 

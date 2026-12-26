@@ -7,6 +7,42 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: builders on low priority in the economy forecast; v1a144 lost at 23:23
+
+Owner: "does your in memory forecasting work?" Answer: not well enough. `sim_check --team N` on 4v4s, mean miss of the
+store 30 s ahead, forecast against the guess that the store stays as it is (metal; energy): v1a143 T0 252 v 266; 576 v
+618, T2 316 v 277; 855 v 506; v1a142 T1 166 v 124; 351 v 350; the 1v1 v1a95 466 v 445; 922 v 403.
+
+- **Where it is right:** energy made (told 38,305, true 38,400 a game mean over 30 s, v1a95) and the converters' rule.
+- **Where it is wrong:** energy used by builders is told too high (v1a143 T2, 5 s: 3,686 told, 2,733 true).
+- **One cause, fixed:** our own `priorities` puts builders on low, and BAR lets those build only out of what the high ones
+  leave (`unit_builder_priority.lua`). The forecast shared a shortage by age instead (v1a143 T0 f=55500, a Gantry on low).
+  Now `Flow::low`: high first, low from the rest. Two tests, both seen failing with the rule taken out.
+- **It explains only a small part.** I called it the cause before measuring; that was wrong. The same logged states, the
+  low marks taken from `[ANV-PRIO]` (about a tenth of the flows), miss before -> after:
+
+| team | metal 10 s | metal 30 s | energy 10 s | energy 30 s |
+|---|---|---|---|---|
+| v1a143 T0 | 115 -> 106 | 252 -> 237 | 398 -> 383 | 576 -> 570 |
+| v1a143 T2 | 135 -> 130 | 316 -> 307 | 673 -> 666 | 855 -> 857 |
+| v1a143 T1 | 17 -> 18 | 42 -> 44 | 170 -> 166 | 257 -> 265 |
+| v1a142 T1 | 62 -> 59 | 166 -> 164 | 233 -> 222 | 351 -> 363 |
+| v1a142 T2 | 63 -> 59 | 127 -> 126 | 259 -> 266 | 375 -> 380 |
+| v1a141 T2 | 35 -> 32 | 70 -> 67 | 228 -> 223 | 320 -> 338 |
+| v1a144 T1 | 10 -> 8 | 13 -> 13 | 143 -> 145 | 230 -> 230 |
+
+  Metal is nearer in 11 of 14, energy at 10 s in 5 of 7, energy at 30 s only in 1 of 7. Kept, as it is the game's rule and
+  17 of 28 land nearer against 9 farther, but the energy forecast is still no better than no forecast. **Open, and first
+  among the forecasts:** what else makes the builders' energy use too high.
+- `sim_check` could not read team games (it mixed all four teams): `--team`; new `--energy`, `--nolow`.
+- Not run: the whole tests, tool tests, gate.py, perf_check. Watch for a job locked on low because it is now told later.
+
+**v1a144** (4 Legion v 4 Armada, Pinewood Derby): lost at 23:23. Spectator: docs/spectator/v1a144.md, its figures not
+checked again. Metal lost 45,568, killed 15,533. Bases fall from 15:00 (32,639 for 9,252); all four Commanders told to stay
+until dead (10,800); 162 of 370 hunts begun at under 1.1 to 1 (7,178 for 2,966); 50 of 55 constructors kept at work until dead
+(6,170); the front line weighed 209 times and chosen 15, and 81 of 117 foes crossed meeting no ground fighter of ours.
+Extractors 7 v 9 at 12:00, 3 v 12 at 20:00; 6 upgrades ordered, none built. (4400,960) and (4080,224): 28 orders, never built.
+
 ## 2026-12-26: one front line for the whole team; v1a143 lost at 43:12
 
 Owner: "this constructor protection can be generalized as a continuous line on the front line consisting of either units or

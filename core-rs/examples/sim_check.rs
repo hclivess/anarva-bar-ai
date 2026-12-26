@@ -43,15 +43,41 @@ fn main() {
     let flows_too = args.iter().position(|a| a == "--energy").map(|i| args.remove(i)).is_some();
     // `--carry`: a builder whose plan ends within the forecast goes on with its plan's own jobs again, instead of standing
     // idle to the end: how much of what the forecast's metal use misses is the jobs we have yet to give
+    // `--nolow`: the builders on low priority share a shortage like the rest, as before 2026-12-26 (`Flow::low`)
+    let nolow = args.iter().position(|a| a == "--nolow").map(|i| args.remove(i)).is_some();
     let carry = args.iter().position(|a| a == "--carry").map(|i| args.remove(i)).is_some();
     // `--span`: each state is judged over the seconds its jobs under way and each builder's next one take, as the energy
     // price counts them (`Brain::econ`), instead of the seconds given (which stay the longest)
     let by_span = args.iter().position(|a| a == "--span").map(|i| args.remove(i)).is_some();
+    // `--team N`: one team's own states of a team game, whose log holds every team's (`@tN` at the line's end). Read
+    // together, a 4v4's states were each held against team 0's store (v1a143)
+    let team: Option<u32> = args.iter().position(|a| a == "--team").map(|i| {
+        let t = args.get(i + 1).and_then(|t| t.parse().ok()).expect("--team <number>");
+        args.drain(i..i + 2);
+        t
+    });
     let dir = args.get(1).expect("game dir, e.g. ../runs/rs122/g00");
     let secs: f32 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(30.0);
     // a converter level to try instead of the logged one (to test the model on games logged before it was read)
     let level: Option<f32> = args.get(3).and_then(|s| s.parse().ok());
-    let log = std::fs::read_to_string(format!("{dir}/infolog.txt")).expect("infolog");
+    let bytes = std::fs::read(format!("{dir}/infolog.txt")).expect("infolog");
+    let mut log = String::from_utf8_lossy(&bytes).into_owned();
+    // a team game's four states can't be held against one store: unasked, the first team is read, and that is said
+    let several = log.lines().any(|l| l.contains("[ANV-SIM]") && l.trim_end().ends_with("@t1"));
+    let team = team.or_else(|| several.then(|| 0));
+    if several {
+        eprintln!("a team game: team {} is read (--team N for another)", team.unwrap_or(0));
+    }
+    let tag = team.map(|t| format!("@t{t}"));
+    if let Some(tag) = &tag {
+        log = log
+            .lines()
+            .filter(|l| !l.contains("[ANV-SIM]") || l.trim_end().ends_with(tag.as_str()))
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    // the series names team 0 when no team is asked for
+    let who = format!("team={}", team.unwrap_or(0));
     let ser =
         std::fs::read_to_string(format!("{dir}/LuaUI/Config/live_series.txt")).unwrap_or_default();
     // the truth: frame -> (metal, energy) of team 0, and the metal its store threw away so far where the series has it
@@ -66,7 +92,7 @@ fn main() {
         let Some(f) = w.next().and_then(|f| f.parse::<i32>().ok()) else {
             continue;
         };
-        if !l.contains("team=0") {
+        if !l.split_whitespace().any(|w| w == who) {
             continue;
         }
         if let (Some((m, _)), Some((e, _))) = (kv(l, "m="), kv(l, "e=")) {
@@ -76,10 +102,47 @@ fn main() {
             wasted.insert(f, wm);
         }
     }
+    // a real game's series has no line for most teams: the store each later state of the same team starts from is the truth
+    if team.is_some() && truth.is_empty() {
+        for l in log.lines().filter_map(|l| l.split("[ANV-SIM] f=").nth(1)) {
+            if let (Some(f), Some((m, _)), Some((e, _))) =
+                (l.split(' ').next().and_then(|f| f.parse::<i32>().ok()), kv(l, "m="), kv(l, "e="))
+            {
+                truth.insert(f, (m, e));
+            }
+        }
+    }
     // second -> (energy made, energy used, metal used) of team 0
     let mut rate: BTreeMap<i32, (f32, f32, f32)> = BTreeMap::new();
+    // second -> the energy the converters took (a real game's series only)
+    let mut turned: BTreeMap<i32, f32> = BTreeMap::new();
+    let mut turned_last: Option<f32> = None;
     if flows_too {
-        let t = std::fs::read_to_string(format!("{dir}/truth.txt")).expect("truth.txt (memory games only)");
+        // a real game's series has the engine's running totals instead: what came in and went out between two samples,
+        // put at the second of the later one
+        let mut last: Option<(f32, f32, f32)> = None;
+        for l in ser.lines().filter(|l| l.split_whitespace().any(|w| w == who)) {
+            let at = |k: &str| l.split_whitespace().find_map(|w| w.strip_prefix(k)?.parse::<f32>().ok());
+            if let (Some(f), Some(made), Some(used), Some(metal)) = (
+                l.split(' ').next().and_then(|f| f.parse::<i32>().ok()),
+                at("e_prod="),
+                at("e_used="),
+                at("m_used="),
+            ) {
+                if let Some(p) = last {
+                    rate.insert(f / 30, (made - p.0, used - p.1, metal - p.2));
+                }
+                last = Some((made, used, metal));
+                if let Some(c) = at("conv_e=") {
+                    if let Some(p) = turned_last {
+                        turned.insert(f / 30, c - p);
+                    }
+                    turned_last = Some(c);
+                }
+            }
+        }
+        let t = std::fs::read_to_string(format!("{dir}/truth.txt")).unwrap_or_default();
+        assert!(!rate.is_empty() || !t.is_empty(), "neither running totals in the series nor truth.txt");
         for l in t.lines().filter(|l| l.starts_with("rate ")) {
             let w: Vec<f32> = l.split_whitespace().skip(1).filter_map(|x| x.parse().ok()).collect();
             if w.len() == 8 && w[1] == 0.0 {
@@ -142,6 +205,9 @@ fn main() {
             });
             st.after.clear();
         }
+        if nolow {
+            st.flows.iter_mut().for_each(|f| f.low = false);
+        }
         if carry {
             st = st.carry_on(secs);
         }
@@ -157,6 +223,10 @@ fn main() {
                 (a, b, c) = (a + r.0, b + r.1, c + r.2);
             }
             blamed += &format!(" eMade={made:.0}/{a:.0} eUsed={used:.0}/{b:.0} mUsed={:.0}/{c:.0}", o.m_spent);
+            // the converters' part of what was used: the rest is what was built with it
+            let conv = turned.range(f / 30 + 1..=f / 30 + secs as i32).map(|x| *x.1).sum::<f32>();
+            let told: f32 = o.e_conv.iter().sum::<f32>();
+            blamed += &format!(" eConv={told:.0}/{conv:.0}");
             let short = |p: &[f32]| p.iter().filter(|x| **x > 0.0).count() as f32 / p.len().max(1) as f32;
             // the store's own word for it: the share of the same seconds each store stood under a twentieth
             let held: Vec<&(f32, f32)> = truth.range(f + 1..=f + ahead).map(|x| x.1).collect();

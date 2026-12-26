@@ -2961,6 +2961,7 @@ impl Brain {
                 None => flows.push(super::sim::Flow {
                     start,
                     rank: o.born as f32,
+                    low: self.low.contains(&o.id),
                     who: Self::who(d),
                     m: d.build_speed * b.cost_m / bt,
                     e: d.build_speed * b.cost_e / bt,
@@ -2994,6 +2995,7 @@ impl Brain {
                     f.sto_m = 0.0;
                     f.sto_e = 0.0;
                     f.rank = o.born as f32;
+                    f.low = self.low.contains(&o.id);
                     f.who = Self::who(d);
                     // - and the frame done, it draws on at the lab its queue names next. Its draw ended with the frame
                     // here: five Construction Turrets finished the Aircraft Plant at 8:55 and turned to the Bot Lab and
@@ -3030,6 +3032,7 @@ impl Brain {
                                 flows.push(super::sim::Flow {
                                     start: done_at + walk,
                                     rank: o.born as f32,
+                                    low: self.low.contains(&o.id),
                                     who: Self::who(d),
                                     m: d.build_speed * u.cost_m / u.build_time,
                                     e: d.build_speed * u.cost_e / u.build_time,
@@ -3067,6 +3070,7 @@ impl Brain {
                     flows.push(super::sim::Flow {
                         start: 0.0,
                         rank: o.born as f32,
+                        low: self.low.contains(&o.id),
                         who: super::sim::WHO_LAB,
                         m: d.build_speed * u.cost_m / u.build_time,
                         e: d.build_speed * u.cost_e / u.build_time,
@@ -3127,7 +3131,7 @@ impl Brain {
                 .unwrap_or(d.build_speed)
                 .max(f32::EPSILON);
             ix.insert(o.id, flows.len());
-            let mut f = super::sim::Flow { rank: o.born as f32, who: Self::who(d), ..self.job_flow(g, pace(o.id, d.build_speed), bp, b, pos, start, done_part) };
+            let mut f = super::sim::Flow { rank: o.born as f32, low: self.low.contains(&o.id), who: Self::who(d), ..self.job_flow(g, pace(o.id, d.build_speed), bp, b, pos, start, done_part) };
             if !given.insert((def, pos.x as i32, pos.z as i32)) {
                 (f.gives_m, f.gives_e, f.then_m, f.then_e, f.sto_m, f.sto_e) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
             }
@@ -3273,7 +3277,7 @@ impl Brain {
         for o in self.world.own.values().filter(|o| o.done) {
             let Some((e, secs, p, reach)) = self.raise_draw(g, o.id) else { continue };
             let start = self.def(o.def).filter(|d| d.speed > 0.0).map_or(0.0, |d| self.walk_own(d, o.pos, p, reach));
-            flows.push(super::sim::Flow { start, e, left: secs.max(f32::EPSILON), rank: o.born as f32, who: super::sim::WHO_RAISE, ..Default::default() });
+            flows.push(super::sim::Flow { start, e, left: secs.max(f32::EPSILON), rank: o.born as f32, low: self.low.contains(&o.id), who: super::sim::WHO_RAISE, ..Default::default() });
         }
         let conv_e: f32 = self
             .world
@@ -3406,6 +3410,8 @@ impl Brain {
             sto_e: b.storage_e,
             // its builder's age: set by the caller, or by the plan's crew when a builder takes it
             rank: 0.0,
+            // whose builder it is, and so its switch, the asker says
+            low: false,
             back_m: 0.0,
             makes_m: 0.0,
             who: 0,

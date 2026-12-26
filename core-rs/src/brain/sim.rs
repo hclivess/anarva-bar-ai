@@ -40,6 +40,12 @@ pub struct Flow {
     /// each a whole step or none (Recoil `CUnitHandler::AddUnit` `activeUnits.push_back`, `UpdateUnits` in that order;
     /// `CUnit::AddBuildPower`: `HaveResources` or only `resPull`), so a shortage stops the youngest, not every job a share
     pub rank: f32,
+    /// its builder is on BAR's low build priority (`Brain::low`, `priorities`): the game lets it build only while its whole
+    /// draw fits beside the full draw of every builder on high, and all but stops it otherwise (`unit_builder_priority.lua`
+    /// `UpdatePassiveBuilders`). Left out, a shortage was shared by age whatever we had switched: v1a143 f=55950-56700, the
+    /// Gantry's builder on low drew 36 metal and 283 energy a second in every forecast while the frame decayed (45 s left,
+    /// then 53), and the energy store 30 s ahead was told worse than "it stays as it is" (855 against 506 at the third team)
+    pub low: bool,
     /// metal handed back in one lump when it ends: a reclaim (BAR `modrules.lua` reclaim: `unitMethod = 1`, the unit's
     /// whole metal cost at the end, no energy). Left out, the lab or turret we eat came back unforeseen: the forecast's
     /// store stayed below full while the world's filled (self113 27:00-27:30: 2 Bot Labs and 2 Construction Turrets
@@ -496,6 +502,8 @@ impl State {
     ) -> Out {
         // the step's running flows and labs' spend, kept for the run (allocated each step, they were a share of every run)
         let mut live: Vec<usize> = Vec::with_capacity(s.flows.len());
+        // how many of them are on high: first in the list, those on low behind them (`Flow::low`)
+        let mut high = 0usize;
         let mut lab_spent: Vec<(usize, f32)> = Vec::new();
         let mut paces: Vec<f32> = Vec::with_capacity(s.flows.len());
         let mut sel: Vec<usize> = Vec::with_capacity(s.flows.len());
@@ -576,7 +584,13 @@ impl State {
                     .fold(f32::INFINITY, f32::min);
                 // in age order, for the shortage's rounds below: put in order when the set changes, not at every step
                 // (v1a42's tape, f=1: 131 runs of the opening search 18 ms, a 41 ms frame; a job's rank is set as it is taken)
-                live.sort_by(|&a, &b| s.flows[a].rank.total_cmp(&s.flows[b].rank).then(a.cmp(&b)));
+                // those on low after them all, the smallest draw first: the game asks every few frames whether a low one's
+                // draw fits, so a small one steps out of each little that comes in, and a large one waits until it has built up
+                live.sort_by(|&a, &b| {
+                    let (x, y) = (&s.flows[a], &s.flows[b]);
+                    x.low.cmp(&y.low).then(if x.low { x.m.total_cmp(&y.m).then(x.e.total_cmp(&y.e)) } else { x.rank.total_cmp(&y.rank) }).then(a.cmp(&b))
+                });
+                high = live.iter().take_while(|&&i| !s.flows[i].low).count();
                 rebuild = false;
             }
             let (wm, we) = live.iter().fold((0.0, 0.0), |a, &i| {
@@ -586,6 +600,12 @@ impl State {
             // cover, and an extractor whose upkeep goes unpaid makes no metal
             let e_avail0 = s.e + s.e_make * dt;
             let up_want = s.e_upkeep * dt;
+            // what those on high ask, for which the game holds everything back before one on low builds
+            let (wm_h, we_h) = if high == live.len() {
+                (wm, we)
+            } else {
+                live[..high].iter().fold((0.0, 0.0), |a, &i| (a.0 + s.flows[i].m * dt, a.1 + s.flows[i].e * dt))
+            };
             let pace_e = if we + up_want > 0.0 {
                 // energy income below nothing (a plan's buildings drawing more than the team makes, the store empty)
                 // stops every job and the upkeep, never runs them backward: read as a share, it was below 0 and the jobs
@@ -594,11 +614,19 @@ impl State {
             } else {
                 1.0
             };
-            let up = up_want * pace_e;
+            // the upkeep is cut by the shortage of those on high alone: one on low stands still before it takes from it
+            let pace_up = if high == live.len() {
+                pace_e
+            } else if we_h + up_want > 0.0 {
+                (e_avail0 / (we_h + up_want)).clamp(0.0, 1.0)
+            } else {
+                1.0
+            };
+            let up = up_want * pace_up;
             let e_avail = e_avail0 - up;
             // the reclaims running now bring their metal beside what stands makes (`Flow::makes_m`)
             let rec_m: f32 = live.iter().map(|&i| s.flows[i].makes_m).sum();
-            let m_avail = s.m + (s.m_make + rec_m - s.m_upkept * (1.0 - pace_e)) * dt;
+            let m_avail = s.m + (s.m_make + rec_m - s.m_upkept * (1.0 - pace_up)) * dt;
             let pace_m = if wm > 0.0 {
                 (m_avail / wm).clamp(0.0, 1.0)
             } else {
@@ -621,9 +649,9 @@ impl State {
             // nothing short: what is held pays every job the whole step, and no round is counted (most steps of most
             // plans; counted every step, a late search's runs cost 0.63 ms each: gate, v1a04 34:00, `plans.sim=48/76`,
             // a 57 ms frame)
-            let (all_m, all_e): (f32, f32) = (wm / dt.max(f32::EPSILON), we / dt.max(f32::EPSILON));
+            let (all_m, all_e): (f32, f32) = (wm_h / dt.max(f32::EPSILON), we_h / dt.max(f32::EPSILON));
             if all_m * dt <= m_left + inc_m.min(0.0) && all_e * dt <= e_left + inc_e.min(0.0) {
-                for &i in &live {
+                for &i in &live[..high] {
                     paces[i] = 1.0;
                 }
                 m_left = (m_left + inc_m - all_m * dt).max(0.0);
@@ -645,7 +673,7 @@ impl State {
                     // `plans.sim=32/178`)
                     let (mut rm, mut re) = (0.0f32, 0.0f32);
                     sel.clear();
-                    for &i in &live {
+                    for &i in &live[..high] {
                         let f = &s.flows[i];
                         let (nm, ne) = (f.m / FPS, f.e / FPS);
                         if m_left - rm >= nm && e_left - re >= ne {
@@ -662,7 +690,7 @@ impl State {
                     // the short store ends at nothing, and a step that repeats itself is seen to (`steady` below; left
                     // as a remainder that differed step by step, no step repeated and every second of 1,641 was
                     // stepped: v1a42's tape, f=1, 131 runs 18 ms against 91 in 6 ms before the rounds, a 41 ms frame)
-                    let all = sel.len() == live.len();
+                    let all = sel.len() == high;
                     let whole = |x: f32| if all { x } else { x.floor().max(1.0) };
                     let k = (if rm > 0.0 { whole(m_left / rm) } else { room })
                         .min(if re > 0.0 { whole(e_left / re) } else { room })
@@ -676,6 +704,20 @@ impl State {
                     m_left = (m_left - rm * k).max(0.0);
                     e_left = (e_left - re * k).max(0.0);
                     room -= k;
+                }
+            }
+            // then those on low, out of what the full draw of those on high and the game's margin leave (`low_margin`)
+            let margin = if high < live.len() { s.low_margin() } else { (0.0, 0.0) };
+            if high < live.len() {
+                let mut bm = (m_avail - wm_h - margin.0).min(m_left);
+                let mut be = (e_avail - we_h - margin.1).min(e_left);
+                for &i in &live[high..] {
+                    let (nm, ne) = (s.flows[i].m * dt, s.flows[i].e * dt);
+                    let of = |b: f32, n: f32| if n > 0.0 { (b / n).clamp(0.0, 1.0) } else { 1.0 };
+                    let p = of(bm, nm).min(of(be, ne));
+                    paces[i] = p;
+                    (bm, be) = (bm - nm * p, be - ne * p);
+                    (m_left, e_left) = ((m_left - nm * p).max(0.0), (e_left - ne * p).max(0.0));
                 }
             }
             // which input holds the jobs back: energy only where its pace is below what metal alone would allow (the
@@ -900,14 +942,14 @@ impl State {
                 let (dm, de) = (s.m - m0, s.e - e0);
                 let mut b = f32::INFINITY;
                 if dm != 0.0 {
-                    let slack = m_avail - wm;
+                    let slack = m_avail - wm - margin.0;
                     if slack < 0.0 || m > s.m_sto {
                         return None;
                     }
                     b = b.min(if dm < 0.0 { slack / -dm } else { (s.m_sto - s.m) / dm });
                 }
                 if de != 0.0 {
-                    let slack = e_avail0 - (we + up_want);
+                    let slack = e_avail0 - (we + up_want) - margin.1;
                     let (c, lvl) = (s.conv_e * dt, s.conv_level * s.e_sto);
                     let full = c > 0.0 && conv >= c;
                     if slack < 0.0 || e > s.e_sto || (c > 0.0 && conv > 0.0 && !full) {
@@ -1012,7 +1054,7 @@ impl State {
                 format!(
                     "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}:{}{}{}{}",
                     a.map_or(f.start, |x| x.1), f.m, f.e, f.left, f.gives_m, f.gives_e, f.then_m, f.then_e, f.sto_m, f.sto_e,
-                    if f.rank == NEW { "new".to_string() } else { format!("{:.0}", f.rank) },
+                    if f.rank == NEW { "new".to_string() } else { format!("{:.0}{}", f.rank, if f.low { "-" } else { "" }) },
                     // a reclaim's metal back: a twelfth field, only when there is one
                     if f.back_m > 0.0 || f.makes_m > 0.0 { format!(":{:.0}", f.back_m) } else { String::new() },
                     // a reclaim's metal a second: a thirteenth field, only when there is one
@@ -1026,6 +1068,17 @@ impl State {
             "m={:.1}/{:.0} e={:.1}/{:.0} make={:.2}/{:.2} upkeep={:.2} upkept={:.2} conv={:.1}/{:.4} level={:.3} flows={}",
             self.m, self.m_sto, self.e, self.e_sto, self.m_make, self.e_make, self.e_upkeep, self.m_upkept, self.conv_e, self.conv_m_per_e, self.conv_level,
             if flows.is_empty() { "-".to_string() } else { flows.join(";") }
+        )
+    }
+
+    /// What the game keeps in the stores before a builder on low may build, metal and energy: a fifth of a second's metal
+    /// income or a hundredth of the store, two fifths of a second's energy income or a hundredth of the store and never
+    /// more than the store, and one of each (`unit_builder_priority.lua` `stallMarginIncMetal`, `stallMarginIncEnergy`,
+    /// `stallMarginSto`: the game's own figures)
+    fn low_margin(&self) -> (f32, f32) {
+        (
+            (self.m_make * 0.2).max(self.m_sto * 0.01) + 1.0,
+            (self.e_make * 0.4).max(self.e_sto * 0.01).min(self.e_sto) + 1.0,
         )
     }
 
@@ -1082,7 +1135,9 @@ impl State {
                         then_e: *v.get(7).unwrap_or(&0.0),
                         sto_m: *v.get(8).unwrap_or(&0.0),
                         sto_e: *v.get(9).unwrap_or(&0.0),
-                        rank: f.split(':').nth(10).filter(|_| v.len() >= 11).map_or(0.0, |r| if r == "new" { NEW } else { r.parse().unwrap_or(0.0) }),
+                        rank: f.split(':').nth(10).filter(|_| v.len() >= 11).map_or(0.0, |r| if r == "new" { NEW } else { r.trim_end_matches('-').parse().unwrap_or(0.0) }),
+                        // on low: a `-` after the age, as `[ANV-PRIO]` marks it (2026-12-26; none logged before)
+                        low: f.split(':').nth(10).is_some_and(|r| r.ends_with('-')),
                         back_m: *v.get(11).unwrap_or(&0.0),
                         makes_m: *v.get(12).unwrap_or(&0.0),
                         who: 0,
@@ -1478,5 +1533,44 @@ mod tests {
         assert!(o.done[0] >= o.done[1] && o.done[0] < 24.0, "the younger one's no sooner, and not after a whole job: {:?}", o.done);
         let p = State::parse(&s.line()).unwrap();
         assert_eq!(p.flows[0].rank, 900.0);
+    }
+
+    /// The Gantry's builder on low beside work on high that takes the whole income stands still, however old it is, and
+    /// the work on high runs at full (v1a143 f=55950-56700: told 36 metal a second, the frame decayed)
+    #[test]
+    fn a_job_on_low_stands_while_those_on_high_take_it_all() {
+        let mut s = base();
+        (s.m, s.m_make, s.e, s.e_sto, s.e_make, s.e_upkeep, s.conv_e) = (0.0, 5.0, 1000.0, 1000.0, 0.0, 0.0, 0.0);
+        let job = |rank: f32, low: bool| Flow { m: 5.0, e: 10.0, left: 10.0, rank, low, ..Default::default() };
+        s.flows = vec![job(30.0, true), job(900.0, false)];
+        let o = s.run(9.0);
+        assert!(o.done[1].is_infinite() && o.done[0].is_infinite());
+        assert!((o.e - 910.0).abs() < 5.0, "the energy of the one on high alone: {}", o.e);
+        let o = s.run(30.0);
+        assert!(o.done[1] < 10.6, "the one on high at full: {:?}", o.done);
+        // ten seconds of the other, the margin of 11 filled at 5 a second, then its own 50 metal
+        assert!((o.done[0] - 22.2).abs() < 0.5, "the one on low after it: {:?}", o.done);
+        let p = State::parse(&s.line()).unwrap();
+        assert!(p.flows[0].low && !p.flows[1].low && p.flows[0].rank == 30.0);
+    }
+
+    /// The opposite: with enough for all a job on low builds at full, and alone on a short income it takes all of it but
+    /// the margin; of two on low the small one fits each little that comes in and the large one gets the rest
+    #[test]
+    fn a_job_on_low_builds_out_of_what_is_left() {
+        let mut s = base();
+        (s.m, s.m_make, s.e, s.e_sto, s.e_make, s.e_upkeep, s.conv_e) = (500.0, 20.0, 1000.0, 1000.0, 0.0, 0.0, 0.0);
+        let job = |m: f32, left: f32| Flow { m, e: 0.0, left, rank: 30.0, low: true, ..Default::default() };
+        s.flows = vec![job(5.0, 10.0), Flow { low: false, ..job(5.0, 10.0) }];
+        let o = s.run(30.0);
+        assert!(o.done[0] < 10.6 && o.done[1] < 10.6, "enough for both: {:?}", o.done);
+        (s.m, s.m_make) = (0.0, 5.0);
+        s.flows = vec![job(10.0, 10.0)];
+        let o = s.run(60.0);
+        assert!(o.done[0] > 19.9 && o.done[0] < 24.0, "alone at half pace: {:?}", o.done);
+        s.flows = vec![job(20.0, 10.0), job(2.0, 10.0)];
+        let o = s.run(200.0);
+        assert!(o.done[1] < 14.0, "the small one at full: {:?}", o.done);
+        assert!(o.done[0] > 43.0 && o.done[0] < 50.0, "the large one out of the rest: {:?}", o.done);
     }
 }

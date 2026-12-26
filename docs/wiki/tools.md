@@ -226,6 +226,11 @@ metal a second (the thirteenth field, `Flow::makes_m`) is income while it runs, 
 `resIncome`.
 `cargo run --release --example sim_check -- ../runs/rs124/g00 30 [--now]`
 
+In a team game `--team N` picks whose states and stores are read (team 0 when none is named). `--energy` sets the energy
+made, used and converted against the engine's running totals. `--nolow` plays every builder as on high priority, as
+before 2026-12-26. Always set the result beside the guess that the stores stay as they are: a forecast that does no
+better than that is worth nothing, however small its miss looks.
+
 ### `recorded_foe.py`: a lost game's player, played again in memory
 `python -I tools/recorded_foe.py <replay id> <their team> <out dir> --tape runs/<run>/g00/tape_0.txt` turns a
 deep-captured replay (`runs/replays_deep.db`) into the orders of the player who beat us. The orders are written as
