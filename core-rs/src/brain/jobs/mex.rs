@@ -44,7 +44,8 @@ impl Brain {
             // commander under fire at its base weighed all 50 after each, 32 times in a minute (v1a42 replayed, 20:00)
             if framed.is_none() && walked.is_none() {
                 if let Some((si, p, r)) = self.kept(&self.spots_lost, &(bid, opt)) {
-                    self.mex_brings.borrow_mut().push((opt, p.pos, r.0));
+                    // (an ally's extractor made better answers no metal shortage of ours, below)
+                    self.mex_brings.borrow_mut().push((opt, p.pos, if r.3.is_finite() { r.0 } else { 0.0 }));
                     if open[si] {
                         mexes.push((out.len(), r.0, r.1, r.2, r.3));
                         out.push(p);
@@ -101,7 +102,7 @@ impl Brain {
                         Line::Free => {}
                     }
                 }
-                // an extractor of ours that makes less than this one is a spot too: built over, it makes the difference
+                // an extractor of ours or an ally's that makes less than this one is a spot too: built over, it makes the difference
                 // (a player's advanced constructors go to their extractors first; rs077: BARb's advanced lab at 13:39,
                 // Mohos from 17:00, 12 by 26:00 and income 162.6 against our 57.1 - we had no such job, so an advanced
                 // constructor, and the lab that makes it, were worth nothing: `lab:armalab@1672,2776 v=-618`)
@@ -111,34 +112,23 @@ impl Brain {
                 // `[ANV-DROP] ... armmoho`, `never held`; vs101: 6 Moho frames all game). Players' Mohos stand on their
                 // extractor: 1,108 of 1,351 at distance 0 (`built`, runs/replays.db, armmex/cormex then armmoho/cormoho)
                 let mut site = if let Some(p) = framed { p } else if is_open { walked.unwrap_or_else(|| self.mex_place(g, s, d, o.pos)) } else { s.pos };
-                let old = if is_open {
-                    None
+                // which one, and that an ally's is one too: `Extractors::to_upgrade`. None where a builder of ours or an
+                // ally's is on its way there already
+                let (old, for_ally) = if is_open {
+                    (None, false)
                 } else {
-                    let r = (d.xsize.max(d.zsize) * 8) as f32;
-                    let mine = ext.ours.iter().find(|q| {
-                        q.2 && q.0.d2(&s.pos) < r.max(g.extractor_radius())
-                            && self.def(q.1).is_some_and(|qd| qd.extracts < d.extracts)
-                    });
-                    match mine {
-                        Some(q)
-                            if !self
-                                .claims
-                                .iter()
-                                .any(|c| c.1.d2(&s.pos) < r.max(g.extractor_radius())) =>
-                        {
-                            // and none where a second one of ours stands at the spot: the gadget looks at every
-                            // extractor within the radius, so the order is refused whichever it names. The Moho at
-                            // (5664,768), over a raised enemy extractor with an Exploiter of ours 93 off, left its
-                            // builder #4521 with no order (sim vh5, the idle stop at 20:43)
-                            if ext.ours.iter().any(|p| p.0 != q.0 && p.0.d2(&s.pos) < g.extractor_radius()) {
-                                continue;
-                            }
-                            let od = self.def(q.1);
-                            site = od.map_or(q.0, |od| upgrade_site(q.0, od.xsize, od.zsize));
-                            od
-                        }
-                        _ => continue,
+                    let r = ((d.xsize.max(d.zsize) * 8) as f32).max(g.extractor_radius());
+                    let Some((p, kind, ally)) =
+                        ext.to_upgrade(&s.pos, r, d.extracts, |k| self.def(k).map_or(0.0, |x| x.extracts))
+                    else {
+                        continue;
+                    };
+                    if self.claims.iter().any(|c| c.1.d2(&s.pos) < r) || self.ally_going(g, &s.pos) {
+                        continue;
                     }
+                    let od = self.def(kind);
+                    site = od.map_or(p, |od| upgrade_site(p, od.xsize, od.zsize));
+                    (od, ally)
                 };
                 // what it brings, over our own extractor the difference (below)
                 let gm = s.metal * (d.extracts - old.map_or(0.0, |od| od.extracts));
@@ -401,7 +391,8 @@ impl Brain {
                     // to (1976,632) read `risk=2058` against its 1352 metal kept, every free middle spot below
                     // zero at pM=13.77, and Energy Converters went up with metal stalled at 4.0 from 3:00 to 9:00)
                     paid + rebuild + (risk + idle) / eco.p_m.max(f32::EPSILON) + guard_m,
-                    left,
+                    // (infinite for an ally's: `JobCtx::mexes`)
+                    if for_ally { f32::INFINITY } else { left },
                 ));
                 // (its face is in metal: the builder's risk and its idle time back to metal, as above)
                 let face = (gm + energy_rate(d, g) * eco.e_floor) * kept
@@ -409,8 +400,9 @@ impl Brain {
                     - rebuild
                     - (risk + idle) / eco.p_m.max(f32::EPSILON)
                     - guard_m;
-                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} rw={} nf={} tt={tt:.0} tb={tb:.0} other={other:.0} open_m={open_m:.1} ally={takes:.0}]", old.is_some() as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, Some(o.pos)), self.turn_hit.borrow().clone(), self.raid_near_note(s.pos));
-                self.mex_brings.borrow_mut().push((opt, site, gm * kept));
+                let note = format!("[up={} gm={gm:.1} kept={kept:.0}/{left:.0} safe={safe:.0} held={held:.2} frame={won_f:.2} back={back:.0} won={won:.2} met={spot_met:.2} tw={} risk={risk:.0} arr={arrive:.0} raid={:.1}{guard_note} rh={:.0} rt={:.0} rw={} nf={} tt={tt:.0} tb={tb:.0} other={other:.0} open_m={open_m:.1} ally={takes:.0}]", old.is_some() as u8 + for_ally as u8, towered as u8, raid_s.iter().map(|r| r.1).sum::<f32>(), reach, self.raid_turn(g, s.pos, tt, Some(o.pos)), self.turn_hit.borrow().clone(), self.raid_near_note(s.pos));
+                // (none of it ours where it is built over an ally's: it answers no metal shortage of ours, `gap_answered`)
+                self.mex_brings.borrow_mut().push((opt, site, if for_ally { 0.0 } else { gm * kept }));
                 out.push(Pick {
                     def: opt,
                     pos: site,

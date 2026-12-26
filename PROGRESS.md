@@ -7,6 +7,44 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a134 lost at 27:32; an advanced constructor upgrades an ally's extractor too
+
+**v1a134** (4 Cortex, Salt Reef against 4 Armada BARb hard_aggressive, bc772f5): **lost**, 39 of 39 4v4s. Same map: v1a131 29:59,
+v1a128 37:35, v1a125 34:51, v1a122 40:18, v1a119 41:49. The spectator's report is `docs/spectator/v1a134.md`; its counts were not
+made again. Lost 95,823 metal, killed 37,595.
+
+| at | basic extractors ours/theirs | advanced | metal a second | army |
+|---|---|---|---|---|
+| 4:00 | 27/20 | 0/0 | 63/48 | 1,198/1,667 |
+| 8:00 | 36/30 | 0/0 | 85/68 | 6,358/9,280 |
+| 12:00 | 27/43 | 0/0 | 76/110 | 12,458/21,056 |
+| 16:00 | 20/59 | 4/0 | 85/132 | 19,542/30,327 |
+| 20:00 | 10/70 | 8/3 | 156/178 | 21,486/34,047 |
+| 24:00 | 3/80 | 8/7 | 74/239 | 22,553/33,023 |
+
+Largest faults: bases fell beside allies' armies (31,994 for 8,418); hunters (18,054 lost for 9,344 of raiders: the razing share sent
+fewer far away, 27% over 30 s against v1a131's 44%, and the trade stayed 1.9 to 1); Commanders told `stay` till dead (18,149);
+builders dead on extractor jobs (12,085); fighters dying nearly alone (11,144). At the end team 0 stood with 21,267 of army while its
+three allies had fallen. Of eight advanced constructors given to allies, two built all eight upgrades and six none.
+
+**The fix.** An advanced constructor was offered only its own team's basic extractors. BAR lets it build over an ally's: the frame goes
+to that ally at once and the old extractor goes when it is done (`unit_mex_upgrade_reclaimer.lua`; `cmd_mex_denier.lua` allows the
+order at the old one's exact place).
+- `Extractors::to_upgrade` answers for our own and our allies' alike; the builder's job and a new constructor's worth both read it, so
+  the two rules they had are gone. None where one as good stands, two stand at the spot, ours is still going up, or a builder of ours or
+  an ally's is on its way.
+- What it brings is the ally's: it is no income in our own forecast (`job_flow`), answers no metal shortage of ours (`mex_brings`), and
+  is not bounded by what our own store can take. The note says `up=2`.
+- The ally that is handed the frame took it for finished; it is now begun and closes when it is done (`engine.rs`).
+
+**Measured.** The new test fails without the allies' extractors; 365 `brain::` tests pass. Replayed to 28:00 against the recorded world:
+in v1a134 the four teams pick 12, 6, 7 and 4 different upgrades of an ally's extractor (unit and place); team 1's #29980, which went to
+help a lab at f=19308, picks the one at (624,4496), worth 6,330. In v1a132 there are only three (#18004 twice, #9373), and #11100, the
+case that showed the fault, still gets no such job: why is not known. A replay plays against the recorded world, so these are choices,
+not extractors built. The most walking questions
+a minute stay the same (465,549 in v1a134 team 1, far over the limit before and after). Not run: the full tests, `gate.py`,
+`perf_check`; the change of owner is only tested by the next real game.
+
 ## 2026-12-26: v1a133 lost at 22:49; a raider razes what raiders have razed this game
 
 **v1a133** (4 Armada, Angel Crossing against 4 Cortex BARb hard_aggressive, 25bbe86): **lost**, 38 of 38 4v4s. Same map: v1a130

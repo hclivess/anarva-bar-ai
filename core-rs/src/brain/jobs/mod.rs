@@ -64,7 +64,8 @@ pub(crate) struct JobCtx<'a> {
     /// the jobs found
     pub out: Vec<Pick>,
     /// extractor picks as (index in out, metal they keep over the horizon, the rest of their value): their metal is
-    /// priced once the labs say what it turns into
+    /// priced once the labs say what it turns into. The last is the seconds it brings it, infinite for one built over an
+    /// ally's: what we can still spend is no bound on the ally's metal
     pub mexes: Vec<(usize, f32, f32, f32, f32)>,
     pub towers: Vec<usize>,
     /// the draw of the best lab worth building: metal it will spend once it stands

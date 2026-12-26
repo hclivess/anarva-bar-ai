@@ -383,8 +383,12 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
             b.on_destroyed(g, i(0), by)
         }
         EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED => {
-            // a unit that came to us is ours, finished
-            if i(1) == g.team {
+            // a unit that came to us is ours, finished; or still going up: an ally's advanced constructor began an
+            // extractor over one of ours, and the engine hands us its frame. Taken for finished, it stood in our books as
+            // an advanced extractor that makes metal from its first second
+            if i(1) == g.team && g.unit_being_built(i(0)) {
+                b.on_created(g, i(0), -1);
+            } else if i(1) == g.team {
                 b.received(g, i(0));
                 b.on_finished(g, i(0));
             } else if b.world.own.contains_key(&i(0)) {
@@ -430,6 +434,8 @@ fn intake(g: &Game, b: &mut Brain, topic: c_int, u: c_int) {
         }
         return;
     }
+    // (one given to us may be a frame still going up)
+    let finished = finished && !(matches!(topic, EVENT_UNIT_GIVEN | EVENT_UNIT_CAPTURED) && g.unit_being_built(u));
     let def = g.unit_def(u);
     g.unit_pos(u);
     if b.def(def).is_some_and(|d| d.factory) || g.build_turns(def) {

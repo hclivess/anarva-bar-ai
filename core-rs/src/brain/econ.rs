@@ -3265,7 +3265,10 @@ impl Brain {
         // with energy full, and no plan could see the energy its lab and extractors would lack (v1a06 f=376 replayed:
         // `gm=0.00` on all 34 extractors; energy 0 at 1:15-2:00 in the game with 600-860 metal banked)
         let reach = foot.max(g.extractor_radius());
-        let gives_m = if b.extracts > 0.0 {
+        // (one built over an ally's extractor goes to that ally as it is begun: its metal is none of our income)
+        let gives_m = if b.extracts > 0.0 && self.allys_extractor(&pos) {
+            0.0
+        } else if b.extracts > 0.0 {
             b.extracts
                 * self
                     .spots
@@ -3443,11 +3446,18 @@ impl Brain {
                 // and one an ally's builder is on its way to
                 .chain(self.ally_trips.iter().copied())
                 .collect(),
+            allied: self.world.ally_bld.values().filter(|a| is_mex(a.0)).map(|a| (a.1, a.0)).collect(),
         };
         if !self.world.ally_home.is_empty() {
             x.ally = self.ally_shares(g, &x);
         }
         x
+    }
+
+    /// Whether an ally's extractor stands at `p`, to the bit: an upgrade is ordered at the old one's own place
+    /// (`upgrade_site`)
+    fn allys_extractor(&self, p: &Vec3) -> bool {
+        self.world.ally_bld.values().any(|a| a.1.x == p.x && a.1.z == p.z && self.def(a.0).is_some_and(|d| d.is_mex()))
     }
 
     /// `ally_shares` for the extractors `x`, worked out again only when an extractor stands or is gone or a start changes
@@ -6701,8 +6711,11 @@ impl Brain {
         // shrank next to its gain as metal ran short (rs112 f=5355: pM=14.01, `mex:armmex@32,1952 v=508256` on BARb's own
         // corner against `@1976,1272 v=205376`, and the constructors' choice flipped spot to spot every 15 frames as pM
         // went from 1 to 14 and back; one extractor until 5:15)
+        // (an ally's extractor made better fills the ally's store, not ours: what we can still spend is no bound on it.
+        // `left` is infinite for those, `job_mex`)
         for (i, m, e, cost, left) in mexes {
-            out[i].value = (m.min(want * left + room) - cost) * price + e;
+            let used = if left.is_finite() { m.min(want * left + room) } else { m };
+            out[i].value = (used - cost) * price + e;
         }
         // a tower keeps that metal (the extractors' income behind it) and costs metal: at the same price, or an extractor
         // priced at pM always outranks the tower that would keep it (rs138 f=3465, pM=65: `tower:armllt v=1063 covers=6`
@@ -14502,21 +14515,15 @@ impl Brain {
                 .iter()
                 .enumerate()
                 .filter_map(|(i, s)| {
-                    // a spot of ours whose extractor makes less is a job too, for the difference (a builder's upgrade job)
+                    // a spot of ours or an ally's whose extractor makes less is a job too, for the difference (a builder's
+                    // upgrade job, the same `Extractors::to_upgrade`)
                     if self.spot_open_in(g, s, opt, ext) {
                         return Some((i, 0.0, ext.ally_takes(i, g.frame)));
                     }
-                    match ext
-                        .ours
-                        .iter()
-                        .filter(|q| q.2 && q.0.d2(&s.pos) < r)
-                        .find_map(|q| self.def(q.1).filter(|qd| qd.extracts < d.extracts))
-                    {
-                        Some(od) if !self.claims.iter().any(|c| c.1.d2(&s.pos) < r) => {
-                            Some((i, od.extracts, f32::INFINITY))
-                        }
-                        _ => None,
-                    }
+                    let makes = |k: i32| self.def(k).map_or(0.0, |x| x.extracts);
+                    let (_, old, _) = ext.to_upgrade(&s.pos, r, d.extracts, makes)?;
+                    let taken = self.claims.iter().any(|c| c.1.d2(&s.pos) < r) || self.ally_going(g, &s.pos);
+                    (!taken).then(|| (i, makes(old), f32::INFINITY))
                 })
                 .collect();
             drop(t_open);
@@ -17059,11 +17066,31 @@ impl RaidWay {
 pub struct Extractors {
     pub ours: Vec<(Vec3, i32, bool)>,
     pub theirs: Vec<Vec3>,
+    /// our allies' as (where, kind), those still going up with them: the world read tells no more of an ally's building
+    pub allied: Vec<(Vec3, i32)>,
     /// each spot's `ally_shares`, none in a game without allies
     pub ally: std::rc::Rc<Vec<f32>>,
 }
 
 impl Extractors {
+    /// The extractor at a spot that one extracting `yields` would be built over: where, its kind, and whether it is an
+    /// ally's. Ours and our allies' alike: BAR hands an extractor begun over an ally's to that ally at once and takes the
+    /// old one away when it is done (`unit_mex_upgrade_reclaimer.lua`), so one team's advanced constructor raises every
+    /// team's income, as the humans of a team ask of whoever has the advanced lab.
+    /// None where it extracts as much already, where ours is still going up, or where a second one stands within `r`: the
+    /// gadget that judges the order (`cmd_mex_denier.lua`) looks at every extractor within the radius and refuses it
+    /// whichever it names. The Moho at (5664,768), over a raised enemy extractor with an Exploiter of ours 93 off, left
+    /// its builder #4521 with no order (sim vh5, the idle stop at 20:43).
+    /// Only ours were looked at before: in v1a132 (4v4, Pinewood) #11100 repaired and stood idle from 15:00 to 16:00 with
+    /// four basic extractors of our allies on the map, and over v1a121-133 most advanced constructors handed to a team
+    /// without a basic extractor of its own never upgraded one
+    pub fn to_upgrade(&self, at: &Vec3, r: f32, yields: f32, makes: impl Fn(i32) -> f32) -> Option<(Vec3, i32, bool)> {
+        let ours = self.ours.iter().map(|q| (q.0, q.1, q.2, false));
+        let mut here = ours.chain(self.allied.iter().map(|q| (q.0, q.1, true, true))).filter(|q| q.0.d2(at) < r);
+        let (p, kind, done, ally) = here.next()?;
+        (here.next().is_none() && done && makes(kind) < yields).then_some((p, kind, ally))
+    }
+
     /// Seconds from `frame` until an ally would take spot `i` itself: never for one on our side
     pub fn ally_takes(&self, i: usize, frame: i32) -> f32 {
         self.ally.get(i).filter(|s| s.is_finite()).map_or(f32::INFINITY, |s| s * seconds(frame))
@@ -17163,8 +17190,33 @@ mod ally_tests {
         let mut spots = vec![(at(1500.0), OnSpot::Free), (at(4000.0), OnSpot::Free), (at(4500.0), OnSpot::Free)];
         spots.extend((0..n).map(|i| (at(5000.0 + i as f32), OnSpot::Team(1))));
         spots.extend((0..n).map(|i| (at(1000.0 - i as f32), OnSpot::Team(0))));
-        let x = Extractors { ours: Vec::new(), theirs: Vec::new(), ally: ally_shares(&spots, &[at(1000.0), at(5000.0)]).into() };
+        let x = Extractors { ours: Vec::new(), theirs: Vec::new(), allied: Vec::new(), ally: ally_shares(&spots, &[at(1000.0), at(5000.0)]).into() };
         (0..3).map(|i| x.ally_takes(i, frame)).collect()
+    }
+
+    /// What an extractor of kind 4 is built over at the spot at 1000, where ours stand as (where, kind, finished) and our
+    /// allies' as (where, kind); a kind extracts its own number
+    fn over(ours: &[(f32, i32, bool)], allied: &[(f32, i32)]) -> Option<(f32, bool)> {
+        let x = Extractors {
+            ours: ours.iter().map(|q| (at(q.0), q.1, q.2)).collect(),
+            theirs: Vec::new(),
+            allied: allied.iter().map(|q| (at(q.0), q.1)).collect(),
+            ally: Vec::new().into(),
+        };
+        x.to_upgrade(&at(1000.0), 90.0, 4.0, |k| k as f32).map(|q| (q.0.x, q.2))
+    }
+
+    // v1a132 (4v4, Pinewood) #11100: no basic extractor of our own left, four of our allies', and nothing to do. The
+    // opposite: an advanced one, one of ours still going up, one out of reach, and two at one spot are not built over
+    #[test]
+    fn an_allys_basic_extractor_is_upgraded_too() {
+        assert_eq!(over(&[], &[(1010.0, 1)]), Some((1010.0, true)));
+        assert_eq!(over(&[(1010.0, 1, true)], &[]), Some((1010.0, false)));
+        assert_eq!(over(&[], &[(1010.0, 4)]), None);
+        assert_eq!(over(&[(1010.0, 1, false)], &[]), None);
+        assert_eq!(over(&[], &[(1200.0, 1)]), None);
+        assert_eq!(over(&[], &[(1010.0, 1), (1010.0, 4)]), None);
+        assert_eq!(over(&[(980.0, 1, true)], &[(1010.0, 1)]), None);
     }
 
     // v1a96 (4v4, Salt Reef): team 0 read `ally=63 open=0` from 5:00 on and stood at 3-4 extractors to the end. A spot the

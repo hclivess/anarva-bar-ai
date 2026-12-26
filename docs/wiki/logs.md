@@ -43,7 +43,7 @@ flowchart LR
 
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
-| `[ANV-PICK]` | econ.rs:6539 | `f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= \| top 3 jobs with their notes` | [builders.md](builders.md) |
+| `[ANV-PICK]` | econ.rs:6539 | `f= u= H= pM= pE= dem=m/e upkeep= mInc= mFull= spend= room= nosite= \| top 3 jobs with their notes` (an extractor's note: `up=0` a free spot, `1` over our own basic one, `2` over an ally's) | [builders.md](builders.md) |
 | `[ANV-ORDER] ... sim` | econ.rs:4745 | `u= sim h= army_from= raid_at= com=<the metal the commander's cover keeps>[ours dps= hp= \| the raider dps= hp= m=] turn_at=<the second the army turns the first raid> asked=<plans run>/<jobs open> <plan:got=[e+<energy buildings added> <lab> lab<its place> b<its builders> ...]> -> <first> \| from <state>` | [order-search.md](order-search.md) |
 | `[ANV-ORDER] ... labsteps` | econ.rs | `u= labsteps after <first>: step:got/made= ...` (the lab at each step after the best other first) | [order-search.md](order-search.md) |
 | `[ANV-ORDER] ... order` | econ.rs:4777 | `u= n= best= ratio_first= order a@x,z(v= b= w=) > ... \| shadowed: <lab> v= t= under <kept> v= <note>` (labs whose site another job holds) | [order-search.md](order-search.md) |
