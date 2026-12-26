@@ -25,7 +25,16 @@ wait long for a lab that crawls.
 - Shorter than v1a115 (21:20) and v1a112 (24:18) on the same map. 23 of 23 4v4s lost. One game: no verdict on 4c93504.
 - Extractors ours/theirs: 2:00 6/9; 4:00 11/19; 6:00 17/26; 8:00 24/32; 10:00 26/37; 12:00 19/42; 14:00 14+1/56; 16:00 14/64;
   18:00 3/69+3.
-- `[ANV-PACED]` fired 10 times in the game. The rest is in the spectator's report, `docs/spectator/v1a118.md`.
+- Metal lost 49,639 (339 units), killed 13,943 (173): buildings 15,537 (148), fighters 13,167 for 11,843 killed, Commanders
+  10,800 (4), builders 10,135 (all 69 made). 62 of 65 extractors lost. Army 3,458/6,303 at 8:00, 3,060/15,422 at 12:00.
+- T3 had no lab from 9:09 to the end with a nearly full metal store: the energy decision refused its Vehicle Plant again and
+  again, at 11:48 for 12 energy short in 81 s with 1,150 in store. v1a115 had the same fault. Open, worked on next.
+- T1 filled its store to 4,200 and wasted 3,695 metal.
+- T2's Advanced Vehicle Plant, ordered 3:31, stood 10:41-13:31 and made four units. One advanced constructor changed teams
+  (T2 to T0, 12:50) and got no upgrade order. Two upgrades ordered, one built (12:59), lost at 14:00.
+- `[ANV-PACED]` fired 10 times: the energy decision held labs 97 times against 596 in v1a117 (another map). Its told seconds
+  are poor: 7 of 10 units came sooner (a Mauser told 187 s took 16), 2 later, 1 on time. No tool closes that forecast yet.
+- Nothing walled in, no door blocked. Full report: `docs/spectator/v1a118.md`.
 
 ## 2026-12-26: a finished advanced lab that built nothing for ten minutes
 
