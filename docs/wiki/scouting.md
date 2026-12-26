@@ -109,6 +109,17 @@ stays none).
 start is kept for the wedged test.
 **Log:** `[ANV-SCOUT] f= send <name>#id to (x,z) t= cost= guessed= seen= looked=` (army.rs:2510).
 
+## One scouting for the whole side
+
+Allies share their sight, so our AIs scout as one (`Brain::tell_scouts`, `Brain::read_scouts` in team.rs, told as
+`Anv_allyScouts`). Each tells its looks, the place its scout is on its way to and where its scouts died:
+
+- **Under way:** that place is left to the ally's scout (`look_open`), for as long as it is told.
+- **Looks** and **deaths** are taken in once, when first told (`scout_news`), into `looked` and `scout_dead`.
+
+A row older than `REDECIDE_FRAMES` counts for nothing, so a fallen team holds no place. In v1a129 22 of 37 scouts went where an
+ally's was still walking to, and 13 more where an ally had looked. A lab may still buy a scout for a look an ally is making.
+
 ## Hunting their commander
 
 With none of their buildings left (deathmode com), `scout` takes the commander hunt's point (`com_hunt`, army.rs) when

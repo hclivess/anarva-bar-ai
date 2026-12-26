@@ -212,6 +212,12 @@ pub struct Army {
     /// did not see, and another scout down it dies the same (rs122: from 4:53 every scout went to (218,1812), 12 Pawns
     /// and 2 Fleas one after another, ~1000 metal, `looked` frozen at 19; rs120 7 to (429,1287); rs121 5 of 6)
     pub scout_dead: Vec<(Vec3, f32)>,
+    /// where our own scouts died within the last `REDECIDE_FRAMES`, with their sight and the frame: what allies are told
+    pub scout_fell: Vec<(Vec3, f32, i32)>,
+    /// the places our allies' scouts are on their way to, with their sight (`Brain::read_scouts`)
+    pub ally_scouts: Vec<(Vec3, f32)>,
+    /// what allies told of their scouting at the last reading (`team::scout_news`)
+    pub scouts_told: Vec<f64>,
     /// Each member's road verdict against `scout_dead` (the death points it was weighed on): the spot it would look at,
     /// where it stood, and whether a death point lies on its road. Kept until the death points change, its spot moves or
     /// it walks off by half its sight: the test allows the sight on each side, and a move of d shifts both of its sides by
@@ -750,6 +756,19 @@ pub(crate) fn look_holds(l: &Vec3, r: f32, p: &Vec3, reach: f32) -> bool {
     l.d2(p) + reach <= r
 }
 
+/// Whether a scout with sight `los` has something to see at `p`: no look made holds it, and no ally's scout is on its way to
+/// within its own sight of it (`ally_scouts`): what that one sees, we see
+pub(crate) fn look_open(looked: &[(Vec3, f32, i32)], ally_scouts: &[(Vec3, f32)], p: &Vec3, los: f32) -> bool {
+    !looked.iter().any(|(l, r, _)| l.d2(p) < los.max(*r)) && !ally_scouts.iter().any(|(l, r)| l.d2(p) < *r)
+}
+
+/// A scout of our side with sight `los` died at `died`, `seen` of theirs known by then: the road past it is held until we know
+/// more, or until one of ours sees the place when another died within a sight of it before (`Army::scout_dead`)
+pub(crate) fn road_fell(dead: &mut Vec<(Vec3, f32)>, died: Vec3, los: f32, seen: f32) {
+    let again = dead.iter().any(|(p, _)| p.d2(&died) <= los);
+    dead.push((died, if again { f32::INFINITY } else { seen }));
+}
+
 /// How far along the straight way from `a` to `b` it first comes within `r` of `c` (over the ground), or none when it
 /// never does. `a` is outside the circle
 fn enters(a: Vec3, b: Vec3, c: Vec3, r: f32) -> Option<f32> {
@@ -922,7 +941,8 @@ mod holds_tests {
 
 #[cfg(test)]
 mod look_tests {
-    use super::{Look, best_start};
+    use super::{Look, best_start, look_open, road_fell};
+    use crate::game::Vec3;
 
     /// A start worth less than nothing is not the first looked at, however near; with only such ones the one that loses
     /// the least a second is, as when all of them are walked to (runs/v1a80 replayed, f=5827)
@@ -969,6 +989,33 @@ mod look_tests {
         // a new one goes only when it nets more (`scout`): with all that is unseen covered either way they are equal
         assert!(l.net(57.0, 20.0 + 61.0, 61.0) <= l.net(57.0, 61.0, 61.0));
         assert!(l.net(213.0, 144.0, 144.0) > 0.0);
+    }
+
+    /// One scout of the side to a place, and every other place still open to ours
+    #[test]
+    fn an_allys_scout_on_its_way_leaves_the_other_places_open() {
+        let p = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
+        let way = [(p(5676.0, 616.0), 450.0)];
+        // v1a129 f=9217: the place the ally's scout walks to
+        assert!(!look_open(&[], &way, &p(5676.0, 616.0), 400.0));
+        // the opposite cases: another start, and the same one once that scout is gone
+        assert!(look_open(&[], &way, &p(5600.0, 2300.0), 400.0));
+        assert!(look_open(&[], &[], &p(5676.0, 616.0), 400.0));
+        // a look made holds it as before
+        assert!(!look_open(&[(p(5676.0, 700.0), 300.0, 9)], &[], &p(5676.0, 616.0), 400.0));
+    }
+
+    /// The first dead scout holds the road until we know more of them, a second one near it until one of ours sees the place
+    #[test]
+    fn a_road_two_scouts_died_on_is_held() {
+        let p = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
+        let mut dead = Vec::new();
+        road_fell(&mut dead, p(4019.0, 1811.0), 450.0, 900.0);
+        assert_eq!(dead[0].1, 900.0);
+        road_fell(&mut dead, p(3127.0, 1459.0), 450.0, 950.0);
+        assert_eq!(dead[1].1, 950.0, "far from the first");
+        road_fell(&mut dead, p(4100.0, 1800.0), 450.0, 950.0);
+        assert!(dead[2].1.is_infinite());
     }
 
     /// Little left to see, and scouts dying in a minute: nobody is sent to die for it
@@ -6043,8 +6090,8 @@ impl Brain {
                 let (died, _) = self.army.scout_at;
                 g.log(&format!("[ANV-SCOUT] f={f} end #{u} dead at ({:.0},{:.0}) on the way to ({:.0},{:.0}) seen={seen:.0} trail={}", died.x, died.z, at.x, at.z, self.army.looked.len()));
                 let (_, los) = self.army.scout_at;
-                let again = self.army.scout_dead.iter().any(|(p, _)| p.d2(&died) <= los);
-                self.army.scout_dead.push((died, if again { f32::INFINITY } else { seen }));
+                road_fell(&mut self.army.scout_dead, died, los, seen);
+                self.army.scout_fell.push((died, los, f));
                 self.army.scout = None;
                 self.army.scout_out.0 += (f - sent) as f32 / FPS;
                 self.army.scout_out.1 += 1;
@@ -6125,8 +6172,9 @@ impl Brain {
         let mut shares = std::mem::take(&mut self.army.scout_shared);
         // where to look: their base's centre, else the spot of their box nearest it not looked at, on a grid of the
         // scout's sight (each look covers a sight's radius)
-        let lookable =
-            |p: &Vec3, los: f32| !self.army.looked.iter().any(|(l, r, _)| l.d2(p) < los.max(*r));
+        // (nor where an ally's scout is on its way to: v1a129 f=9217, T0's Phobos sent alone to (5676,616) behind the
+        // allies' scouts, dead at (4019,1811))
+        let lookable = |p: &Vec3, los: f32| look_open(&self.army.looked, &self.army.ally_scouts, p, los);
         let enemy_rect = self
             .setup
             .boxes
@@ -6159,6 +6207,8 @@ impl Brain {
                 .iter()
                 // with their commander's walk before its lab (`their_lab_walk`): the same rule as their base's
                 .filter(|(_, p)| !self.army.looked.iter().any(|(l, r, _)| look_holds(l, *r, p, reach + self.their_lab_walk())))
+                // one an ally's scout is on its way to is left to it: another start, or none
+                .filter(|(_, p)| look_open(&[], &self.army.ally_scouts, p, 0.0))
                 // a start within their commander's build reach of a lab seen is that player's: found
                 .filter(|(_, p)| !labs.iter().any(|(_, l)| l.d2(p) < reach))
                 .copied()
@@ -6451,6 +6501,7 @@ impl Brain {
             return;
         }
         self.army.scout = Some((u, at, f));
+        self.tell_scouts(g);
         self.army.look_wait = None;
         // the look took a member from the body: a jammer walking with it goes back to the body (`jams_join`)
         if self.army.jam_to.values().any(|t| t.0 == u) {
@@ -6465,8 +6516,8 @@ impl Brain {
             .and_then(|o| self.def(o.def))
             .map_or("?", |d| d.name.as_str());
         g.log(&format!(
-            "[ANV-SCOUT] f={f} send {name}#{u} to ({:.0},{:.0}) t={t:.0} cost={cost:.0} net={net:.0} life={:.0} guessed={guessed:.0} seen={seen:.0} looked={} bases={found}/{their_players}",
-            at.x, at.z, look.life, self.army.looked.len()
+            "[ANV-SCOUT] f={f} send {name}#{u} to ({:.0},{:.0}) t={t:.0} cost={cost:.0} net={net:.0} life={:.0} guessed={guessed:.0} seen={seen:.0} looked={} bases={found}/{their_players} allies={}",
+            at.x, at.z, look.life, self.army.looked.len(), self.army.ally_scouts.len()
         ));
     }
 

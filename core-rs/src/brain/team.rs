@@ -36,6 +36,8 @@ thread_local! {
     static FREE: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// the allied fighters each team's hunts call, as last told: (ally, team, frame, rows of `CALL_ROW`)
     static CALLS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// each team's looks, scout under way and scouts lost, as last told: (ally, team, frame, rows of `SCOUT_ROW`)
+    static SCOUTS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The labs of each of our AIs, as last told
     static LABS: std::cell::RefCell<Vec<AllyLab>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The constructors our AIs asked an ally's lab for and have not got yet
@@ -351,6 +353,54 @@ const FREE_ROW: usize = 5;
 /// A fighter called: unit, raider, the meeting's x and z, and the frame the raider leaves it, -1 when it is run down
 const CALL_ROW: usize = 5;
 
+/// What a team tells of its scouting: which of the three below, x, z, the sight, and the frame it happened
+const SCOUT_ROW: usize = 5;
+/// a look made
+const LOOKED: f64 = 0.0;
+/// a scout on its way there
+const UNDER_WAY: f64 = 1.0;
+/// a scout died there on its way
+const FELL: f64 = 2.0;
+
+/// What allies tell of their scouting, sorted out (`scout_news`)
+#[derive(Default, Debug, PartialEq)]
+pub struct ScoutNews {
+    /// the places their scouts are on their way to, with each one's sight
+    pub under_way: Vec<(Vec3, f32)>,
+    /// the looks not told at the last reading: place, sight, frame
+    pub looks: Vec<(Vec3, f32, i32)>,
+    /// the places their scouts died, not told at the last reading, with each one's sight
+    pub fell: Vec<(Vec3, f32)>,
+}
+
+/// The allies' rows as `told` now, against those of the reading before. A look or a death is taken in once, when it is first
+/// told: a row stays told for as long as a plan holds, and taken in again each time it would undo the clearing of our looks
+/// at a new base found (`Brain::scout`). A scout under way counts for as long as it is told: with its scout dead or its team
+/// fallen the place is open again
+pub fn scout_news(told: &[f64], before: &[f64]) -> ScoutNews {
+    let old = before.as_chunks::<SCOUT_ROW>().0;
+    let mut news = ScoutNews::default();
+    for r in told.as_chunks::<SCOUT_ROW>().0 {
+        let at = Vec3 { x: r[1] as f32, y: 0.0, z: r[2] as f32 };
+        let sight = r[3] as f32;
+        if r[0] == UNDER_WAY {
+            news.under_way.push((at, sight));
+        } else if !old.contains(r) {
+            if r[0] == LOOKED {
+                news.looks.push((at, sight, r[4] as i32));
+            } else {
+                news.fell.push((at, sight));
+            }
+        }
+    }
+    news
+}
+
+/// The scouting `team`'s allies tell of (`Anv_allyScouts`)
+pub fn scouts_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+    SCOUTS.with(|r| told_rows(r, ally, team, frame))
+}
+
 /// One team's rows in place of what it told before
 fn tell_rows(list: &std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>>, ally: i32, team: i32, frame: i32, rows: Vec<f64>) {
     let mut r = list.borrow_mut();
@@ -556,6 +606,7 @@ pub fn forget() {
     FIGHTERS.with(|r| r.borrow_mut().clear());
     FREE.with(|r| r.borrow_mut().clear());
     CALLS.with(|r| r.borrow_mut().clear());
+    SCOUTS.with(|r| r.borrow_mut().clear());
     LABS.with(|l| l.borrow_mut().clear());
     ORDERS.with(|o| o.borrow_mut().clear());
 }
@@ -1054,6 +1105,55 @@ impl Brain {
         self.ally_towers = self.world.ally_bld.values().filter(|b| armed(b.0)).map(|b| (b.1, b.0)).collect();
     }
 
+    /// Tells our allies the looks we made, the place our scout is on its way to and where our scouts died, each for as long
+    /// as a plan holds. Told at each world read and at once when a scout is sent, so an ally deciding next in the same frame
+    /// knows of it
+    pub(super) fn tell_scouts(&mut self, g: &Game) {
+        if self.world.ally_home.is_empty() {
+            return;
+        }
+        let f = g.frame;
+        let fresh = |at: i32| f - at <= army::REDECIDE_FRAMES;
+        self.army.scout_fell.retain(|x| fresh(x.2));
+        let row = |k: f64, p: &Vec3, r: f32, at: i32| [k, p.x as f64, p.z as f64, r as f64, at as f64];
+        let a = &self.army;
+        let mut rows: Vec<f64> = a.looked.iter().filter(|l| fresh(l.2)).flat_map(|l| row(LOOKED, &l.0, l.1, l.2)).collect();
+        rows.extend(a.scout_fell.iter().flat_map(|l| row(FELL, &l.0, l.1, l.2)));
+        if let Some((u, at, sent)) = a.scout {
+            let sight = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.los);
+            rows.extend(row(UNDER_WAY, &at, sight, sent));
+        }
+        SCOUTS.with(|r| tell_rows(r, g.ally, g.team, f, rows));
+    }
+
+    /// One scouting for the whole side: allies share their sight, so an ally's look is ours, a place its scout is on its way
+    /// to is not looked at by a second one (`Army::ally_scouts`), and a road its scout died on is held as by our own dead
+    /// (`road_fell`). Each team kept its own: in v1a129 (4v4, Pinewood Derby) 22 of 37 scouts were sent where an ally's was
+    /// still walking to and 13 more where an ally had looked; 28 of the 37 died (v1a128: 26 and 40 of 79, 70 died)
+    pub(super) fn read_scouts(&mut self, g: &Game) {
+        if self.world.ally_home.is_empty() {
+            return;
+        }
+        self.tell_scouts(g);
+        let (ally, team, frame) = (g.ally, g.team, g.frame);
+        let told = {
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyScouts {ally}"), || scouts_told(ally, team, frame))
+        };
+        let news = scout_news(&told, &self.army.scouts_told);
+        self.army.scouts_told = told;
+        self.army.ally_scouts = news.under_way;
+        for (at, sight, f) in news.looks {
+            Self::look_at(&mut self.army.looked, at, sight, f);
+        }
+        if !news.fell.is_empty() {
+            let seen = self.their_eco_seen();
+            for (at, sight) in news.fell {
+                army::road_fell(&mut self.army.scout_dead, at, sight, seen);
+            }
+        }
+    }
+
     /// Tells our allies which of our fighters are free and which of theirs our hunts call, and reads whom they call of ours.
     /// A call that is new, changed or over opens a hunt round at once (`raid_new`), which sends the units or frees them
     pub(super) fn read_calls(&mut self, g: &Game) {
@@ -1251,6 +1351,28 @@ mod team_tests {
         assert!(calls_told(0, 2, 901 + army::REDECIDE_FRAMES).is_empty(), "a team that tells no more");
         CALLS.with(|r| tell_rows(r, 0, 1, 960, Vec::new()));
         assert!(calls_told(0, 2, 960).is_empty(), "the hunt is over");
+        forget();
+    }
+
+    /// An ally's look and dead scout are taken in once, its scout under way for as long as it is told; the same look told
+    /// on after our looks were cleared does not come back, and a team that fell holds no place
+    #[test]
+    fn a_look_is_taken_in_once_and_a_scout_while_it_walks() {
+        forget();
+        let first = [[LOOKED, 100.0, 200.0, 400.0, 900.0], [FELL, 700.0, 800.0, 300.0, 890.0]].concat();
+        SCOUTS.with(|r| tell_rows(r, 0, 1, 900, [first.clone(), vec![UNDER_WAY, 5676.0, 616.0, 450.0, 880.0]].concat()));
+        let told = scouts_told(0, 2, 930);
+        let news = scout_news(&told, &[]);
+        assert_eq!((news.under_way.len(), news.looks.len(), news.fell.len()), (1, 1, 1));
+        assert_eq!(news.looks[0].2, 900);
+        // told on: only the walk still counts
+        let again = scout_news(&told, &told);
+        assert_eq!((again.under_way.len(), again.looks.len(), again.fell.len()), (1, 0, 0));
+        // its scout is dead or there: the place is open
+        SCOUTS.with(|r| tell_rows(r, 0, 1, 960, first));
+        assert!(scout_news(&scouts_told(0, 2, 960), &told).under_way.is_empty());
+        assert!(scouts_told(0, 2, 961 + army::REDECIDE_FRAMES).is_empty(), "a team that fell");
+        assert!(scouts_told(0, 1, 960).is_empty(), "its own");
         forget();
     }
 

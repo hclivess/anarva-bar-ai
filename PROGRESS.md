@@ -7,7 +7,52 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
-## 2026-12-26: the first lab is no longer put off by its own constructors (not yet judged in a real game)
+## 2026-12-26: one scouting for the whole side (not yet judged in a real game)
+
+- **Found:** each of our four AIs kept its own looks, dead scouts and scout under way. Scout sends whose place (within 400)
+  an ally's scout was still walking to / an ally had looked at / an ally's scout had died going to, then how many died:
+
+  | game | sends | under way | looked | died there | our scouts dead |
+  |---|---|---|---|---|---|
+  | v1a122 | 89 | 33 | 47 | 5 | 77 |
+  | v1a125 | 66 | 37 | 6 | 10 | 58 |
+  | v1a126 | 22 | 9 | 7 | 2 | 20 |
+  | v1a127 | 30 | 6 | 14 | 0 | 23 |
+  | v1a128 | 79 | 26 | 40 | 7 | 70 |
+  | v1a129 | 37 | 22 | 13 | 0 | 28 |
+
+- **Decision changed:** whether the army sends a scout, and where. Showing case: v1a129 f=9217, T0's Phobos #21787 sent alone
+  to (5676,616) behind the allies' scouts, dead at (4019,1811).
+- **Now** (`Brain::read_scouts`, `team::scout_news`, `look_open`, `road_fell`): a place an ally's scout is on its way to is
+  left to it, its looks are ours, and a road it died on is held as by our own dead. Looks and deaths are taken in once, a
+  scout under way for as long as it is told. Opposite cases, tested: another start stays open, the place opens again when
+  that scout is gone, a fallen team holds nothing. With no ally (1v1) nothing changes.
+- **Other readers of the same lists:** the search for their Commander, and flying eyes (`eye_info`), which are priced once a
+  scout has died: an ally's dead scout now counts there too, so Aircraft Plants may be priced sooner. To watch.
+- **Not covered:** a lab can still buy a scout for a look an ally's scout is making (econ.rs, the lab's `look`).
+- **Checked:** two new tests fail on the old rule and pass on the new; comment gate. **Not run:** a replay, the full tests,
+  gate.py, perf_check. The `[ANV-SCOUT] send` line now ends with `allies=`, the allies' scouts under way.
+
+## 2026-12-26: v1a129, Pinewood Derby, 4 Legion v 4 Armada (7b2f984): lost at 22:20, 34 of 34 4v4s lost
+
+- Same map and sides: v1a126 19:58, v1a123 27:08, v1a120 29:49. Report: [v1a129](docs/spectator/v1a129.md). By the
+  spectator's count 46,119 metal lost (386 units) for 18,070 killed (0.39 per metal lost; v1a126 0.31).
+- Extractors ours/theirs, every 2 minutes from 2:00: 7/7, 8/9, 7/9, 7/9, 8/9, 8/9, 8/9, 7/10, 3/10, 2/12, 0/16. No upgrade.
+- **The first-lab fix acted:** first labs finished at 1:16, 1:23, 1:47 and 0:56 (v1a126: 3:33, 3:18, 1:18, 1:04). It brought
+  no more extractors from 8:00 on. One game, no verdict.
+- **Largest faults (the spectator's, they overlap):** fighters spent a few at a time 17,549; bases without defences taken one
+  after another 11,410; four Commanders 10,800; builders 6,360, six of them sent to (2320,1520) and all dead; the shared
+  Advanced Bot Lab 3,200, which picked a Telchine first while allies' orders for constructors waited.
+- **Corrections of what was said before:**
+  - "36-51% of dead fighters had just had their hunt ended without a new order" is too high: scouts and hunts moved on in the
+    same frame were counted. Without the moved-on ones, metal: v1a125 ~8,530 of 70,731, v1a126 ~3,160 of 10,549, v1a127
+    ~3,370 of 12,221, v1a128 ~17,300 of 91,956, v1a129 ~4,700 of 14,893, some of it still scouts.
+  - v1a128's "2 in the body, 109 at posts" doesn't fit the log: 2,730 hunt orders, 300 post, 115 intercept, and posts account
+    for 10,570 of 91,956 metal.
+- **Disproved:** "raider home" ends hunts too early. Raiders hunted again within 10 s: v1a125 3 of 142, v1a126 4 of 71, v1a127
+  2 of 32, v1a128 41 of 600.
+
+## 2026-12-26: the first lab is no longer put off by its own constructors (it acted in v1a129, above)
 
 - **Fault.** Our first lab comes a minute late. First lab done in five 4v4 openings of the winners (a812016b
   Downs_of_Destruction, afb0036b Red Rock Desert): 0:27, 0:39, 0:49, 0:54, 1:08, after 1-2 extractors and 2-4 energy
