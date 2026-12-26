@@ -7,6 +7,31 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: hunts were let go for foes they had already been weighed against
+
+**The fault (v1a123).** Hunts told 21-25 s were dropped after 3-6 s. The hunt's end line now names why it was weighed again,
+and a replay of all four teams to 27:00 sorts it: 221 hunts for a foe "new in its fight" (117 to none, 104 to another raider;
+held a median of 4 and 3 s), 103 for a raider gone home, 89 for age and news elsewhere, 86 for a dead raider. "A hunter died"
+is not among the top causes. Of those 221, **189 had only foes in the fight that were known before the hunt was weighed**, 12
+had some and 20 had none: a hunt is weighed against remembered foes too, but only those in sight on our side were noted as
+seen, so a remembered one coming into sight read as news.
+
+**The decision.** `counted` (army.rs): the foes a hunt was weighed against in full are noted with it (`Army::hunt_saw`) and are
+no news later. Only `hunt_stands` reads this. The opposite case stays: a foe that was too far off, or counted in part because
+its place was unsure, weighs the hunt again.
+
+**Result, replay only.** Hunts weighed again for a foe new in the fight: 221 to 167; held a median of 5 and 4 s (4 and 3). So
+this is a part of the churn, not its end: most hunts are still let go early, and why the 167 remain is not known yet. A replay
+runs against the recorded world, so it can't say whether more raiders die. The test
+`a_foe_counted_in_the_fight_is_no_news` fails without the rule. Not run: full tests, gate.py, perf_check.
+
+**v1a124 lost** (Angel Crossing 1.5.1, 4 Armada v 4 Cortex, 7d49cd8, without this fix), our side fell 24:20: the 29th 4v4
+loss of 29. v1a121 on the same map and sides fell at 29:05; one game each is no verdict. Extractors ours v theirs (basic +
+advanced): 2:00 8/9, 4:00 14/23, 6:00 23/31, 8:00 25/32, 10:00 26/36, 12:00 23+1/43, 14:00 16+2/53, 18:00 4+2/65, 22:00
+2+2/70+3. T3 had no lab from 13:07 to the end, T2 none from 21:12. Joint hunts: 209 calls on 98 raiders, 36 of them dead within the told
+time + 15 s; called units held a median of 3 s. Hunts weighed again were told 29-34 s and held a median of 10. The
+spectator's report follows in `docs/spectator/v1a124.md`.
+
 ## 2026-12-26: two teams that called each other's fighters never let go; a held plan built a second advanced lab
 
 **The lock (v1a123, 22:35).** T0 and T3 both led a joint hunt on Janus #22920 and each called the other's fighters. A lent

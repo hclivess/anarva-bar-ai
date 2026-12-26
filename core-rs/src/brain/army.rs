@@ -174,8 +174,8 @@ pub struct Army {
     /// the units of theirs in sight on our side at the last weighing of the hunts (`hunt`): a hunt is weighed again only
     /// when this changes, a hunter dies or its raider hits ours away from the meeting
     pub hunt_seen: BTreeSet<i32>,
-    /// each hunted raider: when its hunt was last weighed, and their units in sight on our side it was weighed with
-    /// (`hunt_stands`)
+    /// each hunted raider: when its hunt was last weighed, and the units of theirs that are no news to it: those then in
+    /// sight on our side, and those it was weighed against in full, seen or remembered (`counted`, `hunt_stands`)
     pub hunt_saw: BTreeMap<i32, (i32, BTreeSet<i32>)>,
     /// the building of ours each hunter on a meeting guards there (unit -> building), until it is moved or the hunt ends
     pub hunt_guard: BTreeMap<i32, i32>,
@@ -3580,31 +3580,43 @@ impl Brain {
         // of them for one newcomer. Weighed again together at every newcomer or blip that blinked, a hunter stood on its
         // raider for 3-4 s (median): 10,974 of 16,369 hunts called off so in 16 games, 5,347 for nothing else to do, 1,084
         // sent back within 10 s to the raider they had been taken off, and 23% of the raiders chased died (sims n14_0-15)
-        let let_go: BTreeSet<i32> = {
+        // each with its reason, for the hunt's end line
+        let let_go: BTreeMap<i32, String> = {
             let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
             let lost: BTreeSet<i32> =
                 self.army.hunt.iter().filter(|(u, _)| !self.world.own.contains_key(u)).map(|(_, &e)| e).collect();
             on.into_iter()
-                .filter(|e| {
-                    let (Some((at, saw)), Some(x)) = (self.army.hunt_saw.get(e), self.world.enemies.get(e)) else { return true };
+                .filter_map(|e| {
+                    let (Some((at, saw)), Some(x)) = (self.army.hunt_saw.get(&e), self.world.enemies.get(&e)) else {
+                        return Some((e, "its raider is gone".to_string()));
+                    };
                     // where its fight is: at the meeting, or where the raider is now
-                    let fight = self.army.hunt_meet.get(e).map_or(x.pos, |m| m.0);
+                    let fight = self.army.hunt_meet.get(&e).map_or(x.pos, |m| m.0);
                     // how far its hunters reach: a newcomer that near is in their fight, as the hunt was weighed (`in_pack`)
-                    let (n, sum) = (self.army.hunt.iter().filter(|(_, r)| *r == e))
+                    let (n, sum) = (self.army.hunt.iter().filter(|(_, r)| **r == e))
                         .filter_map(|(u, _)| self.world.own.get(u).and_then(|o| self.def(o.def)))
                         .fold((0.0, 0.0), |(n, s), d| (n + 1.0, s + d.range_ground));
                     let ours: f32 = sum / f32::max(n, 1.0);
-                    let news: Vec<(f32, f32)> = seen_now
+                    let news: Vec<(f32, f32, bool)> = seen_now
                         .difference(saw)
                         .filter_map(|n| self.world.enemies.get(n))
                         .filter_map(|n| {
                             self.def(n.def).map(|d| {
                                 let near = if d.is_armed() { self.world.reach(n.id, d) + ours } else { 0.0 };
-                                (n.pos.d2(&fight).min(n.pos.d2(&x.pos)), near)
+                                (n.pos.d2(&fight).min(n.pos.d2(&x.pos)), near, n.since <= *at)
                             })
                         })
                         .collect();
-                    !hunt_stands(f - at, &news, lost.contains(e))
+                    let gaps: Vec<(f32, f32)> = news.iter().map(|n| (n.0, n.1)).collect();
+                    if hunt_stands(f - at, &gaps, lost.contains(&e)) {
+                        return None;
+                    }
+                    let met: Vec<bool> = news.iter().filter(|n| in_pack(n.0, n.1, 0.0) > 0.0).map(|n| n.2).collect();
+                    Some((e, match (lost.contains(&e), met.len()) {
+                        (true, _) => "a hunter died".to_string(),
+                        (_, 0) => format!("{} s old, {} new elsewhere", (f - at) / FPS as i32, news.len()),
+                        (_, n) => format!("{n} new in its fight, {} known before", met.iter().filter(|k| **k).count()),
+                    }))
                 })
                 .collect()
         };
@@ -3661,8 +3673,8 @@ impl Brain {
         // Instigators killed 26 extractors by 20:00 (sim seed_od27_4). A player sends a group after a raider and lets
         // it finish unless something new comes. New to that hunt (`let_go`): the others stand, their hunters with them
         let was: BTreeMap<i32, i32> =
-            if same { BTreeMap::new() } else { kept.iter().filter(|(_, e)| seen_e(e) && let_go.contains(e)).map(|(&u, &e)| (u, e)).collect() };
-        self.army.hunt = if same { kept } else { kept.into_iter().filter(|(_, e)| !seen_e(e) || !let_go.contains(e)).collect() };
+            if same { BTreeMap::new() } else { kept.iter().filter(|(_, e)| seen_e(e) && let_go.contains_key(e)).map(|(&u, &e)| (u, e)).collect() };
+        self.army.hunt = if same { kept } else { kept.into_iter().filter(|(_, e)| !seen_e(e) || !let_go.contains_key(e)).collect() };
         self.army.rehunt.clear();
         // An ally that can't beat a raider alone calls our free fighters by unit (`joint_fewest`): they go, before our own
         // raiders are weighed, so none is promised twice
@@ -3835,6 +3847,8 @@ impl Brain {
                 .collect::<Vec<_>>(),
         );
         let mut given: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+        // whom each hunt given was weighed against in full, by raider: no news to it later (`counted`)
+        let mut against: BTreeMap<i32, BTreeSet<i32>> = BTreeMap::new();
         // the free fighters of our allies and the raiders they already lead a joint hunt on, read once and only when a
         // raider asks for them; the calls of this round, the allied units in them, and the raiders no joint set beat
         let allied = std::cell::OnceCell::new();
@@ -4530,6 +4544,11 @@ impl Brain {
                 }
                 free.retain(|x| !hs.contains(&x.0));
                 new.extend(hs.iter().map(|&h| (h, rid)));
+                let (n, sum) = (free0.iter().filter(|x| hs.contains(&x.0))).fold((0.0, 0.0), |(n, s), x| (n + 1.0, s + x.2.range_ground));
+                let ours = sum / f32::max(n, 1.0);
+                against.insert(rid, counted(armed.iter().map(|&(_, p, reach, speed, u, eid)| {
+                    (eid, p.d2(&rpos).min(p.d2(&at)), if speed > 0.0 { reach + ours } else { reach }, u)
+                })));
                 given.insert(rid, hs);
                 // the pack in this fight: answered by this hunt (a second pass's meeting replaces the first's). A pack is
                 // the ones that fight beside the raider, each within its own reach of it now or of the meeting: what could
@@ -4585,7 +4604,8 @@ impl Brain {
             self.due.push(super::Due::Jams);
         }
         for (_, e) in &new {
-            self.army.hunt_saw.insert(*e, (f, seen_now.clone()));
+            let met = against.get(e).into_iter().flatten();
+            self.army.hunt_saw.insert(*e, (f, seen_now.iter().chain(met).copied().collect()));
         }
         // what goes to an ally's help, told once a raider: whom, with how many (`tools/help_close.py` closes it)
         for e in new.iter().map(|x| x.1).filter(|e| at_ally.contains(e) && !was.values().any(|w| w == e)).collect::<BTreeSet<i32>>() {
@@ -4659,10 +4679,11 @@ impl Brain {
         }
         // a hunter the round gave another raider, or none, says so
         for (u, e) in &was {
+            let why = let_go.get(e).map_or("", |w| w.as_str());
             match self.army.hunt.get(u) {
                 Some(n) if n == e => {}
-                Some(n) => g.log(&format!("[ANV-HUNT] f={f} end #{u} on #{e} weighed again: now on #{n}")),
-                None => g.log(&format!("[ANV-HUNT] f={f} end #{u} on #{e} weighed again: none")),
+                Some(n) => g.log(&format!("[ANV-HUNT] f={f} end #{u} on #{e} weighed again ({why}): now on #{n}")),
+                None => g.log(&format!("[ANV-HUNT] f={f} end #{u} on #{e} weighed again ({why}): none")),
             }
         }
         // the chase: each hunter is told once to attack its raider, as a player clicks a unit onto a foe, and the order
@@ -11523,6 +11544,15 @@ fn fewest_that_win(top: usize, wins: impl Fn(usize) -> bool) -> usize {
     hi
 }
 
+/// Whom a hunt was weighed against in full, of the foes `(id, gap, near, unsure)` (`in_pack`): they are no news to it when
+/// they come into sight or step over to our side. Only those in sight on our side were remembered until 2026-12-26: of 221
+/// hunts of v1a123 (replayed) weighed again for one "new in its fight", 189 had only foes in it that were known before they were
+/// weighed, and the hunts were let go after a median of 3-4 s of the 21-25 told. One counted in part, its place unsure, is
+/// news once it is there
+fn counted(foes: impl Iterator<Item = (i32, f32, f32, f32)>) -> BTreeSet<i32> {
+    foes.filter(|&(_, gap, near, unsure)| in_pack(gap, near, unsure) >= 1.0).map(|x| x.0).collect()
+}
+
 /// Whether a hunt under way stands as it was weighed. With nothing new to it, it does. News waits until the hunt is
 /// `REDECIDE_FRAMES` old (owner, 2026-12-11: "you are allowed to redecide every 10 seconds max"), unless it changes the
 /// hunt's own fight: one of its hunters died (`lost`), or a foe it was not weighed with is in the fight by the test it was weighed by (`in_pack`).
@@ -11674,6 +11704,17 @@ mod hunt_tests {
         assert!(!answers(true, true, false), "on another errand");
         assert!(!answers(false, false, false), "lost, or no longer the army's");
         assert!(!answers(true, false, true), "we hunt that raider ourselves");
+    }
+
+    /// v1a123: a foe the hunt was weighed against comes into sight, and the hunt stands
+    #[test]
+    fn a_foe_counted_in_the_fight_is_no_news() {
+        let saw = counted([(1, 300.0, 600.0, 0.0), (2, 2000.0, 600.0, 0.0), (3, 300.0, 600.0, 1200.0)].into_iter());
+        assert!(saw.contains(&1));
+        // the opposite cases: too far off to be counted then, or counted in part, its place unsure
+        assert!(!saw.contains(&2));
+        assert!(!saw.contains(&3));
+        assert!(!hunt_stands(90, &[(300.0, 600.0)], false), "one not counted, now in the fight, is news");
     }
 
     /// v1a123 f=40657: only lent units are left on the raider, so our call for it is over; with one of our own on it, it stands
