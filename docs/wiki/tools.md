@@ -37,6 +37,10 @@ the moment, every stat and our decisions from the half minute before. Afterwards
 `symbolize.py` on a crash, and the deep capture with the blind view.
 `python -I tools/swing.py runs/rs167 --map "Hooked 1.1.1" --side0 Armada --side1 Cortex --minutes 20`
 
+**One leader for the side (a test).** With `ANV_ONE_LEADER=1` in the environment our other teams give the first one all
+their units and resources and decide nothing (`team::hands_over`); `code.json` keeps `one_leader`, so the two modes are
+never mixed up in a comparison.
+
 ### `batch_vs_winners.sh`: five games per change
 Runs `swing.py` games one after another (waiting for the last engine to close, and refusing while the owner's BAR
 client runs), then compares the batch with the 1v1 winners (`vs_winners.py`).

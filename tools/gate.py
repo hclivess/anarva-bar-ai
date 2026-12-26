@@ -118,7 +118,9 @@ def real_batch():
     for c in glob.glob(os.path.join(ROOT, "runs", "*", "code.json")):
         try:
             j = json.load(open(c))
-            runs.append((j.get("at", ""), j["commit"], os.path.dirname(c)))
+            # a test game with one leader for the side is not what the memory games play
+            if not j.get("one_leader"):
+                runs.append((j.get("at", ""), j["commit"], os.path.dirname(c)))
         except (OSError, ValueError, KeyError):
             continue
     if not runs:

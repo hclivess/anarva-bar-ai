@@ -818,6 +818,18 @@ pub fn spare(path: &[f32], now: f32, thrown: f32, saving: f32) -> f32 {
     low.max(thrown).clamp(0.0, now.max(0.0))
 }
 
+/// Whether this game tests one leader for the whole side (`ANV_ONE_LEADER` set where the game is started): read once a run
+fn one_leader() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("ANV_ONE_LEADER").is_some())
+}
+
+/// The team of side `ally` that leads all of it: its first. Every team finds the same one without asking, and as the
+/// Commanders stay at their own starts, it only says from which start the side is led
+fn leader(team_ally: impl IntoIterator<Item = (i32, i32)>, ally: i32) -> Option<i32> {
+    team_ally.into_iter().filter(|x| x.1 == ally).map(|x| x.0).min()
+}
+
 /// Who gets how much of what we can spare: the ally to whom one more is worth the most, if that is more than it is worth
 /// to us. Two teams equally short, or equally full, send nothing
 pub fn gift(spare: f32, ours: f32, allies: &[(i32, f32, f32)]) -> Option<(i32, f32)> {
@@ -1152,6 +1164,45 @@ impl Brain {
         let secs = secs.min(army::REDECIDE_FRAMES as f32 / FPS);
         let have = [g.current(g.res_m).min(draw[0] * secs), g.current(g.res_e).min(draw[1] * secs)];
         self.pay(g, have);
+    }
+
+    /// In a test game with one leader (`one_leader`), whether we are one of the others: each second we give the leader every
+    /// unit we have and offer it our whole store, and decide nothing. The leader starts with a full store of its own, so
+    /// ours goes over as it spends: the game cuts what is offered to the room there is (`game_prevent_excessive_share.lua`).
+    /// Without units we leave the leader's lists of allies' homes, labs and needs, and all the ground is its own to plan.
+    /// The owner, 2026-12-26: "have one dominant player, and everyone else just fill the resources"; "just test it"
+    pub(crate) fn hands_over(&mut self, g: &mut Game) -> bool {
+        if !one_leader() {
+            return false;
+        }
+        let Some(to) = leader(self.setup.team_ally.iter().map(|(&t, &a)| (t, a)), g.ally).filter(|&t| t != g.team) else {
+            return false;
+        };
+        if g.frame % FPS as i32 != 0 {
+            return true;
+        }
+        let (units, have) = {
+            let _reader = crate::cause::Reader::new();
+            (g.team_units(), [g.current(g.res_m), g.current(g.res_e)])
+        };
+        for u in units {
+            let took = g.send_unit(u, to);
+            g.log(&format!("[ANV-TEAM] f={} leader={to} gave #{u} took={took}", g.frame));
+            if took {
+                g.forget_unit(u);
+                self.world.own.remove(&u);
+            }
+        }
+        for (res, x) in [(g.res_m, have[0]), (g.res_e, have[1])] {
+            if x >= 1.0 {
+                g.send_resource(res, x, to);
+            }
+        }
+        // told while there is a store left to give, once a minute: how long the leader takes to use it
+        if g.frame % (60 * FPS as i32) == 0 && have.iter().any(|&x| x >= 1.0) {
+            g.log(&format!("[ANV-TEAM] f={} leader={to} left m={:.0} e={:.0}", g.frame, have[0], have[1]));
+        }
+        true
     }
 
     /// Hands constructor `u`, just finished in our lab `lab`, to the ally it was built for; whether it went. A team that
@@ -1697,6 +1748,15 @@ mod team_tests {
         let s = spare(&[888.0, 880.0, 900.0], 888.0, 0.0, 0.0);
         assert_eq!(s, 880.0);
         assert_eq!(gift(s, 1.0, &[(1, 1.0, 0.0), (2, 6.0, 300.0), (3, 2.0, 500.0)]), Some((2, 300.0)));
+    }
+
+    // the test game with one leader: every team of the side names the same one, whatever order the teams are read in; the
+    // opposite cases: a team of the other side with a lower number never leads ours, and a team alone leads itself
+    #[test]
+    fn a_side_has_one_leader_of_its_own() {
+        assert_eq!(leader([(6, 1), (4, 1), (0, 0), (5, 1)], 1), Some(4));
+        assert_eq!(leader([(5, 1), (0, 0), (4, 1), (6, 1)], 1), Some(4));
+        assert_eq!(leader([(0, 0), (1, 1)], 1), Some(1));
     }
 
     // a team whose builders all stand without a plan, 6,052 metal in store and 6,027 of it never touched in its own

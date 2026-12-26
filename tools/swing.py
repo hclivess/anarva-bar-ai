@@ -19,6 +19,7 @@ usage: python tools/swing.py runs/<out> [--map "Comet Catcher Remake 1.8"] [--si
        [--no-capture] [--no-post]
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -159,7 +160,8 @@ def main():
     commit = git("rev-parse", "HEAD")
     os.makedirs(a.out, exist_ok=True)
     with open(os.path.join(a.out, "code.json"), "w", encoding="utf-8") as fh:
-        fh.write('{"commit": "%s", "at": "%s"}' % (commit, time.strftime("%Y-%m-%d %H:%M:%S")))
+        json.dump({"commit": commit, "at": time.strftime("%Y-%m-%d %H:%M:%S"),
+                   "one_leader": "ANV_ONE_LEADER" in os.environ}, fh)
     print(f"code: {commit}")
     a.no_stop = not a.stop
     win = players(a.map)

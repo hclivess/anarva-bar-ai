@@ -7,6 +7,41 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a test game with one leader for the side; what cost v1a155
+
+**The owner's idea** (2026-12-26): "give ... every commander ... to one player, and all the resources ... have one dominant
+player"; "just test it. We need to have multiple competitive teams. ... compare it to 4 individual players"; "resources are
+full in the start, so you have to wait some time to give the rest of the resources to the other player". Four teams that
+cooperate stay the aim; this measures what the splitting costs us.
+
+**What was built.** `ANV_ONE_LEADER=1` set where the game is started, off in every other game (`team::hands_over`). The
+side's first team leads (`team::leader`). Each second the others give it every unit they have, their Commander first, offer
+it their whole store, and decide nothing. The game cuts a gift to the room the leader has, so the full stores of the start
+go over as it spends. Told as `[ANV-TEAM] leader= gave` and `left m= e=` (once a minute, while something is left). swing.py
+writes `one_leader` into the run's `code.json`.
+
+**Read in the game's code, not yet seen in a game:** a Commander given to an ally isn't dead (`game_team_com_ends.lua`), and
+our side loses only when all four are.
+
+**Known limits.** The leader is picked by its number, not by its start. Its `home` is its own start, so the other three
+Commanders are weighed from there. The leader may ask more engine questions than a team is allowed; the first game shows it.
+
+**How it is judged.** At least 4 games of each mode on the same maps and sides, all on one version.
+
+**v1a155's five faults** (Salt Reef, 4 Cortex against 4 Armada, lost at 37:28; [the spectator's
+page](docs/spectator/v1a155.md)). Its count by unit ids is lost 240,431, killed 77,285; the series says 208,710 and 56,160,
+and the gap is not explained.
+
+1. Fighters: 116,705. 378 died within 60 s of their hunt's end, 189 of those called off for a defence.
+2. Buildings without extractors: 52,341. T0 held 10,479 unspent metal at 32:00 while the army shrank.
+3. Constructors: 42,805. 233 of 239 died; to 12:00 their walks were told 117 deaths and 161 came.
+4. Extractors: 17,780. 98 of 292 orders were built. At 12:00, 91 of 118 fighters stood at home with no foe near. Of 84
+   upgrades ordered, 20 were built and 19 of those lost.
+5. Commanders: 10,800, all four at home and last told `stay`.
+
+The advanced lab rule (68f55c8): no second advanced lab was begun beside a coming one; one was ordered 10 s after the first
+was done, so it only delays the second.
+
 ## 2026-12-26: a raid is priced by what the whole side's raids did; what cost v1a154
 
 **What was found.** 162 raids of 12 real 4v4s (v1a142, 144 to 154) to 10:00, 234 units:

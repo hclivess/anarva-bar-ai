@@ -2946,7 +2946,10 @@ impl Brain {
         // the ground is read once, a fixed fact, before anything walks on it (`walk_len`): a walk weighed before it was
         // read is measured straight, and the `line` gate ends the game on it
         let _ = start::ground_of(self, g);
-        self.on_frame_in(g);
+        // (a test of the owner's, off in every other game: `hands_over`)
+        if !self.hands_over(g) {
+            self.on_frame_in(g);
+        }
         let us = t.elapsed().as_micros() as u64;
         PROF[slow as usize].fetch_add(us, std::sync::atomic::Ordering::Relaxed);
     }
