@@ -7,6 +7,37 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: an attack counts what our allies hold; joint hunts last (not yet judged in a game)
+
+Owner, of v1a165: "yeah you tend to stand passively the whole game", "the 4 barbs are visibly more coordinated", "something broke
+horribly at 40 mins, repeatedly as in the past games", "barb is executing cauldron tactics against you and you let him".
+
+- **v1a165** (4v4, Salt Reef, our 4 Cortex v 4 BARb hard_aggressive Armada, 4c6b3d3): LOST 48:12. Report: `docs/spectator/v1a165.md`.
+- **What happened round 40:00.** Both sides, all four teams (army metal; metal made a minute; lost in the two minutes before):
+
+| game | min | army ours/theirs | made ours/theirs | lost ours/theirs |
+|---|---|---|---|---|
+| v1a165 | 38:00 | 131,138/92,400 | 21,544/29,103 | 14,757/10,574 |
+| v1a165 | 40:00 | 109,200/105,460 | 20,402/32,496 | 64,696/20,130 |
+| v1a165 | 44:00 | 62,364/182,041 | 12,167/40,379 | 85,705/4,218 |
+| v1a164 | 36:00 | 96,279/35,349 | 22,193/16,308 | 15,941/15,655 |
+| v1a164 | 44:00 | 102,455/109,401 | 22,171/22,979 | 22,189/3,298 |
+
+  v1a165 broke in two minutes; v1a164 turned slowly. In both the larger army was ours for 10-15 minutes before and was not used.
+  v1a162 fell behind from 32:00 and v1a156 was behind from 30:00 on: 40:00 is no one fault of all games.
+- **Attacks: `t_hold`.** The time our survivors hold the field set one team's body against the whole army of all four of theirs: 0 in
+  830 of 834 forecasts, so nothing was razed. `unheld` takes off what our allies' armies hold (square law). Alone it had been
+  tried and taken out (0 -> 1 of 318, v1a125): the guard then still counted their whole army (4c6b3d3 ended that).
+  Replay of v1a165 to 39:00, attack decisions recorded -> now: T0 6 -> 51, T1 4 -> 43, T2 0 -> 7, T3 0 -> 29.
+  It counts each ally as standing and fighting, and more than one team can count the same ally: too hopeful where they don't.
+  Some replayed attacks have a least guard above their own strength (T3 24-30:00: 4,018 against 23,561): not looked into.
+- **Joint hunts.** 338 of 899 ended "raider home" 3 s (median) after the call, 281 of the 293 raiders placed still on our half; 160 of
+  493 let go so were hunted again within 10 s. A raider's turn on our half now waits for the hunt's 10 s (`turn_waits`).
+- **Their southern arm** beside us (v1a165; fighters' metal in the southern third, ours/theirs): 27:00 16,303/2,500; 33:00
+  27,401/7,937; 39:00 26,707/7,902; 42:00 13,047/24,290. Not fixed by this: one raider's worth is still weighed against its whole pack.
+- **Next:** the attacking bodies are 2-14 units: most of the army is at posts and on hunts.
+- Both tests fail without their fix. Not run: the whole test set, `gate.py`, `perf_check`.
+
 ## 2026-12-26: the live page draws the real map
 
 Owner: "the map on the gif is nice but on the live map i see the old blocky one". The page drew the recorded heights as a

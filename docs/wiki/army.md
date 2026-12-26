@@ -311,6 +311,7 @@ All are compared on one scale: metal per second of the trip. The first strictly 
      gs       = strength of guard + way + reinf
      keep     = 1 - (gs / ours)^2;  none if n x sqrt(keep) < 1        (rs217: units are whole)
      t_hold   = (ours x sqrt(keep) - rest) / their growth              (rs209)
+                rest = what our allies' armies leave of theirs, sqrt(rest^2 - allies^2)   (`unheld`, v1a165)
      razed    = min(our dps on the target x sqrt(keep) x min(t_hold, H) / hp of what the tower covers, 1)   (rs208)
      taken    = kill_worth of their buildings under the target's covering tower x razed
                 their commander: all they own + it, only if razed >= 1                                     (rs255)

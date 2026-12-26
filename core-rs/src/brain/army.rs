@@ -3819,10 +3819,11 @@ impl Brain {
                 // f=6847 were called off 90 and 210 frames on, met at (1216,3792), where it killed the extractor at
                 // f=7532 with no hunter there (sim hs3; four more of ours fell to it before the commander killed it)
                 let due = self.army.hunt_meet.get(e).is_some_and(|m| f <= m.1);
+                let age = self.army.hunt_saw.get(e).map_or(REDECIDE_FRAMES, |s| f - s.0);
                 !self.army.rehunt.contains(e) && self.world
                     .enemies
                     .get(e)
-                    .is_some_and(|x| ((x.los || x.radar) && (come(x.pos, x.vel, self.reach_of(x.def)) || fires(e) || prey(x.def))) || (due && !(x.los || x.radar)))
+                    .is_some_and(|x| ((x.los || x.radar) && (come(x.pos, x.vel, self.reach_of(x.def)) || fires(e) || prey(x.def) || turn_waits(age, ours_side(x.pos)))) || (due && !(x.los || x.radar)))
             })
             .map(|(&u, &e)| (u, e))
             .collect();
@@ -8569,6 +8570,8 @@ impl Brain {
                 .flatten();
             let skip = same || held_att.is_some();
             let fe_all = self.enemy_force();
+            // our allies' armies, which hold their part of that army while ours is out (`unheld`)
+            let allied = self.force_of(&self.ally_mix(), &self.enemy_mix());
             // their fighters already standing on ground we hold (`held_ground`), in sight or on radar: a raid made, not
             // one our leaving invites, so it razes while the body is away whatever they would choose (`in_raid` below)
             let in_raid = {
@@ -9222,6 +9225,11 @@ impl Brain {
                         .min(self.m_inc);
                     // `g_mob`: the part of the guard that is their army (no towers, no commander), the only part `killed` counts
                     let eval = |g: Force, g_mob: Force, rest: Force| -> ((f32, [f32; 5]), Option<(f32, String)>) {
+                        // theirs is the army of all their teams, so what our allies' armies hold of it neither takes the
+                        // field from us nor raids our home: one team's survivors set against all four of theirs held no
+                        // field in 830 of v1a165's 834 attack forecasts (`t_hold=0`: nothing razed, our dead raised
+                        // against us), while our side's army was the larger from 22:00 to 39:00
+                        let rest = unheld(rest, &allied);
                         // their labs make units while we fight: over the fight (the guard's hp at our dps) their income adds its metal
                         // of their army's mix to the guard (rs208: 24 attacks begun at keep 0.00-0.24, every one into a base whose
                         // lab kept making Levelers; 6527 metal lost for 4169 killed, `game_view.py fights rs208`)
@@ -12161,6 +12169,23 @@ fn hunt_stands(age: i32, news: &[(f32, f32)], lost: bool) -> bool {
     !lost && (news.is_empty() || age < REDECIDE_FRAMES && news.iter().all(|&(d, near)| in_pack(d, near, 0.0) == 0.0))
 }
 
+/// Whether a hunt goes on though its raider is on no ground we hold and walks at none of our buildings now
+/// (`raid_ground`). On our half that is a turn of its course, news like any other, and waits until the hunt is
+/// `REDECIDE_FRAMES` old (`hunt_stands`); back on theirs it has gone home. Ended at the first turn, 338 of v1a165's 899
+/// joint hunts were over 3 s (median) after they were called, 281 of the 293 raiders seen then still on our half: of 493 let
+/// go so, 160 were hunted again within 10 s and 268 within a minute, while their southern army stood beside our bases
+fn turn_waits(age: i32, on_our_half: bool) -> bool {
+    on_our_half && age < REDECIDE_FRAMES
+}
+
+/// What is left of their army `rest` once our allies' armies have met it: the square law's survivors, sqrt(r^2 - a^2) of
+/// it, and nothing when the allies are the stronger. It takes the allies to stand and fight; without allies it is `rest`.
+fn unheld(rest: Force, allied: &Force) -> Force {
+    let (r, a) = (rest.strength(), allied.strength());
+    let left = if r > 0.0 { (1.0 - (a / r).powi(2)).max(0.0).sqrt() } else { 1.0 };
+    Force { dps: rest.dps * left, hp: rest.hp * left }
+}
+
 /// What came to a raider's pack since a hunt was weighed: the worth of those of `pack` (id, worth) on our side now
 /// (`here`) and not then (`saw`, what the hunt was weighed on; none kept: all of it is new)
 fn came_since(pack: &[(i32, f32)], here: &BTreeSet<i32>, saw: Option<&BTreeSet<i32>>) -> f32 {
@@ -12931,6 +12956,30 @@ mod hunt_tests {
     fn a_larger_raid_is_weighed_at_once_near_and_in_ten_seconds_far() {
         assert!(!hunt_stands(90, &[(700.0, 900.0)], false));
         assert!(!hunt_stands(REDECIDE_FRAMES, &[(4000.0, 900.0)], false));
+    }
+
+    /// v1a165: their army is held in part by our allies'. The opposite cases: alone (a 1v1, allies fallen) all of it is
+    /// ours to face, and an army far larger than our allies' still comes nearly whole
+    #[test]
+    fn our_allies_hold_their_part_of_their_army() {
+        let f = |s: f32| Force { dps: s, hp: s };
+        assert_eq!(unheld(f(100.0), &f(0.0)).strength(), 100.0, "no allies");
+        assert!((unheld(f(100.0), &f(80.0)).strength() - 60.0).abs() < 0.1, "the square law's survivors");
+        assert_eq!(unheld(f(100.0), &f(120.0)).strength(), 0.0, "allies stronger than what is left of them");
+        assert!(unheld(f(100.0), &f(20.0)).strength() > 97.0, "small allies hold next to nothing");
+    }
+
+    // v1a165: 338 of 899 joint hunts were dropped 3 s after the call, their raider still on our half
+    #[test]
+    fn a_raider_that_turns_on_our_half_is_hunted_on() {
+        assert!(turn_waits(90, true));
+    }
+
+    // The opposite case: one back on their half has gone home, and one that stays turned is let go with the hunt's hold
+    #[test]
+    fn a_raider_gone_home_is_let_go() {
+        assert!(!turn_waits(90, false));
+        assert!(!turn_waits(REDECIDE_FRAMES, true));
     }
 
     // The opposite case: a hunter lost changes what the hunt can win, so it is weighed at once
