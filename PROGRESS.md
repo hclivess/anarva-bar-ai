@@ -7,6 +7,49 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a finished advanced lab that built nothing for ten minutes
+
+Found in v1a117: T0's Advanced Bot Lab stood from 13:53 to 23:51 and no unit of it is logged. Its Advanced Construction
+Bot was refused 339 times for energy, 317 of them with no helper on the lab, while 1,000-1,200 energy lay in store and 90-160
+came in a second. The pace fix of the same day (49242d6) asks a slower pace, but no slower than the lab's own power, and an
+advanced lab's own power is 600: alone, its fastest pace was its slowest. The bot takes 19 s and 360 energy a second there.
+
+- **Changed:** only what the high/low switch can't hold back, the lab's Construction Turrets, sets the slowest pace
+  (`slowest`), up to the horizon. Below its own power the lab is put on low (`Brain::paced`), where the game gives it what
+  the other work leaves over, so the store is not emptied. The forecast draws it at that pace. The paces are tried from
+  fast to slow, so a shortage minutes ahead doesn't refuse a pace that ends before it.
+- **Tests:** a lab alone on 100 spare energy a second makes the bot in 58 s; four turrets beside a Bot Lab are still refused
+  (sim es10). Both fail on the old rule.
+- **Not known yet:** its effect in a game. T0's metal store was near 0 for much of that time, so metal would have slowed the
+  bot as well. A slow unit also holds the yard longer; the order of the picks isn't weighed again for that. The full tests
+  and the gate were not run.
+- **Missing:** a flag or gate for a finished lab that makes nothing.
+
+### v1a117, Pinewood Derby, 4 Legion against 4 Armada (724db37): lost at 33:17, our longest there
+
+Extractors, ours to theirs: 7 to 9 at 6:00, 8 to 9 at 10:00, 7 to 10 at 14:00, 4 to 11 at 18:00, 0 to 15 at 32:00. Income was
+level to 12:00 (37 to 39 metal a second) and 24 to 40 at 16:00. Army value 6,742 to 10,312 at 12:00, 5,268 to 15,759 at 16:00.
+
+- No extractor was finished from 6:58 to 18:24. 78 orders in the game gave 16 extractors and 2 upgrades; the same contested
+  spots were ordered 8 to 10 times.
+- Four advanced labs were ordered (4:49, 4:50, 5:43, 6:45) and two stood, at 13:53 and 14:11. T3 and T0 ordered theirs
+  beside T1's coming one, which 'one advanced lab a side' should stop; why it didn't is not traced.
+- The wishes now last until the first lab stands (724db37 works). Four advanced constructors reached an ally, all from T3 to T2.
+
+### v1a116, Salt Reef, 4 Cortex against 4 Armada (b940e2f): lost at 28:24
+
+v1a113 lasted to 42:26 on the same map and sides. Extractors 33 to 23 at 5:00, our best yet, 39 to 48 at 10:00, 23 to 71 at 16:00.
+Metal made to 10:00 was 39,609 to 34,949, yet at 10:00 we had lost 6,436 metal of units and killed 542. 22 extractors fell to
+Rovers and 17 to Pawns by 20:00; our defences were worth 1,415 at 10:00 against 4,365.
+
+- Three advanced labs were bought, one each by T3, T1 and T0. First advanced extractor at 11:40.
+- T3's lab built Fiends (1.7-7.0 per cost) before its allies' constructors (0.4-2.0): value put them there, not energy. Whether
+  the two scales can be compared is not proven.
+- **Raiders nobody hunts:** of 964 raider-rounds to 12:00, 301 were hunted; 82 left alone would have been won by the teams together
+  (v1a115 165 of 1,261, v1a114 106 of 766). An upper bound: strengths are added plainly.
+
+Both spectators' reports: [v1a116](docs/spectator/v1a116.md), [v1a117](docs/spectator/v1a117.md).
+
 ## 2026-12-26: a shared lab that is only coming is still wished for
 
 Why v1a115's shared advanced lab was dropped after it was ordered. A team told its allies a wish of 0 as soon as any of

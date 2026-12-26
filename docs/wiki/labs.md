@@ -387,6 +387,9 @@ with the energy buildings it needs and not struck out beforehand (`tier_options`
 
 **A unit's energy and its pace** (`Brain::e_unit`, `paid_secs`). A lab's unit is begun only where the forecast's energy pays it. It is asked
 first with every helper on it; short, the running work worth less gives up its energy (`gives_way`); still short, it is asked at a slower pace,
-down to the lab's power without the helpers the high/low switch can hold back. Construction Turrets are never switched and always count.
+down to the power the high/low switch can't hold back (`slowest`): the lab's Construction Turrets, which are never switched. Below the lab's
+own power the lab itself goes on low until its next unit (`Brain::paced`, `[ANV-PACED]`): the game then gives it only what the other work
+leaves, and the forecast (`sim_state`) draws it at that pace. Never slower than the horizon. Until later that day the lab's own power was the floor, and an
+advanced lab (600) without helpers had no slower pace: v1a117's built nothing from 13:53 to 23:51.
 Refused even then, the unit waits (`[ANV-EWAIT]`). Until 2026-12-26 only full help was asked, and sim lab5's shared advanced
 lab stood idle for ten minutes.

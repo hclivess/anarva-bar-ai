@@ -3073,6 +3073,9 @@ impl Brain {
             };
             let Some(now) = self.fac_order.get(&lab).and_then(|x| self.def(x.1)) else { continue };
             let bp = ld.build_speed + help.get(&lab).copied().unwrap_or(0.0);
+            // a lab on low for its unit's energy (`paced`) draws at the pace it was given, its helpers with it
+            let k = self.paced.get(&lab).map_or(1.0, |p| (p / bp.max(f32::EPSILON)).min(1.0));
+            let (bp, power) = (bp * k, power * k);
             let duty = |bt: f32| {
                 let secs = bt / bp.max(f32::EPSILON);
                 secs / (secs + gap).max(f32::EPSILON)
@@ -15857,7 +15860,7 @@ impl Brain {
                 let at = (from.unwrap_or(0.0), freed, secs);
                 let short = self.e_decide(g, lid.unwrap_or(-1), d.id, at.0, freed, secs, d.cost_e, energy_rate(d, g), false)?;
                 // (could it be paid with all other work giving way: then its worth decides, below)
-                if self.e_unit(g, lid.unwrap_or(-1), d, at, f32::INFINITY, energy_rate(d, g), false).is_none() {
+                if self.e_unit(g, lid.unwrap_or(-1), d, at, f32::INFINITY, energy_rate(d, g), false).is_ok() {
                     tight.push((o, secs));
                     return None;
                 }
@@ -16046,7 +16049,7 @@ impl Brain {
             let Some((v, d)) = picks.iter().find(|p| p.1 == o).map(|p| p.0).zip(self.def(o)) else { continue };
             let worth = faces.get(&o).copied().unwrap_or(v).max(0.0) + 1.0;
             let at = (from.unwrap_or(0.0), freed, secs);
-            if let Some((t, short)) = self.e_unit(g, lid.unwrap_or(-1), d, at, worth, energy_rate(d, g), false) {
+            if let Err((t, short)) = self.e_unit(g, lid.unwrap_or(-1), d, at, worth, energy_rate(d, g), false) {
                 scout_note += &format!("{}@{t}s:{short:.0},", d.name);
                 self.lab_short.borrow_mut().push((o, short));
                 picks.retain(|p| p.1 != o);

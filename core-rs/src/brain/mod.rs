@@ -1111,6 +1111,9 @@ pub struct Brain {
     /// the builders and labs we set on BAR's low build priority (`Brain::priorities`): they build only from what the high
     /// ones leave
     pub low: std::collections::BTreeSet<i32>,
+    /// The labs whose unit was given at a pace below their own power, the only one the energy pays (`Brain::e_unit`), and
+    /// that power: on low until the next unit is given
+    pub paced: BTreeMap<i32, f32>,
     /// each builder's and lab's work at the switch's last decision (`Brain::priorities`): unit, the kind it builds, the
     /// frame or lab it works. A unit's switch is decided again only when its entry changes
     pub prio_key: Option<Vec<(i32, i32, i64)>>,
@@ -2194,6 +2197,7 @@ impl Brain {
             fac_order: BTreeMap::new(),
             fac_next: BTreeMap::new(),
             low: Default::default(),
+            paced: BTreeMap::new(),
             prio_key: None,
             coming: Vec::new(),
             prio_due: None,
