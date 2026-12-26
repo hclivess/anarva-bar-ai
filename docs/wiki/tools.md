@@ -619,6 +619,13 @@ ally's army stayed away (the gate `deserted`).
 told and the seconds until it came (`got`); then each advanced lab a team began after an ally's without ever asking one
 (the gate `loner`).
 
+### `spent.py`: where each side's metal went
+
+`python -I tools/spent.py runs/<run> [minute ...]`: the metal each side put into fighters, towers, extractors, energy, labs,
+constructors and the rest up to each minute (every eighth without one), its share of the whole, and how much of it was lost.
+It is what stands plus what died, at its price times how far it was built. Raised and captured units count for whoever holds
+them, and a reclaimed one leaves the sums. Needs `live_track.txt` (v1a163 on).
+
 ### `share_close.py`: what our allied teams sent each other
 
 `python -I tools/share_close.py runs/<run>`: metal and energy each team gave and got (`[ANV-TEAM] send`); the gifts whose

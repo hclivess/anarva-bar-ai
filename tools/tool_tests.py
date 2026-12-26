@@ -1676,6 +1676,21 @@ class OldPracticeGamesArePruned(unittest.TestCase):
             self.assertEqual(names(3000), [])
 
 
+class Spent(unittest.TestCase):
+    """`spent`: where each side's metal went"""
+
+    def test_the_dead_and_the_unfinished_are_counted_at_what_was_put_in(self):
+        """A tower half built, a fighter that fell and one that stands; a death after the look and a Commander stay out"""
+        import spent
+        flags = {"corllt": 2, "armpw": 3, "armcom": 11, "armmex": 0, "armlab": 12, "armck": 9, "armnanotc": 8}
+        price = {"corllt": 100, "armpw": 50, "armcom": 2700, "armmex": 50, "armlab": 500, "armck": 120, "armnanotc": 230}
+        snap = [(False, 4, "corllt", 2, 0, 0, 100, 50), (True, 0, "armpw", 3, 0, 0, 10, 100), (True, 0, "armcom", 11, 0, 0, 100, 100)]
+        deaths = [(200, 7, True, 0, "armpw", 0, 0, 100, 9, "corllt"), (400, 8, True, 0, "armpw", 0, 0, 100, 9, "corllt")]
+        self.assertEqual(spent.spent(snap, deaths, 300, price, flags), {"towers": [[0, 50], [0, 0]], "fighters": [[100, 0], [50, 0]]})
+        self.assertEqual([spent.group(k, flags[k]) for k in ("armmex", "armlab", "armck", "armnanotc")],
+                         ["extractors", "labs", "constructors", "construction turrets"])
+
+
 class WayClose(unittest.TestCase):
     """`way_close`: the danger told of a builder's way against the builders that died on it"""
 

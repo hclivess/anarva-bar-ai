@@ -7,6 +7,27 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: where our metal goes against theirs
+
+Owner: "work on your observability of the game meanwhile". New tool `tools/spent.py`, in the per-game overview. Metal put in
+(standing and dead), ours / theirs, all four teams:
+
+| Game, minute | whole | fighters | of them lost | towers | extractors | energy | constructors lost |
+|---|---|---|---|---|---|---|---|
+| v1a165 Salt Reef 16:00 | 84,766 / 88,734 | 28,750 / 33,855 | 5,650 / 6,433 | 6,890 / 19,859 | 6,658 / 3,200 | 18,239 / 9,372 | 3,720 / 2 |
+| v1a165 Salt Reef 32:00 | 298,058 / 324,422 | 147,379 / 92,767 | 56,963 / 40,041 | 9,024 / 69,409 | 33,444 / 27,359 | 47,155 / 48,383 | 22,579 / 1,442 |
+| v1a164 Angel Crossing 16:00 | 88,848 / 65,350 | 38,431 / 29,070 | 16,868 / 8,415 | 4,619 / 7,777 | 8,458 / 2,193 | 11,527 / 8,834 | 4,435 / 1,291 |
+| v1a164 Angel Crossing 32:00 | 336,096 / 231,817 | 169,151 / 79,825 | 80,330 / 56,251 | 21,770 / 36,993 | 26,465 / 15,071 | 43,217 / 29,458 | 18,190 / 4,876 |
+| v1a163 Pinewood 15:00 | 22,960 / 33,434 | 7,928 / 14,087 | 5,206 / 5,652 | 1,309 / 5,730 | 608 / 681 | 2,977 / 5,103 | 2,800 / 0 |
+
+- Alike in all three, in these rows: they put 1.7 to 7.7 times our metal into towers, and we lost far more constructors. By
+  48:00 of v1a164 our towers were the more (87,301 / 74,454), and the game was still lost.
+- On Salt Reef and Angel Crossing we put more into extractors than they did, and lost far more of them (9,834 / 2,596 and
+  9,936 / 2,080 by 32:00). The metal was spent on growing; what it bought was not kept.
+- v1a165 to 16:00: twice their metal in energy buildings, and 90,259 energy thrown away against 14,249.
+- These are what went with losing. Whether towers would have kept the extractors is not shown.
+- Not in it: metal in units reclaimed; raised and captured units count for their holder.
+
 ## 2026-12-26: a warning when our economy stands still while theirs grows
 
 - Owner: "something broke horribly at 40 mins, repeatedly as in the past games". No flag named it. New flag on the page: our
