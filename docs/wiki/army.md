@@ -405,6 +405,23 @@ stands for the place), once a pass for every unit of theirs.
    a post prices each member it takes by what the body holds less of that front without it (`[ANV-POST] held=`), so
    the posts no longer drain the body to 1 (v1a45: n=29, 12, 26, 5, 18, 7).
 
+### Escorts: fighters ahead of a constructor (`brain/escort.rs`)
+
+Decided once a trip, when a constructor that walks sets out (`sets_out`), on the army's next frame. It draws on the
+body's free fighters alone: nobody on a hunt, a post or a raid is taken.
+
+- **Danger** (`trip_danger`): the walk left by the way's record (`WayDeaths`), the work by how long builders lived that
+  far out (`builder_life`). `builder_life` has no end where nobody has died yet, so it can't price the walk.
+- **Worth** (`net`): danger x (what dies with the constructor x the share the escort beats - its own loss) - what the
+  fighters are worth in the body and the front's hold without them. The raider is one of the kinds seen that can hit
+  the constructor, by their shares. Sizes are tried by doubling (`best_size`).
+- **Place** (`ahead`): on the nearest foe's own way to the job, as far out as those kinds shoot. The foe is a fighter
+  known or one from their base. With no way known: at the job.
+- **End**: the constructor's next job or its death (`escorts_over`); then the fighters are the body's again.
+
+Not modelled: more than one raider at once, a foe from a second side, constructors that fly, and an escort that walks
+beside its constructor rather than ahead to the job.
+
 ### Detachments: post or skip (army.rs:5001-5133)
 
 On an intercept, the members that arrive before `t_kill` are added nearest first; the stand at the building

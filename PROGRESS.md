@@ -7,6 +7,56 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: fighters go ahead of a constructor, on the foe's side; v1a141 lost at 27:21
+
+**v1a141** (4 Legion, Pinewood Derby against 4 Armada, a7115c0): lost at 27:21 (v1a138 37:52, v1a135 21:01, v1a132 22:54).
+Us/them: army 8:00 3,890/3,130, 12:00 5,230/6,451, 16:00 4,390/7,697, 20:00 2,600/11,170; metal income 8:00 24/30, 16:00
+29/36, 24:00 33/82; lost/killed 8:00 2,917/1,065, 16:00 9,439/4,141, 26:00 35,013/10,807. The spectator's report
+(docs/spectator/v1a141.md; its figures were not checked again): bases taken in turn 17,383, Commanders 12,698, hunts at even
+odds 9,940, builders at work till dead 8,445; 16 extractor upgrades ordered, 3 built, all 3 lost; 100 of 151 enemy ground
+fighters came through x=2200 between z 1000 and 1200, and 63 met nobody of ours.
+
+**Owner, 2026-12-26:** "you cannot send units in front of the constructors to protect?" / "yeah direction of presence compared
+to the enemy matters" / "so the real reason you win comet catcher is because there are no passways as on angels crossing where
+all units must gi through" / "in other words noone meets your cons".
+
+**Measured: constructors lost of those built, to 12:00, all real games on file** (`[ANV] built` and `lost` lines):
+
+| Map | Format | Games | Won | Built a team | Lost a team | Share |
+|---|---|---|---|---|---|---|
+| Comet Catcher | 1v1 | 77 | 10 | 10.7 | 0.6 | .05 |
+| Angel Crossing | 1v1 | 1 | 1 | 18.0 | 4.0 | .22 |
+| Pinewood Derby | 1v1 | 2 | 0 | 7.5 | 2.0 | .27 |
+| Angel Crossing | 4v4 | 15 | 0 | 11.4 | 6.5 | .57 |
+| Pinewood Derby | 4v4 | 16 | 0 | 5.6 | 3.2 | .58 |
+| Salt Reef | 4v4 | 15 | 0 | 11.4 | 5.8 | .51 |
+
+So on Comet Catcher nearly nobody meets our constructors, as the owner says. Map and format are not told apart by this: the
+hard maps have three 1v1s. That passages are the cause is not measured (only Pinewood's one gap, above).
+
+**Why an escort** (v1a135-140, before 16:00): 128 constructors died with an extractor order; the army's main body was over
+1,500 from the job for 107 of them. The killers are mostly lone cheap raiders (Pawn 20, Banshee 20, Blitz 14, Incisor 10).
+
+**The decision** (`brain/escort.rs`): when a constructor sets out, free fighters go ahead of it if the share of the trip's
+stake they save is worth more than their time away and what they lose. Size by halving. They stand on the nearest foe's own
+way to the job, as far out as the raiders shoot, never past the foe. They end with the trip.
+
+**Found on the way:**
+- The trip's danger read `builder_life`, which is infinite where no builder has died yet: 110 of 150 trips of v1a139's T1 and
+  T3 were dropped as safe. It is now the walk by `WayDeaths` and the work by `builder_life`.
+- Disproved: trips are missed because they are weighed late, at the round. Weighing them on the army's next frame left the
+  counts unchanged.
+- Known limit: walks told 0-.2 deadly die three times as often as told (328 died, 105 told, of 2,040). The escort reads that
+  same figure, so it sends too few.
+
+**Replays to 14:00** (one team each against the recorded world; units don't move by the new orders), escorts sent before and
+after the new danger: v1a141 1 to 5, v1a139 4 to 17. Not sent, after: nobody free 93, not worth it 112, all too late 71.
+Still few beside 331 walks.
+
+Tests: 7 escort tests; three mutations (stand at the job, stand past the foe, walk left out) each failed their test. 382 brain
+tests and the comment gate pass. Not run: the full tests, tool tests, gate.py, perf_check. No closing tool for
+`[ANV-ESCORT]` yet.
+
 ## 2026-12-26: v1a140 lost at 22:59; hunters far from the foe no longer turn back to guard the last one
 
 **v1a140** (4 Cortex, Salt Reef, against 4 Armada `hard_aggressive`, 4b7634c): LOST at 22:59, the 45th 4v4 lost of 45.
@@ -33,7 +83,8 @@ on. The one waited for is one free to walk. The opposite, hunters going in one b
 seed_od21_1), still wait. Judge it by the guard count and the share of far hunters that move.
 
 **Owner, 2026-12-26:** "you cannot send units in front of the constructors to protect?" and "guarding chokepoints is done
-with a line of units". Neither exists in the code; both are in issue 156 as priorities.
+with a line of units". No group of fighters goes with a constructor and nothing knows a chokepoint. (Corrected: the whole
+body may choose one claimed extractor spot as its front, army.rs `claimed`.) Both are in issue 156 as priorities.
 
 ## 2026-12-26: v1a139 lost at 33:28; a team whose builders have no plan offers what its forecast never touches
 

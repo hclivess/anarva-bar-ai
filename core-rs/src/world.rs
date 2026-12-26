@@ -111,7 +111,7 @@ impl Branch {
         match from {
             "job" | "eat" | "nano" | "yard" => Branch::Economy,
             "lab" => Branch::Production,
-            "army" | "micro" | "hunt" | "raid" | "scout" | "bomb" => Branch::Army,
+            "army" | "micro" | "hunt" | "raid" | "escort" | "scout" | "bomb" => Branch::Army,
             "eyes" => Branch::Scouting,
             _ => Branch::None,
         }

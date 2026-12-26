@@ -263,6 +263,11 @@ pub struct Army {
     /// the raiding party (unit -> the spot of theirs it goes for), out of the body's orders while the army holds
     /// (`raid_party`)
     pub raid: BTreeMap<i32, Vec3>,
+    /// fighters sent ahead of a constructor (fighter -> constructor), the escorts out (constructor -> its trip's frame, its
+    /// place, how many were sent), and the constructors that set out since the last round (`Brain::escort`)
+    pub escort: BTreeMap<i32, i32>,
+    pub escorts: BTreeMap<i32, (i32, Vec3, i32)>,
+    pub escort_new: BTreeSet<i32>,
     /// when the party was sent to its spot: the spot is done once looked at since with no building of theirs there
     pub raid_sent: i32,
     /// the party out as it was sent: the worth and the loss it was weighed at, and each member with its value
@@ -353,14 +358,15 @@ impl Army {
         self.bomb.remove(&u);
         self.hunt.remove(&u);
         self.raid.remove(&u);
+        self.escort.remove(&u);
     }
     /// Whether unit `u` is one of the army's members.
     pub fn has(&self, u: i32) -> bool {
         self.members.contains(&u)
     }
-    /// out of the body's orders: on a chase, a raid or a scouting run
+    /// out of the body's orders: on a chase, a raid, a scouting run or ahead of a constructor
     pub fn away(&self, u: &i32) -> bool {
-        self.hunt.contains_key(u) || self.raid.contains_key(u) || self.scout.is_some_and(|(s, _, _)| s == *u) || self.wing.contains(u)
+        self.hunt.contains_key(u) || self.raid.contains_key(u) || self.escort.contains_key(u) || self.scout.is_some_and(|(s, _, _)| s == *u) || self.wing.contains(u)
     }
 }
 
@@ -7248,7 +7254,7 @@ impl Brain {
             .filter(|&&u| g.unit_order_count(u) == 0 && !g.order_on_way(u) && self.army.members.contains(&u))
             .filter(|&&u| self.army.asked.get(&u).copied() != Some(g.last_sent_at(u).unwrap_or(0)))
             .map(|&u| (u, self.commander(u)))
-            .filter(|(_, c)| matches!(*c, "army" | "hunt" | "raid" | "scout" | "bomb"))
+            .filter(|(_, c)| matches!(*c, "army" | "hunt" | "raid" | "escort" | "scout" | "bomb"))
             .collect()
     }
 
@@ -7297,6 +7303,9 @@ impl Brain {
         }
         if of("raid") {
             self.raid_party(g);
+        }
+        if of("escort") || !self.army.escort_new.is_empty() {
+            self.escort(g);
         }
         if of("scout") {
             self.scout(g);
@@ -7391,6 +7400,8 @@ impl Brain {
         self.time_part("army.hunt", tp);
         self.raid_party(g);
         self.time_part("army.raidp", tp);
+        self.escort(g);
+        self.time_part("army.escort", tp);
         self.scout(g);
         self.time_part("army.scout", tp);
         self.bomb_run(g);

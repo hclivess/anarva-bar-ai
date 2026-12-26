@@ -86,7 +86,7 @@ pub const ORDER_PACE: i32 = CHURN_FRAMES / CHURN_N as i32;
 /// The army's parts: their orders are the fighting micro, which the churn gate does not cap (owner, 2026-12-20: "for
 /// fighting micro no cap")
 pub fn fighting(from: &str) -> bool {
-    matches!(from, "army" | "micro" | "hunt" | "raid" | "scout" | "bomb" | "aim")
+    matches!(from, "army" | "micro" | "hunt" | "raid" | "escort" | "scout" | "bomb" | "aim")
 }
 /// The owner's hard gate on unfinished work (2026-12-13, a builder that "gets a new order every few seconds and seems to
 /// finish none of them": "make a new hard gate around this recurring issue, instant game ender"): at most this many build

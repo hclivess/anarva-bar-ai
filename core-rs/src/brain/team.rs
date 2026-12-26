@@ -1322,6 +1322,11 @@ impl Brain {
             let from = self.out_of(&at);
             let told = self.way_deaths[air as usize].dies(from, self.out_of(&to), secs);
             self.walking.insert(u, (g.frame, secs, to, told, from));
+            // the army weighs an escort for it on its next frame (`Brain::escort`). Left to the round it is weighed up
+            // to 10 s into a walk that often lasts 10 to 30
+            self.army.escort_new.insert(u);
+            let news = &mut self.event_news[super::NEWS_ARMY];
+            *news = news.or(crate::cause::now());
         }
     }
 

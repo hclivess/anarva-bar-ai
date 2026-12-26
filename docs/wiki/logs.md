@@ -94,6 +94,7 @@ flowchart LR
 
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
+| `[ANV-ESCORT]` | escort.rs | `go #b to= stand= danger= stake= net= left= walk= free= soon= n= near= who=[]`: `n` fighters sent ahead of constructor `b`, to `stand` on the foe's way to its job. `none #b ...`: weighed, nobody sent (`free=0` nobody free, `soon=0` none gets there first, else not worth it). `end #b from= died= sent= fell=`: the trip is over, the constructor died or not, how many of the escort fell |
 | `[ANV-WAY]` | team.rs (`walk_over`) | `f= u= from= secs= walked= told= died=`: a builder's walk to a job is over, by its next job or its death: the walk's seconds, those walked, the chance told that it dies on the way from foes nobody saw, by the ground it crosses (`WayDeaths`), and whether it did | [tools.md](tools.md) (`way_close.py`) |
 | `[ANV-SAFE] hold` | econ.rs:3654 | `<name> #id hold at (x,z) hp= dps_in= t_die= t_kill= taken= range= foes= near= reach= fleeing= coming= outpaces= on_ours=` | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-SAFE] fight/leave` | econ.rs:4044 | `<name> #id fight\|leave at (x,z) to (x,z) hp= dps_in= t_die= t_kill= taken= fin= e_free= dps= foes= [name#id:dps ...] line=[...] <cover>` | [safety-retreat.md](safety-retreat.md) |
