@@ -214,9 +214,13 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
 - The unseen part of their army comes from `enemy_home`: each kind of their mix by its share of their army's value, if
   its speed x (t_arrive - react) covers the distance (rs033, rs072). With `from`, only what reaches `p` and not `from`
   is added. `army` leaves out towers and their commander (rs210).
-- Shorthands: `guard_kind(p, t, from, army)`, `guard_from(p, t, from)`, `guard(p, t)`, `guard_react(p, t, react, from)`
+- Shorthands: `guard_kind(p, t, from, army)`, `guard_from(p, t, from)`, `guard(p, t)`
   (army.rs:3430-3438).
-- The intercept's choice of a save counts the guard at the building with `guard_react(o, t, react, None)`, `react` =
+- **A post** (sent, kept, trimmed, and the raider's worth at a building) uses `guard_post(p, t, react)` instead: a foe
+  counts when its held course brings `p` into its reach within `t` (`comes`), or when it can walk in and shoot between
+  `react` and the next time the post may be weighed (`REDECIDE_FRAMES`). Their unseen army is not counted there. Before
+  2026-12-26 every foe that could walk there in time counted: v1a146's refused defences were told 5,451, 479 came.
+- The intercept's choice of a save counts the guard at the building with `guard_post(o, t, react)`, `react` =
   our walk there less the raider kind's sight (they walk toward it only once the raider sees ours coming, as the posts
   count it), kept per building and raider kind for the pass. With `react` 0 their whole estimated army read as arriving
   at every extractor of ours and no save paid: v1a01 12:00-19:00, 16 extractors killed by single Grunts and Blitzes in
@@ -247,7 +251,7 @@ each tick, a post came and went every tick). Each post ends, and says why:
   whichever is more, or when its order ran out beyond that from the post (a member at p fires on all within its range
   of p; gate19 21:00-23:00: `command move@army.post` 1,884 by the tick's walk alone).
 - Otherwise judged with the stand there (`stand_at`, rs218): `a` = members + stand against their mix, `gs` =
-  `guard_react(at, min(max(t_u, t_raider) + t_fight, end - now), react - now, c)` (the fight starts when both are
+  `guard_post(at, min(max(t_u, t_raider) + t_fight, end - now), react - now)` (the fight starts when both are
   there, gate07), judged by the rule it was sent with: `react` and `end` are the moments kept as it was sent
   (`post_when`: when their army learns of it, the end of the window it was valued over). Judged from now with neither, a
   post sent on `gs=284` was dropped the next tick on `gs=3561`, a move a second to its members (gate18 f=25207; self33
@@ -432,8 +436,8 @@ fly.
 
 On an intercept, the members that arrive before `t_kill` are added nearest first; the stand at the building
 (`stand_at`) counts first. `react` = the time until the raider's sight meets our first unit, 0 when a stand is there
-(rs258). Each added unit lowers the loss `l = metal x (1 - sqrt(1 - (gs/a)^2))`, `gs = guard_react(at, min(max(t_u, t_raider) +
-t_fight, t_kill), react, c)` (rs094, rs174; `t_raider` the raider's walk into reach of the building, gate07: counted to our
+(rs258). Each added unit lowers the loss `l = metal x (1 - sqrt(1 - (gs/a)^2))`, `gs = guard_post(at, min(max(t_u, t_raider) +
+t_fight, t_kill), react)` (rs094, rs174; `t_raider` the raider's walk into reach of the building, gate07: counted to our
 arrival alone, three raiders 220 s off each got one Pawn on `gs=28`); adding stops when one more cuts the loss by less than it is worth in the body over the
 hold (`fighter_value / H x t_kill`, summed as `held`).
 

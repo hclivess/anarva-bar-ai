@@ -7533,6 +7533,8 @@ impl Brain {
                 match join {
                     Some((gr, _, _, members)) => {
                         gr.n += 1.0;
+                        gr.vel.x += e.vel.x;
+                        gr.vel.z += e.vel.z;
                         members.push((e.pos, u));
                     }
                     None => gs.push((
@@ -7541,6 +7543,7 @@ impl Brain {
                             pos: e.pos,
                             u,
                             n: 1.0,
+                            vel: e.vel,
                         },
                         e.pos,
                         u,
@@ -7559,6 +7562,8 @@ impl Brain {
                     c.x = sx / k;
                     c.z = sz / k;
                     gr.pos = c;
+                    gr.vel.x /= k;
+                    gr.vel.z /= k;
                     gr.u = members.iter().map(|m| m.1 + m.0.d2(&c)).fold(0.0, f32::max);
                     gr
                 })
@@ -7576,6 +7581,7 @@ impl Brain {
                     pos: self.enemy_home,
                     u: 0.0,
                     n: 1.0,
+                    vel: Vec3::default(),
                 });
             }
             out
@@ -7844,7 +7850,8 @@ impl Brain {
             };
             // what of theirs fires on a place `p` and from where: the kinds, and the sum of the directions their fire comes from
             // (each its dps on us over the way from p to it, `dps_us`) with the sum of that dps, read by `flank_of`
-            let guard_kinds = |p: Vec3, t_arrive: f32, react: f32, army: bool, mine: &dyn Fn(Vec3) -> bool, body: f32| -> (Vec<(i32, f32)>, [f32; 3]) {
+            // `share`: how much of a group counts there
+            let kinds_by = |p: Vec3, army: bool, mine: &dyn Fn(Vec3) -> bool, share: &dyn Fn(&Group, &Def) -> f32| -> (Vec<(i32, f32)>, [f32; 3]) {
                 let mut m: Vec<(i32, f32)> = Vec::new();
                 let mut dir = [0.0f32; 3];
                 for e in &groups {
@@ -7863,12 +7870,7 @@ impl Brain {
                     else {
                         continue;
                     };
-                    // - and it fires on what of ours is in its reach, which is any of the ground the body stands on: with the
-                    // reach taken to the point alone, the Light Laser Tower at (3744,1056) read `guard=411/8250 loss=1379`
-                    // six times while the Heavy Laser Tower #3724 788 off (range 620) and the Punishers 1,000 off killed
-                    // 57-105 of ours standing around it, 25,000 metal lost there for 1,700 (memory gm2 17:20-26:40)
-                    let near = d.range_ground + d.speed * (t_arrive - react).max(0.0) + body;
-                    let w = e.n * disc_within(e.pos.d2(&p), e.u, near);
+                    let w = e.n * share(e, d);
                     if w > 0.0 {
                         // unseen, it is somewhere in the disc it may have crossed: it is at p's reach for the part of that
                         // disc within it (rs041: every Grunt ever seen counted in full everywhere; 20+ defend/retreat flips
@@ -7886,6 +7888,24 @@ impl Brain {
                     }
                 }
                 (m, dir)
+            };
+            let guard_kinds = |p: Vec3, t_arrive: f32, react: f32, army: bool, mine: &dyn Fn(Vec3) -> bool, body: f32| {
+                kinds_by(p, army, mine, &|e, d| {
+                    // - and it fires on what of ours is in its reach, which is any of the ground the body stands on: with the
+                    // reach taken to the point alone, the Light Laser Tower at (3744,1056) read `guard=411/8250 loss=1379`
+                    // six times while the Heavy Laser Tower #3724 788 off (range 620) and the Punishers 1,000 off killed
+                    // 57-105 of ours standing around it, 25,000 metal lost there for 1,700 (memory gm2 17:20-26:40)
+                    let near = d.range_ground + d.speed * (t_arrive - react).max(0.0) + body;
+                    disc_within(e.pos.d2(&p), e.u, near)
+                })
+            };
+            // the kinds a post at `p` meets within `t` seconds: those on course for it (`comes`), and those near enough to
+            // walk in and shoot, from when they know of the fight (`react`) to when the post may be weighed again
+            // (`REDECIDE_FRAMES`), whichever way they go now.
+            // Without those that walk in meanwhile, the refused defences of v1a148 were told under half of what came in
+            // .52 of them, .19 with them (.09 by the old count); replayed to 20:00
+            let post_kinds = |p: Vec3, t: f32, react: f32| {
+                kinds_by(p, false, &|_| true, &|e, d| comes(e.pos, (e.vel.x * FPS, e.vel.z * FPS), e.u, d.range_ground + d.speed * (t - react).clamp(0.0, REDECIDE_FRAMES as f32 / FPS), p, t))
             };
             // the mean flanking bonus of fire from `dir` (`guard_kinds`) on our body: the engine swings a unit's front to its
             // first shooter and barely after (`crate::flank`: each hit spends the mobility that slow updates refill by 0.01),
@@ -7972,13 +7992,18 @@ impl Brain {
             let guard_from =
                 |p: Vec3, t_arrive: f32, from: Option<Vec3>| guard_kind(p, t_arrive, from, false);
             let guard = |p: Vec3, t_arrive: f32| guard_from(p, t_arrive, None);
-            let guard_react = |p: Vec3, t_arrive: f32, react: f32, from: Option<Vec3>| {
-                guard_in(p, t_arrive, react, from, false, &|_| true, true, 0.0)
+            // what a post at `p` fights besides its raider within `t` seconds: the same for the rule that sends a post, the
+            // ones that keep and trim it, and the raider's worth at a building
+            let guard_post = |p: Vec3, t: f32, react: f32| -> Force {
+                let (kinds, dir) = post_kinds(p, t, react);
+                let mut fg = force_us(&kinds);
+                fg.dps *= flank_of(dir);
+                fg
             };
             // what a post at p fights besides its raider: the kinds there by then, or their whole mix where none is seen
             // (what comes unseen comes from all they have)
-            let local = |p: Vec3, t_arrive: f32, react: f32| -> Vec<(i32, f32)> {
-                let k = guard_kinds(p, t_arrive, react, false, &|_| true, 0.0).0;
+            let local = |p: Vec3, t: f32, react: f32| -> Vec<(i32, f32)> {
+                let k = post_kinds(p, t, react).0;
                 if k.is_empty() { self.enemy_mix() } else { k }
             };
             // the raider itself at a post, at what posts against its kind have shown it takes (`post_need`): the part of
@@ -8229,7 +8254,7 @@ impl Brain {
                         ),
                         None => (0.0, t_u.max(t_raider) + t_fight, f32::INFINITY),
                     };
-                    let (g0, r) = (guard_react(at, t_meet, react.max(0.0), Some(c)), raider_at(rid, at, t_meet, react.max(0.0)));
+                    let (g0, r) = (guard_post(at, t_meet, react.max(0.0)), raider_at(rid, at, t_meet, react.max(0.0)));
                     let gs = Force { dps: g0.dps + r.dps, hp: g0.hp + r.hp }.strength();
                     // weighed on what it fights there (`facing`), as the posting rule sends it
                     let a = facing(self.force_of(&picked, &local(at, t_meet, react.max(0.0))), self.force_of(&picked, &[(rd.id, 1.0)]), g0.hp, r.hp).strength();
@@ -8316,7 +8341,7 @@ impl Brain {
                         if let Some(end) = end_at {
                             t_m = t_m.min((end - f) as f32 / FPS);
                         }
-                        let (g0, r) = (guard_react(at, t_m, react.max(0.0), Some(c)), raider_at(rid, at, t_m, react.max(0.0)));
+                        let (g0, r) = (guard_post(at, t_m, react.max(0.0)), raider_at(rid, at, t_m, react.max(0.0)));
                         let gs_k = Force { dps: g0.dps + r.dps, hp: g0.hp + r.hp }.strength();
                         let a_k = facing(w_mix, w_rd, g0.hp, r.hp).strength();
                         let um = d.value(self.defs.e_per_m);
@@ -9538,16 +9563,12 @@ impl Brain {
                         let &Place { o, od, ours_com, .. } = &places[pi];
                         let Some((t, t_kill, w, lost)) = read.borrow().get(&pi).copied() else { return true };
                         let dps = dps_at[pi].0;
-                        // they walk toward the save only once they know of it: when the raider at the building first
-                        // sees ours coming, its sight short of our walk there - as the post below counts it. From our
-                        // first step, their whole army read as arriving at every extractor of ours and no save paid:
-                        // v1a01 12:00-19:00, 16 extractors killed by single Grunts and Blitzes in our sight, never
-                        // targeted, 248 `defend` ticks with `front ... army=3000-6400` at each against ours=4539 (their
-                        // army 4675 metal, ours 4608: harness f=27000)
-                        let react = ours_to(&places[pi], d.los);
+                        // against those that come to it (`guard_post`), once the raider there sees ours coming: with their whole
+                        // army read as arriving at every extractor of ours no save paid (v1a01 12:00-19:00, 16
+                        // extractors killed by single Grunts and Blitzes in our sight, never targeted)
                         let gs = *gs_at.entry((o.id, d.id)).or_insert_with(|| {
                             let _t = super::econ::TimeOnDrop::new(self, "rd.guard");
-                            guard_react(o.pos, t, react, None).strength()
+                            guard_post(o.pos, t, ours_to(&places[pi], d.los)).strength()
                         });
                         let keep = 1.0 - (gs / ours.strength().max(f32::EPSILON)).powi(2);
                         if keep <= 0.0 {
@@ -10597,7 +10618,7 @@ impl Brain {
                     if !picked.is_empty() {
                         let t_fight = raider.map_or(0.0, |rd| rd.health / f_rd.dps.max(f32::EPSILON));
                         win = (t_raider + t_fight).min(t_kill);
-                        let gr = with_raider(guard_from(at, win, Some(c)), win, 0.0);
+                        let gr = with_raider(guard_post(at, win, 0.0), win, 0.0);
                         gs = sum(gr).strength();
                         let a = facing(f_mix, f_rd, gr.0.hp, gr.1.hp).strength();
                         if a > gs {
@@ -10664,7 +10685,7 @@ impl Brain {
                         // whole time to kill, two Catapults (range 1350) read `held=79205` against `save=18462 loss=787` at
                         // `t_kill=162` and were skipped 696 times; they killed 24,611 and took 69 damage (v1a51 26:56-34:00)
                         let away = (t_meet + t_u).min(t_kill);
-                        let gr = with_raider(guard_react(at, t_meet, react, Some(c)), t_meet, react);
+                        let gr = with_raider(guard_post(at, t_meet, react), t_meet, react);
                         let gs_new = sum(gr).strength();
                         let a = facing(with_mix, with_rd, gr.0.hp, gr.1.hp).strength();
                         let l = if a > gs_new {
@@ -11605,6 +11626,23 @@ struct Group {
     pos: Vec3,
     u: f32,
     n: f32,
+    /// the mean motion of its members when last seen, a frame
+    vel: Vec3,
+}
+
+/// How much of a foe comes to the place `p` within `t` seconds, 0 to 1: it is at `at`, give or take `u`, moves by `vel` a
+/// second, and fights at `p` once `p` is within `near` of it. The nearest it gets on the course it holds decides.
+///
+/// A post was priced against every foe that could walk to it in time, whichever way it went, and against a part of the
+/// army we have not seen. Of the defences refused in v1a146, v1a147 and v1a148 it told 5,451, 2,712 and 4,958 (median
+/// strength) where 479, 212 and 2,757 came within 45 s. Replayed to 20:00 with this rule, what a refused defence was told
+/// is within half to twice of what came in .46 of them in v1a146 (.21 before), .39 in v1a147 (.21) and .57 in v1a148
+/// (.51); of the posts sent in .18, .18 and .35 (.16, .23 and .35 before), so there it is no better
+fn comes(at: Vec3, vel: (f32, f32), u: f32, near: f32, p: Vec3, t: f32) -> f32 {
+    let v2 = vel.0 * vel.0 + vel.1 * vel.1;
+    let s = if v2 > 0.0 { (((p.x - at.x) * vel.0 + (p.z - at.z) * vel.1) / v2).clamp(0.0, t.max(0.0)) } else { 0.0 };
+    let q = Vec3 { x: at.x + vel.0 * s, y: at.y, z: at.z + vel.1 * s };
+    disc_within(q.d2(&p), u, near)
 }
 
 /// A group while it forms: the group, its first member's place and uncertainty, and every member's.
@@ -11653,6 +11691,24 @@ mod tests {
         assert!(look_holds(&p(6899.0, 684.0), 635.0, &p(6899.0, 684.0), reach));
         assert!(!look_holds(&p(0.0, 0.0), 635.0, &p(500.0, 0.0), reach));
         assert!(look_holds(&p(0.0, 0.0), 635.0, &p(485.0, 0.0), reach));
+    }
+
+    #[test]
+    /// Checks `comes`: a push on course for a place counts there in full, and one of the same reach going elsewhere, or
+    /// standing where it neither shoots at the place nor sees it, not at all.
+    fn a_post_meets_only_the_foes_that_come_to_it() {
+        use super::comes;
+        let p = |x: f32, z: f32| crate::game::Vec3 { x, y: 0.0, z };
+        let (post, near, t) = (p(0.0, 0.0), 400.0, 45.0);
+        // on course from 2,000 off at 60 a second, and there already
+        assert_eq!(comes(p(2000.0, 0.0), (-60.0, 0.0), 0.0, near, post, t), 1.0);
+        assert_eq!(comes(p(300.0, 0.0), (0.0, 0.0), 0.0, near, post, t), 1.0);
+        // it could be there in time, but walks away, past it to another base, or stands
+        assert_eq!(comes(p(2000.0, 0.0), (60.0, 0.0), 0.0, near, post, t), 0.0);
+        assert_eq!(comes(p(2000.0, 0.0), (0.0, 60.0), 0.0, near, post, t), 0.0);
+        assert_eq!(comes(p(1500.0, 0.0), (0.0, 0.0), 0.0, near, post, t), 0.0);
+        // on course, but too far off to be there in time
+        assert_eq!(comes(p(5000.0, 0.0), (-60.0, 0.0), 0.0, near, post, t), 0.0);
     }
 
     #[test]

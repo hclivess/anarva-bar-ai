@@ -7,6 +7,34 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a post is priced against the foes that come to it; v1a149 lost at 35:30
+
+**v1a149** (Salt Reef 1.1, 4 Cortex v 4 Armada BARb hard_aggressive, code 2968927): LOST, the 54th 4v4 lost of 54. Commanders T3 18:04, T0 34:09, T2 35:15, T1 35:30. Lost 214,611, killed 59,152 (metal); to 20:00 39,448 / 13,584, the least lost of the seven Salt Reef games.
+Extractors ours/theirs at 4, 8, 12, 16, 20:00: 21/19, 37/33, 39/52, 38/59, 22/66. Full report: [spectator](docs/spectator/v1a149.md). Faults by metal (they overlap):
+1. bases fall with the army elsewhere: 55,338 for 4,255. T3's base had 1-9 of 123-130 fighters; at 24:00 our army was larger (40,641 v 34,172);
+2. hunts 42,668 for 20,849; 557 begun under 1.1:1 lost 21,441; 68% of target holds turned to another raider, 2% came within 400;
+3. constructors 35,535, 197 of 212; walks told 80.8 deaths, 137 died; those told under .05: 4.9 told, 48 died;
+4. metal unspent: 18,376 in the stores at 31:40, 8,735 overflowed; cause not found;
+5. front line: told own 1,297 / allies 3,390 from 20:00, 9 and 186 there; 21,593 lost for 11,165.
+Also: three advanced labs instead of one shared; 22 of 26 Advanced Metal Extractors lost; our own Tremor killed our Fusion Reactor (3,600); upgraders stop 1-15 out of reach at six sites.
+**The Commander's cover (2968927)** acts (76 leave looks to an ally's fighters alone) but no life is shown to be saved: the last leaves came 20, 9 and 8 s before death. Three Commanders were at full health 5-10 s before death, so danger to the Commander itself comes too late as a reason.
+
+**v1a148, the spectator's report** ([file](docs/spectator/v1a148.md)): lost 49,510, killed 20,217. Extractors 12/20, 18/30, 22/44, 14/56, 4/76; no upgrade ordered; army at 12:00 3,710 (v1a145 10,672). Faults: T3's and T2's bases 18,004 with our army larger at first (3,241 v 1,703 at 8:20) but elsewhere; Commanders `stay` till dead 10,800; constructors 8,925 (all 65); hunts 7,784 for 1,285; metal unspent 7,797 (at 12:04, 1,800 stored, a second plant priced -4,950). The line's foe count is now too low (told 205, came 428, medians).
+
+**The fault worked on: a defence is refused because too many foes are counted.** Strength told at refused posts against what was within 800 in the next 45 s (medians): v1a146 5,451 / 479, v1a147 2,712 / 212, v1a148 4,958 / 2,757. Every foe that could walk there counted, and a part of the unseen army.
+**Now** (`comes`, `guard_post`) those on course for the place count, and those that can walk in once they know of the fight and before the post may be weighed again. Same rule for sending, keeping, trimming and the raider's worth. Attacks, the front line and joint hunts are unchanged.
+Replayed to 20:00, share told within half to twice of what came, old -> new:
+
+| game | refused | told over 2x | told under half | sent | refused, count |
+|---|---|---|---|---|---|
+| v1a146 | .21 -> .46 | .73 -> .46 | .05 -> .08 | .16 -> .18 | 7,791 -> 5,158 |
+| v1a147 | .21 -> .39 | .77 -> .58 | .02 -> .03 | .23 -> .18 | 944 -> 450 |
+| v1a148 | .51 -> .57 | .40 -> .24 | .09 -> .19 | .35 -> .35 | 1,694 -> 1,183 |
+
+**Honest limits.** Posts sent are priced no better. Squads sent to posts barely change (172 -> 164, 59 -> 38, 29 -> 25), so this alone will not hold a base: a refused raider is mostly no longer weighed twice, not met more often. In v1a148 more is now told too low. The truth is what all-seeing positions show; a replay's foes do not react.
+**Tried and not kept** (refused posts within half to twice, v1a146 / v1a148): on course or seeing the place only .33 / .30 (under half .52 in v1a148); reach plus sight .37 / .55; with the unseen army .34 / .43; both .31 / .65; ten seconds' walk added to sight, without `react`, .41 / .65 but posts fell from 201 to 25 log lines in v1a147, so it stops weak raids being met; near their nearest building of ours .24-.34.
+Test `a_post_meets_only_the_foes_that_come_to_it`: fails when all that can reach count and when only those there now count. It covers `comes`, not the wiring or the walk-in part. Not run: whole test set, gate.py, perf_check.
+
 ## 2026-12-26: an ally's fighters are cover for the Commander; v1a148 lost at 21:28
 
 **v1a148** (Angel Crossing 1.5.1, 4 Armada v 4 Cortex BARb hard_aggressive, code 93c74b0): LOST. Commanders fell T3 8:47, T2 11:51, T1 20:56, T0 21:28. The hunt claim (93c74b0) against v1a147, median time a raider was kept:
