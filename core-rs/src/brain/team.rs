@@ -32,6 +32,8 @@ thread_local! {
     static FATES: std::cell::RefCell<Vec<(i32, Fates)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what each side's own raids were weighed at and what they did (`raid_ended`): ally, the sums of all its teams
     static SENT_RAIDS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// what the raids sent at a spot only guessed held found there, for each side: `RaidSpots`, one row a metal spot
+    static GUESSED: std::cell::RefCell<Vec<(i32, RaidSpots)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// and its scouts' looks the same way (`scout_ended`)
     static SENT_SCOUTS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what raids took of each team's buildings (`est::hold::Raids::sums`): ally, team, the sums
@@ -449,9 +451,45 @@ fn add_up(book: &'static std::thread::LocalKey<std::cell::RefCell<Vec<(i32, [f32
     });
 }
 
-/// What the whole side's raids were weighed at and did, as `raid_ended` adds them up: nothing while none has ended
+/// The spots raided on a guess, by place: the worth the raids were weighed at, and that of those which found it held
+pub type RaidSpots = std::collections::BTreeMap<(i32, i32), [f32; 2]>;
+
+/// The key of a spot in `RaidSpots`: its place, whole units of the map (the same spot for every team of the side)
+pub fn spot_key(p: &Vec3) -> (i32, i32) {
+    (p.x as i32, p.z as i32)
+}
+
+/// A raid of the side reached a spot it was sent to on a guess, weighed at `worth`: found held by them or empty
+pub fn guess_ended(ally: i32, at: &Vec3, worth: f32, held: bool) {
+    GUESSED.with(|g| {
+        let mut g = g.borrow_mut();
+        let i = g.iter().position(|x| x.0 == ally).unwrap_or_else(|| {
+            g.push((ally, RaidSpots::new()));
+            g.len() - 1
+        });
+        let s = g[i].1.entry(spot_key(at)).or_default();
+        s[0] += worth;
+        s[1] += if held { worth } else { 0.0 };
+    });
+}
+
+/// What the whole side's raids were weighed at and did, as `raid_ended` adds them up, then a row of four for each spot
+/// raided on a guess (x, z, worth weighed, worth of those that found it held): nothing while none has ended
 pub fn raids_ended(ally: i32) -> Vec<f64> {
-    summed(&SENT_RAIDS, ally)
+    let mut v = summed(&SENT_RAIDS, ally);
+    if !v.is_empty() {
+        GUESSED.with(|g| {
+            for (at, s) in g.borrow().iter().filter(|x| x.0 == ally).flat_map(|x| &x.1) {
+                v.extend([at.0 as f64, at.1 as f64, s[0] as f64, s[1] as f64]);
+            }
+        });
+    }
+    v
+}
+
+/// The spots' rows of `raids_ended`
+pub fn guesses(told: &[f64]) -> RaidSpots {
+    told.get(4..).unwrap_or(&[]).chunks_exact(4).map(|r| ((r[0] as i32, r[1] as i32), [r[2] as f32, r[3] as f32])).collect()
 }
 
 /// What the whole side's scouts were told to find and found, as `scout_ended` adds them up: nothing while none has ended
@@ -771,6 +809,7 @@ pub fn forget() {
     FATES.with(|f| f.borrow_mut().clear());
     RAIDS.with(|r| r.borrow_mut().clear());
     SENT_RAIDS.with(|r| r.borrow_mut().clear());
+    GUESSED.with(|r| r.borrow_mut().clear());
     SENT_SCOUTS.with(|r| r.borrow_mut().clear());
     FIGHTERS.with(|r| r.borrow_mut().clear());
     FREE.with(|r| r.borrow_mut().clear());
@@ -1340,6 +1379,7 @@ impl Brain {
             crate::tape::shared(g.id, &format!("Anv_allyRaidsSent {ally}"), || raids_ended(ally))
         };
         self.army.raid_book = std::array::from_fn(|i| did.get(i).map_or(0.0, |&x| x as f32));
+        self.army.raid_spots = guesses(&did);
         // and what our scouts' looks did: each team learned alone how long a scout lives there, so each sent its first as
         // one that can't die. In nine 4v4s (v1a148 to v1a156) 123 scouts went by 8:00 and 108 were dead within two
         // minutes, 6,425 of the 14,796 metal lost in fighters

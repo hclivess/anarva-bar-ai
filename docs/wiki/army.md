@@ -656,7 +656,7 @@ v     = (worth - loss - held) / the slowest member's trip
 ```
 
 The book is the forecast set against what happened: this party's forecast counts as one more outcome beside the ended
-parties' of the whole side (`team::raids_ended`), so with none ended it stands as it is. Each end logs `[ANV-RAIDB] f= party of n weighed worth= loss=: took= lost=;
+parties' of the whole side (`team::raids_ended`), so with none ended it stands as it is. A spot only guessed held is priced by what the side's raids found at that very spot too (`guess_worth`, `team::guess_ended`): each one that found it empty lowers the next guess there, and a building of theirs known on it keeps its price. Each end logs `[ANV-RAIDB] f= party of n weighed worth= loss= spot=: took= lost=;
 all so far worth= took= loss= lost=`. A raid took its worth where the building it was sent at, or found at a guessed spot,
 is gone from what we know of theirs (`Army::raid_took`), whatever ended it. A party that died to the last unit is closed by its
 open forecast (until 2026-12-26 neither held: 51 of 178 never ended in the book, 31 of 46 kills counted as nothing taken, sims cor_n59_0-7). The fix of both lost games: raid-model.md. The sent line shows both (`worth=weighed/forecast loss=weighed/forecast held=`).

@@ -7,6 +7,46 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a159 lost at 22:21; a guessed spot found empty is worth less to the next raid
+
+**v1a159** (Pinewood Derby, our 4 Legion against BARb hard_aggressive's 4 Cortex, `0327c06`, separate teams): LOST at 22:21.
+Whole side, ours / theirs:
+
+| at | metal income | army metal | static metal | metal lost |
+|---|---|---|---|---|
+| 4:00 | 29 / 26 | 830 / 1,410 | 3,140 / 4,140 | 543 / 296 |
+| 8:00 | 30 / 64 | 2,160 / 3,926 | 4,373 / 5,945 | 3,789 / 2,358 |
+| 12:00 | 27 / 41 | 1,013 / 6,854 | 4,779 / 10,183 | 8,624 / 4,144 |
+| 16:00 | 17 / 52 | 1,710 / 9,317 | 5,041 / 18,118 | 17,836 / 5,729 |
+| 20:00 | 16 / 63 | 1,800 / 13,934 | 3,658 / 24,534 | 25,439 / 7,903 |
+
+Our income was level at 4:00 and never grew after it. Its faults: `docs/spectator/v1a159.md`.
+
+**The fault worked on: raids at guessed spots nobody holds.** Measured over the raids sent in v1a148 to v1a158 against the
+units that really stood there (`live_units_hist.txt`, within 150):
+
+- Before 8:00, in the fifth of the map by their home, 31 of 45 found an extractor; in the fifth by ours, 0 of 22.
+- After 8:00, in the fifth by our home, 37 of 435 did.
+- Of the 670 raids in all, 350 went back to a spot on our half where the last raid had found nothing, and 337
+  of those found nothing again.
+
+Why: their claims are forecast anew after every look, so an empty spot by our home is guessed held again once enough seconds
+have passed, and nothing remembered that the last guess there was wrong.
+
+**The decision changed:** a guessed spot is priced by what the side's raids found at that very spot as well (`guess_worth`), this
+forecast one more outcome beside them. Readers: the raid party's search, its two shortcuts before the search. The lab's raid
+worth, the scouts and the whole army's attack do not read it. On the prices logged in those games it would have kept home 202
+of 539 raids at empty spots and 13 of 131 that found something. That is an estimate: with fewer empty raids the side's book falls less, so other
+raids are priced higher.
+
+**Tried first and disproved:** the side's raid book weighed by how near on the way to their start each earlier raid was, as the
+builders' deaths are. It told held from empty worse than the one book in 7 of 11 games, better in 2.
+
+Test `a_guessed_spot_found_empty_is_priced_down_for_the_side` fails without the scaling, passes with it; the 68 army tests pass.
+Opposite cases in it: a spot found held, another spot, a building known there, the other side's price. Not run: the full test
+set, the gate, a replay. Not covered: a party that dies on its way says nothing about the spot, and the forecast of their claims
+still guesses spots by our own home.
+
 ## 2026-12-26: v1a158 lost at 38:01; a look is priced by what the whole side's scouts found
 
 **v1a158** (Salt Reef 1.1, 4 Cortex v 4 Armada BARb hard_aggressive, fb110a8, separate teams): LOST at 38:01. Page:

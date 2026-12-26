@@ -285,6 +285,10 @@ pub struct Army {
     pub raid_open: Option<(f32, f32, Vec<(i32, f32)>)>,
     /// the building of theirs the party was sent at, where one was known there (none: a spot guessed)
     pub raid_prey: Option<i32>,
+    /// the spot the party was sent to on a guess, none of theirs known there when it left
+    pub raid_guess: Option<Vec3>,
+    /// what the whole side's raids found at each spot they were sent to on a guess (`team::guess_ended`)
+    pub raid_spots: super::team::RaidSpots,
     /// the highest chance of being beaten the party out has gone on against (0 when sent): each higher one is logged once
     pub raid_dared: f32,
     /// what the parties ended so far were weighed at against what they did: worth forecast, worth taken (the target
@@ -5208,18 +5212,33 @@ impl Brain {
         }
     }
 
-    /// A party ended: what it was weighed at goes into the book against what it did.
-    fn raid_close(&mut self, g: &mut Game, taken: bool) {
+    /// A party ended: what it was weighed at goes into the book against what it did. One sent on a guess that got there
+    /// tells the side what it found at that spot too (`empty`, or a building of theirs, `raid_prey`); one that turned back
+    /// or died before it saw the spot says nothing about it
+    fn raid_close(&mut self, g: &mut Game, taken: bool, empty: bool) {
         let Some((worth, loss, sent)) = self.army.raid_open.take() else { return };
         let dead: f32 = sent.iter().filter(|m| !self.world.own.contains_key(&m.0)).map(|m| m.1).sum();
         // told to the whole side, and into our own copy at once: the next party is weighed in this same look
         let did = [worth, if taken { worth } else { 0.0 }, loss, dead];
         super::team::raid_ended(g.ally, did);
+        let held = self.army.raid_prey.is_some();
+        let spot = match (self.army.raid_guess.is_some(), held, empty) {
+            (false, ..) => "known",
+            (_, true, _) => "held",
+            (_, _, true) => "empty",
+            _ => "unseen",
+        };
+        if let Some(at) = self.army.raid_guess.take().filter(|_| held || empty) {
+            super::team::guess_ended(g.ally, &at, worth, held);
+            let s = self.army.raid_spots.entry(super::team::spot_key(&at)).or_default();
+            s[0] += worth;
+            s[1] += if held { worth } else { 0.0 };
+        }
         self.army.raid_sent_worth += worth;
         let b = &mut self.army.raid_book;
         b.iter_mut().zip(did).for_each(|(sum, x)| *sum += x);
         g.log(&format!(
-            "[ANV-RAIDB] f={} party of {} weighed worth={worth:.0} loss={loss:.0}: took={:.0} lost={dead:.0}; all so far worth={:.0} took={:.0} loss={:.0} lost={:.0}",
+            "[ANV-RAIDB] f={} party of {} weighed worth={worth:.0} loss={loss:.0} spot={spot}: took={:.0} lost={dead:.0}; all so far worth={:.0} took={:.0} loss={:.0} lost={:.0}",
             g.frame, sent.len(), if taken { worth } else { 0.0 }, b[0], b[1], b[2], b[3]
         ));
     }
@@ -5452,7 +5471,7 @@ impl Brain {
                     // by the building itself, not by the reason: a killed one is gone from what we know of theirs, so its
                     // spot read as empty and 31 of 46 kills were booked as nothing taken (sims cor_n59_0-7)
                     let taken = self.army.raid_took(|e| self.world.enemies.contains_key(&e));
-                    self.raid_close(g, taken);
+                    self.raid_close(g, taken, empty);
                     self.army.raid.clear();
                     self.army.raid_key = None;
                     self.army.raid_leg = None;
@@ -5468,7 +5487,7 @@ impl Brain {
             // nobody of the party sent is left: booked by its open forecast, as each death already took its unit off
             // `army.raid` (`Army::leave`); asked of that list, no dead party was ever booked (v1a150-157: 28 of 414)
             g.log(&format!("[ANV-RAIDP] f={f} end: the party is dead, its target {}", if taken { "gone" } else { "not taken" }));
-            self.raid_close(g, taken);
+            self.raid_close(g, taken, false);
             self.army.raid.clear();
             self.army.raid_key = None;
             self.army.raid_leg = None;
@@ -5669,10 +5688,10 @@ impl Brain {
         // - one a freed member makes pay: a party without it was weighed, so its own trip is the least the party takes,
         //   and the worth by the book over that, less what its time away costs, must come out over nothing
         if kept {
-            let (seen, book) = (&self.army.raid_weighed, self.army.raid_book);
+            let (seen, book, found) = (&self.army.raid_weighed, self.army.raid_book, &self.army.raid_spots);
             let body = freed.iter().filter_map(|m| self.def(m.2)).map(|d| self.in_body(d)).fold(f32::MAX, f32::min);
             spots.retain(|s| {
-                let worth_up = raid_worth(s.1, &book).max(s.1);
+                let worth_up = guess_worth(raid_worth(s.1, &book).max(s.1), s.1, &s.0, s.5, found);
                 seen.binary_search(&s.5).is_err()
                     || worth_up / quickest(&freed, s.0).max(1.0 / FPS) > body
                     || gone.iter().any(|x| free.iter().any(|m| seg_dist(x.1, m.1, s.0) <= x.2))
@@ -5688,16 +5707,17 @@ impl Brain {
         // every one `worth under loss`, 60 searches a minute up to 108 ms each (g8v8a, the 8v8, t3 at 18:00-28:00)
         let least_body = free.iter().filter_map(|m| self.def(m.2)).map(|d| self.in_body(d)).fold(f32::MAX, f32::min);
         let book = self.army.raid_book;
+        let found = self.army.raid_spots.clone();
         let us_all = super::econ::merge_kinds(&free.iter().map(|p| (p.2, 1.0)).collect::<Vec<_>>());
         self.time_part("raidp.setup", &mut t_setup);
         let mut t_loop = std::time::Instant::now();
-        for (at, worth, rate, bound, md, _) in spots {
+        for (at, worth, rate, bound, md, id) in spots {
             let mut tq = std::time::Instant::now();
             let Some(mdef) = self.def(md) else { continue };
             if best.as_ref().is_some_and(|b| bound <= b.0) {
                 break;
             }
-            let worth_up = raid_worth(worth, &book).max(worth);
+            let worth_up = guess_worth(raid_worth(worth, &book).max(worth), worth, &at, id, &found);
             if worth_up <= least_body * worth / bound.max(f32::EPSILON) {
                 dear += 1;
                 continue;
@@ -5821,7 +5841,8 @@ impl Brain {
                 // sent for: 13 of 15 beaten where they stood, the whole army of 3 and then of 4 sent at a Construction
                 // Turret by their start on `loss=122` and `loss=98` and lost (v1a32 f=8077-12247; 2,438 metal lost for
                 // 238 by 9:00)
-                let worth_b = raid_worth(worth, &book);
+                // - and one only guessed held by what the side's raids found at that very spot (`guess_worth`)
+                let worth_b = guess_worth(raid_worth(worth, &book), worth, &at, id, &found);
                 let loss_b = (loss * (book[3] + loss) / (book[2] + loss).max(f32::EPSILON)).min(party_m.max(loss));
                 // and what its members are worth in the body meanwhile, as a post is charged (`in_body`): free, a party
                 // of one went out on `v=0.1` for a worth of 16 (v1a32 replayed f=12187), 51% of the army away at the mean
@@ -5947,6 +5968,7 @@ impl Brain {
                 self.due.push(super::Due::Jams);
                 self.army.raid_open = Some((weighed.0, weighed.1, party.clone()));
                 self.army.raid_prey = at_spot(at).map(|b| b.0);
+                self.army.raid_guess = self.army.raid_prey.is_none().then_some(at);
                 self.army.raid_leg = first;
                 self.army.raid_legs = legs;
                 self.army.raid_sent = f;
@@ -12004,6 +12026,17 @@ fn raid_worth(worth: f32, book: &[f32; 4]) -> f32 {
     worth * (book[1] + worth) / (book[0] + worth).max(f32::EPSILON)
 }
 
+/// What a raid at `at`, forecast to take `worth` and priced `priced` by the side's book, is worth once what the side's raids
+/// found at that very spot is counted: a spot only guessed held (`id` below 0) is priced by how often it was, this
+/// forecast one more outcome beside those. Their claims are forecast anew after every look, so a spot by our own home
+/// was guessed held again each time enough seconds had passed: of 670 raids of v1a148 to v1a158, 350 went back to a spot
+/// on our half where the last had found nothing, and 337 of those found nothing again. A building of theirs we know
+/// there is no guess, and keeps its price
+fn guess_worth(priced: f32, worth: f32, at: &Vec3, id: i32, found: &super::team::RaidSpots) -> f32 {
+    let own = found.get(&super::team::spot_key(at)).filter(|_| id < 0).copied().unwrap_or_default();
+    priced * (own[1] + worth) / (own[0] + worth).max(f32::EPSILON)
+}
+
 /// The hunters a defence may call off, in the order it takes them: (unit, raider, walk (s), metal) in `on`, each back with its
 /// walk, metal and what its going costs. A hunt is sent with the fewest that win, so the first hunter taken costs all the hunt
 /// was told to gain (`gain`) and the rest of it nothing more; one of `off`, called off already, costs nothing. The hunts that
@@ -12315,6 +12348,30 @@ mod hunt_tests {
         assert_eq!(raid_worth(154.0, &book(0)), ours);
         forget();
         assert_eq!(raid_worth(154.0, &book(0)), 154.0);
+    }
+    /// v1a158: 51 of 55 raids went to a guessed spot on our own half, most where one had just found nothing. A spot a raid of
+    /// the side found empty is worth less to the next; one found held is not, nor is another spot, nor the same spot once
+    /// a building of theirs is known on it, nor the other side's price
+    #[test]
+    fn a_guessed_spot_found_empty_is_priced_down_for_the_side() {
+        use crate::brain::team::{forget, guess_ended, guesses, raid_ended, raids_ended};
+        let v = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
+        let (home, theirs) = (v(608.0, 704.0), v(7000.0, 704.0));
+        forget();
+        for _ in 0..3 {
+            raid_ended(0, [240.0, 0.0, 2.0, 0.0]);
+            guess_ended(0, &home, 240.0, false);
+        }
+        raid_ended(0, [240.0, 240.0, 2.0, 0.0]);
+        guess_ended(0, &theirs, 240.0, true);
+        let ours = guesses(&raids_ended(0));
+        assert_eq!(guess_worth(100.0, 240.0, &home, -1, &ours), 25.0);
+        assert_eq!(guess_worth(100.0, 240.0, &theirs, -2, &ours), 100.0);
+        assert_eq!(guess_worth(100.0, 240.0, &v(608.0, 1700.0), -3, &ours), 100.0);
+        assert_eq!(guess_worth(100.0, 240.0, &home, 31, &ours), 100.0);
+        assert_eq!(guess_worth(100.0, 240.0, &home, -1, &guesses(&raids_ended(1))), 100.0);
+        forget();
+        assert!(guesses(&raids_ended(0)).is_empty());
     }
 
     /// v1a150: hunters walked through a force we knew of and that no price held. A foe whose guns cover the way of any of them
