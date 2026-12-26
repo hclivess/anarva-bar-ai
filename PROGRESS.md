@@ -7,6 +7,62 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: the first game with one leader (v1a157) lost at 39:38; every raid now ends in the raids' book
+
+**v1a157** (Angel Crossing, 4 Armada v 4 Cortex BARb hard_aggressive, 1a3bea8, one leader for the side): LOST at 39:38. Page:
+[v1a157.md](docs/spectator/v1a157.md). The longest of our 4v4s there (18:15 to 33:28 before). One game on other code than
+those, so no verdict on the mode: at least 4 of each on one version first.
+
+- Better than the four-team games there: the one advanced lab done at 5:07 (7:48-13:10, or never), 23 extractors upgraded
+  from 8:21 on (0-8), the first Commander lost at 28:45 (8:47-17:36).
+- Worse: the givers' stores were empty by 0:30-1:20, into a full store. 1,921 metal lay unspent at 2:00, with 5 extractors
+  against 9 in v1a154. 716,751 energy was thrown away while metal was short. Engine questions 1.11M a game minute on average, over the
+  limit (35,000) in all 39 minutes.
+- The largest faults, by metal lost: fighters 102,174 (level at 28:00 in all, 36,646 v 39,428, but 44 of our 49 stood at home);
+  buildings about 43,000, two Titans killing 28,610 of all kinds while 3,673-5,237 metal lay unspent; constructors 24,355 (all 114);
+  extractors about 16,900 (one site ordered 7 times); Commanders 10,800.
+
+**Raids: every one ends in the book, by what became of its target.** Two faults, both in the open list of army.md:
+
+- A party that died to the last unit was never booked: a death takes the unit off the list of raiders at once, and "the party is
+  dead" asked that list. In v1a150, 152 and 154-157, 414 were sent, 386 booked, and that end was logged 0 times. The open forecast
+  is asked now.
+- A killed extractor's spot reads as empty, so 31 of 46 kills were booked as nothing taken (sims cor_n59_0-7). A raid now took
+  its building where that building is gone from what we know of theirs.
+- Forecast: lone raiders that die make the side's next raid worth less, kills make it worth more; which weighs more isn't known.
+- Not told apart: a building an ally destroyed while our raid walked there counts as taken by the raid.
+- Test `a_raid_is_closed_by_what_it_was_sent_at`. Not run: the whole tests, the gate, perf_check, a replay.
+
+## 2026-12-26: v1a156 lost at 49:58; calling hunters off isn't what kills them; the network desync
+
+**v1a156** (Pinewood Derby, 4 Legion v 4 Cortex BARb hard_aggressive, 6121ac6): LOST at 49:58, the longest of nine games
+there. Page: [v1a156.md](docs/spectator/v1a156.md). Lost 139,440 metal, killed 68,042. Extractors 8-9 v 9 to 18:00, 5 v 10
+at 28:00; 6 upgrades, the first at 16:10.
+
+- The largest faults, by metal lost: fighters dying between orders 46,955 (364 of 605 within 60 s of a hunt's end); buildings
+  36,983 (55 of 232 posts got nobody); builders 21,970 (all 116; walks told 51 deaths, 74 came); Commanders 10,800;
+  extra advanced labs and a store nobody could spend, about 6,100.
+- Raids priced by the side's book (6121ac6): 12 sent; the later ones were priced lower, none of the first four was. Five
+  lone raiders died without reaching the book: "the party is dead" was never logged. Open. One game, no verdict.
+
+**Disproved: hunts called off for a defence are what kills the hunters** (v1a152-155). Of hunters called off, 12-21% were
+dead within 60 s; of hunters left on the hunt, 19-21% (1,946 of 10,086 in the first 5 s of it). About one hunter in five
+dies within a minute either way; that is the open question.
+
+**The network desync** (owner: "the desync is caused by the churn ... that's where your pathing may actually diverge from
+the game state ... fix it in the engine and open a pull request"). An AI runs on one computer only; its orders reach all,
+its path questions run only there. Nothing they touch may reach the game's own state.
+
+- The engine had such faults and fixed them: RecoilEngine #2279, #2691 and #3666 (October 2026: path questions from outside
+  get a registry of their own).
+- The engine we play, 2026.09.03, **has** #3666: its `PathManager.cpp` is the same as the source read here. That it was
+  older, as told in chat first, was wrong.
+- Read so far, no fault found: units' path requests share their id numbers with an AI's questions, so ids differ between
+  computers, but nothing read so far is ordered by them.
+- The one log here with "Sync error" (5 November 2026) is from before this AI existed.
+- The test: a recorded game holds the live game's checksums (one each 60 frames), and its replay runs without the AI's
+  questions. If the questions change the game, the replay's checksums differ (`[DESYNC WARNING] checksum`). It is running.
+
 ## 2026-12-26: a test game with one leader for the side; what cost v1a155
 
 **The owner's idea** (2026-12-26): "give ... every commander ... to one player, and all the resources ... have one dominant

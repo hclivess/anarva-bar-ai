@@ -657,9 +657,9 @@ v     = (worth - loss - held) / the slowest member's trip
 
 The book is the forecast set against what happened: this party's forecast counts as one more outcome beside the ended
 parties' of the whole side (`team::raids_ended`), so with none ended it stands as it is. Each end logs `[ANV-RAIDB] f= party of n weighed worth= loss=: took= lost=;
-all so far worth= took= loss= lost=`. **Open faults of the book** (sims cor_n59_0-7): a party that died to the last unit
-never ends in it (51 of 178; the gate `unclosed` names it), and 31 of 46 kills count as nothing taken, because a killed
-extractor is already gone from what we know of theirs. The fix of both lost games: raid-model.md. The sent line shows both (`worth=weighed/forecast loss=weighed/forecast held=`).
+all so far worth= took= loss= lost=`. A raid took its worth where the building it was sent at, or found at a guessed spot,
+is gone from what we know of theirs (`Army::raid_took`), whatever ended it. A party that died to the last unit is closed by its
+open forecast (until 2026-12-26 neither held: 51 of 178 never ended in the book, 31 of 46 kills counted as nothing taken, sims cor_n59_0-7). The fix of both lost games: raid-model.md. The sent line shows both (`worth=weighed/forecast loss=weighed/forecast held=`).
 Before the book and `held`: 15 parties in v1a32, 13 beaten where they stood, 51% of the army away at the mean; replayed
 with them, 2 parties.
 

@@ -281,6 +281,8 @@ pub struct Army {
     pub raid_sent: i32,
     /// the party out as it was sent: the worth and the loss it was weighed at, and each member with its value
     pub raid_open: Option<(f32, f32, Vec<(i32, f32)>)>,
+    /// the building of theirs the party was sent at, where one was known there (none: a spot guessed)
+    pub raid_prey: Option<i32>,
     /// the highest chance of being beaten the party out has gone on against (0 when sent): each higher one is logged once
     pub raid_dared: f32,
     /// what the parties ended so far were weighed at against what they did: worth forecast, worth taken (the target
@@ -371,6 +373,11 @@ impl Army {
         self.hunt.remove(&u);
         self.raid.remove(&u);
         self.escort.remove(&u);
+    }
+    /// Whether the raid out took what it was sent for: the building it was sent at, or found at a guessed spot, is no
+    /// longer known (`known`). A guessed spot where none was ever seen took nothing.
+    fn raid_took(&self, known: impl Fn(i32) -> bool) -> bool {
+        self.raid_prey.is_some_and(|e| !known(e))
     }
     /// Whether unit `u` is one of the army's members.
     pub fn has(&self, u: i32) -> bool {
@@ -5361,6 +5368,8 @@ impl Brain {
             match why {
                 None => {
                     self.army.raid = alive;
+                    // what a guessed spot turned out to hold: the raid is closed against it (`raid_took`)
+                    self.army.raid_prey = self.army.raid_prey.or(target.map(|t| t.0));
                     // at a building of theirs: each member fires on it; on the way, walked (never an attack-move)
                     // the members the raid commands now: one in contact is micro's till it ends (`Brain::commander`)
                     let own: Vec<_> = party.iter().copied().filter(|m| self.commander(m.0) == "raid").collect();
@@ -5398,7 +5407,10 @@ impl Brain {
                             .join(","),
                         (f - self.army.raid_sent) as f32 / FPS
                     ));
-                    self.raid_close(g, !beaten && !empty);
+                    // by the building itself, not by the reason: a killed one is gone from what we know of theirs, so its
+                    // spot read as empty and 31 of 46 kills were booked as nothing taken (sims cor_n59_0-7)
+                    let taken = self.army.raid_took(|e| self.world.enemies.contains_key(&e));
+                    self.raid_close(g, taken);
                     self.army.raid.clear();
                     self.army.raid_key = None;
                     self.army.raid_leg = None;
@@ -5409,9 +5421,12 @@ impl Brain {
                     // weighed again from here with the same members
                 }
             }
-        } else if !self.army.raid.is_empty() {
-            g.log(&format!("[ANV-RAIDP] f={f} end: the party is dead"));
-            self.raid_close(g, false);
+        } else if self.army.raid_open.is_some() {
+            let taken = self.army.raid_took(|e| self.world.enemies.contains_key(&e));
+            // nobody of the party sent is left: booked by its open forecast, as each death already took its unit off
+            // `army.raid` (`Army::leave`); asked of that list, no dead party was ever booked (v1a150-157: 28 of 414)
+            g.log(&format!("[ANV-RAIDP] f={f} end: the party is dead, its target {}", if taken { "gone" } else { "not taken" }));
+            self.raid_close(g, taken);
             self.army.raid.clear();
             self.army.raid_key = None;
             self.army.raid_leg = None;
@@ -5889,6 +5904,7 @@ impl Brain {
                 // members left the body: a jammer walking with one goes back to the body (`jams_join`)
                 self.due.push(super::Due::Jams);
                 self.army.raid_open = Some((weighed.0, weighed.1, party.clone()));
+                self.army.raid_prey = at_spot(at).map(|b| b.0);
                 self.army.raid_leg = first;
                 self.army.raid_legs = legs;
                 self.army.raid_sent = f;
@@ -12208,6 +12224,22 @@ fn at_share(saved: f32, fight: f32, away: f32, share: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod hunt_tests {
+    /// v1a156: 5 of 12 raids, all lone raiders that died, never reached the raids' book, as a death empties the list of
+    /// raiders before the raid is looked at: the open forecast tells that one was out. And 31 of 46 kills were booked as
+    /// nothing taken (sims cor_n59_0-7): a raid took its building where that is gone, not where it stands or none was seen
+    #[test]
+    fn a_raid_is_closed_by_what_it_was_sent_at() {
+        let mut army = Army::default();
+        army.raid.insert(7, Vec3::new(1.0, 0.0, 1.0));
+        army.raid_open = Some((133.0, 0.0, vec![(7, 60.0)]));
+        army.leave(7);
+        assert!(army.raid.is_empty());
+        assert!(army.raid_open.is_some());
+        assert!(!army.raid_took(|_| false));
+        army.raid_prey = Some(31);
+        assert!(army.raid_took(|e| e != 31));
+        assert!(!army.raid_took(|e| e == 31));
+    }
     /// v1a154: T3 sent a lone Blitz at an extractor at 2:58 for its full worth, as each team did its first, whatever its
     /// allies' raids had brought. A raid is priced by what the whole side's did; one of a side whose raids took what they
     /// were sent for keeps its worth, and the other side's raids say nothing about ours
