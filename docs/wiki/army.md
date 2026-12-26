@@ -583,6 +583,11 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
   attack order on the raider (`chase_unit`, mod.rs), which follows it while it is in sight or on radar. Moved to where the
   raider stood, three Pawns took seven orders each after one Grunt (sim idle20 f=15277-15997, the churn stop at 8:53).
 
+**Going in together** (`waits_for`). Hunters of a raider with armed company, or one that beats each of them alone, wait
+for the one with the longest walk by guarding it (`[ANV-REST] ... the last of the hunt`). Only those the foes' fire
+reaches within an order's hold (10 s) wait; farther off they walk on, and nobody waits for a hunter itself held on a
+guard (v1a139 T1 stood two minutes while two allies' bases fell).
+
 ## Raiding party (`raid_party`, army.rs:1662)
 
 A few fast members raid their extractors while the body holds, as a player does. Before, a raid was the whole army or

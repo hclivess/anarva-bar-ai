@@ -7,6 +7,34 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a140 lost at 22:59; hunters far from the foe no longer turn back to guard the last one
+
+**v1a140** (4 Cortex, Salt Reef, against 4 Armada `hard_aggressive`, 4b7634c): LOST at 22:59, the 45th 4v4 lost of 45.
+From the spectator ([v1a140.md](docs/spectator/v1a140.md)), not all checked again:
+- extractors ours/theirs 41/35 at 8:00, 25/58 at 14:00, 3/63 at 20:00; two advanced extractors built, both lost;
+- lost 75,257, killed 24,508. Fighters traded evenly (23,218 for 23,578); the rest was buildings, builders, Commanders;
+- largest faults: bases taken in turn beside allied armies (25,777), builders kept at work till dead (16,455),
+  Commanders with their blasts (13,030), hunts at poor odds (11,081), extractors not held (5,450);
+- 26 metal gifts (2,179). No full store stood beside an empty ally before 21:50, so the game does not test 4b7634c.
+
+**Found, the hunters' wait.** Every hunter of a raider with company guarded the one with the longest walk, from any
+distance. v1a139 T1 f=49500-52900: 30-95 hunters 10-36 s from raiders in T2's base stood at (1350-1950,1700-2460) for
+two minutes while T2's and T3's bases fell. Guard orders a game: 6,754 / 4,154 / 4,499 / 3,916 / 12,604 / 5,163
+(v1a134, 136-140). About half of T1's (2,819 of 5,392) were on a hunter itself told to guard under 10 s before.
+
+**How much it explains.** Ground won towards a raider over 700 off in 10 s, guards against walkers: v1a139 T0 36 v 112,
+v1a137 T0 161 v 213, v1a136 T0 178 v 250. But v1a139 T1 11 v -7, and there 60% of the walkers moved under 100 against 44%
+of the guards. So the wait slows hunters and is **not** the whole reason that army stood; the rest is open.
+
+**Disproved:** orders called off before arrival hold the army in place (stuck 54% also where the order stood 10 s).
+
+**Changed** (`waits_for`, army.rs): only hunters their fire reaches within an order's hold (10 s) wait; the others walk
+on. The one waited for is one free to walk. The opposite, hunters going in one by one near the foe (sims ht0,
+seed_od21_1), still wait. Judge it by the guard count and the share of far hunters that move.
+
+**Owner, 2026-12-26:** "you cannot send units in front of the constructors to protect?" and "guarding chokepoints is done
+with a line of units". Neither exists in the code; both are in issue 156 as priorities.
+
 ## 2026-12-26: v1a139 lost at 33:28; a team whose builders have no plan offers what its forecast never touches
 
 **v1a139** (4 Armada, Angel Crossing against 4 Cortex BARb hard_aggressive, d7b3ac1): **lost**, 44 of 44 4v4s. The longest

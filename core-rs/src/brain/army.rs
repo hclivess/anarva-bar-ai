@@ -4742,6 +4742,9 @@ impl Brain {
         // Storms with it at f=17760 and died within 4 s while the rest stood 650-700 off, and the six that went in at
         // f=18000 died too, no Thug killed (sim ht0 f=17197-18150). As the raid party gathers (`raid_gather`), each
         // hunter of such a raider but the one with the longest walk to it guards that one and goes in with it
+        // - near the foe only (`waits_for`): farther off than an order stands it walks on. Told to from anywhere, the front of
+        // 85 hunters 18 s from their raider turned back round its own tail: a body of 30-95 stood at (1350-1830,1780-2460)
+        // for two minutes while T2's and T3's bases fell 10-36 s away (v1a139 T1 f=49500-52900)
         let tick = (2 * super::SLOW) as f32 / FPS;
         let mut with: BTreeMap<i32, i32> = BTreeMap::new();
         {
@@ -4774,17 +4777,36 @@ impl Brain {
                     self.world.own.get(&u).map_or(0.0, |o| self.def(o.def).map_or(0.0, |d| self.walk_own(d, o.pos, rp, d.range_ground)))
                 };
                 let walks: Vec<(i32, f32)> = us.iter().map(|&u| (u, left(u))).collect();
-                let Some(&(last, _)) = walks.iter().max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))) else { continue };
+                // how far from the raider the farthest of its fight fires: a hunter nearer than that is shot at
+                let brink = self
+                    .world
+                    .enemies
+                    .values()
+                    .filter(|o| o.los || o.radar)
+                    .filter_map(|o| self.def(o.def).filter(|d| d.is_armed()).map(|d| (o.pos.d2(&rp), self.world.reach(o.id, d), d.speed * tick)))
+                    .filter(|&(gap, reach, step)| gap <= reach + step)
+                    .fold(0.0f32, |m, (gap, reach, _)| m.max(gap + reach));
+                let far: Vec<Hunter> = walks
+                    .iter()
+                    .filter_map(|&(u, left)| {
+                        let d = self.world.own.get(&u).and_then(|o| self.def(o.def))?;
+                        // along: `left` is its walk over the ground to its own range; where they outreach it, the end of
+                        // that walk is under fire
+                        let secs = left - (brink - d.range_ground).max(0.0) / d.speed.max(1.0);
+                        Some(Hunter { id: u, left, secs, held: self.army.hunt_guard.contains_key(&u) && self.order_stands(g, u) })
+                    })
+                    .collect();
+                let Some((last, wait)) = waits_for(&far, REDECIDE_FRAMES as f32 / FPS) else { continue };
                 // the last one in reach already: none is behind it, all go. One already guarding a hunter of the same
                 // raider still on its way keeps it: the last changes as they walk, and each change was a new order
                 // (sim hv0: 3,865 guards given in a game)
                 let on_way = |m: i32| walks.iter().any(|x| x.0 == m && x.1 > 0.0);
-                for &(u, _) in walks.iter().filter(|x| x.0 != last && x.1 > 0.0) {
+                for &u in &wait {
                     let kept = self.army.hunt_guard.get(&u).copied().filter(|&m| m != u && us.contains(&m) && on_way(m));
                     with.insert(u, kept.unwrap_or(last));
                 }
                 // a ring of kept guards (each following another, none walking) stands still: its members guard the last
-                let ring: Vec<i32> = us
+                let ring: Vec<i32> = wait
                     .iter()
                     .copied()
                     .filter(|&u| {
@@ -11632,6 +11654,24 @@ fn counted(foes: impl Iterator<Item = (i32, f32, f32, f32)>) -> BTreeSet<i32> {
     foes.filter(|&(_, gap, near, unsure)| in_pack(gap, near, unsure) >= 1.0).map(|x| x.0).collect()
 }
 
+/// A hunter of a raider met in a fight, as `waits_for` reads it: the seconds `left` to its own range of the raider, the
+/// `secs` until their fire reaches it, and whether it is `held` on a guard younger than an order's hold
+struct Hunter {
+    id: i32,
+    left: f32,
+    secs: f32,
+    held: bool,
+}
+
+/// The hunter the others go in with, and those that wait for it. It is the one with the longest walk of those free to
+/// take a walk: one still held on a guard goes nowhere, and half the guards of v1a139 T1 were on such a one. Only those
+/// their fire reaches within `stand`, the seconds an order holds, wait: one farther off can be told again before it is
+/// shot at, so it walks on
+fn waits_for(us: &[Hunter], stand: f32) -> Option<(i32, Vec<i32>)> {
+    let last = us.iter().max_by(|a, b| b.held.cmp(&a.held).then(a.left.total_cmp(&b.left)).then(b.id.cmp(&a.id)))?.id;
+    Some((last, us.iter().filter(|x| x.id != last && x.left > 0.0 && x.secs <= stand).map(|x| x.id).collect()))
+}
+
 /// Whether a hunt under way stands as it was weighed. With nothing new to it, it does. News waits until the hunt is
 /// `REDECIDE_FRAMES` old (owner, 2026-12-11: "you are allowed to redecide every 10 seconds max"), unless it changes the
 /// hunt's own fight: one of its hunters died (`lost`), or a foe it was not weighed with is in the fight by the test it was weighed by (`in_pack`).
@@ -11876,6 +11916,34 @@ fn at_share(saved: f32, fight: f32, away: f32, share: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod hunt_tests {
+    /// A hunter for `waits_for`
+    fn hunter(id: i32, left: f32, secs: f32, held: bool) -> Hunter {
+        Hunter { id, left, secs, held }
+    }
+
+    /// v1a139 T1 f=49747-50385: hunters 18 s from their raider were told to guard the rearmost and turned back round their
+    /// own tail while two allies' bases fell. That far off they walk on
+    #[test]
+    fn hunters_far_from_the_foe_walk_on() {
+        let us = [hunter(1, 18.0, 15.0, false), hunter(2, 20.0, 17.0, false), hunter(3, 30.0, 27.0, false)];
+        assert_eq!(waits_for(&us, 10.0), Some((3, vec![])));
+    }
+
+    /// v1a139 T1: half the guards were on a hunter itself held on a guard, so neither walked
+    #[test]
+    fn no_hunter_waits_for_one_that_is_held() {
+        let us = [hunter(1, 8.0, 5.0, false), hunter(2, 20.0, 17.0, false), hunter(3, 30.0, 27.0, true)];
+        assert_eq!(waits_for(&us, 10.0), Some((2, vec![1])));
+    }
+
+    /// The opposite, sims ht0 f=17197-18150 and seed_od21_1 f=33120-36540: hunters that went in as each came died one by
+    /// one. Near the foe they still wait for the last, and one in reach already fights
+    #[test]
+    fn hunters_near_the_foe_go_in_together() {
+        let us = [hunter(1, 0.0, -3.0, false), hunter(2, 5.0, 2.0, false), hunter(3, 9.0, 6.0, false), hunter(4, 25.0, 22.0, false)];
+        assert_eq!(waits_for(&us, 10.0), Some((4, vec![2, 3])));
+    }
+
     /// v1a131: a raider was told to deny every spot of the map's half, under anyone's extractor or none. It denies the free
     /// ones in its reach (rs108: two Grunts held our constructors off our spots for minutes), none that is far or taken
     #[test]
