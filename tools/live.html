@@ -692,7 +692,7 @@ function timeline(){const W=1200,L=150,R=10,LH=30,T0=6,lanes=['Labs made','Built
  A.forEach((a,i)=>{const t2=i+1<A.length?A[i+1][0]:a[0]+1;g+=`<rect x=${x(a[0])} y=${y(3)+5} width=${Math.max(1.5,x(t2)-x(a[0]))} height=${LH-10} fill="${rest(st,a[1])}" ${U(`<b>${mm(a[0])}</b> army: ${esc(a[1])}, ${plural(a[4],'unit')}<br>strength ours ${fmt(a[5])}, theirs as we thought ${fmt(a[6])}`)} />`});
  for(const [t] of D.scouts||[])g+=`<circle cx=${x(t)} cy=${y(4)+LH/2} r=4.5 fill="var(--c3)" stroke="var(--card)" stroke-width=1.5 ${U(`<b>${mm(t)}</b> scout sent`)} />`;
  g+=timeTicks(x,END,Hh-5,10);const lg=(l,t,f)=>l.map((k,i)=>sw(C(i),t+(f?f(k):k))).join('');
- return wide('Every decision',D.anarvas>1?`Logged by the ${D.anarvas} Anarva AIs together; the log doesn't tell them apart.`:'Point at a mark for what was decided.',lg(roles,'lab: ')+lg(kinds,'builders: ',k=>JOBN[k]||k)+lg(st,'army: '),inTime(W,Hh,L,W-L-R,END,T0,Hh-28,g,'Every decision'))}
+ return wide('Every decision','Point at a mark for what was decided.',lg(roles,'lab: ')+lg(kinds,'builders: ',k=>JOBN[k]||k)+lg(st,'army: '),inTime(W,Hh,L,W-L-R,END,T0,Hh-28,g,'Every decision'))}
 // tier advancement (owner, 2026-12-08: "make a chart on tier advancement (t2, t3) and first unit popped of that type (same
 // chart)"): a lane a side and a same-map 1v1 winner; square the first lab of that tech, circle its first unit
 function tierChart(){const X=D.tiers||{},[WT,which]=D.wtiers||[[],''],lanes=[['us',NM.us,X.us||[],null],['them',NM.them,X.them||[],null]].concat(WT.map(w=>['w',w[1],w[3],w[2]])),tmax=Math.max(END,...WT.map(w=>w[2]));
@@ -727,6 +727,10 @@ function circuit(){const S=D.stances;if(!S||!S.tree||!S.tree.length)return '';co
    g+=`<rect x=${X2} y=${ly} width=${NW} height=${lh} fill="${c}" fill-opacity=${z.r?1:.45} /><text x=${X2+NW+6} y=${ly+Math.max(lh,9)/2+4} style="font-size:11.5px;fill:${z.r?'var(--fg)':'var(--mut)'}">${esc(leaf(z.n))} <tspan class=ax>${z.c.toLocaleString('en')}</tspan></text>`;ly+=Math.max(lh,13)}
   y=Math.max(y+Hp,ly,by+brs.length*3)+18});
  return wide(`The decision tree as taken, up to ${mm(t1)}`,'From each part of the AI to the branch it took to the outcome. A link is as wide as the times it was taken; solid ones were taken in the last 30 seconds.','',`<svg viewBox="0 0 ${W} ${y}" role=img aria-label="Decision tree">${g}</svg>`)}
+// one of our teams at a time in what they decided: their lines, mixed, read as one player changing its mind (`D.own`)
+const teamOf=()=>{const T=Object.keys(D.own||{}),k=store.get('team','');return T.includes(k)?k:T[0]};
+const teamPick=(note='')=>{const T=Object.keys(D.own||{});return T.length<2?'':`<p class=teams>Decided by ${T.map(k=>`<button data-team="${k}" aria-pressed=${k===teamOf()}>team ${k}</button>`).join(' ')} ${note}</p>`};
+const asTeam=f=>()=>{const o=(D.own||{})[teamOf()];if(!o)return f();const was=D;D={...D,...o,stances:{...D.stances,...o.stances}};try{return f()}finally{D=was}};
 function decisionsView(){const A=(D.armyd||[]).filter((_,i,a)=>a.length<300||i%Math.ceil(a.length/300)==0),kinds=cats((D.picks||[]).map(p=>p[1])),mk=cats((D.fac||[]).map(f=>f[1]));
  return `<div class=charts>${stanceChart()}${timeline()}${tierChart()}${dmgChart()}${circuit()}${line('Army strength weighed','Fire power times health, square-rooted, at each army decision.',[{n:'ours',c:'var(--us)',pts:A.map(a=>[a[0],a[5]])},{n:NM.them+', as we thought',c:'var(--them)',pts:A.map(a=>[a[0],a[6]])}])}${bars("Builders' choices",'The job each builder decision valued best, by minute.',perMinute(D.picks||[],p=>p[1]),kinds,k=>JOBN[k]||k)}${bars('Units ordered from the labs','By minute.',perMinute(D.fac||[],f=>mk.includes(f[1])?f[1]:'other'),mk.length<8?mk.concat((D.fac||[]).some(f=>!mk.includes(f[1]))?['other']:[]):mk,nameOf)}</div>`}
 // what the issues opened by hand ask for (#145 extractor upgrades and tech 2, #125 spots, turrets, defences, #48 scouting,
@@ -817,17 +821,17 @@ const failed=()=>((D.gates||{}).rows||[]).filter(r=>r.result==='fail').length;
 const FOLDS=[['wrong','What is wrong',()=>(D.flags||[]).length?plural(D.flags.length,'thing')+' flagged against the truth or the winners on this map':'nothing flagged',wrongView],
  ['gates','Gates and version',()=>[(D.version||{}).version?`version ${D.version.version}, ${vgames(D.version)}`:'',((D.gates||{}).rows||[]).length?plural(failed(),'gate')+' failed':(D.gates||{}).judging?'judging now':''].filter(Boolean).join('; '),gatesView],
  ['stats','More figures',()=>'stores, build power, damage by weapon, area covered, sight, totals',statsView],
- ['dec','What Anarva decided',()=>'stances, every decision, tech, damage by unit type, the decision tree',decisionsView,1],
+ ['dec','What Anarva decided',()=>'stances, every decision, tech, damage by unit type, the decision tree',()=>teamPick("The army's metal, the damage by unit type and the decision tree are the whole side's.")+asTeam(decisionsView)(),1],
  ['iss','What the issues ask for',()=>plural((D.issues||[]).length,'issue')+' measured on this game',issuesView],
  ['notes','Notes on this game',()=>{const N=D.notes||{};return [N.spectator&&"the spectator's",N.ours&&'ours'].filter(Boolean).join(' and ')||'none yet'},notesView],
  ['churn','Churn',()=>{const A=D.asks||[];return (A.length?fmt(Math.round(A.reduce((s,a)=>s+a[1],0)/A.length))+' questions a minute on average, '+fmt(Math.max(...A.map(a=>a[1])))+' in the worst; ':'')+'orders, plans and decisions made again, by minute'},churnView],
  ['eng','Work for the engine',()=>'events, thinking time, energy use, wind',engineView],
- ['chk','Checks minute by minute',()=>plural((D.checkrows||[]).length,'minute'),checksView],
+ ['chk','Checks minute by minute',()=>plural(new Set((D.checkrows||[]).map(r=>r.t)).size,'minute'),()=>teamPick()+asTeam(checksView)()],
  ['logs','Logs and tools',()=>'every part\'s log lines and every tool\'s output',logsView]];
 $('#folds').innerHTML=FOLDS.map(([id,n])=>`<details class=fold id="f-${id}" data-d="f-${id}" ${isOpen('f-'+id)?'open':''}><summary><h2>${n}</h2><p></p></summary><div class=body></div></details>`).join('');
 function renderFolds(timeOnly){if(!D)return;for(const [id,,sum,view,timed] of FOLDS){const d=$('#f-'+id),b=d.querySelector('.body');if(!timeOnly)put(d.querySelector('p'),esc(sum()));if(!d.open){put(b,'');continue}if(timeOnly&&!timed)continue;
   try{put(b,view())}catch(e){console.error(e);put(b,`<p class=bad>This part could not be drawn: ${esc(e.message)}</p>`)}}cursor()}
-$('#folds').addEventListener('click',e=>{const g=e.target.closest('[data-tag]'),a=e.target.closest('[data-act]');if(g)openLog(g.dataset.tag);else if(a){ALLF=!ALLF;renderFolds()}});
+$('#folds').addEventListener('click',e=>{const g=e.target.closest('[data-tag]'),a=e.target.closest('[data-act]'),w=e.target.closest('[data-team]');if(w){store.set('team',w.dataset.team);renderFolds()}else if(g)openLog(g.dataset.tag);else if(a){ALLF=!ALLF;renderFolds()}});
 
 // ---------- the player ----------
 // The tide of the game is its time line: our share of both sides' metal income and army, so the whole game's lead is seen

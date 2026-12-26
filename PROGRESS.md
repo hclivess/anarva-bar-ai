@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: the page tells our teams' decisions apart
+
+Four teams of ours write into one log. The page read it as one player: a raid's sending was closed by the next end of *any*
+team's raid, "Checks minute by minute" had four unnamed columns a minute, and the timeline said the log doesn't tell the
+teams apart, though every line is signed `@tN`. Now each team's lines are read alone (`Own`, `owns`, `decided` in
+tools/live.py), the page has buttons to choose the team, and the flags from these lines name it.
+
+- **Expected and disproved:** that the mixed flags were false. They were near the truth. v1a165, mixed / by team 0-3: short
+  of something 63% / 61, 67, 72, 72%; held home while larger 9:55 / 10:23, 13:20, 9:12, 7:10; raid parties beaten 7 of 49 /
+  3 of 12, 1 of 10, 0 of 8, 4 of 19. An army line says itself whether it changed (`kept`), so mixing did not spoil that.
+- Held by `test_what_each_team_decided_is_told_apart` (fails on the code before; one team alone reads as before).
+- Still the side's: the decision tree (438,275 rows), builders' retreats, the marks on the map. Still one player for four:
+  the stop gate for the opening (`tools/stop_gates.py`, `opening`).
+- Not run: the whole tool tests, gate.py.
+
 ## 2026-12-26: the list of what went wrong can be read again
 
 v1a165's page said "717 things flagged"; 187 of them were one fault told once a minute, 173 another told once per unit, and

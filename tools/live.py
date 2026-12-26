@@ -150,12 +150,12 @@ class Log:
         return by
 
     @staticmethod
-    def _over(text, index, tags):
+    def _over(text, index, tags, own=None):
+        end = "" if own is None else f"@t{own}"
         if not tags:
-            return text
-        if len(tags) == 1:
-            return "\n".join(ln for _, ln in index.get(tags[0], ()))
-        return "\n".join(ln for _, ln in sorted(x for t in tags for x in index.get(t, ())))
+            return text if own is None else "\n".join(ln for ln in text.split("\n") if ln.endswith(end))
+        rows = index.get(tags[0], ()) if len(tags) == 1 else sorted(x for t in tags for x in index.get(t, ()))
+        return "\n".join(ln for _, ln in rows if ln.endswith(end))
 
     @staticmethod
     def _match(rx, text):
@@ -176,8 +176,8 @@ class Log:
     def _add(self, text):
         index = self._split(text)
         self._count(index)
-        for (pat, tags), rows in self.found.items():
-            rows += self._match(re.compile(pat), self._over(text, index, tags))
+        for (pat, tags, own), rows in self.found.items():
+            rows += self._match(re.compile(pat), self._over(text, index, tags, own))
         return index
 
     def feed(self):
@@ -196,21 +196,33 @@ class Log:
         if self.tail:
             self.fresh = self.index = None
 
-    def all(self, pat, *tags):
-        k = (pat, tags)
+    def all(self, pat, *tags, own=None):
+        k = (pat, tags, own)
         if k not in self.found:
             text, index = self.fresh, self.index if self.fresh is not None else None
             if text is None:  # asked for the first time after the log was read: once from its start to where it was read
                 with open(self.tail.path, "rb") as fh:
                     text = fh.read(self.tail.pos).decode("utf-8", "replace").replace("\r\n", "\n")
                 index = self._split(text) if tags else {}
-            self.found[k] = self._match(re.compile(pat), self._over(text, index, tags))
+            self.found[k] = self._match(re.compile(pat), self._over(text, index, tags, own))
         return self.found[k]
+
+
+class Own:
+    """The log of one of our teams: only the lines it signed (`@tN` at their end). Our teams write into one log, line by
+    line; what pairs a line with the next one (a raid's sending with its end, a stance with the one after it) paired the
+    lines of different teams (v1a165, 2026-12-26)."""
+
+    def __init__(self, log, team):
+        self.log, self.team = log, team
+
+    def all(self, pat, *tags):
+        return self.log.all(pat, *tags, own=self.team)
 
 
 def as_log(x):
     """A view's log: the game's own, or one made from a text given whole (the tools and tests that hold one)."""
-    return x if isinstance(x, Log) else Log(text=x or "")
+    return x if isinstance(x, (Log, Own)) else Log(text=x or "")
 
 
 class Game:
@@ -1324,6 +1336,7 @@ def _data(run):
              anarvas=n_anv, hasmap=mapfile(run) is not None, tiers=tiers(run, sd), dmg=damage(run),
              wtiers=winner_tiers(mapname(run)), topics=topics(run, sd), stances=stances(run, text, dec["names"]), tape=tape(run),
              issues=issue_view(run, text, rows, result, sd), map=mapname(run), version=None, winners=winners(run), **dec)
+    D["own"] = owns(run, text, teams, dec["names"]) if n_anv > 1 else {}
     D["deaths"] = deaths(run, sd, rows)
     D["story"] = story(run, D, D["deaths"])
     text.settle()
@@ -2695,13 +2708,20 @@ def churn(run, L, g00):
     return rows
 
 
-def decisions(run, text, cfg):
-    """Every decision Anarva logged, as series for the page: what it built, what each lab made, what the builders
-    weighed and chose, what the army did and why, where scouts went, where units fled, how long each part thought,
-    and the minute-by-minute check."""
-    L = as_log(text)
-    # a game played in memory writes no names: the unit names are the game's, the same in every run's list
-    names = namelist(os.path.join(cfg, "live_names.txt")) or all_names()
+def owns(run, text, teams, names):
+    """{team: its `decided` rows and its `stances`} for each of our teams, from the lines it signed. The decision tree
+    stays the side's, told once: it is by far the largest part (v1a165: 438,275 rows)."""
+    out = {}
+    for n in sorted(int(t) for t, v in teams.items() if (v.get("ai") or "").lower().startswith("anarv")):
+        L = Own(as_log(text), n)
+        st = stances(run, L, names)
+        out[str(n)] = dict(decided(L), stances={k: v for k, v in st.items() if k not in ("tree", "names")})
+    return out
+
+
+def decided(L):
+    """What a log's writers built, made in their labs, chose for their builders and their army, where they scouted, and
+    their minute checks: the rows the page draws as decisions. Given one team's log (`Own`), that team's alone."""
     built = [[int(t), u] for u, t in L.all(r"\[ANV\] built (\S+) t=(\d+)s", "ANV")]
     fac = [[int(f) / 30, u, r] for f, u, r in L.all(r"\[ANV-FAC\] f=(\d+) execute (\S+) (\w+)", "ANV-FAC")]
     army = []
@@ -2718,6 +2738,21 @@ def decisions(run, text, cfg):
             best = max(opts, key=lambda o: float(o[4]))
             picks.append([int(g[0]) / 30, best[0], best[1], float(best[4]), len(opts)])
     scouts = [[int(f) / 30, int(x), int(z)] for f, x, z in L.all(r"\[ANV-SCOUT\] f=(\d+) send \S+ to \((-?\d+),(-?\d+)\)", "ANV-SCOUT")]
+    checks = []
+    for g in L.all(r"\[ANV-CHECK\] t=(\d+)m ([^\n]*)", "ANV-CHECK"):
+        k = kv(g[1])
+        k["t"] = int(g[0])
+        checks.append(k)
+    return {"built": built, "fac": fac, "armyd": army, "picks": picks, "scouts": scouts, "checkrows": checks}
+
+
+def decisions(run, text, cfg):
+    """Every decision Anarva logged, as series for the page: what it built, what each lab made, what the builders
+    weighed and chose, what the army did and why, where scouts went, where units fled, how long each part thought,
+    and the minute-by-minute check."""
+    L = as_log(text)
+    # a game played in memory writes no names: the unit names are the game's, the same in every run's list
+    names = namelist(os.path.join(cfg, "live_names.txt")) or all_names()
     flee = [[int(f) / 30, u, int(x), int(z)] for f, u, x, z in
             L.all(r"\[ANV-SAFE\] f=(\d+) (\S+) #\d+ leave at \((-?\d+),(-?\d+)\)", "ANV-SAFE")]
     # the builders' fights back (the commander at base, rs218 on), drawn beside the leaves
@@ -2767,11 +2802,6 @@ def decisions(run, text, cfg):
     # the wind as the engine reports it, and whether a turbine can be built here (owner: "the wind blow chart")
     wind = [[int(f) / 30, float(w)] for f, w in L.all(r"\[ANV-SIM\] f=(\d+) [^\n]*?\| wind now=(-?[\d.]+)", "ANV-SIM")]
     tb = (L.all(r"\| wind now=[^\n]*? turbines=(\w+)", "ANV-SIM") or [None])[0]
-    checks = []
-    for g in L.all(r"\[ANV-CHECK\] t=(\d+)m ([^\n]*)", "ANV-CHECK"):
-        k = kv(g[1])
-        k["t"] = int(g[0])
-        checks.append(k)
     st = (L.all(r"\[ANV-START\] box=\((-?\d+),(-?\d+)\)-\((-?\d+),(-?\d+)\) cands=(\d+) \S+ best=\((-?\d+),(-?\d+)\)", "ANV-START") or [None])[0]
     th = (L.all(r"\[ANV-THEIRSTART\] box centre \((-?\d+),(-?\d+)\) assumed start \((-?\d+),(-?\d+)\)", "ANV-THEIRSTART") or [None])[0]
     plan = {}
@@ -2785,8 +2815,8 @@ def decisions(run, text, cfg):
     sm = (L.all(r"\[ANV-START\] ms ([^\n]*)", "ANV-START") or [None])[0]
     if sm:
         plan["ms"] = {k: int(v.split("/")[0]) for k, v in re.findall(r"(start_\w+)=(\d+/\d+)", sm[0])}
-    return {"names": names, "built": built, "fac": fac, "armyd": army, "picks": picks, "scouts": scouts,
-            "flee": flee, "stand": stand, "think": think, "busy": busy, "checkrows": checks, "plan": plan,
+    return {"names": names, **decided(L),
+            "flee": flee, "stand": stand, "think": think, "busy": busy, "plan": plan,
             "rate": rate, "asks": asks, "churn": churn(run, L, os.path.dirname(os.path.dirname(cfg))), "euse": euse, "wind": wind, "turbines": tb[0] if tb else None}
 
 
@@ -3088,6 +3118,12 @@ def flags(D):
     interface should be available through some api so you can read it because obviously you need guidance"). Each flag:
     {part, what, evidence, when}; measured against the harness truth (what we thought the enemy had) or the same-map 1v1
     winners (topics), never BARb. Read by `/api/flags`, the page's "What is wrong" card and `tools/stances.py`."""
+    if D.get("own"):   # what each team decided is judged by its own lines, the rest once for the side
+        side = flags(dict(D, own=None, stances={}))
+        told, tape_ = {f["what"] for f in side}, D.get("tape")
+        team = [dict(f, what=f"team {n}: {f['what']}") for n, o in D["own"].items()
+                for f in flags({"pts": D.get("pts"), "tape": tape_, "stances": o["stances"]}) if f["what"] not in told]
+        return sorted(side + team, key=lambda f: f["part"].endswith(" gate"))
     out = []
     S, P = D.get("stances") or {}, D.get("pts") or []
 

@@ -812,6 +812,44 @@ class LivePage(unittest.TestCase):
         self.assertIn("team 2: 1 extractors by 4:00", m["mex_count"]["v"])
         self.assertFalse(self.live.issue_measures(run, text(("leglab", 90, 2)), [], None, sd)["dup_labs"]["ok"])
 
+    def test_what_each_team_decided_is_told_apart(self):
+        """v1a165, 2026-12-26: the lines of our four teams were read as one player's: a raid's sending was closed by the next
+        end of any team's raid. A team that changes its mind is still told, by name, and one player alone reads as before."""
+        def game(run, mates, changes):
+            self.play(run)
+            if mates:
+                with open(self.path(run, "script.txt"), encoding="utf-8") as fh:
+                    text = fh.read()
+                self.put(self.path(run, "script.txt"), text.replace(
+                    "mapname=", "[ai2]\n{\nshortname=Anarva;\nteam=2;\n}\n[team2]\n{\nallyteam=0;\nside=Legion;\n}\nmapname="))
+            out = []
+            for i in range(24):
+                for w in (0, 2) if mates else (0,):
+                    what = "attack" if (w == 2) != (changes and i % 2 == 1) else "defend"
+                    out.append(f"[t=00:00:01.0][f=0000745] Skirmish AI <Anarva>: [ANV-ARMY] f={300 + 150 * i} {what}{' kept' if i and not changes else ''} (100,100) n=3 "
+                               f"ours=9 enemy=5 budget=5" + (f" @t{w}\n" if mates else "\n"))
+            for f, w, r in ((600, 0, "sent n=1 of 2 to (50,60) v=9 armmex"), (660, 2, "sent n=1 of 2 to (70,80) v=9 armmex"),
+                            (900, 0, "end n=1 at (50,60) spot (50,60): the spot is empty"),
+                            (960, 2, "end n=1 at (70,80) spot (70,80): beaten")) if mates else ():
+                out.append(f"[t=00:00:01.0][f=0000745] Skirmish AI <Anarva>: [ANV-RAIDP] f={f} {r} @t{w}\n")
+            self.put(self.path(run, "infolog.txt"), "".join(out), "a")
+            self.forget()
+            D = self.seen(run)
+            return D, [f["what"] for f in self.live.flags(D) if "changed on a third" in f["what"]]
+        D, told = game("apart", True, False)
+        self.assertEqual({k: {a[1] for a in o["stances"]["army"]} for k, o in D["own"].items()},
+                         {"0": {"defend"}, "2": {"attack"}})
+        self.assertEqual([len(o["armyd"]) for o in D["own"].values()], [24, 24])
+        self.assertEqual({k: [(r[0], r[1], r[7].split(" @")[0]) for r in o["stances"]["raids"]] for k, o in D["own"].items()},
+                         {"0": [(20, 30, "the spot is empty")], "2": [(22, 32, "beaten")]})
+        self.assertEqual(told, [])
+        told = game("torn", True, True)[1]
+        self.assertEqual([w[:7] for w in told], ["team 0:", "team 2:"])
+        D, told = game("alone", False, True)
+        self.assertEqual(D["own"], {})
+        self.assertEqual(len(told), 1)
+        self.assertTrue(told[0].startswith("stance or target"))
+
     def test_four_teams_are_not_set_beside_one_winner(self):
         """2026-12-26: a 4v4's four incomes added up were judged against the players who won 1v1 there. Alone, we still are."""
         import sqlite3

@@ -25,9 +25,9 @@ moment. Every table and log is behind a title further down. All of it, and what 
 | Units on the field | every kind each side has, by role; point at a kind and its marks light up on the map while the rest fade | `live_units_hist.txt` |
 | The game over time | metal income, energy income, army, extractors, map control, metal killed and lost, with the same-map winners in grey (1v1 only); click a chart to go to that time | `live_series.txt`, `runs/replays.db` |
 | More figures | one small chart per stat, every 10 game seconds, in groups: Economy, Combat and movement, Build power, Conversion and reclaim, Produced and wasted, Sight and sensors; a stat the game lacks is named on one line; totals by team | `live_series.txt` (further stats from games of 2026-12-08 on); older: unit history x defs, `[ANV-SIM] conv=` |
-| What Anarva decided: timeline | what each lab made, what was finished, the builders' choice, the army's action, scouts, retreats | `[ANV-FAC]`, `[ANV]`, `[ANV-PICK]`, `[ANV-ARMY]` |
+| What Anarva decided: timeline | what each lab made, what was finished, the builders' choice, the army's action, scouts, retreats | `[ANV-FAC]`, `[ANV]`, `[ANV-PICK]`, `[ANV-ARMY]`; with several teams of ours, one team at a time (`own`, buttons above) |
 | What Anarva decided: charts | the army's inputs (ours, BARb as we reckoned it, BARb real, budget), builders' choices and lab output per minute, compute time per part | `[ANV-ARMY]`, `[ANV-PICK]`, `[ANV-FAC]`, `[ANV-TIME]` |
-| Checks minute by minute | each minute: stall or waste, stores, incomes, extractors, army ratio, movement, trades, idle builders and labs | `[ANV-CHECK]` |
+| Checks minute by minute | each minute: stall or waste, stores, incomes, extractors, army ratio, movement, trades, idle builders and labs | `[ANV-CHECK]`; one team at a time, as above |
 | Cover | each minute: the metal of our buildings inside a radar of ours over all of it, the buildings outside every radar, how long ago a building of theirs was in sight | `[ANV-COVER]` |
 | Care | each minute: our extractors standing, the metal of hit points missing on what was not hit for a minute, our builders and how many repair, reclaim or stand idle, our resurrectors, the share of our dead they have fielded against us (`turned=`, which an attack's loss is charged with where we do not hold the field after), the stance | `[ANV-CARE]` |
 | Jobs given | every job given to a builder, at the order (a decision carried out is followed to it) | `[ANV-GO]` |
@@ -233,3 +233,8 @@ each bin's counts, the answers that changed (`K`) and the questions asked for th
 {event: n}], `top` [callback, calls, ms], `updates`, `size`, `died` [t, unit] of ours lost, the engine's destroyed events), parsed once per tape and cached by its size and time.
 v1a14: 470-850 orders a game minute from 11:00 to 17:00, the army's guard posts and ticks first (`decide` names the part); `Map_findClosestBuildSite`
 cost the engine 101 ms over 531 calls, the most of any callback.
+
+**Several teams of ours** write into one log and sign each line `@tN`. `own` in `data()` holds, for each team, what that
+team alone decided (`built`, `fac`, `armyd`, `picks`, `scouts`, `checkrows`, `stances` without the decision tree); it is
+empty when one team plays. The flags read from those lines are asked once a team and name it. The decision tree, the
+builders' retreats and the map's marks are still the whole side's.
