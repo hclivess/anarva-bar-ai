@@ -212,8 +212,6 @@ pub struct Army {
     /// did not see, and another scout down it dies the same (rs122: from 4:53 every scout went to (218,1812), 12 Pawns
     /// and 2 Fleas one after another, ~1000 metal, `looked` frozen at 19; rs120 7 to (429,1287); rs121 5 of 6)
     pub scout_dead: Vec<(Vec3, f32)>,
-    /// where our own scouts died within the last `REDECIDE_FRAMES`, with their sight and the frame: what allies are told
-    pub scout_fell: Vec<(Vec3, f32, i32)>,
     /// the places our allies' scouts are on their way to, with their sight (`Brain::read_scouts`)
     pub ally_scouts: Vec<(Vec3, f32)>,
     /// what allies told of their scouting at the last reading (`team::scout_news`)
@@ -6091,7 +6089,6 @@ impl Brain {
                 g.log(&format!("[ANV-SCOUT] f={f} end #{u} dead at ({:.0},{:.0}) on the way to ({:.0},{:.0}) seen={seen:.0} trail={}", died.x, died.z, at.x, at.z, self.army.looked.len()));
                 let (_, los) = self.army.scout_at;
                 road_fell(&mut self.army.scout_dead, died, los, seen);
-                self.army.scout_fell.push((died, los, f));
                 self.army.scout = None;
                 self.army.scout_out.0 += (f - sent) as f32 / FPS;
                 self.army.scout_out.1 += 1;
@@ -6452,6 +6449,10 @@ impl Brain {
                         alts.insert(u, (pos, alt));
                     }
                     let Some(p) = alt else {
+                        // told once a member until its place or the dead change: a team that sends nobody says why
+                        if fresh {
+                            g.log(&format!("[ANV-SCOUT] f={f} held #{u} every road held, to ({:.0},{:.0}) first, by {} dead", at.x, at.z, self.army.scout_dead.len()));
+                        }
                         continue;
                     };
                     pick = Some((key, u, p, cost, self.def(sdef).map_or(f32::INFINITY, |d| self.walk_secs(d, pos, p, 0.0, speed))));

@@ -7,7 +7,41 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
-## 2026-12-26: one scouting for the whole side (not yet judged in a real game)
+## 2026-12-26: v1a130 lost at 20:50; a shared lab weighs orders by the second; allies' dead scouts close no road of ours
+
+**v1a130** (4 Armada, Angel Crossing against 4 Cortex BARb hard_aggressive, 6b427f3): **lost**, 35 of 35 4v4s. Same map:
+v1a127 18:40, v1a124 24:20, v1a121 29:05. Lost 62,503 metal, killed 22,355 (spectator's count, `docs/spectator/v1a130.md`).
+
+| extractors, basic+advanced | 2:00 | 4:00 | 6:00 | 8:00 | 10:00 | 12:00 | 14:00 | 16:00 | 18:00 | 20:00 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ours | 6 | 13 | 29 | 26 | 26 | 19 | 16+1 | 8+3 | 6+2 | 4+1 |
+| theirs | 9 | 19 | 27 | 32 | 36 | 40 | 53 | 62+2 | 68+4 | 67+8 |
+
+Largest faults (overlapping, spectator's count): undefended buildings 20,114; builders sent and kept under fire 16,195 (93);
+fighters spent in pieces 15,394; four Commanders 10,800; the shared advanced lab's chain 8,860 (eight Advanced Construction
+Vehicles, four upgrades built and three lost, T1 upgraded nothing with three of the constructors).
+
+- **My scouting fix (6b427f3) did half harm.** Doubles went from 11 of 30 sends (v1a127) to 0 of 12. But it also shared where
+  scouts *died*: three teams' first scouts fell within about 650 of each other by f=4237, a second death near a first holds the
+  road until one of ours sees the place, and so every road was held for all four teams. T0, T1 and T3 sent nobody after 2:00;
+  1 of 4 bases was found by 10:12 (v1a127: 3 by 6:24).
+  - **Now** only a team's own dead hold its roads; looks and places under way stay shared (`FELL`, `scout_fell` removed).
+  - Replay of v1a130 to 10:00, only this changed: sends T0 1 -> 4, T1 1 -> 4, T2 5 -> 5, T3 1 -> 3.
+  - `[ANV-SCOUT] held #id every road held ...` now says why a team sends nobody. No unit test holds this: the shared deaths no
+    longer exist in the code.
+- **A shared lab's next unit** (`team::taken`, `Brain::yard_pace`, `team::Yard`). An ally's order was compared with the lab's own
+  best pick by worth per cost, though own picks are ranked by what they bring a second in the yard. v1a129's Advanced Bot Lab
+  #5903 at f=25697 began a Telchine (10.9 against T0's order at 4.79) with 2-7 metal a second and an empty store; it was not
+  done when the lab fell 113 s later, and three allies' constructors never came.
+  - **Now** both are weighed by value a second: the seconds are the longest of build time and what is left to pay at the
+    lab's own rates plus what the buyer pays. The buyer tells both with its order (`Brain::tell_debt`; `Anv_allyOrders` is now
+    eight numbers an order, so tapes older than v1a131 give no readable orders). `[ANV-FAC]` ends with
+    `allyN:<value a second>(pays=m/e)`.
+  - Opposite cases, tested: an order nobody pays, or a lab that can pay its own fighter, keeps the fighter.
+  - The new test failed on the old rule. Not covered: a unit already begun is not taken out of the yard.
+- **Not run for either:** the full tests, `gate.py`, `perf_check`.
+
+## 2026-12-26: one scouting for the whole side (judged in v1a130: sharing deaths taken out, see above)
 
 - **Found:** each of our four AIs kept its own looks, dead scouts and scout under way. Scout sends whose place (within 400)
   an ally's scout was still walking to / an ally had looked at / an ally's scout had died going to, then how many died:

@@ -480,6 +480,10 @@ impl Brain {
                 changed.push(format!("#{u}{}{k:.2}", if low { "-" } else { "+" }));
             }
         }
+        if debt.is_some() {
+            // the lab we order of weighs our order by what we pay
+            self.tell_debt(g);
+        }
         if !changed.is_empty() {
             // every unit's work, its key and its draw, the best first: a job left low is seen beside what was before it
             let all: Vec<String> = on

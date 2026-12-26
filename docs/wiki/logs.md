@@ -66,7 +66,7 @@ flowchart LR
 | `[ANV-RESCUE]` | econ.rs:3246, 4317, 5376 | `to (x,z) <how> rate= <note>` (the note's `walk=`: the commander's route and site priced by `com_risk`); `done`; `none: <why>` | [builders.md](builders.md) |
 | `[ANV-NANO]` | mod.rs:3006 | `#turret guards lab #lab d=` | [builders.md](builders.md) |
 | `[ANV-NANO] builds lab frame` | mod.rs:2709, 2604 | `#turret builds lab frame #frame <name> d=, then lab #lab`; `#turret builds lab frame #frame, then the lab it guards`: a turret in reach of a new lab frame builds it first | [builders.md](builders.md) |
-| `[ANV-FAC] execute` | econ.rs:8013 | `<name> <kind> v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> \| top 4 ... scout=` | [labs.md](labs.md) |
+| `[ANV-FAC] execute` | econ.rs:8013 | `<name> <kind> v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> \| top 4 ... scout= ... allyN:<value a second>(pays=m/e)` (each ally's order of this lab beside `pace=`) | [labs.md](labs.md) |
 | `[ANV-FAC] idle` | econ.rs:7986 | `<lab> #lid pM= m=cur+inc/s e=cur+inc/s build_e= \| <its picks>`: once when it stops, again when its best pick changes | [labs.md](labs.md) |
 | `[ANV] built` | mod.rs:2914 | `<name> t=<s>`, each finished unit | |
 | `[ANV] lost` | mod.rs (`on_destroyed`) | `<name> t=<s> by=<killer> at=(x,z) f= u= kid=<killer id> since=<frame first known, -1 never>`, each finished unit of ours killed (`lost frame`: unfinished); a plane that crashed names whoever hit it last (`killer_of`) | `fight_close.py`, `stop_gates.py` |
@@ -175,6 +175,7 @@ flowchart LR
 | `[ANV-WEDGED]` | army.rs:2241, 1852 | `#u <name> at (x,z) moved d of D (speed x delay) from (x,z), N short of (x,z)`; `#u free` | [army.md](army.md) |
 | `[ANV-SCOUT] send` | `Brain::scout` | `<name>#id to (x,z) t= cost= net= life= guessed= seen= looked= bases=a/b allies=` (`allies`: our allies' scouts under way) | [scouting.md](scouting.md) |
 | `[ANV-SCOUT] end` | `Brain::scout` | `#id at (x,z) d= los= seen= labs=[...]`; `#id dead at (x,z) on the way to (x,z) seen= trail=` | [scouting.md](scouting.md) |
+| `[ANV-SCOUT] held` | `Brain::scout` | `#id every road held, to (x,z) first, by N dead`: why this member is not sent, once until its place or the dead change | [scouting.md](scouting.md) |
 | `[ANV-COVER]` | army.rs (`check`) | each minute: `radar=lit/all radars= dark= look= theirs=`: the metal of our buildings inside a radar of ours over all of it, the radars standing, the buildings outside every radar, the seconds since a building of theirs was last in sight (-1: never) and how many of theirs we know. Read by `tools/decision_gate.py` (`scouting`, `radar`) |
 | `[ANV-CARE]` | army.rs (`check`) | each minute: `mex= hurt= hurt_n= builders= repairing= reclaiming= idle= rez= turned= stance=`: (`turned`: their units of kinds we lost over what we lost of those kinds, by metal) our extractors standing, the metal of hit points missing on finished things not hit for a minute and their count, our builders outside the army and how many repair, reclaim (or raise) or have no job, our resurrectors, the army's stance. Read by the `extractors`, `repair`, `idle` and `wrecks` gates |
 | `[ANV-GO]` | econ.rs (`issue_job_as`) | every job given: `u= <kind>@x,z v= [held]`. Read by `tools/decision_gate.py` (`decide`: a decision carried out and no job given for it) |

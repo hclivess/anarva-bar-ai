@@ -112,10 +112,12 @@ start is kept for the wedged test.
 ## One scouting for the whole side
 
 Allies share their sight, so our AIs scout as one (`Brain::tell_scouts`, `Brain::read_scouts` in team.rs, told as
-`Anv_allyScouts`). Each tells its looks, the place its scout is on its way to and where its scouts died:
+`Anv_allyScouts`). Each tells its looks and the place its scout is on its way to:
 
 - **Under way:** that place is left to the ally's scout (`look_open`), for as long as it is told.
-- **Looks** and **deaths** are taken in once, when first told (`scout_news`), into `looked` and `scout_dead`.
+- **Looks** are taken in once, when first told (`scout_news`), into `looked`.
+- **Deaths are not shared.** Shared in v1a130, three teams' first dead held every road of all four (T0, T1 and T3 sent
+  nobody after 2:00). A team whose every road is held says so: `[ANV-SCOUT] f= held #id every road held, to (x,z) first, by N dead`.
 
 A row older than `REDECIDE_FRAMES` counts for nothing, so a fallen team holds no place. In v1a129 22 of 37 scouts went where an
 ally's was still walking to, and 13 more where an ally had looked. A lab may still buy a scout for a look an ally is making.

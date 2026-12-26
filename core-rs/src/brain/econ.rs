@@ -15754,6 +15754,7 @@ impl Brain {
         std::collections::BTreeMap<i32, f32>,
         std::collections::BTreeMap<i32, f32>,
         String,
+        super::team::Yard,
     ) {
         let mut picks: Vec<(f32, i32, &'static str)> = Vec::new();
         self.lab_short.borrow_mut().clear();
@@ -16075,14 +16076,8 @@ impl Brain {
         let paid = ((eco.m_inc + eco.m_cur / span) / eco.dem_m.max(f32::EPSILON)).min(1.0);
         let own_m = own_m * paid;
         let (m_rate, e_rate) = (own_m + eco.left_m.max(0.0) / span, own_e + e_free(span).max(0.0) / span);
-        let pace = |p: &(f32, i32, &'static str)| -> f32 {
-            self.def(p.1).map_or(0.0, |d| {
-                let secs = (d.build_time / power.max(f32::EPSILON))
-                    .max(d.cost_m / m_rate.max(f32::EPSILON))
-                    .max(d.cost_e / e_rate.max(f32::EPSILON));
-                p.0 * d.value(self.defs.e_per_m) / secs.max(1.0 / FPS)
-            })
-        };
+        let yard = super::team::Yard { power, has: [m_rate, e_rate] };
+        let pace = |p: &(f32, i32, &'static str)| self.yard_pace(&yard, p.1, p.0, None);
         // a unit the energy pays for only in the place of other work goes before the work worth less, never the rest
         // (`e_unit`), at the worth `priorities` will rank it by
         for (o, secs) in tight {
@@ -16104,7 +16099,17 @@ impl Brain {
             .filter_map(|p| self.def(p.1).map(|d| format!("{}:{:.1}", d.name, pace(p))))
             .collect::<Vec<_>>()
             .join(",");
-        (picks, faces, batches, scout_note)
+        (picks, faces, batches, scout_note, yard)
+    }
+
+    /// What unit `def`, `worth` its cost, brings per second in the yard: the order of a lab's own picks, and an ally's order
+    /// among them, `paid` by it (left to pay, paid a second). By worth per cost alone v1a129's shared lab #5903 began a
+    /// Telchine it had no metal for, and three allies' constructors waited behind it until it fell
+    fn yard_pace(&self, yard: &super::team::Yard, def: i32, worth: f32, paid: Option<([f32; 2], [f32; 2])>) -> f32 {
+        self.def(def).map_or(0.0, |d| {
+            let (left, pays) = paid.unwrap_or(([d.cost_m, d.cost_e], [0.0; 2]));
+            worth * d.value(self.defs.e_per_m) / yard.secs(d.build_time, left, pays)
+        })
     }
 
     /// Who there is to do the work a new constructor would do, which its price may never be behind on (`news_due`): our
@@ -16264,11 +16269,16 @@ impl Brain {
             let Some(lab) = self.def(ldef) else { continue };
             // the news read as the builders' pick reads it: the streams it values are kept on it (`read_news`)
             self.read_news(g, true);
-            let (mut picks, faces, mut batches, scout_note) = self.lab_picks(g, &eco, lab, lpos, Some(lid));
-            // a constructor an ally asked for goes first where it is worth more for its cost than our own best (`taken`).
+            let (mut picks, faces, mut batches, mut scout_note, yard) = self.lab_picks(g, &eco, lab, lpos, Some(lid));
+            // a constructor an ally asked for goes first where it brings more a second in the yard than our own best
+            // (`yard_pace`, `taken`): the ally pays for it, so where our store is empty it is done long before our own.
             // One at a time a lab: the unit behind the ally's is ours to choose
-            let own = picks.first().map_or(0.0, |p| p.0);
-            let ally = super::team::taken(&self.ally_orders, lid, &lab.options, own).filter(|_| !ahead || !self.for_ally.contains_key(&lid));
+            let own = picks.first().map_or(0.0, |p| self.yard_pace(&yard, p.1, p.0, None));
+            let asked = |o: &super::team::Order| self.yard_pace(&yard, o.def, o.worth, Some((o.left, o.pays)));
+            for o in self.ally_orders.iter().filter(|o| o.lab == lid || o.lab == 0) {
+                scout_note += &format!(" ally{}:{:.1}(pays={:.1}/{:.0})", o.buyer, asked(o), o.pays[0], o.pays[1]);
+            }
+            let ally = super::team::taken(&self.ally_orders, lid, &lab.options, own, asked).filter(|_| !ahead || !self.for_ally.contains_key(&lid));
             if let Some(o) = ally {
                 picks.insert(0, (o.worth, o.def, "ally"));
                 batches.remove(&o.def);

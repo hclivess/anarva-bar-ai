@@ -144,6 +144,27 @@ pub struct Order {
     pub wait: f32,
     /// the lab has begun it: it is waited for until it comes or its lab is lost (the buyer's own note)
     pub begun: bool,
+    /// what the buyer has yet to pay of it, metal and energy, and what it pays a second now (`tell_debt`)
+    pub left: [f32; 2],
+    pub pays: [f32; 2],
+}
+
+/// What a lab's yard works at: its build power, and the metal and energy a second its own team has for its next unit
+#[derive(Clone, Copy, Debug)]
+pub struct Yard {
+    pub power: f32,
+    pub has: [f32; 2],
+}
+
+impl Yard {
+    /// The seconds a unit of `build_time` keeps the yard, `left` of its price still to come at our own rates and at what
+    /// an ally `pays` a second
+    pub fn secs(&self, build_time: f32, left: [f32; 2], pays: [f32; 2]) -> f32 {
+        (0..2)
+            .map(|r| left[r] / (self.has[r] + pays[r]).max(f32::EPSILON))
+            .fold(build_time / self.power.max(f32::EPSILON), f32::max)
+            .max(1.0 / FPS)
+    }
 }
 
 /// Tells our allies which labs `team` has. Its last list is over
@@ -185,29 +206,44 @@ fn order_over(ally: i32, buyer: i32) {
     ORDERS.with(|v| v.borrow_mut().retain(|x| (x.ally, x.buyer) != (ally, buyer)));
 }
 
-/// What `team`'s allies ask of its labs as numbers, four an order: the buyer, the lab, the constructor and its worth
+/// What `buyer` has yet to pay of its order and what it pays a second now, told with the order (`orders`)
+fn debt_is(ally: i32, buyer: i32, left: [f32; 2], pays: [f32; 2]) {
+    ORDERS.with(|v| {
+        for x in v.borrow_mut().iter_mut().filter(|x| (x.ally, x.buyer) == (ally, buyer)) {
+            (x.left, x.pays) = (left, pays);
+        }
+    });
+}
+
+/// What `team`'s allies ask of its labs as numbers, eight an order: the buyer, the lab, the constructor and its worth, then
+/// the metal and energy left to pay and paid a second
 pub fn orders(ally: i32, team: i32, frame: i32) -> Vec<f64> {
     ORDERS.with(|v| {
         v.borrow()
             .iter()
             .filter(|x| x.ally == ally && x.holder == team && x.frame <= frame)
-            .flat_map(|x| [x.buyer as f64, x.lab as f64, x.def as f64, x.worth as f64])
+            .flat_map(|x| {
+                let n = [x.worth, x.left[0], x.left[1], x.pays[0], x.pays[1]];
+                [x.buyer, x.lab, x.def].map(f64::from).into_iter().chain(n.map(f64::from))
+            })
             .collect()
     })
 }
 
-/// The order lab `lab` takes before its own best pick, worth `own`: the ally's constructor worth the most, where it is
-/// worth more for its cost than what the lab would build for its own team. So a team that needs its next tank more keeps
+/// The order lab `lab` takes before its own best pick, which brings `own` a second in the yard: the ally's constructor that
+/// brings the most a second (`pace`), where that is more than what the lab would build for its own team. So a team that needs its next tank more keeps
 /// building tanks, and one whose lab has nothing better to do builds the whole side's constructors.
 /// One asked for before the lab stood is any lab's that makes it (`options`): v1a106's shared Advanced Vehicle Plant had
 /// no order when it stood, was idle 16 frames later and began a jammer worth less than nothing; the first ally asked 42
 /// frames after it stood and waited 68 s behind that jammer, and the plant died before the constructor was done
-pub fn taken(orders: &[Order], lab: i32, options: &[i32], own: f32) -> Option<Order> {
+pub fn taken(orders: &[Order], lab: i32, options: &[i32], own: f32, pace: impl Fn(&Order) -> f32) -> Option<Order> {
     orders
         .iter()
-        .filter(|o| (o.lab == lab || (o.lab == 0 && options.contains(&o.def))) && o.worth > own.max(0.0))
-        .max_by(|a, b| a.worth.total_cmp(&b.worth).then(b.buyer.cmp(&a.buyer)))
-        .copied()
+        .filter(|o| (o.lab == lab || (o.lab == 0 && options.contains(&o.def))) && o.worth > 0.0)
+        .map(|o| (pace(o), o))
+        .filter(|x| x.0 > own.max(0.0))
+        .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.buyer.cmp(&a.1.buyer)))
+        .map(|x| *x.1)
 }
 
 /// An ally's lab that passes our order over: past the time it said it could begin, it builds for its own team still. Its
@@ -359,8 +395,6 @@ const SCOUT_ROW: usize = 5;
 const LOOKED: f64 = 0.0;
 /// a scout on its way there
 const UNDER_WAY: f64 = 1.0;
-/// a scout died there on its way
-const FELL: f64 = 2.0;
 
 /// What allies tell of their scouting, sorted out (`scout_news`)
 #[derive(Default, Debug, PartialEq)]
@@ -369,11 +403,9 @@ pub struct ScoutNews {
     pub under_way: Vec<(Vec3, f32)>,
     /// the looks not told at the last reading: place, sight, frame
     pub looks: Vec<(Vec3, f32, i32)>,
-    /// the places their scouts died, not told at the last reading, with each one's sight
-    pub fell: Vec<(Vec3, f32)>,
 }
 
-/// The allies' rows as `told` now, against those of the reading before. A look or a death is taken in once, when it is first
+/// The allies' rows as `told` now, against those of the reading before. A look is taken in once, when it is first
 /// told: a row stays told for as long as a plan holds, and taken in again each time it would undo the clearing of our looks
 /// at a new base found (`Brain::scout`). A scout under way counts for as long as it is told: with its scout dead or its team
 /// fallen the place is open again
@@ -386,11 +418,7 @@ pub fn scout_news(told: &[f64], before: &[f64]) -> ScoutNews {
         if r[0] == UNDER_WAY {
             news.under_way.push((at, sight));
         } else if !old.contains(r) {
-            if r[0] == LOOKED {
-                news.looks.push((at, sight, r[4] as i32));
-            } else {
-                news.fell.push((at, sight));
-            }
+            news.looks.push((at, sight, r[4] as i32));
         }
     }
     news
@@ -756,7 +784,7 @@ impl Brain {
             .filter(|x| x.lab == 0 || self.world.ally_bld.contains_key(&x.lab))
             .collect();
         self.ally_orders = o
-            .as_chunks::<4>()
+            .as_chunks::<8>()
             .0
             .iter()
             .map(|c| Order {
@@ -769,6 +797,8 @@ impl Brain {
                 frame,
                 wait: 0.0,
                 begun: false,
+                left: [c[4] as f32, c[5] as f32],
+                pays: [c[6] as f32, c[7] as f32],
             })
             .collect();
     }
@@ -914,12 +944,13 @@ impl Brain {
         };
         let was = self.bought.filter(|o| (o.lab, o.def) == (l.lab, def));
         let (frame, wait) = was.map_or((g.frame, l.wait), |o| (o.frame, o.wait));
-        let o = Order { ally: g.ally, buyer: g.team, holder: l.team, lab: l.lab, def, worth, frame: g.frame, wait, begun: false };
+        let o = Order { ally: g.ally, buyer: g.team, holder: l.team, lab: l.lab, def, worth, frame: g.frame, wait, begun: false, left: [0.0; 2], pays: [0.0; 2] };
         ask_for(o);
         let price = due(self.part_paid, l.team, def, self.def(def).map_or([0.0; 2], |d| [d.cost_m, d.cost_e]));
         self.owed = price_left(self.bought.as_ref(), self.owed, &o, price);
         self.part_paid = self.part_paid.filter(|k| (k.0, k.1) != (l.team, def));
         self.bought = Some(Order { frame, ..o });
+        self.tell_debt(g);
         if was.is_some() {
             return;
         }
@@ -953,11 +984,20 @@ impl Brain {
             }
         }
         self.owed = left.iter().any(|&x| x >= 1.0).then_some((to, left));
+        self.tell_debt(g);
         if self.owed.is_none() && self.paying.take().is_some() {
             // paid off: what it held back goes to our own work again
             self.prio_due = crate::cause::now();
         }
         sent
+    }
+
+    /// Tells the lab we order of what is left to pay and what we pay a second: what `priorities` lets through (`paying`),
+    /// no more than comes in. A debt ranked behind our own work pays nothing, and is told so
+    pub(crate) fn tell_debt(&self, g: &Game) {
+        let left = self.owed.map_or([0.0; 2], |o| o.1);
+        let draw = self.paying.unwrap_or([0.0; 2]);
+        debt_is(g.ally, g.team, left, [draw[0].min(g.income(g.res_m)), draw[1].min(g.income(g.res_e))]);
     }
 
     /// What we owe an ally's lab, as a job among our own: its worth per metal over the share still to pay and what it draws
@@ -1105,7 +1145,7 @@ impl Brain {
         self.ally_towers = self.world.ally_bld.values().filter(|b| armed(b.0)).map(|b| (b.1, b.0)).collect();
     }
 
-    /// Tells our allies the looks we made, the place our scout is on its way to and where our scouts died, each for as long
+    /// Tells our allies the looks we made and the place our scout is on its way to, each for as long
     /// as a plan holds. Told at each world read and at once when a scout is sent, so an ally deciding next in the same frame
     /// knows of it
     pub(super) fn tell_scouts(&mut self, g: &Game) {
@@ -1114,11 +1154,9 @@ impl Brain {
         }
         let f = g.frame;
         let fresh = |at: i32| f - at <= army::REDECIDE_FRAMES;
-        self.army.scout_fell.retain(|x| fresh(x.2));
         let row = |k: f64, p: &Vec3, r: f32, at: i32| [k, p.x as f64, p.z as f64, r as f64, at as f64];
         let a = &self.army;
         let mut rows: Vec<f64> = a.looked.iter().filter(|l| fresh(l.2)).flat_map(|l| row(LOOKED, &l.0, l.1, l.2)).collect();
-        rows.extend(a.scout_fell.iter().flat_map(|l| row(FELL, &l.0, l.1, l.2)));
         if let Some((u, at, sent)) = a.scout {
             let sight = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.los);
             rows.extend(row(UNDER_WAY, &at, sight, sent));
@@ -1127,8 +1165,10 @@ impl Brain {
     }
 
     /// One scouting for the whole side: allies share their sight, so an ally's look is ours, a place its scout is on its way
-    /// to is not looked at by a second one (`Army::ally_scouts`), and a road its scout died on is held as by our own dead
-    /// (`road_fell`). Each team kept its own: in v1a129 (4v4, Pinewood Derby) 22 of 37 scouts were sent where an ally's was
+    /// to is not looked at by a second one (`Army::ally_scouts`). Where its scout died holds no road of ours: ours starts
+    /// elsewhere, and in v1a130 (4v4, Angel Crossing) three teams' first scouts, dead at (4846,5466), (4561,4921) and
+    /// (4016,4386) by f=4237, held every road of all four: three teams sent none again, and one of four bases was found by
+    /// 10:12 against three by 6:24 in v1a127. Each team kept its own: in v1a129 (4v4, Pinewood Derby) 22 of 37 scouts were sent where an ally's was
     /// still walking to and 13 more where an ally had looked; 28 of the 37 died (v1a128: 26 and 40 of 79, 70 died)
     pub(super) fn read_scouts(&mut self, g: &Game) {
         if self.world.ally_home.is_empty() {
@@ -1145,12 +1185,6 @@ impl Brain {
         self.army.ally_scouts = news.under_way;
         for (at, sight, f) in news.looks {
             Self::look_at(&mut self.army.looked, at, sight, f);
-        }
-        if !news.fell.is_empty() {
-            let seen = self.their_eco_seen();
-            for (at, sight) in news.fell {
-                army::road_fell(&mut self.army.scout_dead, at, sight, seen);
-            }
         }
     }
 
@@ -1354,20 +1388,20 @@ mod team_tests {
         forget();
     }
 
-    /// An ally's look and dead scout are taken in once, its scout under way for as long as it is told; the same look told
+    /// An ally's look is taken in once, its scout under way for as long as it is told; the same look told
     /// on after our looks were cleared does not come back, and a team that fell holds no place
     #[test]
     fn a_look_is_taken_in_once_and_a_scout_while_it_walks() {
         forget();
-        let first = [[LOOKED, 100.0, 200.0, 400.0, 900.0], [FELL, 700.0, 800.0, 300.0, 890.0]].concat();
+        let first = vec![LOOKED, 100.0, 200.0, 400.0, 900.0];
         SCOUTS.with(|r| tell_rows(r, 0, 1, 900, [first.clone(), vec![UNDER_WAY, 5676.0, 616.0, 450.0, 880.0]].concat()));
         let told = scouts_told(0, 2, 930);
         let news = scout_news(&told, &[]);
-        assert_eq!((news.under_way.len(), news.looks.len(), news.fell.len()), (1, 1, 1));
+        assert_eq!((news.under_way.len(), news.looks.len()), (1, 1));
         assert_eq!(news.looks[0].2, 900);
         // told on: only the walk still counts
         let again = scout_news(&told, &told);
-        assert_eq!((again.under_way.len(), again.looks.len(), again.fell.len()), (1, 0, 0));
+        assert_eq!((again.under_way.len(), again.looks.len()), (1, 0));
         // its scout is dead or there: the place is open
         SCOUTS.with(|r| tell_rows(r, 0, 1, 960, first));
         assert!(scout_news(&scouts_told(0, 2, 960), &told).under_way.is_empty());
@@ -1537,7 +1571,7 @@ mod team_tests {
 
     /// An order of `buyer` at lab 40, worth `worth` for each metal it costs, told at f=900 of a lab free in 20 s
     fn order_of(buyer: i32, worth: f32) -> Order {
-        Order { ally: 0, buyer, holder: 2, lab: 40, def: 9, worth, frame: 900, wait: 20.0, begun: false }
+        Order { ally: 0, buyer, holder: 2, lab: 40, def: 9, worth, frame: 900, wait: 20.0, begun: false, left: [400.0, 6900.0], pays: [0.0; 2] }
     }
 
     // v1a99 (4v4, Salt Reef): five advanced labs, one a team and more, none of them known to an ally as a lab to order at.
@@ -1563,10 +1597,44 @@ mod team_tests {
         ask_for(order_of(1, 0.5));
         ask_for(order_of(1, 0.7));
         ask_for(order_of(3, 0.2));
-        assert_eq!(orders(0, 2, 900).len(), 8, "one order a buyer, the last it gave");
+        assert_eq!(orders(0, 2, 900).len(), 16, "one order a buyer, the last it gave");
         assert!(orders(0, 0, 900).is_empty() && orders(1, 2, 900).is_empty());
         order_over(0, 1);
         assert_eq!(orders(0, 2, 900)[0], 3.0);
+        forget();
+    }
+
+    /// An order at its bare worth, every one as long in the yard
+    fn worth(o: &Order) -> f32 {
+        o.worth
+    }
+
+    /// A starved lab makes the constructor its ally pays for before a fighter worth more for its cost that it can't pay
+    /// itself: v1a129's lab #5903 at f=25697, a Telchine at 10.9 (828 with its energy, 600 metal) against team 0's order at
+    /// 4.79, 2.2 metal a second its own. The Telchine was not done 113 s later. Unpaid, or beside full stores, the fighter stays
+    #[test]
+    fn an_order_its_ally_pays_for_goes_before_a_fighter_nobody_can_pay() {
+        let gives = |yard: Yard, pays: [f32; 2]| {
+            let o = Order { pays, ..order_of(0, 4.79) };
+            let own = 10.854 * 828.0 / yard.secs(12000.0, [600.0, 4000.0], [0.0; 2]);
+            taken(&[o], 40, &[9], own, |o| o.worth * 500.0 / yard.secs(11500.0, o.left, o.pays)).is_some()
+        };
+        let starved = Yard { power: 600.0, has: [2.2, 400.0] };
+        assert!(gives(starved, [7.3, 200.0]), "the ally pays for it");
+        assert!(!gives(starved, [0.0; 2]), "the ally pays nothing");
+        assert!(!gives(Yard { has: [60.0, 900.0], ..starved }, [7.3, 200.0]), "it pays for its own");
+        // what is already paid is no longer waited for
+        assert!(starved.secs(11500.0, [0.0, 0.0], [0.0; 2]) < starved.secs(11500.0, [400.0, 6900.0], [7.3, 200.0]));
+    }
+
+    /// The debt told goes with its order: what is left, and what is paid a second
+    #[test]
+    fn an_order_tells_what_its_buyer_pays() {
+        forget();
+        ask_for(order_of(1, 0.5));
+        debt_is(0, 1, [120.0, 900.0], [6.0, 80.0]);
+        debt_is(0, 3, [1.0, 1.0], [1.0, 1.0]);
+        assert_eq!(orders(0, 2, 900)[4..], [120.0, 900.0, 6.0, 80.0]);
         forget();
     }
 
@@ -1574,10 +1642,10 @@ mod team_tests {
     #[test]
     fn a_lab_makes_for_an_ally_only_what_beats_its_own() {
         let o = [order_of(3, 0.5), order_of(1, 0.8), order_of(0, 0.8)];
-        assert_eq!(taken(&o, 40, &[9], 0.3).map(|o| o.buyer), Some(0));
-        assert_eq!(taken(&o, 40, &[9], 0.8), None, "its own is worth as much");
-        assert_eq!(taken(&o, 41, &[9], 0.0), None, "another lab");
-        assert_eq!(taken(&[order_of(1, 0.0)], 40, &[9], -1.0), None, "a loss is made for no one");
+        assert_eq!(taken(&o, 40, &[9], 0.3, worth).map(|o| o.buyer), Some(0));
+        assert_eq!(taken(&o, 40, &[9], 0.8, worth), None, "its own is worth as much");
+        assert_eq!(taken(&o, 41, &[9], 0.0, worth), None, "another lab");
+        assert_eq!(taken(&[order_of(1, 0.0)], 40, &[9], -1.0, worth), None, "a loss is made for no one");
     }
 
     // an order is begun when its lab builds for its buyer, not for another ally or for itself, and in no other lab
@@ -1628,9 +1696,9 @@ mod team_tests {
     #[test]
     fn a_coming_lab_has_its_order_when_it_stands() {
         let early = Order { lab: 0, ..order_of(1, 0.5) };
-        assert_eq!(taken(&[early], 40, &[7, 9], -8.0).map(|o| o.buyer), Some(1));
-        assert_eq!(taken(&[early], 40, &[7, 9], 0.8), None, "its own is worth more");
-        assert_eq!(taken(&[early], 40, &[7], -8.0), None, "it can't build it");
+        assert_eq!(taken(&[early], 40, &[7, 9], -8.0, worth).map(|o| o.buyer), Some(1));
+        assert_eq!(taken(&[early], 40, &[7, 9], 0.8, worth), None, "its own is worth more");
+        assert_eq!(taken(&[early], 40, &[7], -8.0, worth), None, "it can't build it");
         assert!(stands(&early, &[lab_of(0, 900, 60.0, -1)]), "still being built");
         assert!(stands(&early, &[lab_of(40, 900, 5.0, -1)]), "it stands now");
         assert!(!stands(&early, &[]), "it was lost before it stood");
