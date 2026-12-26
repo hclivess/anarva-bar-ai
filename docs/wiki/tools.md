@@ -562,6 +562,23 @@ closes another version's forecasts (a `decide` replay) against the same truth. `
 `python -I tools/mex_fate.py runs/<run>/g00/infolog.txt [to minute]`: per team the extractors built, those lost and to what, the
 builders lost and to what, and the spots ordered most often. Run by hand; it judges nothing.
 
+### `watch.py`: the game as a person sees it, on the map
+
+`python -P -X utf8 tools/watch.py <run>` (`--no-pics`: the text only). Owner, 2026-12-26: "im taken aback how bad the spectator
+reporting is, i always have to draw my own conclusions and come back at you". It reads only the true places of both sides
+(`live_units_hist.txt`), not our logs, and tells every figure for both sides:
+
+- how far apart each side's starts are;
+- every two minutes: fighters, the biggest crowd within 500, and the fighters' metal in each third of our half;
+- our buildings that fell with their fighters within 900: how many had none of ours near, how many had ours as strong;
+- *What stands out*, in sentences;
+- pictures in `runs/<run>/watch/`: `map1.png` and `map2.png` (twelve moments of the game), `raids.png` (where their fighters
+  stood on our half, and each building lost, red where nobody of ours was near).
+
+`watch.py --check docs/spectator/<run>.md` refuses a page that doesn't open with its conclusions (the form is in
+[PROCESS.md](../../PROCESS.md), *The spectator's report*). What it can't see: who killed what, orders, and anything between two
+snapshots (5 s). "Near" is a straight distance: a fighter across a cliff counts as near.
+
 ### `way_close.py`: how many builders were told to die on their way, and how many did
 
 `python -I tools/way_close.py runs/<run>`: every walk of a builder to a job (`[ANV-WAY]`), per team and by the chance told that

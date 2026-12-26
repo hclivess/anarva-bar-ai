@@ -1408,5 +1408,47 @@ class WayClose(unittest.TestCase):
         self.assertAlmostEqual(whole, 0.6931, places=3)
 
 
+class Watch(unittest.TestCase):
+    """`watch`: what a person looking at the map would notice, and a report that opens with it"""
+
+    FLAT = (9000, 9000, 4500, [[50, 50], [50, 50]])
+
+    def game(self, guard):
+        """Three looks at a game on flat ground, us in the north. An extractor at the left edge falls between the last two
+        with a raider beside it; ten Blitzes stand at (guard)"""
+        coms = [(True, 0, "armcom", 11, 4000, 1000, 100, 100), (True, 1, "armcom", 11, 5000, 1000, 100, 100),
+                (False, 4, "corcom", 11, 1000, 8000, 100, 100), (False, 5, "corcom", 11, 8000, 8000, 100, 100)]
+        army = [(True, 0, "armflash", 3, guard[0] + i, guard[1], 100, 100) for i in range(10)]
+        raid = [(False, 4, "corak", 3, 500, 2100, 100, 100)]
+        mex = [(True, 1, "armmex", 0, 500, 2000, 100, 100)]
+        return [0, 150, 300], [coms + army + raid + mex, coms + army + raid + mex, coms + army + raid], self.FLAT
+
+    COST = {"armcom": 2700, "corcom": 2700, "armflash": 110, "corak": 50, "armmex": 50}
+
+    def test_an_empty_side_and_a_crowd_are_named(self):
+        """v1a160: 54 of 91 fighters in one crowd and the left edge empty, which the owner saw and no report said"""
+        import watch
+        text = "\n".join(watch.findings(*self.game((4500, 1500)), self.COST, every=5)[0])
+        self.assertIn("On average 100% of our fighters stood in one crowd", text)
+        self.assertIn("The left third of our half had fighters of theirs and none of ours", text)
+        self.assertIn("1 of the 1 buildings we lost to them had no fighter of ours", text)
+
+    def test_a_guarded_side_is_not_called_empty(self):
+        """The opposite: the same extractor falls beside our ten Blitzes, so nobody may say that no one stood there"""
+        import watch
+        text = "\n".join(watch.findings(*self.game((700, 1900)), self.COST, every=5)[0])
+        self.assertNotIn("none of ours", text)
+        self.assertIn("0 of the 1 buildings we lost to them had no fighter of ours", text)
+        self.assertIn("at 1 ours near were at least as strong", text)
+
+    def test_a_report_opens_with_its_conclusions(self):
+        """A page that opens with tables is refused (every page to v1a161 did); one in the new form passes"""
+        import watch
+        good = "# x\n\n## Conclusions\n" + "".join(f"{i}. **a** Why: b Seen: c\n" for i in (1, 2, 3)) + "\n## What the map shows\nd\n"
+        self.assertEqual(watch.check(good), [])
+        self.assertTrue(watch.check("# x\n\n## Result\n| a | b |\n" + good))
+        self.assertTrue(watch.check(good.replace("Why:", "", 1)))
+
+
 if __name__ == "__main__":
     unittest.main()

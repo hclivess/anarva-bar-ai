@@ -105,3 +105,20 @@ reverting instead of learning?". The ledger showed it: the opening held the winn
    and by the gap they target, not by the win/loss of a few games.
 
 Record the result in [PROGRESS.md](PROGRESS.md) and the issue, kept or reverted. Then take the next largest gap.
+
+## The spectator's report
+
+Owner, 2026-12-26: "im taken aback how bad the spectator reporting is, i always have to draw my own conclusions and come back at
+you". The reports opened with tables read from our own logs. The owner looked at the map and saw first what they never said: raids
+around the corner, the army crammed into one place, our starts huddled together.
+
+1. Run `tools/watch.py <run>` and **open every picture** before reading any log. Write down what a person watching would shout.
+2. Find out why for each of those in the logs. The logs explain what was seen; they don't choose what is looked at.
+3. Write `docs/spectator/<run>.md` in this order:
+   - the title with map, sides, result and time;
+   - `## Conclusions`: three to six numbered points, the most costly first. Each says in plain words what went wrong (or right),
+     then `Why:` the cause and whether it is shown or only likely, then `Seen:` the time, the place and the figure for both sides.
+     The last point says what to fix first;
+   - `## What the map shows`: the game told in order, from the pictures;
+   - then the evidence, tables, *Sight gaps* and *Not checked*.
+4. `tools/watch.py --check docs/spectator/<run>.md` must pass.

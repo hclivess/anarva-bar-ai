@@ -7,6 +7,28 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a spectator that looks at the map; v1a161 (1v1) won; damaged units may be pulled back
+
+**The spectator** (owner: "im taken aback how bad the spectator reporting is, i always have to draw my own conclusions and come back
+at you"). New: `tools/watch.py` (pictures of the map, both sides' crowds, empty sides, buildings lost with nobody near), a report
+form that opens with conclusions (PROCESS.md) and a check that refuses a page without it. On v1a160 it names by itself what the owner saw:
+
+- our starts take 14% of the map's width, theirs 39%;
+- the left third of our half held fighters of theirs and none of ours at 7 of 11 looks, the right third at 6 of 11;
+- 39% of our fighters stood in one crowd on average, 28% of theirs; at 14:05 it was 62 of 98;
+- 243 buildings (17,623 metal) fell with their fighters within 900. At 36 nobody of ours was near. **At 105 ours near held at least as
+  much metal as the attackers**: so an empty side is not the largest part of it. Why those fell all the same is not known yet.
+
+**v1a160's faults** (LOST 24:07; its page has the evidence): fighters 38,886 metal, 224 of them dead within 60 s of a hunt's end;
+buildings 23,802; all 109 constructors, 18,685; four Commanders, 10,800; the shared advanced lab starved while an ally held metal.
+Extractors ours/theirs 28/31 at 8:00, 24/43 at 12:00, 18/50 at 16:00. The raid-spot rule (`1bf5e86`) was not shown to save a raid.
+
+**v1a161** (1v1, Angel Crossing, our Armada against BARb hard_aggressive's Cortex, `1972e23`): WON at 21:41. One game, not a proof.
+Garpikes swam through the lakes on both sides of our line and took 13 of the 22 extractors lost; 17 of 26 buildings fell with nobody
+near. Likely cause: `line_up` works out the front for one move type only, that of their most numerous ground kind (not replayed).
+
+**Pulling back for repair** (owner: "allow pulling back units for repair"): allowed from now on; the code follows.
+
 ## 2026-12-26: our teams start apart; a scout is credited with what it saw itself; v1a160 lost at about 24:00
 
 **v1a160** (Angel Crossing, our 4 Armada against BARb hard_aggressive's 4 Cortex, `1bf5e86`, separate teams): LOST at about 24:00,

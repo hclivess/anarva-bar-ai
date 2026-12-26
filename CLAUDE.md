@@ -420,6 +420,8 @@ WHY".
     over the ground (`line`); a real game outside its own memory games (`diverge`).
   - **Army, against the same-map winners:** its size by class, its trade, raids met and in time, no unit dying alone while
     the army outweighs theirs, no kind paid for many times with none of it killed.
+  - **Repair:** a damaged unit may be pulled back to be repaired, when that is worth more than its fight (owner, 2026-12-26:
+    "allow pulling back units for repair"). It is no flight: it goes to a repairer and comes back.
   - **Builders:** none runs from foes, except to the nearest cover it reaches alive; nothing that can stand anywhere is
     put where it is shot down.
   - **Churn:** any game minute over the leanness limits (`lean`); any fault that comes back (`recurring`).
@@ -438,7 +440,8 @@ WHY".
 
 - **One game at a time** (`--games 1 --par 1`). Report each result as it comes in.
 - **Every game has a spectator and is played to its end** through `tools/swing.py`. The spectator writes
-  `docs/spectator/<run>.md`, including a *Sight gaps* section: what a player would see that we lacked is script
+  `docs/spectator/<run>.md`, opening with its conclusions, drawn from looking at the map (PROCESS.md, *The spectator's
+  report*; `tools/watch.py`; owner, 2026-12-26), including a *Sight gaps* section: what a player would see that we lacked is script
   blindness. The stop gates never end a game; `--stop` is used only when the owner asks.
 - **swing.py marks the swing**: behind the same-map winners on both metal income and army, two minutes running. The
   game plays on past it.
