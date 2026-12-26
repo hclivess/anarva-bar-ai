@@ -7,6 +7,46 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: the escort walks with its constructor; v1a142 lost at 23:53
+
+**v1a142** (4 Armada, Angel Crossing against 4 Cortex, 28b1525): lost at 23:53 (v1a139 33:28, v1a136 27:17, v1a133 22:49,
+v1a130 20:50); 47 of 47 4v4s lost. From the spectator's report (docs/spectator/v1a142.md, not all checked again):
+
+- Lost 92,628 metal, killed 32,909. Extractors 27 at 6:00, 31 at 12:00, 19 at 14:00. Upgrades: 27 ordered, 10 built, 10 lost.
+- Largest faults: bases taken in turn 20,198; Armada units on the Cortex side 15,840 (likely our dead constructors raised by
+  Graverobbers, an inference); hunts 15,091 lost for 7,982; builders at work till dead 14,200; Commanders 10,800.
+- Escorts, first game: 53 went, 314 trips `none`. An escort was between its constructor and the nearest ground foe in 68 of
+  660 looks; 12 escorted constructors died, 8 before they reached the job. Deaths 23% of escorted trips, 21% of the others: no
+  sign that escorts helped. Constructors lost to 12:00: 20 of 52 (.38; .57 over the Angel Crossing 4v4s before). One game.
+
+**Fix.** The escort was sent straight to its stand at the job and left its constructor alone on the walk. Now each round of the
+army takes it on to a place ahead of the constructor on its own course, on the side the foe comes from (`with`, `before`,
+`escorts_on` in brain/escort.rs); one that is behind meets the constructor on the way; at the job the stand is as before. Who
+is sent, and how many, is unchanged. `[ANV-ESCORT] on` logs each step. Tests: `it_walks_ahead_of_its_constructor` and
+`it_meets_its_constructor_on_the_way_and_stands_at_the_job`, both failing with the old stand. Not run: a replay, the full
+tests, tool tests, gate.py, perf_check (daily run overdue). Known limit: walks told 0 to .2 deadly kill three times as many as
+told, so most trips still get no escort.
+
+**Do passages explain it?** Owner: "so the real reason you win comet catcher is because there are no passways as on angels
+crossing where all units must gi through" / "in other words noone meets your cons". Foes crossing lines at .35/.5/.65 of the
+way from their home to ours, in bins 200 wide; how many bins hold 80% of them:
+
+| map | games | bins holding 80% |
+|---|---|---|
+| Pinewood Derby 4v4 | v1a138, 141 | 2-3 |
+| Angel Crossing 4v4 | v1a133, 136, 139 | 5-10 |
+| Angel Crossing 1v1 (won) | v1a95 | 4-6 |
+| Salt Reef 4v4 | v1a137, 140 | 7-18 |
+| Comet Catcher 1v1 | v1a76, 78 | 10-13 |
+
+Constructors lost of those built to 12:00: Comet Catcher 1v1 .05 (77 games), Angel Crossing 1v1 .22 (1), Pinewood 1v1 .27 (2);
+4v4 Angel Crossing .57 (15), Pinewood .58 (16), Salt Reef .51 (15). So passages explain Pinewood best and Angel Crossing in
+part; Salt Reef's foes are as spread as Comet's and half the constructors die there all the same.
+
+**The main body is tiny.** v1a138-142: a team's body had 1 to 6 units, now and then 8, for nearly the whole game; all other
+fighters were on hunts or posts. No single team can hold a line, so a passage must be a front all four teams choose, with
+allies' fighters counted there. That is the next fix (owner: "guarding chokepoints is done with a line of units").
+
 ## 2026-12-26: fighters go ahead of a constructor, on the foe's side; v1a141 lost at 27:21
 
 **v1a141** (4 Legion, Pinewood Derby against 4 Armada, a7115c0): lost at 27:21 (v1a138 37:52, v1a135 21:01, v1a132 22:54).

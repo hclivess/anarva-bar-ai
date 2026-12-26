@@ -263,10 +263,10 @@ pub struct Army {
     /// the raiding party (unit -> the spot of theirs it goes for), out of the body's orders while the army holds
     /// (`raid_party`)
     pub raid: BTreeMap<i32, Vec3>,
-    /// fighters sent ahead of a constructor (fighter -> constructor), the escorts out (constructor -> its trip's frame, its
-    /// place, how many were sent), and the constructors that set out since the last round (`Brain::escort`)
+    /// fighters sent ahead of a constructor (fighter -> constructor), the escorts out (constructor -> `escort::Escort`:
+    /// its trip, both courses, how many were sent), and the constructors that set out since the last round (`Brain::escort`)
     pub escort: BTreeMap<i32, i32>,
-    pub escorts: BTreeMap<i32, (i32, Vec3, i32)>,
+    pub escorts: BTreeMap<i32, super::escort::Escort>,
     pub escort_new: BTreeSet<i32>,
     /// when the party was sent to its spot: the spot is done once looked at since with no building of theirs there
     pub raid_sent: i32,

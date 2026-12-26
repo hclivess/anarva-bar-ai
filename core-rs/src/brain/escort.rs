@@ -6,13 +6,25 @@
 //! armed unit of ours within 600, and 3 had one between them and the foe.
 //!
 //! Decided once a trip, when a constructor sets out (`Brain::sets_out`), by the army's round: the escort holds until the
-//! constructor's next job or its death, and is then the body's again.
+//! constructor's next job or its death, and is then the body's again. Each round of the army takes it on ahead of its
+//! constructor (`with`). Sent straight to the job, it was between its constructor and the nearest foe in 68 of 660 looks
+//! of v1a142, and 8 of the 12 escorted constructors that died there died on the way.
 
-use super::army::share;
+use super::army::{share, REDECIDE_FRAMES};
 use super::Brain;
 use crate::game::{Game, Vec3};
 use crate::world::Job;
 use super::FPS;
+
+/// An escort out: the frame its constructor set out, the constructor's course to the job, the course of the foe that comes
+/// to the job, how far that foe shoots, and how many fighters were sent
+pub struct Escort {
+    pub from: i32,
+    pub way: Vec<Vec3>,
+    pub foe: Vec<Vec3>,
+    pub reach: f32,
+    pub sent: i32,
+}
 
 /// One kind of raider that may come: how likely it is this one, and the strength of the escort and of the raider when
 /// they meet
@@ -69,6 +81,69 @@ pub fn ahead(route: &[Vec3], to: Vec3, reach: f32) -> Vec3 {
     near
 }
 
+/// The point of the course `way` nearest `at`, and the index of the course's next point after it
+fn on_way(way: &[Vec3], at: Vec3) -> Option<(usize, Vec3)> {
+    let first = (0, *way.first()?);
+    let legs = way.windows(2).enumerate().map(|(i, w)| {
+        let (dx, dz) = (w[1].x - w[0].x, w[1].z - w[0].z);
+        let l = dx * dx + dz * dz;
+        let s = if l > 0.0 { (((at.x - w[0].x) * dx + (at.z - w[0].z) * dz) / l).clamp(0.0, 1.0) } else { 0.0 };
+        (i + 1, Vec3::new(w[0].x + dx * s, w[0].y + (w[1].y - w[0].y) * s, w[0].z + dz * s))
+    });
+    Some(std::iter::once(first).chain(legs).min_by(|x, y| x.1.d2(&at).total_cmp(&y.1.d2(&at))).unwrap_or(first))
+}
+
+/// Where the foe is met that turns off its course `foe` to a constructor at `at`: it leaves the course where that comes
+/// nearest, and is met as far out as it shoots (`ahead`)
+fn before(foe: &[Vec3], at: Vec3, reach: f32) -> Vec3 {
+    let Some((i, turn)) = on_way(foe, at) else { return at };
+    let mut course = foe[..i].to_vec();
+    course.extend([turn, at]);
+    ahead(&course, at, reach)
+}
+
+/// Where an escort goes now: before the constructor (`before`) at the first place on its course `way` that the fighter at
+/// `u`, `vu` a second, reaches no later than the constructor at `at`, `v` a second, and no nearer than the constructor
+/// comes in `lead` seconds, when it is asked next. At the walk's end that is the stand at the job. Sent to the job at
+/// once, the escort stood between its constructor and the nearest foe in 68 of 660 looks, and 8 of the 12 escorted
+/// constructors that died fell on the way (v1a142)
+pub fn with(way: &[Vec3], foe: &[Vec3], at: Vec3, v: f32, u: Vec3, vu: f32, reach: f32, lead: f32) -> Vec3 {
+    let Some((i, now)) = on_way(way, at) else { return before(foe, at, reach) };
+    let mut rest = vec![now];
+    rest.extend_from_slice(&way[i..]);
+    let total: f32 = rest.windows(2).map(|w| w[0].d2(&w[1])).sum();
+    // the constructor's place after `s` of its course, and the escort's before it
+    let place = |s: f32| {
+        let mut left = s;
+        for w in rest.windows(2) {
+            let l = w[0].d2(&w[1]);
+            if left < l {
+                let k = left / l;
+                let p = Vec3::new(w[0].x + (w[1].x - w[0].x) * k, w[0].y + (w[1].y - w[0].y) * k, w[0].z + (w[1].z - w[0].z) * k);
+                return before(foe, p, reach);
+            }
+            left -= l;
+        }
+        before(foe, *rest.last().unwrap_or(&now), reach)
+    };
+    // along: a straight line for the fighter's way, a few hundred to one or two thousand apart, corrected each round
+    let late = |s: f32| u.d2(&place(s)) * v > s * vu;
+    let (mut lo, mut hi) = ((v * lead).min(total), total);
+    if !late(lo) {
+        return place(lo);
+    }
+    // found by halving, to within what the foe shoots or the constructor walks in a second
+    while hi - lo > reach.max(v).max(1.0) {
+        let mid = (lo + hi) / 2.0;
+        if late(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    place(hi)
+}
+
 /// The chance that a constructor dies on its trip: on the walk with chance `way`, or in the `work` seconds at the job, of
 /// which builders there lived `life` each
 pub fn trip_danger(way: f32, work: f32, life: f32) -> f32 {
@@ -76,19 +151,19 @@ pub fn trip_danger(way: f32, work: f32, life: f32) -> f32 {
 }
 
 impl Brain {
-    /// The place an escort holds for a job at `to` (`ahead`): on the way of the nearest foe that comes, a fighter of
+    /// The course to a job at `to` an escort stands on (`ahead`), and how far the foe shoots: the way of the nearest foe that comes, a fighter of
     /// theirs we know of or, nearer than any of those, one from their base, shooting as far as the `kinds` that can hit
     /// the constructor do, by their shares
-    fn escort_stand(&self, g: &Game, to: Vec3, kinds: &[(i32, f32)], all: f32) -> Vec3 {
+    fn foe_course(&self, g: &Game, to: Vec3, kinds: &[(i32, f32)], all: f32) -> (Vec<Vec3>, f32) {
         let reach = |def: i32| self.def(def).map_or(0.0, |d| d.weapons.iter().map(|w| w.range).fold(0.0, f32::max));
         let kind = kinds.iter().max_by(|x, y| x.1.total_cmp(&y.1)).map_or(0, |k| k.0);
         let bases = self.their_homes().into_iter().map(|p| (kind, p));
         let seen = self.world.enemies.values().filter(|e| kinds.iter().any(|k| k.0 == e.def)).map(|e| (e.def, e.pos));
         // along: a straight line's length, only to say which of them is nearest; its way is asked below
-        let Some((def, at)) = seen.chain(bases).min_by(|x, y| x.1.d2(&to).total_cmp(&y.1.d2(&to))) else { return to };
+        let Some((def, at)) = seen.chain(bases).min_by(|x, y| x.1.d2(&to).total_cmp(&y.1.d2(&to))) else { return (Vec::new(), 0.0) };
         let pt = self.def(def).map_or(-1, |d| if d.flies { -1 } else { d.path_type });
         let r = kinds.iter().map(|k| reach(k.0) * k.1).sum::<f32>() / all.max(f32::EPSILON);
-        ahead(&self.walk_route(g, pt, at, to, 0.0), to, r)
+        (self.walk_route(g, pt, at, to, 0.0), r)
     }
 
     /// Gives each constructor that set out since the last round its escort, and lets those go whose constructor has its
@@ -105,25 +180,38 @@ impl Brain {
         for (b, danger, stake, left) in trips {
             self.escort_for(g, b, danger, stake, left);
         }
-        // one whose order is over short of the place (a fight on the way) walks on
-        let on: Vec<(i32, Vec3)> = self
+        self.escorts_on(g);
+    }
+
+    /// Takes each escort on with its constructor (`with`): the constructor has walked since the last round, so the place
+    /// ahead of it moved. One in contact is micro's; one whose order stands keeps it (10 s, the owner's pace); one at
+    /// rest within its guns' reach of the place stays, a step there covers nothing new
+    fn escorts_on(&mut self, g: &mut Game) {
+        let on: Vec<(i32, i32, Vec3)> = self
             .army
             .escort
             .iter()
-            .filter_map(|(&u, b)| Some((u, self.army.escorts.get(b)?.1)))
-            .filter(|&(u, to)| {
-                self.commander(u) == "escort"
-                    && g.unit_order_count(u) == 0
-                    && !g.order_on_way(u)
-                    && self.world.own.get(&u).is_some_and(|o| {
-                        let reach = self.def(o.def).map_or(0.0, |d| d.weapons.iter().map(|w| w.range).fold(0.0, f32::max));
-                        o.pos.d2(&to) > reach
-                    })
+            .filter(|&(&u, _)| self.commander(u) == "escort" && !g.order_on_way(u) && !self.order_stands(g, u))
+            .filter_map(|(&u, &b)| {
+                let e = self.army.escorts.get(&b)?;
+                let o = self.world.own.get(&u)?;
+                let d = self.def(o.def)?;
+                let to = self.escort_place(e, b, o.pos, d.speed)?;
+                let reach = d.weapons.iter().map(|w| w.range).fold(0.0, f32::max);
+                (o.pos.d2(&to) > reach).then_some((u, b, to))
             })
             .collect();
-        for (u, to) in on {
+        for (u, b, to) in on {
+            g.log(&format!("[ANV-ESCORT] f={} on #{u} with=#{b} to=({:.0},{:.0})", g.frame, to.x, to.z));
             self.army_move(g, u, to, "escort");
         }
+    }
+
+    /// Where a fighter at `at`, `speed` a second, goes to be ahead of the constructor `b` (`with`)
+    fn escort_place(&self, e: &Escort, b: i32, at: Vec3, speed: f32) -> Option<Vec3> {
+        let c = self.world.own.get(&b)?;
+        let v = self.def(c.def)?.speed;
+        Some(with(&e.way, &e.foe, c.pos, v, at, speed, e.reach, REDECIDE_FRAMES as f32 / FPS))
     }
 
     /// Ends the escorts whose trip is over, and closes what each was sent on: whether the constructor lived, and how many
@@ -135,11 +223,11 @@ impl Brain {
             .army
             .escorts
             .iter()
-            .filter(|(b, e)| self.walking.get(b).is_none_or(|w| w.0 != e.0))
+            .filter(|(b, e)| self.walking.get(b).is_none_or(|w| w.0 != e.from))
             .map(|(&b, _)| b)
             .collect();
         for b in over {
-            let Some((from, _, sent)) = self.army.escorts.remove(&b) else { continue };
+            let Some(Escort { from, sent, .. }) = self.army.escorts.remove(&b) else { continue };
             let back: Vec<i32> = self.army.escort.iter().filter(|(_, x)| **x == b).map(|(&u, _)| u).collect();
             for u in &back {
                 self.army.escort.remove(u);
@@ -195,7 +283,8 @@ impl Brain {
         if all <= 0.0 || walk <= 0.0 {
             return;
         }
-        let stand = self.escort_stand(g, to, &kinds, all);
+        let (foe, reach) = self.foe_course(g, to, &kinds, all);
+        let stand = ahead(&foe, to, reach);
         // the body's free fighters: commanded by the army itself, on no post, their last order old enough for a new one
         let body: Vec<(i32, i32, Vec3)> = self
             .army
@@ -275,11 +364,18 @@ impl Brain {
             "[ANV-ESCORT] f={} go #{b} to=({:.0},{:.0}) stand=({:.0},{:.0}) danger={danger:.2} stake={stake:.0} net={v:.0} left={left:.0} walk={walk:.0} free={free} soon={soon} n={n} near={} who={who:?}",
             g.frame, to.x, to.z, stand.x, stand.z, near.len()
         ));
-        self.army.escorts.insert(b, (from, stand, n as i32));
+        // the constructor's own course, from where it is to the job
+        let at = self.world.own.get(&b).map_or(to, |o| o.pos);
+        let mut way = vec![at];
+        way.extend(self.walk_route(g, bd.path_type, at, to, 0.0));
+        way.push(to);
+        let e = Escort { from, way, foe, reach, sent: n as i32 };
         for u in who {
+            let place = self.world.own.get(&u).and_then(|o| self.escort_place(&e, b, o.pos, self.def(o.def)?.speed));
             self.army.escort.insert(u, b);
-            self.army_move(g, u, stand, "escort");
+            self.army_move(g, u, place.unwrap_or(stand), "escort");
         }
+        self.army.escorts.insert(b, e);
     }
 }
 
@@ -307,6 +403,33 @@ mod escort_tests {
         // the foe is east, its way comes in from the south
         let s = ahead(&[p(5000.0, 0.0), p(1000.0, 2000.0), to], to, 300.0);
         assert!((s.x - 1000.0).abs() < 1.0 && (s.z - 300.0).abs() < 1.0, "{} {}", s.x, s.z);
+    }
+
+    /// The constructor walks east, the foe comes from the east: the escort goes a round's walk and the foe's reach ahead
+    /// of it, not to the job 5,000 away (v1a142)
+    #[test]
+    fn it_walks_ahead_of_its_constructor() {
+        let p = |x: f32, z: f32| Vec3::new(x, 0.0, z);
+        let (way, foe) = ([p(0.0, 0.0), p(5000.0, 0.0)], [p(9000.0, 0.0), p(5000.0, 0.0)]);
+        let s = with(&way, &foe, p(0.0, 0.0), 50.0, p(0.0, 0.0), 80.0, 300.0, 10.0);
+        assert!((s.x - 800.0).abs() < 1.0, "{}", s.x);
+        // a foe that comes from the side is met on that side
+        let foe = [p(2500.0, 4000.0), p(5000.0, 0.0)];
+        let s = with(&way, &foe, p(0.0, 0.0), 50.0, p(0.0, 0.0), 80.0, 300.0, 10.0);
+        assert!(s.z > 100.0 && s.x > 500.0 && s.x < 900.0, "{} {}", s.x, s.z);
+    }
+
+    /// One far behind goes where it is there first, not to where the constructor is long gone; at the job it stands
+    /// where it always did
+    #[test]
+    fn it_meets_its_constructor_on_the_way_and_stands_at_the_job() {
+        let p = |x: f32| Vec3::new(x, 0.0, 0.0);
+        let (way, foe) = ([p(0.0), p(5000.0)], [p(9000.0), p(5000.0)]);
+        // there first from 3,833 on: (2,300 + s) / 80 = s / 50
+        let s = with(&way, &foe, p(0.0), 50.0, p(-2000.0), 80.0, 300.0, 10.0);
+        assert!(s.x >= 4133.0 && s.x < 4434.0, "{}", s.x);
+        let s = with(&way, &foe, p(4950.0), 50.0, p(4000.0), 80.0, 300.0, 10.0);
+        assert!((s.x - ahead(&foe, p(5000.0), 300.0).x).abs() < 1.0, "{}", s.x);
     }
 
     /// No way known: at the job. A foe nearer than it shoots: where it is, never beyond it

@@ -417,10 +417,14 @@ body's free fighters alone: nobody on a hunt, a post or a raid is taken.
   the constructor, by their shares. Sizes are tried by doubling (`best_size`).
 - **Place** (`ahead`): on the nearest foe's own way to the job, as far out as those kinds shoot. The foe is a fighter
   known or one from their base. With no way known: at the job.
+- **On the walk** (`with`, `before`, `escorts_on`): each round of the army takes the escort on to a place ahead of its
+  constructor's own course, where the foe's way comes nearest to it. The place is at least one order's hold (10 s) ahead and
+  the first one the fighter reaches before the constructor does. An order that stands and a step within its guns' reach
+  aren't given again. Sent straight to the job, it stood between constructor and foe in 68 of 660 looks (v1a142).
 - **End**: the constructor's next job or its death (`escorts_over`); then the fighters are the body's again.
 
-Not modelled: more than one raider at once, a foe from a second side, constructors that fly, and an escort that walks
-beside its constructor rather than ahead to the job.
+Not modelled: more than one raider at once, a foe from a second side, and constructors that
+fly.
 
 ### Detachments: post or skip (army.rs:5001-5133)
 
