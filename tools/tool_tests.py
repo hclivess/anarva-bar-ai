@@ -504,6 +504,34 @@ class GameEnd(unittest.TestCase):
         self.assertEqual(self.end(fell), (76300, 76300))
 
 
+class SyncCheck(unittest.TestCase):
+    """`sync_check`: computers of one game that disagree are a desync, and only those"""
+
+    @staticmethod
+    def demo(rows):
+        """A demo's bytes with the checksums `rows` of (player, frame, checksum)"""
+        import struct
+        script = b'[game]{[ai0]{shortname=Anarva;}}'
+        head = bytearray(352)
+        struct.pack_into('<i', head, 20, len(head))
+        struct.pack_into('<i', head, 304, len(script))
+        body = b''.join(struct.pack('<fI', 0.0, 10) + struct.pack('<BBiI', 33, *r) for r in rows)
+        return bytes(head) + script + body
+
+    def test_one_computer_out_of_step_is_named(self):
+        """Supreme Isthmus, 2026-11-05: one of 20 computers alone from frame 40740 on"""
+        import sync_check
+        frames, ais = sync_check.checksums(self.demo([(0, 60, 7), (1, 60, 7), (2, 60, 7), (0, 120, 8), (1, 120, 9), (2, 120, 8)]))
+        shared, bad, odd = sync_check.judge(frames)
+        self.assertEqual((shared, bad, dict(odd), ais['Anarva']), ([60, 120], [120], {1: 1}, 1))
+
+    def test_one_computer_alone_proves_nothing(self):
+        """A game on one computer has nothing to compare; two that agree are in step"""
+        import sync_check
+        self.assertEqual(sync_check.judge(sync_check.checksums(self.demo([(0, 60, 7), (0, 120, 8)]))[0])[0], [])
+        self.assertEqual(sync_check.judge(sync_check.checksums(self.demo([(0, 60, 7), (1, 60, 7)]))[0])[1], [])
+
+
 class LiveStamp(unittest.TestCase):
     """`live.stamp`: a stored page belongs to the code that made it"""
 

@@ -570,6 +570,12 @@ it dies on the way: walks, seconds walked, deaths told, deaths that came.
 A walk is charged the danger told for the seconds it walked, not for its whole way: one broken off by a new job was never at
 risk on the rest (until 2026-12-26 it was charged whole).
 
+### `sync_check.py`: did the computers of a game stay in step
+
+`python -I tools/sync_check.py <demo.sdfz or folder> [--since YYYY-MM-DD]`: compares the checksums every computer sent during a
+recorded game; nothing is replayed. One line for each game with Anarva or with a disagreement: the first frame out of step and
+which computers were alone. Exit 1 when a game with Anarva is out of step. Run by hand after games with other people.
+
 ### `help_close.py`: who helped a falling ally, and who fell alone
 
 `python -I tools/help_close.py runs/<run>`: each raider at an ally's base that a team sent fighters to (`[ANV-TEAM] help`),

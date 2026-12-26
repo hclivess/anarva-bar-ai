@@ -33,6 +33,37 @@ those, so no verdict on the mode: at least 4 of each on one version first.
 - Not told apart: a building an ally destroyed while our raid walked there counts as taken by the raid.
 - Test `a_raid_is_closed_by_what_it_was_sent_at`. Not run: the whole tests, the gate, perf_check, a replay.
 
+## 2026-12-26: what BARb does with the same metal
+
+Owner: "looks like barb is just better than you in this scenario, did you check in their code what they do differently?"
+
+Nine lost 4v4s (v1a148-156, each side four teams), metal **standing** at 8:00, whole side, mean of the games, unfinished
+buildings by their finished part (real metal, no energy counted in):
+
+| | ours | BARb's |
+|---|---|---|
+| fighters, towers and the rest | 6,659 | 9,931 |
+| labs | 4,058 | 2,256 |
+| Construction Turrets | 181 | 1,283 |
+| energy | 4,224 | 3,899 |
+| constructors | 1,997 | 2,146 |
+| extractors | 1,126 | 1,173 |
+| metal used by then (median) | 22,864 | 23,767 |
+| metal lost by then (median) | 3,087 | 604 |
+
+- Until 8:00 the two sides have the same extractors (25 against 28, median) and the same metal. At 12:00 it is 16 against
+  43 and the income 50 against 108 a second. The game is lost by what the first 8 minutes' metal became.
+- Of our labs' 4,058: advanced labs 1,130, over half of that unfinished; BARb has none begun. In v1a149 and v1a151 our labs
+  held 5,441 and 6,110. BARb's sides hold 2,140-2,375 in every game.
+- Towers and radars standing at 8:00: 9 against 25 (median). Its files (`ref/luarules/configs/barb/stable`, profile
+  `hard_aggressive`) put towers at each cluster of extractors once 5 minutes have passed, metal comes in at over 10 a
+  second or a foe has been seen.
+- Its files send a fighter home at half its health and a builder at 85%, to be repaired; one lab of a kind a team
+  (`limit` 1). It gathers fighters in groups before they go.
+- What it does is a reason to look, not a number to copy (its config is never wired into the AI). That the labs' metal or
+  the missing towers **cause** the losses is not shown yet: sides that lose early also have less standing.
+- Median and mean differ by game; the median of 9 has no Construction Turret of ours at 8:00, against 6.
+
 ## 2026-12-26: v1a156 lost at 49:58; calling hunters off isn't what kills them; the network desync
 
 **v1a156** (Pinewood Derby, 4 Legion v 4 Cortex BARb hard_aggressive, 6121ac6): LOST at 49:58, the longest of nine games
@@ -60,8 +91,17 @@ its path questions run only there. Nothing they touch may reach the game's own s
 - Read so far, no fault found: units' path requests share their id numbers with an AI's questions, so ids differ between
   computers, but nothing read so far is ordered by them.
 - The one log here with "Sync error" (5 November 2026) is from before this AI existed.
-- The test: a recorded game holds the live game's checksums (one each 60 frames), and its replay runs without the AI's
-  questions. If the questions change the game, the replay's checksums differ (`[DESYNC WARNING] checksum`). It is running.
+- **No desync shows in any recorded game with Anarva.** Every computer sends its checksum about once in 60 frames and the
+  recording keeps them all. `tools/sync_check.py` compares them: 19 games since 27 November had Anarva and two or more
+  computers, 14,417 comparisons, 0 games out of step. The AI ran on one of those computers only, so this is the very case
+  the owner means. That it was never played with a second computer, as written earlier, was wrong.
+- The check does find a desync: in the game of 5 November 2026 (Supreme Isthmus v2.1, engine 2026.07.04, before this AI)
+  one of 20 computers was alone from frame 40740 on. A game with Scavengers (5 December) had one computer alone from frame 0.
+- Two recorded games replayed without the AI (the owner's Pinewood, 53,394 frames, and v1a156): no `[DESYNC WARNING]`. The
+  replay with three checksums made wrong never got past loading in 5 minutes, so that the engine would have warned is not
+  shown; the comparison above doesn't depend on it.
+- So no engine fault is shown and no pull request was opened. Not covered: what a game longer than those, or a computer
+  with other thread counts, would do.
 
 ## 2026-12-26: a test game with one leader for the side; what cost v1a155
 
