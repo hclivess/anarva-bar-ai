@@ -2708,12 +2708,23 @@ impl Brain {
         let k = (if chained { planned } else { now }).min(self.horizon(g)).ceil().max(1.0);
         eco.unspent_m = unspent(&out.m_path, &out.m_spill, m_cur, k);
         eco.spill_e = mean(&out.e_spill, 0.0, now) * now;
-        // the forecast holds all we are going to spend where the builders have their plans, or where there is no builder
-        // left to spend it (v1a97: teams 1 and 3 sat on 495-550 metal, all they could store, from 16:00 on)
-        let known = chained || !self.world.own.values().any(|o| o.done && self.def(o.def).is_some_and(|d| d.builder && d.mobile));
+        // the forecast holds all we are going to spend where the builders have their plans. Where none has one, every
+        // builder was weighed and found nothing worth doing (`share` asks at a round's end): only the dearest building
+        // they wait to pay for (`e_late`) is still to come out of the stores. Read as if they saved for something unseen,
+        // T2 of v1a138 offered an ally metal 25 times to 27:00 where 35 offers stood (replayed: 6,870 metal against 9,228)
+        let saving = if chained {
+            [0.0; 2]
+        } else {
+            self.e_late
+                .borrow()
+                .iter()
+                .filter(|(b, _)| self.world.own.contains_key(b))
+                .filter_map(|&(_, d)| self.def(d))
+                .fold([0.0f32; 2], |a, d| [a[0].max(d.cost_m), a[1].max(d.cost_e)])
+        };
         eco.spare = [
-            super::team::spare(&out.m_path, m_cur, eco.spill_m, known),
-            super::team::spare(&out.e_path, eco.e_cur, eco.spill_e, known),
+            super::team::spare(&out.m_path, m_cur, eco.spill_m, saving[0]),
+            super::team::spare(&out.e_path, eco.e_cur, eco.spill_e, saving[1]),
         ];
         eco.base = std::rc::Rc::new(base);
         eco.e_path = std::rc::Rc::new(out.e_path.clone());

@@ -7,6 +7,45 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a139 lost at 33:28; a team whose builders have no plan offers what its forecast never touches
+
+**v1a139** (4 Armada, Angel Crossing against 4 Cortex BARb hard_aggressive, d7b3ac1): **lost**, 44 of 44 4v4s. The longest
+on this map (v1a136 27:17, v1a133 22:49, v1a130 20:50); one game, so not credited to d7b3ac1.
+
+| | 4:00 | 8:00 | 12:00 | 16:00 | 20:00 | 24:00 | 28:00 | 32:00 |
+|---|---|---|---|---|---|---|---|---|
+| metal/s ours/theirs | 36/47 | 83/109 | 103/110 | 182/130 | 136/240 | 114/262 | 94/323 | 44/389 |
+| army | 880/966 | 3,186/5,439 | 9,075/10,664 | 18,037/19,287 | 24,234/23,078 | 34,630/34,522 | 36,095/38,874 | 25,272/54,300 |
+| static | 3,902/4,542 | 7,834/11,918 | 14,621/20,134 | 24,597/29,824 | 28,518/46,623 | 23,276/64,540 | 24,788/100,039 | 10,717/142,589 |
+| lost/killed | 297/189 | 4,304/867 | 8,667/3,226 | 17,371/6,593 | 33,442/12,000 | 54,006/15,730 | 77,112/28,059 | 120,625/36,293 |
+
+Army a team at 28:00: 3,917 / 18,673 / 13,280 / 225. The side's total read level while T3 had nothing: T2's and T3's bases
+fell beside T1's army (30,046 metal, per the spectator: docs/spectator/v1a139.md, with the other four largest faults).
+Extractors 36 at 10:00, 16 at 16:00, 7 at 22:00. d7b3ac1's harm to watch did not show: extractor orders to 15:00 168
+against v1a136's 162. `won` (532 orders): squared error .340 against the old value's .430; told over .7: 212 expected,
+131 finished.
+
+**The fix.** `team::spare` read a team whose builders have no plan as saving for something unseen and offered only what
+overflowed. No plan means every builder was weighed and found nothing: now the store's lowest point in the forecast, less
+the dearest building they wait to pay for (`e_late`), is offered. Read only by `team::share`.
+
+**Small.** Offers to 27:00, replayed (the store isn't lowered by them, so sizes repeat): v1a138 T2 metal 25 (6,870) -> 35
+(9,228); v1a137 T0 energy 26 -> 28 and metal 26 -> 29 (10 metal more); **no change** for v1a136 T1, v1a134 T2, v1a139 T1 and T2. Disproved with it: that this
+rule kept v1a136 T1's 6,100 metal; it stood without a plan at 38 of 222 looks only, and its offers were the same.
+What the replay can't show: `send_resource` is answered with no, so `[ANV-TEAM] send` never appears there.
+
+**Measured over v1a133-138, before 16:00** (metal lost 124,755): builders 34,485, fighters under orders 24,698, fighters
+after a hunt ended 17,051, buildings 14,386, extractors 12,120, fighters never told 6,883, labs 5,910, towers 4,130,
+Commanders 2,700. Builders by errand: extractor 145 (20,725), energy 41, other building 26, lab 9, none 9; 101 on the way
+to an extractor, 44 at it. Killed for each metal of fighters lost, by place on the way from our nearest home to theirs:
+nearest fifth 1.71, then 0.71, 0.41, 0.34, 0.35. Hunts ended in the middle of their own fight: about 41,000 metal in the
+six games, many of which would have died anyway.
+
+**Disproved before it was coded**: "worthless building orders send builders to their death". 38 of 52 such builders died
+within 10 s of the order, 35 of them over 1,000 from the site: they were already in trouble.
+
+The new test fails on the old rule; 372 brain tests and the comment gate pass. Full tests, gate.py, perf_check not run.
+
 ## 2026-12-26: v1a138 lost at 37:52; a raider that could come to a building site isn't one that is there
 
 **v1a138** (4 Legion, Pinewood Derby against 4 Armada BARb hard_aggressive, 6048c7d): **lost**, 43 of 43 4v4s. Same map:

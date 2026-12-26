@@ -751,11 +751,11 @@ pub fn needs(ally: i32, team: i32, frame: i32) -> Vec<f64> {
     })
 }
 
-/// What our jobs never use of a store: the lowest it stands in the whole forecast (`path`), every planned job paid. Where
-/// builders stand without a plan (`known` false) the forecast doesn't hold their next job, and only what is `thrown`
-/// away is spare: a team saving for a building keeps its metal
-pub fn spare(path: &[f32], now: f32, thrown: f32, known: bool) -> f32 {
-    let low = if known { path.iter().copied().fold(now, f32::min) } else { 0.0 };
+/// What our jobs never use of a store: the lowest it stands in the whole forecast (`path`), every planned job paid, less
+/// what a building we wait to begin will take (`saving`): the forecast doesn't hold that one, and a team saving for a
+/// building keeps its metal. What is `thrown` away is spare in any case
+pub fn spare(path: &[f32], now: f32, thrown: f32, saving: f32) -> f32 {
+    let low = path.iter().copied().fold(now, f32::min) - saving;
     low.max(thrown).clamp(0.0, now.max(0.0))
 }
 
@@ -1599,18 +1599,26 @@ mod team_tests {
     // v1a97, 14:00: one team at 0 metal, its jobs short; the others hold 888, 862 and 650 that nothing of theirs uses
     #[test]
     fn a_full_store_goes_to_the_ally_who_is_short() {
-        let s = spare(&[888.0, 880.0, 900.0], 888.0, 0.0, true);
+        let s = spare(&[888.0, 880.0, 900.0], 888.0, 0.0, 0.0);
         assert_eq!(s, 880.0);
         assert_eq!(gift(s, 1.0, &[(1, 1.0, 0.0), (2, 6.0, 300.0), (3, 2.0, 500.0)]), Some((2, 300.0)));
+    }
+
+    // a team whose builders all stand without a plan, 6,052 metal in store and 6,027 of it never touched in its own
+    // forecast (T1 of v1a136 at 26:46): the old rule offered only what overflowed
+    #[test]
+    fn a_store_no_builder_has_a_use_for_is_offered() {
+        assert_eq!(spare(&[6052.0, 6027.0, 6100.0], 6052.0, 0.0, 0.0), 6027.0);
+        assert_eq!(spare(&[6052.0, 6027.0, 6100.0], 6052.0, 0.0, 2600.0), 3427.0, "what is left past the lab");
     }
 
     // the opposite cases: metal saved for a job of the plan, or for a next job the forecast doesn't hold; an ally no
     // worse off than we are
     #[test]
     fn a_team_keeps_what_its_own_jobs_need() {
-        assert_eq!(spare(&[900.0, 400.0, 0.0, 200.0], 900.0, 0.0, true), 0.0);
-        assert_eq!(spare(&[900.0, 910.0], 900.0, 0.0, false), 0.0);
-        assert_eq!(spare(&[900.0, 900.0], 900.0, 60.0, false), 60.0, "what is thrown away is no one's");
+        assert_eq!(spare(&[900.0, 400.0, 0.0, 200.0], 900.0, 0.0, 0.0), 0.0);
+        assert_eq!(spare(&[900.0, 910.0], 900.0, 0.0, 2600.0), 0.0, "an advanced lab we wait to pay for");
+        assert_eq!(spare(&[900.0, 900.0], 900.0, 60.0, 2600.0), 60.0, "what is thrown away is no one's");
         assert_eq!(gift(500.0, 3.0, &[(2, 3.0, 300.0)]), None);
     }
 
