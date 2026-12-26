@@ -1444,6 +1444,22 @@ class WayClose(unittest.TestCase):
         self.assertAlmostEqual(whole, 0.6931, places=3)
 
 
+class PublishedPictures(unittest.TestCase):
+    """A picture other pages link to keeps its name: ca52d8c removed four on 2026-12-25 and broke the owner's profile page"""
+
+    LINKED = ("heatmap_comet_catcher_final.png", "heatmap_comet_catcher.gif", "heatmap_feast_of_final.png",
+              "replay_research_final.png")
+
+    def test_none_is_gone(self):
+        import re
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        with open(os.path.join(root, "README.md"), encoding="utf-8") as fh:
+            shown = re.findall(r"\]\(docs/([\w.-]+\.(?:gif|png))\)", fh.read())
+        self.assertTrue(shown)
+        for name in (*self.LINKED, *shown):
+            self.assertTrue(os.path.exists(os.path.join(root, "docs", name)), name)
+
+
 class Watch(unittest.TestCase):
     """`watch`: what a person looking at the map would notice, and a report that opens with it"""
 

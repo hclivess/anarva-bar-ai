@@ -7,6 +7,18 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: the pictures others link to are back; the README shows today's game
+
+Owner: "i told you to update readme and you renamed the thumb so my profile.md is now broken and you havent updated the
+ancient our_game.gif". Both right.
+
+- `ca52d8c` (2026-12-25) removed four pictures from `docs/` because our README no longer showed them; the owner's profile page
+  shows `heatmap_comet_catcher_final.png`. All four are back under their old names. `PublishedPictures` in `tool_tests.py`
+  fails when one of them, or one the README shows, is missing (seen failing with the file moved away).
+- `our_game.gif` still showed v1a87. It is now v1a161 (1v1, Angel Crossing, Armada against Cortex, won 21:41), drawn by
+  `make_replay_gif.py --run` from the game's own recording over the map's real picture, 1.2 MB instead of 1.7.
+- Still old: `live_page.gif` and `simulator.gif` show v1a95. The page's is drawn again when the page's five faults are fixed.
+
 ## 2026-12-26: an attack is weighed against who comes, not against their whole army; every question names who asked
 
 - **v1a164 (Angel Crossing, our 4 Armada v 4 BARb Cortex, d6e23db): LOST 61:03**, the longest 4v4 so far (68 of 68 lost).

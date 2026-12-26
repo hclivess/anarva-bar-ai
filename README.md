@@ -114,8 +114,8 @@ page only reads the game's log and never touches the game. Everything on it is e
 
 ![A whole game from above: every unit and building of both sides, with income and army size](docs/our_game.gif)
 
-*A game can also be replayed from above. Here Anarvā (blue) wins against BARb (orange) on Mariposa Island. Faint units
-are ones Anarvā could not see.*
+*A game can also be watched from above. Here Anarvā (blue) wins a 1v1 against BARb hard aggressive (orange) on Angel
+Crossing in 21:41, on 2026-12-26. Its 4v4s against the same opponent are still lost.*
 
 ## How it is developed
 

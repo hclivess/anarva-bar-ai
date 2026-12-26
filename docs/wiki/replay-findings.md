@@ -42,11 +42,12 @@ and 67,622 commander samples. The deep capture (`runs/replays_deep.db`) holds 40
 **Our own games, from the same capture.** Each of our games is captured from its demo too (`game_view.py capture
 <run>`), so it can be read with the same tools as a winner's, plus what Anarvā knew:
 
-![v1a87 from its deep capture: every unit of both sides, with the enemy's units faint where we had no sight of them](../our_game.gif)
+![v1a161 from its own recording: every unit and building of both sides over the map's picture](../our_game.gif)
 
-*v1a87, Mariposa Island v2.4.1, won at about 28:00: Anarvā (Armada, blue) against BARb hard aggressive (Cortex, orange).
-The enemy's units are drawn solid while we had them in sight, hollow on radar only, faint unseen (`d_pos.los`).
-Regenerate with `python tools/make_replay_gif.py --id ours-v1a87 --step 25 --fps 6 --dpi 62 --out docs/our_game.gif`.*
+*v1a161, Angel Crossing 1.5.1, 1v1, won at 21:41: Anarvā (Armada, blue) against BARb hard aggressive (Cortex, orange).
+Drawn from the game's own recording, no playing back, any number of teams a side: `python -P tools/make_replay_gif.py --run
+v1a161 --step 4 --fps 6 --dpi 62 --out docs/our_game.gif`. A captured game (`--id ours-<run>`) also shows what we saw: enemy
+units solid in sight, hollow on radar only, faint unseen (`d_pos.los`).*
 
 **The tools that read it** are under [Tools](tools.md): [The replay library](tools.md#the-replay-library-top-players) (playing back, storing, the replay view) and [Assessing our games](tools.md#assessing-our-games) (ours against the winners).
 

@@ -8,6 +8,10 @@ from runs/replays_deep.db; the map and the winner from runs/replays.db.
     python tools/make_replay_gif.py [--id 6241036b] [--out docs/replay_analyzer.gif] [--step 5] [--fps 8] [--dpi 80]
 
 --id may be the first characters of a replay id (`python tools/replay_view.py list` shows the replays with deep data).
+    python tools/make_replay_gif.py --run v1a161 --out docs/our_game.gif --step 20 --fps 6 --dpi 62
+
+--run draws one of our games (any number of teams a side) from its own recording, over the picture of its map: nothing is
+played back. It can't tell what each side saw, and marks deaths only for games that have live_track.txt (v1a163 on).
 Needs matplotlib, pillow and numpy. Plays nothing: it only reads the databases.
 Palette: the dataviz reference instance, dark surface (categorical slots 1 and 2).
 """
@@ -86,6 +90,53 @@ def load(rid_prefix):
                 units=units, facts=facts, pos=pos, res=res)
 
 
+def load_run(run):
+    """One of our games in the shape load() gives, the four teams of a side as one, from the recorder's own files"""
+    import subprocess
+    import sys
+    import tempfile
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    import live
+    import watch
+    frames, snaps, ground, name = watch.read(run)
+    names = {"arm": "Armada", "cor": "Cortex", "leg": "Legion"}
+    fac, size, facts, res = {}, {}, {}, {}
+    for ours, team, kind, *_ in snaps[0]:
+        if is_comm(kind):
+            fac[0 if ours else 1] = names.get(kind[:3], kind)
+            size.setdefault(0 if ours else 1, set()).add(team)
+    # their commanders that stand at the end tell who won (a whole side falls with its last one)
+    left = {0 if o else 1 for o, _, kind, *_ in snaps[-1] if is_comm(kind)}
+    teams = {0: (f"Anarvā ({fac[0]})", 0 in left), 1: (f"BARb hard aggressive ({fac[1]})", 0 not in left)}
+    cost = {n: c["cost"] for n, c in live.deffacts().items()}
+    units, pos = {}, {}
+    for f, snap in zip(frames, snaps):
+        for ours, team, kind, flags, x, z, hp, built in snap:
+            side = 0 if ours else 1
+            units[(side, kind)] = (kind, side, None, None, None)
+            facts[kind] = (cost.get(kind, 0), flags & 2, not flags & 1, flags & 8)  # flags: 1 moves, 2 armed, 8 builder
+            pos.setdefault(f, []).append(((side, kind), x, z, built / 100, 0))
+    seen = watch.track(run)
+    for d in seen[1] if seen else []:
+        units[("died", d[1], d[0])] = (d[4], 0 if d[2] else 1, d[0], d[5], d[6])
+    mine = {t for t, v in live.setup(run).items() if v.get("ally", 0) == 0}
+    with open(os.path.join(live.game(run).cfg, "live_series.txt"), encoding="utf-8", errors="replace") as fh:
+        for ln in fh:
+            c = ln.split()
+            v = dict(p.split("=", 1) for p in c[1:] if "=" in p)
+            if "m_inc" in v:
+                by = res.setdefault(0 if int(v["team"]) in mine else 1, {})
+                by[int(c[0]) / FPS_GAME] = by.get(int(c[0]) / FPS_GAME, 0) + float(v["m_inc"])
+    with tempfile.TemporaryDirectory() as tmp:
+        out = os.path.join(tmp, "map.png")
+        subprocess.run([sys.executable, "-P", os.path.join(ROOT, "tools", "map_picture.py"), name, out], check=True)
+        picture = plt.imread(out)
+    n = max(len(s) for s in size.values())
+    return dict(rid="ours-" + run, map=(name, ground[0], ground[1]), teams=teams, fmt=f"{n}v{n} against BARb", hgt=None,
+                picture=picture, spots=np.empty((0, 2)), units=units, facts=facts, pos=pos, deaths=bool(seen),
+                res={s: sorted(by.items()) for s, by in res.items()})
+
+
 def is_comm(name):
     return name.endswith("com") or "comlvl" in name
 
@@ -118,9 +169,29 @@ def smooth(series, window_s):
     return t, out
 
 
+def slim(path, fps):
+    """The GIF saved again with one palette and only the pixels that changed in each frame: the map's picture is stored once"""
+    from PIL import Image
+    im, frames = Image.open(path), []
+    for i in range(im.n_frames):
+        im.seek(i)
+        frames.append(im.convert("RGB"))
+    pal = frames[len(frames) * 3 // 4].quantize(colors=128, dither=Image.Dither.NONE)
+    idx = [np.array(f.quantize(palette=pal, dither=Image.Dither.NONE)) for f in frames]
+    out = []
+    for i, now in enumerate(idx):
+        p = Image.fromarray(now if i == 0 else np.where(now == idx[i - 1], 255, now).astype(np.uint8), "P")
+        p.putpalette((pal.getpalette() + [0] * 768)[:768])
+        out.append(p)
+    # a frame equal to the one before is joined to it by the writer, which adds their times up
+    out[0].save(path, save_all=True, append_images=out[1:], duration=1000 // fps, loop=0, transparency=255, disposal=1,
+                optimize=False)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--id", default="6241036b")
+    ap.add_argument("--run", help="one of our games, drawn from its own recording")
     ap.add_argument("--out", default=os.path.join(ROOT, "docs", "replay_analyzer.gif"))
     ap.add_argument("--step", type=int, default=5, help="game seconds per GIF frame")
     ap.add_argument("--fps", type=int, default=8)
@@ -130,11 +201,12 @@ def main():
                          "default 0 for our games (ours-<run>), none for library replays")
     a = ap.parse_args()
 
-    g = load(a.id)
-    sight = a.sight if a.sight >= 0 else (0 if g["rid"].startswith("ours-") else -1)
+    g = load_run(a.run) if a.run else load(a.id)
+    sight = a.sight if a.sight >= 0 else (0 if g["rid"].startswith("ours-") and not a.run else -1)
     name, sx, sz = g["map"]
-    order = sorted(g["teams"], key=lambda t: -g["teams"][t][1])  # winner first
-    col = {t: (WIN if g["teams"][t][1] else LOSE) for t in order}
+    # the winner first and blue; in our own recorded games we are, won or lost
+    order = sorted(g["teams"]) if a.run else sorted(g["teams"], key=lambda t: -g["teams"][t][1])
+    col = dict(zip(order, (WIN, LOSE)))
     lab = {t: f"{g['teams'][t][0]} ({'winner' if g['teams'][t][1] else 'loser'})" for t in order}
     army = army_by_second(g)
     inc = {t: smooth(g["res"].get(t, [(0, 0)]), 10) for t in order}
@@ -158,12 +230,15 @@ def main():
     fig.text(0.04, 0.95, f"{name} · {g['fmt']} · {('game ' + g['rid'][5:]) if g['rid'].startswith('ours-') else 'replay ' + g['rid'][:8]}", fontsize=15, fontweight="bold", color=INK)
     fig.text(0.04, 0.905, ("Our game from its deep capture: enemy units faint where we had no sight of them, hollow where "
                            "only radar saw them (d_pos.los)") if sight >= 0 else
+             "Every unit and building of both sides, as recorded while the game was played" if a.run else
              "Every unit and building of both teams, every second, from the replay analyzer's deep capture "
              "(runs/replays_deep.db: d_pos, d_unit, d_res)", fontsize=10, color=INK2)
 
     # map: ground as grey shading, metal spots as rings
     if g["hgt"] is not None:
         axm.imshow(g["hgt"], cmap="gray", extent=(0, sx, sz, 0), alpha=0.45, interpolation="bilinear", zorder=0)
+    if g.get("picture") is not None:  # a little dark, so the units stand out
+        axm.imshow(g["picture"], extent=(0, sx, sz, 0), alpha=0.6, interpolation="bilinear", zorder=0)
     axm.scatter(g["spots"][:, 0], g["spots"][:, 1], s=26, facecolors="none", edgecolors="#8a8a8a",
                 linewidths=0.8, zorder=1)
     axm.set_xlim(0, sx)
@@ -185,6 +260,8 @@ def main():
                Line2D([], [], ls="", marker="*", ms=11, mfc=INK2, mec=INK, label="commander"),
                Line2D([], [], ls="", marker="o", ms=5, mfc="none", mec="#8a8a8a", label="metal spot"),
                Line2D([], [], ls="", marker="x", ms=6, mec=INK, label="died (last step)")]
+    if a.run:  # the recording names no metal spots, and an older one no deaths
+        handles = [h for h in handles if h.get_label() != "metal spot" and (g["deaths"] or "died" not in h.get_label())]
     if sight >= 0:
         handles += [Line2D([], [], ls="", marker="o", ms=5, mfc="none", mec=INK2, label="enemy on radar only"),
                     Line2D([], [], ls="", marker="o", ms=5, mfc=INK2, mec=SURFACE, alpha=0.3, label="enemy unseen")]
@@ -222,7 +299,7 @@ def main():
     pa = panel(axa, "Army: metal in armed mobile units (commander apart)", "metal", arm)
     leg2 = axi.legend([pi[0][t] for t in order], [lab[t] for t in order], loc="upper left", fontsize=9,
                       facecolor=SURFACE, edgecolor=GRID, labelcolor=INK, framealpha=0.9)
-    fig.text(0.04, 0.025, (f"Source: our game runs/{g['rid'][5:]} (demo captured by tools/game_view.py capture); data read from "
+    fig.text(0.04, 0.025, f"Source: our game runs/{a.run}, its own recording, drawn by tools/make_replay_gif.py" if a.run else (f"Source: our game runs/{g['rid'][5:]} (demo captured by tools/game_view.py capture); data read from "
               if g['rid'].startswith('ours-') else f"Source: replay {g['rid']} ({name}), played back headless once; data read from ")
              + "runs/replays_deep.db and runs/replays.db by tools/make_replay_gif.py", fontsize=8, color=INK2)
 
@@ -253,7 +330,7 @@ def main():
         for t in order:
             for k, sc in layers[t].items():
                 sc.set_offsets(np.array(pts[t][k]) if pts[t][k] else np.empty((0, 2)))
-        lo = f - a.step * FPS_GAME
+        lo = frames[i - 1] if i else 0
         dd = [(dx, dz) for (df, team, died, dx, dz) in g["units"].values()
               if died is not None and lo < died <= f and dx is not None]
         dead.set_offsets(np.array(dd) if dd else np.empty((0, 2)))
@@ -283,6 +360,7 @@ def main():
     anim = FuncAnimation(fig, lambda k: update(seq[k]), frames=len(seq), blit=False)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     anim.save(a.out, writer=PillowWriter(fps=a.fps), dpi=a.dpi, savefig_kwargs={"facecolor": SURFACE})
+    slim(a.out, a.fps)
     print(f"{a.out}: {len(seq)} frames, {len(seq) / a.fps:.1f} s, {os.path.getsize(a.out) / 1e6:.2f} MB")
 
 
