@@ -7,6 +7,39 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a132 lost at 22:54; a raider denies the free spots in its reach, not in our walk's
+
+**v1a132** (4 Legion, Pinewood Derby against 4 Armada BARb hard_aggressive, 6b24f84): **lost**, 37 of 37 4v4s. Same map: v1a129
+22:20, v1a126 19:58, v1a123 27:08, v1a120 29:49. The spectator's report is `docs/spectator/v1a132.md`. Lost 48,090 metal, killed
+14,317 and no building.
+
+| at | extractors ours/theirs | army ours/theirs | metal a second | static |
+|---|---|---|---|---|
+| 4:00 | 8/9 | 1,891/1,394 | 26/26 | 3,355/4,305 |
+| 8:00 | 8/9 | 3,628/2,890 | 28/34 | 3,877/9,043 |
+| 12:00 | 7/10 | 3,901/4,505 | 27/44 | 3,772/15,043 |
+| 16:00 | 4/10 | 4,423/8,100 | 19/73 | 3,789/18,102 |
+| 20:00 | 2/12 | 2,920/11,937 | 21/55 | 3,658/23,638 |
+
+One upgrade, at 19:15, lost at 22:34. The shared advanced lab was framed at 2:43 and stood at 12:09. The spectator's largest
+faults, not checked again: team 3's Commander blew up between the labs (8,468 with its blast, the shared lab in it); hunters lost
+6,001 for 2,867 killed; the advanced lab's four constructors made one upgrade; 13 builders sent to (4400,960); team 1's Commander
+told `leave` from f=29070 to 29565 and standing still.
+
+**The hunts' price, first part.** What a raider "denies" by staying was every spot within its range and its run **during our
+walk to it**, under anyone's extractor or none. So the farther off it was, the more it denied: over v1a122, 125, 128, 130 and 131
+a median 6 a second under 10 s off, 28 at 10-30 s, 78 at 30-60 s, 162 over a minute, though all had stayed 13-20 s. Now it is the
+spots without an extractor, within its range and its run while our slowest builder raises one (`free_spots`, `denied_by`). Test
+`a_raider_denies_the_free_spots_in_its_reach`: failed with taken spots counted, passes now.
+
+Replayed to 22:00, hunts over 30 s and their hunters: v1a131 1,088 to 918 and 5,274 to 4,887; v1a132 266 to 263 and 1,532 to
+1,555. **Small, and nothing on Pinewood.** What still pays for the far ones is the razing (`tour_takes`): told 857,608 for
+v1a131's 348 raiders, of which 108 razed anything, 18,868 metal. The told one is value over the horizon and the real one metal,
+so the two are not the same measure yet. That is the next step.
+
+Not run: the full tests, `gate.py`, `perf_check`. Also corrected: v1a131's units named below were a Sumo and a Twitcher, not a
+Mammoth and a scout car (the message of 6b24f84 has the wrong names).
+
 ## 2026-12-26: v1a131 lost at 29:59; the unit behind an ally's in a shared lab goes to the best order; a hunt is weighed by hunts like it
 
 **v1a131** (4 Cortex, Salt Reef against 4 Armada BARb hard_aggressive, e06af48): **lost**, 36 of 36 4v4s. Same map: v1a128
@@ -26,8 +59,8 @@ We had made more metal until about 12:00; then our income stopped at 98 and fell
 army's metal was on hunts from 20:00 to 24:00 while the bases fell one after another.
 
 **The unit behind an ally's.** A lab picks its next unit while one is in its yard. Behind an ally's constructor that was always
-the lab's own unit, because `for_ally` held one ally a lab. Team 3's shared Advanced Bot Lab queued a Mammoth at 10 a second
-over team 1's order at 172 (f=28156), and a scout car at 5 over one at 416 (f=32760). Now `team::behind` leaves out only the
+the lab's own unit, because `for_ally` held one ally a lab. Team 3's shared Advanced Bot Lab queued a Sumo at 10 a second
+over team 1's order at 172 (f=28156), and a Twitcher at 5 over one at 416 (f=32760). Now `team::behind` leaves out only the
 ally whose constructor is in the yard, and the rest compete with the lab's own best. Team 3 replayed to 22:00: ally orders
 queued behind another unit 4 -> 10, constructors the replay hands over 6 -> 10. A replay runs in the recorded world, so this
 is no count of what a game would give. The test fails on the old rule.

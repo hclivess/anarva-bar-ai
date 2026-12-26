@@ -3756,8 +3756,8 @@ impl Brain {
                 self.army.came.entry(id).or_insert(f);
             }
         }
-        // our cheapest extractor: what an empty spot makes once built
-        let mex_x = self
+        // our cheapest extractor: what an empty spot makes once built, and its build time
+        let (mex_x, mex_time) = self
             .def(self.our_com)
             .map(|c| {
                 c.options
@@ -3765,9 +3765,9 @@ impl Brain {
                     .filter_map(|&o| self.def(o))
                     .filter(|d| d.is_mex())
                     .min_by(|a, b| a.cost_m.total_cmp(&b.cost_m))
-                    .map_or(0.0, |d| d.extracts)
+                    .map_or((0.0, 0.0), |d| (d.extracts, d.build_time))
             })
-            .unwrap_or(0.0);
+            .unwrap_or((0.0, 0.0));
         let mut free: Vec<(i32, Vec3, &Def)> = self
             .army
             .members
@@ -3843,29 +3843,19 @@ impl Brain {
         // there makes (or our cheapest), and per raider the armed enemies, the buildings it would kill and ours its blasts
         // reach. Walked again for every hunter added, our units and the spots were scanned hunters x (units + spots x
         // units) times a raider (rs273 Glitters replayed, 14:00: `army.hunt=33/1` ms, 812 ms a game minute)
-        let mexes: Vec<(Vec3, f32, f32)> = self
+        // the spots a raider can keep us from: those no extractor stands on. One of ours goes on making until it is razed,
+        // which `tour_takes` counts, and one of theirs or an ally's is no spot of ours to lose
+        let ext = self.extractors(g);
+        let standing: Vec<Vec3> = ext.ours.iter().map(|o| o.0).chain(ext.theirs.iter().copied()).collect();
+        let spot_x: Vec<(Vec3, f32)> = free_spots(self.spots.iter().map(|s| (s.pos, s.metal * mex_x)), &standing, g.extractor_radius());
+        // the seconds our slowest builder needs to raise that extractor: a raider there sooner stops it
+        let mex_secs = self
             .world
             .own
             .values()
-            .filter(|o| o.done)
-            .filter_map(|o| {
-                self.def(o.def)
-                    .filter(|od| od.is_mex())
-                    .map(|od| (o.pos, (od.xsize.max(od.zsize) * 8) as f32 / 2.0, od.extracts))
-            })
-            .collect();
-        let spot_x: Vec<(Vec3, f32)> = self
-            .spots
-            .iter()
-            .map(|sp| {
-                let x = mexes
-                    .iter()
-                    .filter(|(p, half, _)| p.d2(&sp.pos) < *half)
-                    .map(|m| m.2)
-                    .fold(mex_x, f32::max);
-                (sp.pos, sp.metal * x)
-            })
-            .collect();
+            .filter_map(|o| self.def(o.def).filter(|d| d.builder && d.mobile && d.build_speed > 0.0))
+            .map(|d| mex_time / d.build_speed)
+            .fold(0.0, f32::max);
         let their_bp = self.their_bp();
         // their armed buildings, for the walk to prey on their half: place and reach
         let towers: Vec<(i32, Vec3, f32)> = self
@@ -4454,13 +4444,11 @@ impl Brain {
                 // Grunts held our constructors off our spots from 6:39 to 13:20, 1784 `leave` lines, extractors 8 -> 1
                 // while BARb's went 11 -> 27; a hunt priced only the Grunt and what it killed in the chase - nothing)
                 let stay = (f - self.army.came.get(&rid).copied().unwrap_or(f)) as f32 / FPS;
-                let reach = rd.range_ground + rd.speed * t;
-                let denied: f32 = spot_x
-                    .iter()
-                    .filter(|(p, _)| p.d2(&rpos) <= reach)
-                    .map(|x| x.1)
-                    .sum::<f32>()
-                    * stay;
+                // Its reach is its range and the run it makes while an extractor goes up, not while we walk to it: with our
+                // walk in it, the farther off a raider was the more it was told to deny, 6 a second under 10 s off and 162
+                // over a minute off (v1a122-131), and 889 of v1a131's 1,154 hunts over 30 s off paid only by this and the
+                // razing, while our bases fell
+                let denied = denied_by(&spot_x, rpos, rd.range_ground + rd.speed * mex_secs) * stay;
                 saved += denied;
                 pt[4] = denied;
                 // all of it is saved only if the raider is caught: weighed by how our hunts like this one ended, as near and
@@ -11739,6 +11727,16 @@ fn none_nearer(than: f32, n: usize, least: impl Fn(usize) -> f32, walk: impl Fn(
     !near.iter().any(|&(_, i)| walk(i) <= than)
 }
 
+/// Of `spots` (where, the metal a second it makes) those no extractor of `standing` is within `r` of
+fn free_spots(spots: impl Iterator<Item = (Vec3, f32)>, standing: &[Vec3], r: f32) -> Vec<(Vec3, f32)> {
+    spots.filter(|(p, _)| !standing.iter().any(|q| q.d2(p) < r)).collect()
+}
+
+/// The metal a second a raider at `at` keeps us from: what the free spots within its `reach` would make
+fn denied_by(free: &[(Vec3, f32)], at: Vec3, reach: f32) -> f32 {
+    free.iter().filter(|(p, _)| p.d2(&at) <= reach).map(|x| x.1).sum()
+}
+
 /// What a raider left alone takes of ours from `t` on, when a hunt would have it, until `h`: its stops in order (the run
 /// there, the seconds to kill it, its value, the metal a second its energy is worth if a hit shuts it (a Solar, else 0),
 /// what holds it). What falls before `t` falls hunted or not, and a Solar's dark seconds before `t` are lost either way
@@ -11791,6 +11789,18 @@ fn at_share(saved: f32, fight: f32, away: f32, share: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod hunt_tests {
+    /// v1a131: a raider was told to deny every spot of the map's half, under anyone's extractor or none. It denies the free
+    /// ones in its reach (rs108: two Grunts held our constructors off our spots for minutes), none that is far or taken
+    #[test]
+    fn a_raider_denies_the_free_spots_in_its_reach() {
+        let at = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+        let spots = [(at(100.0), 2.0), (at(500.0), 2.0), (at(900.0), 2.0), (at(5000.0), 2.0)];
+        let free = free_spots(spots.into_iter(), &[at(510.0)], 80.0);
+        assert_eq!(free.len(), 3, "the one under an extractor is no loss: {}", free.len());
+        assert_eq!(denied_by(&free, at(0.0), 1000.0), 4.0);
+        assert_eq!(denied_by(&free, at(3000.0), 1000.0), 0.0);
+    }
+
     /// v1a131: 1,593 of 1,679 hunts caught nothing, most of them far off, and a near raider was priced by the same share.
     /// Raiders caught near and lost far: the near hunt is worth more than the far one, the strong one than the even one.
     /// The opposite: far hunts lost, however many, leave a near one well worth sending; and nothing known is no certainty

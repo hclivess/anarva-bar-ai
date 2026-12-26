@@ -574,7 +574,7 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
   skip if our strength <= theirs
   loss  = hunters' metal x (1 - sqrt(1 - (b/a)^2)) + our units hurt by the hunters' blasts until it dies (rs084)
   saved = the raider's value + our buildings it would kill in t, nearest first (run + hp/dps each)
-          + spots it denies: the metal of each spot in its reach x the best extractor we have or could build x the time it has stayed (rs108)
+          + spots it denies: the metal each spot without an extractor in its reach (range + its run while our slowest builder raises one) would make x the time it has stayed (rs108)
   hunt when saved > loss
   ```
   `[ANV-HUNT] f= <name> #raider at (x,z) n= saved= loss= t= us= them= stayed=` (army.rs:1588). Each hunter gets one
