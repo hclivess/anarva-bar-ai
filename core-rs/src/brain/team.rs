@@ -32,6 +32,10 @@ thread_local! {
     static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// where each team's fighters stand, as last told: (ally, team, frame, kind/x/z/count of each clump in a row)
     static FIGHTERS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// each team's fighters its allies may call to a hunt, as last told: (ally, team, frame, rows of `FREE_ROW`)
+    static FREE: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// the allied fighters each team's hunts call, as last told: (ally, team, frame, rows of `CALL_ROW`)
+    static CALLS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The labs of each of our AIs, as last told
     static LABS: std::cell::RefCell<Vec<AllyLab>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The constructors our AIs asked an ally's lab for and have not got yet
@@ -311,6 +315,48 @@ pub fn raids_are(ally: i32, team: i32, sums: [f64; 4]) {
     });
 }
 
+/// A fighter told as free: unit, kind, x, z, and the raider of the ally's hunt it is on already, -1 for none
+const FREE_ROW: usize = 5;
+/// A fighter called: unit, raider, the meeting's x and z, and the frame the raider leaves it, -1 when it is run down
+const CALL_ROW: usize = 5;
+
+/// One team's rows in place of what it told before
+fn tell_rows(list: &std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>>, ally: i32, team: i32, frame: i32, rows: Vec<f64>) {
+    let mut r = list.borrow_mut();
+    r.retain(|x| (x.0, x.1) != (ally, team));
+    r.push((ally, team, frame, rows));
+}
+
+/// The rows of `team`'s allies. What was told longer ago than a plan holds is left out: a team that fell calls nobody
+fn told_rows(list: &std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>>, ally: i32, team: i32, frame: i32) -> Vec<f64> {
+    let fresh = |at: i32| (0..=army::REDECIDE_FRAMES).contains(&(frame - at));
+    list.borrow().iter().filter(|x| x.0 == ally && x.1 != team && fresh(x.2)).flat_map(|x| x.3.iter().copied()).collect()
+}
+
+/// The fighters `team`'s allies have free, and the units their hunts call (`Anv_allyFree`, `Anv_allyCalls`)
+pub fn free_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+    FREE.with(|r| told_rows(r, ally, team, frame))
+}
+
+/// See `free_told`
+pub fn calls_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+    CALLS.with(|r| told_rows(r, ally, team, frame))
+}
+
+/// Our allies' free fighters (unit, kind, place, the raider of a joint hunt it is on or -1), and the raiders an ally
+/// already leads a joint hunt on: read when a raider of ours is won by no set of our own (`Brain::hunt`)
+pub fn free_of_allies(g: &Game) -> (Vec<(i32, i32, Vec3, i32)>, std::collections::BTreeSet<i32>) {
+    let _reader = crate::cause::Reader::new();
+    let (ally, team, frame) = (g.ally, g.team, g.frame);
+    let free = crate::tape::shared(g.id, &format!("Anv_allyFree {ally}"), || free_told(ally, team, frame));
+    let calls = crate::tape::shared(g.id, &format!("Anv_allyCalls {ally}"), || calls_told(ally, team, frame));
+    let at = |x: f64, z: f64| Vec3 { x: x as f32, y: 0.0, z: z as f32 };
+    (
+        free.as_chunks::<FREE_ROW>().0.iter().map(|r| (r[0] as i32, r[1] as i32, at(r[2], r[3]), r[4] as i32)).collect(),
+        calls.as_chunks::<CALL_ROW>().0.iter().map(|r| r[1] as i32).collect(),
+    )
+}
+
 /// Team `team` tells its allies where its fighters stand (`OwnLists::clumps`), in place of what it told before
 pub fn fighters_are(ally: i32, team: i32, frame: i32, clumps: &[(Vec3, i32, u32)]) {
     let flat = clumps.iter().flat_map(|c| [c.1 as f64, c.0.x as f64, c.0.z as f64, c.2 as f64]).collect();
@@ -429,6 +475,8 @@ pub fn forget() {
     WALKS.with(|w| w.borrow_mut().clear());
     RAIDS.with(|r| r.borrow_mut().clear());
     FIGHTERS.with(|r| r.borrow_mut().clear());
+    FREE.with(|r| r.borrow_mut().clear());
+    CALLS.with(|r| r.borrow_mut().clear());
     LABS.with(|l| l.borrow_mut().clear());
     ORDERS.with(|o| o.borrow_mut().clear());
 }
@@ -919,6 +967,44 @@ impl Brain {
         self.ally_towers = self.world.ally_bld.values().filter(|b| armed(b.0)).map(|b| (b.1, b.0)).collect();
     }
 
+    /// Tells our allies which of our fighters are free and which of theirs our hunts call, and reads whom they call of ours.
+    /// A call that is new, changed or over opens a hunt round at once (`raid_new`), which sends the units or frees them
+    pub(super) fn read_calls(&mut self, g: &Game) {
+        if self.world.ally_home.is_empty() {
+            return;
+        }
+        let (ally, team, frame) = (g.ally, g.team, g.frame);
+        let a = &self.army;
+        let free = a.members.iter().filter(|u| !a.away(u) || a.joined.contains_key(u)).filter_map(|u| self.world.own.get(u));
+        let free = free.flat_map(|o| {
+            let on = a.joined.get(&o.id).copied().unwrap_or(-1);
+            [o.id as f64, o.def as f64, o.pos.x as f64, o.pos.z as f64, on as f64]
+        });
+        FREE.with(|r| tell_rows(r, ally, team, frame, free.collect()));
+        let calls = a.led.iter().flat_map(|(&e, (met, units))| {
+            let (at, until) = met.unwrap_or((Vec3::default(), -1));
+            units.iter().flat_map(move |&u| [u as f64, e as f64, at.x as f64, at.z as f64, until as f64])
+        });
+        CALLS.with(|r| tell_rows(r, ally, team, frame, calls.collect()));
+        let told = {
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyCalls {ally}"), || calls_told(ally, team, frame))
+        };
+        let mut called = std::collections::BTreeMap::new();
+        for r in told.as_chunks::<CALL_ROW>().0.iter().filter(|r| self.world.own.contains_key(&(r[0] as i32))) {
+            let met = (r[4] >= 0.0).then_some((Vec3 { x: r[2] as f32, y: 0.0, z: r[3] as f32 }, r[4] as i32));
+            // the first ally that calls it has it
+            called.entry(r[0] as i32).or_insert((r[1] as i32, met));
+        }
+        let who = |m: &std::collections::BTreeMap<i32, (i32, Option<(Vec3, i32)>)>| -> Vec<(i32, i32)> {
+            m.iter().map(|(&u, c)| (u, c.0)).collect()
+        };
+        if who(&called) != who(&self.army.called) {
+            self.army.raid_new = true;
+        }
+        self.army.called = called;
+    }
+
     /// Where a new lab may stand about: our own home, and once our labs have fallen (`rebuilds`) our allies' homes too,
     /// as a player who lost their base builds up again beside a teammate. Searched about our own home alone, v1a121's T3
     /// weighed every lab for 16 minutes on the ground it had just lost, told 0.00 to stand, where its buildings lived 2
@@ -1051,6 +1137,21 @@ impl Brain {
 #[cfg(test)]
 mod team_tests {
     use super::*;
+
+    /// What a team tells of its free fighters and its calls reaches its allies: not itself, not the other side, and not
+    /// once it is older than a plan, as a fallen team's would be
+    #[test]
+    fn a_call_reaches_the_allies_until_it_is_old() {
+        forget();
+        CALLS.with(|r| tell_rows(r, 0, 1, 900, vec![7.0, 55.0, 100.0, 200.0, 1500.0]));
+        assert_eq!(calls_told(0, 2, 930).len(), CALL_ROW);
+        assert!(calls_told(0, 1, 930).is_empty(), "its own");
+        assert!(calls_told(1, 5, 930).is_empty(), "the other side");
+        assert!(calls_told(0, 2, 901 + army::REDECIDE_FRAMES).is_empty(), "a team that tells no more");
+        CALLS.with(|r| tell_rows(r, 0, 1, 960, Vec::new()));
+        assert!(calls_told(0, 2, 960).is_empty(), "the hunt is over");
+        forget();
+    }
 
     /// Builders that die far out leave the jobs at home as safe as they were; those that die at home, wherever they were
     /// going, make every job deadlier (v1a114 T0: the upgrade inside its own base priced at a front builder's life)

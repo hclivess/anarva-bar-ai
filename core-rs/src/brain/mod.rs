@@ -3224,6 +3224,7 @@ impl Brain {
         self.ground_seen(g);
         self.read_trips(g);
         self.read_walks(g);
+        self.read_calls(g);
         self.new_epoch(g, f);
         self.job_done("w.refresh", tw);
         let tw = std::time::Instant::now();

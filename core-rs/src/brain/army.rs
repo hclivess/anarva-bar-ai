@@ -153,6 +153,17 @@ pub struct Army {
     /// hunt stands while the raider is out of sight until then (`Brain::hunt`). `stops`: the buildings its forecast tour
     /// visits before the meeting, which it is foreseen to hit (`rehunt` is for a hit anywhere else)
     pub hunt_meet: BTreeMap<i32, (Vec3, i32, Vec<Vec3>)>,
+    /// the hunts we lead with allied fighters: raider -> (the meeting and the frame it leaves there, the allied units
+    /// called). Told to our allies at each world read (`team.rs`, `read_calls`), and over with the hunt
+    pub led: BTreeMap<i32, (Option<(Vec3, i32)>, Vec<i32>)>,
+    /// our units an ally's hunt calls, as last read: unit -> (raider, the meeting and the frame it leaves there)
+    pub called: BTreeMap<i32, (i32, Option<(Vec3, i32)>)>,
+    /// our units that answered such a call (unit -> raider). They stand in `hunt` too, which orders them; the ally that
+    /// called them weighs that hunt, so ours neither weighs nor ends it
+    pub joined: BTreeMap<i32, i32>,
+    /// raiders no joint set won against, and when: where the allies stand is told anew within a plan's time
+    /// (`REDECIDE_FRAMES`), and until then the same question has the same answer
+    pub joint_no: BTreeMap<i32, i32>,
     /// hunted raiders a hit showed off the hunt's forecast: one that hits a building of ours other than the one it is met
     /// at, weighed again at the next round with its hunters free (`Brain::hunt`). Decided once, a Grunt #1162 met at the
     /// Vehicle Plant (944,2446) by a Shellshocker guarding it killed the Solars at (1416,2696), (1048,2552), (952,2536)
@@ -3494,6 +3505,11 @@ impl Brain {
         self.army.sighted.clear();
         self.army.raid_new = false;
         let ev = self.defs.e_per_m;
+        // units on an ally's hunt are set aside while ours are weighed, and put back below as far as the call still stands
+        let joined = std::mem::take(&mut self.army.joined);
+        for u in joined.keys() {
+            self.army.hunt.remove(u);
+        }
         // the economy our commander's stake is read at, once a round
         let stake_eco = self.eco(g);
         let (home, enemy_home) = (self.home, self.enemy_home);
@@ -3648,6 +3664,26 @@ impl Brain {
             if same { BTreeMap::new() } else { kept.iter().filter(|(_, e)| seen_e(e) && let_go.contains(e)).map(|(&u, &e)| (u, e)).collect() };
         self.army.hunt = if same { kept } else { kept.into_iter().filter(|(_, e)| !seen_e(e) || !let_go.contains(e)).collect() };
         self.army.rehunt.clear();
+        // An ally that can't beat a raider alone calls our free fighters by unit (`joint_fewest`): they go, before our own
+        // raiders are weighed, so none is promised twice
+        let on_own: BTreeSet<i32> = self.army.hunt.values().copied().collect();
+        let answered: Vec<(i32, i32)> = (self.army.called.iter())
+            .filter(|(u, c)| {
+                let ours = self.world.own.contains_key(u) && self.army.members.contains(u);
+                answers(ours, self.army.away(u), on_own.contains(&c.0)) && self.world.enemies.contains_key(&c.0)
+            })
+            .map(|(&u, c)| (u, c.0))
+            .collect();
+        for &(u, e) in &answered {
+            if joined.get(&u) != Some(&e) {
+                g.log(&format!("[ANV-TEAM] f={f} joins #{u} on #{e}"));
+            }
+            self.army.hunt.insert(u, e);
+            self.army.joined.insert(u, e);
+        }
+        for (u, e) in joined.iter().filter(|(u, e)| self.army.joined.get(u) != Some(e)) {
+            g.log(&format!("[ANV-TEAM] f={f} leaves #{u} on #{e}"));
+        }
         // when each one in sight on our side came: kept while it stays, dropped when it goes home or out of sight
         {
             let here: Vec<i32> = self
@@ -3799,6 +3835,12 @@ impl Brain {
                 .collect::<Vec<_>>(),
         );
         let mut given: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+        // the free fighters of our allies and the raiders they already lead a joint hunt on, read once and only when a
+        // raider asks for them; the calls of this round, the allied units in them, and the raiders no joint set beat
+        let allied = std::cell::OnceCell::new();
+        let mut led: BTreeMap<i32, (Option<(Vec3, i32)>, Vec<i32>)> = BTreeMap::new();
+        let mut in_call: BTreeSet<i32> = BTreeSet::new();
+        let mut joint_no: Vec<i32> = Vec::new();
         let mut said: BTreeMap<i32, String> = BTreeMap::new();
         // each hunt sent, with the fight it forecasts and who went (`[ANV-STANCE] ... hunt`, `[ANV-SENT]`): closed with what
         // happened by `tools/fight_close.py` and the `misjudged`/`overrated` stop gates, as an attack is. Only the attack
@@ -4214,6 +4256,30 @@ impl Brain {
             // where, until when), None where it is not met in time or not won
             // the parts of the last price, for the hunt's log: the raider, its work, the pack, the buildings it reaches,
             // the spots it denies, and the share caught
+            // No set of ours wins: the same fight with our allies' free fighters among ours, nearest first. v1a122 (4v4,
+            // Salt Reef) to 14:00: of 897 raider-rounds every team of ours left, 150 would have been won by the teams that
+            // refused them one by one, by the plain sum of their armies. It is weighed, priced and met as ours are; the
+            // allied units in the set are called (`led`), and each team orders its own
+            let mut pooled: Vec<(i32, Vec3, &Def)> = Vec::new();
+            let mut pool_n = 0;
+            let asked = self.army.joint_no.get(&rid).is_some_and(|&at| f - at < REDECIDE_FRAMES);
+            if pass == 0 && want == 0 && !able.is_empty() && !asked && !self.world.ally_home.is_empty() {
+                let (mates, theirs) = allied.get_or_init(|| super::team::free_of_allies(g));
+                if !theirs.contains(&rid) {
+                    let near = mates.iter().filter(|m| (m.3 < 0 || m.3 == rid) && !in_call.contains(&m.0));
+                    let near: Vec<(i32, Vec3, &Def)> = near.filter_map(|m| self.def(m.1).map(|d| (m.0, m.2, d))).collect();
+                    let hurt = that_hurt(near.iter().map(|p| p.2.id), |k| self.def(k).map_or(0.0, |d| self.defs.dps(d, rd)));
+                    pooled = near.into_iter().filter(|p| hurt.contains(&p.2.id)).chain(able.iter().copied()).collect();
+                    pooled.retain(|p| tour.is_some() || p.2.speed > rd.speed);
+                    pooled.sort_by(|a, b| a.1.d2(&rpos).total_cmp(&b.1.d2(&rpos)));
+                    let ours: Vec<bool> = pooled.iter().map(|p| self.world.own.contains_key(&p.0)).collect();
+                    pool_n = joint_fewest(&ours[..reach_k(&pooled)], |k| wins(&pooled, k));
+                    if pool_n == 0 {
+                        joint_no.push(rid);
+                    }
+                }
+            }
+            let (cands, want, top) = if pool_n > 0 { (&pooled, pool_n, pool_n) } else { (cands, want, top) };
             let parts = std::cell::Cell::new([0.0f32; 6]);
             // the loss's parts the same way: the fight, the time away from the body, and our own blasts on ours
             let loss_parts = std::cell::Cell::new([0.0f32; 3]);
@@ -4420,7 +4486,22 @@ impl Brain {
                     ));
                 }
             }
-            if let Some((hs, saved, loss, t, a, b, at, met)) = done {
+            if pool_n > 0 && done.is_none() {
+                why.push_str(&format!(" joint={pool_n}"));
+                joint_no.push(rid);
+            }
+            if let Some((mut hs, saved, loss, t, a, b, at, met)) = done {
+                led.remove(&rid);
+                if pool_n > 0 {
+                    let (mine, called): (Vec<i32>, Vec<i32>) = hs.iter().partition(|h| self.world.own.contains_key(h));
+                    notes.push(format!(
+                        "[ANV-TEAM] f={f} joint #{rid} {} at ({:.0},{:.0}) ours={} called={} us={a:.0} them={b:.0} saved={saved:.0} loss={loss:.0} t={t:.0}",
+                        rd.name, rpos.x, rpos.z, mine.len(), called.iter().map(|c| c.to_string()).collect::<Vec<_>>().join(",")
+                    ));
+                    in_call.extend(called.iter().copied());
+                    led.insert(rid, (met.as_ref().map(|m| (m.0, m.1)), called));
+                    hs = mine;
+                }
                 // the second pass's count replaces the first's
                 meets.retain(|m| m.0 != rid);
                 new.retain(|x| x.1 != rid);
@@ -4517,6 +4598,13 @@ impl Brain {
         }
         self.army.hunt.extend(new);
         super::team::hunting(g, self.army.hunt.values().copied().collect());
+        // the calls of the raiders weighed now replace theirs of before; one whose hunt is over calls nobody
+        self.army.joint_no.retain(|e, at| weighed.contains(e) && f - *at < REDECIDE_FRAMES);
+        self.army.joint_no.extend(joint_no.into_iter().map(|e| (e, f)));
+        self.army.led.retain(|e, _| !weighed.contains(e));
+        self.army.led.extend(led);
+        let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
+        self.army.led.retain(|e, _| on.contains(e));
         {
             let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
             self.army.hunt_saw.retain(|e, _| on.contains(e));
@@ -4546,7 +4634,8 @@ impl Brain {
                     self.army.hunt_book[1] += v;
                 }
             }
-            for e in on {
+            // an ally's hunt we joined is booked by the ally, whose forecast it is
+            for e in on.into_iter().filter(|e| !self.army.joined.values().any(|j| j == e)) {
                 if !self.army.hunted.contains_key(&e) {
                     let v = self.world.enemies.get(&e).and_then(|x| self.def(x.def)).map_or(0.0, |d| d.value(ev));
                     self.army.hunted.insert(e, v);
@@ -4559,6 +4648,12 @@ impl Brain {
             let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
             self.army.hunt_meet.retain(|e, _| on.contains(e) && !weighed.contains(e));
             self.army.hunt_meet.extend(meets);
+            for (u, e) in &self.army.joined {
+                match self.army.called.get(u).and_then(|c| c.1) {
+                    Some((at, until)) => self.army.hunt_meet.insert(*e, (at, until, Vec::new())),
+                    None => self.army.hunt_meet.remove(e),
+                };
+            }
             let hunters: BTreeSet<i32> = self.army.hunt.keys().copied().collect();
             self.army.hunt_guard.retain(|u, _| hunters.contains(u));
         }
@@ -4669,7 +4764,8 @@ impl Brain {
             // it waits there on a guard of the building the raider comes for: one order that stands while it waits and
             // fights what comes at the building. Walked there, the Blitz #1469 stood with no order at (1948,1880) from
             // f=9030 (sim hm1, the idle stop at 5:04)
-            let guarded = meet.and_then(|at| {
+            // a unit on an ally's hunt walks to the meeting itself: the building of ours nearest to it is another base
+            let guarded = meet.filter(|_| !self.army.joined.contains_key(&u)).and_then(|at| {
                 self.world
                     .own
                     .values()
@@ -11384,6 +11480,19 @@ fn in_pack(gap: f32, near: f32, unsure: f32) -> f32 {
     }
 }
 
+/// The fewest of our and our allies' fighters, nearest first, that win together (`ours`: which of them are ours); 0 when
+/// none do, or when the set isn't a joint one: with none of ours in it the ally nearest to the raider leads that hunt
+fn joint_fewest(ours: &[bool], wins: impl Fn(usize) -> bool) -> usize {
+    let n = if ours.iter().all(|&o| o) || !ours.contains(&true) { 0 } else { fewest_that_win(ours.len(), wins) };
+    if ours[..n].contains(&true) && ours[..n].contains(&false) { n } else { 0 }
+}
+
+/// Whether a unit an ally's hunt calls goes: it is still one of our army's, free of any hunt, raid or scouting trip, and we
+/// hunt that raider with none of our own already
+fn answers(ours: bool, away: bool, on_own_hunt: bool) -> bool {
+    ours && !away && !on_own_hunt
+}
+
 /// The fewest of `top` hunters, nearest first, that win their fight; 0 when no size asked does. Asked of all of them, then
 /// of half, a quarter and so on to the nearest one, and from the first size that wins halved down to the fewest.
 /// More hunters are not always stronger: the meeting waits for the farthest of them, and every foe that can be there by
@@ -11537,6 +11646,28 @@ fn tour_takes(stops: &[(Stop, Vec3)], t: f32, h: f32) -> f32 {
 
 #[cfg(test)]
 mod hunt_tests {
+    /// v1a122: a raider three teams of ours refused one by one, each with too few, is hunted by them together, and by no
+    /// more of them than it takes. The opposite: a set that is no joint one, or doesn't win, calls nobody
+    #[test]
+    fn a_raider_no_team_beats_alone_is_hunted_together() {
+        // two of ours, then an ally's three; four fighters beat it
+        assert_eq!(joint_fewest(&[true, false, true, false, false], |k| k >= 4), 4);
+        assert_eq!(joint_fewest(&[true, false, true, false, false], |k| k >= 9), 0, "together they lose too");
+        assert_eq!(joint_fewest(&[false, false, false, false, true], |k| k >= 4), 0, "the ally beats it alone");
+        assert_eq!(joint_fewest(&[true, true, true, false], |k| k >= 3), 0, "we beat it alone");
+        assert_eq!(joint_fewest(&[true, true], |k| k >= 1), 0, "no ally is free");
+        assert_eq!(joint_fewest(&[], |_| true), 0);
+    }
+
+    /// A called unit goes when it is free, and never off a hunt, raid or scouting trip it is on
+    #[test]
+    fn a_called_fighter_goes_only_when_free() {
+        assert!(answers(true, false, false));
+        assert!(!answers(true, true, false), "on another errand");
+        assert!(!answers(false, false, false), "lost, or no longer the army's");
+        assert!(!answers(true, false, true), "we hunt that raider ourselves");
+    }
+
     // The failure it holds off (v1a80 replayed to 31:11): each front of ours walked to every other front, those that could
     // not be taken too. The same choice as weighing them all, and those that can't win not weighed
     #[test]

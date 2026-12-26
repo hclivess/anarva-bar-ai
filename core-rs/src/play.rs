@@ -6292,6 +6292,15 @@ impl Play {
                 let v = crate::brain::team::fighters(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame);
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
             }
+            // the fighters our allied AIs have free, and those of ours their hunts call
+            "shared" if key.starts_with("Anv_allyFree ") || key.starts_with("Anv_allyCalls ") => {
+                let ally = self.ally.get(t).copied().unwrap_or(-1);
+                let v = match key.starts_with("Anv_allyFree ") {
+                    true => crate::brain::team::free_told(ally, t as i32, self.frame),
+                    false => crate::brain::team::calls_told(ally, t as i32, self.frame),
+                };
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
+            }
             // our allied AIs' labs, and what they ask of ours
             "shared" if key.starts_with("Anv_allyLabs ") || key.starts_with("Anv_allyOrders ") => {
                 let read = if key.starts_with("Anv_allyLabs ") { crate::brain::team::labs } else { crate::brain::team::orders };

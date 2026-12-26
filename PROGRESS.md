@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a raider no team beats alone was left by all four, though together they win
+
+Each of our four teams weighed a raider with its own fighters only. v1a122 to 14:00: 1,370 raider-rounds, 473 hunted, 897
+left by every team; in 150 of those the teams that answered "no win" would have won together (`joint.py`, a rough upper
+bound: it adds the fighters up and leaves the walk out). v1a119 137, v1a116 82, v1a115 165, v1a114 106.
+
+- **The decision now:** a raider none of ours beat alone is weighed again with the allies' free fighters added, nearest
+  first, by the same fight and the same price. The fewest that win go. Each team still orders only its own units: the lead
+  tells the call (`Anv_allyCalls`), the called team sends the unit if it is free.
+- **Opposite cases held by the tests:** we beat it alone, an ally beats it alone, together they lose too, no ally is free:
+  no joint hunt. A unit away on a raid or on our own hunt of that raider does not go. A call older than a plan is dropped.
+- **Tests:** `a_raider_no_team_beats_alone_is_hunted_together`, `a_called_fighter_goes_only_when_free`,
+  `a_call_reaches_the_allies_until_it_is_old`: all three seen failing with the rule taken out. 246 lines added, 3 removed.
+- **Known limits:** allied places are up to 10 s old; a run-down hunt has no shared meeting, so the teams may arrive one
+  after the other; the lead isn't told when a called unit dies; what the ally's fighters are worth at home isn't weighed.
+- **Not run:** the full tests, `gate.py`, `perf_check`, a replay (old tapes hold no allied messages). No closing tool for
+  `joint` yet: whether the called came and the raider died is read by hand after the first game.
+
+## 2026-12-26: v1a122 lost (Salt Reef 1.1, 4 Cortex v 4 Armada, 1bdfbc7), our side fell 40:18
+
+Full report: [docs/spectator/v1a122.md](docs/spectator/v1a122.md). The 27th 4v4 lost of 27.
+
+- **Extractors, ours v theirs (basic+advanced):** 4:00 24/21, 8:00 44/32, 10:00 45/38, 12:00 44/47, 16:00 29+3/62+1, 20:00
+  14+9/67+7, 30:00 4+16/39+40, 38:00 0+6/20+72. We led for ten minutes, then built 90 and lost 90.
+- **Lost 254,116 metal, killed 94,777.** Fighters in pieces 133,339; bases that fell beside a standing allied army about
+  65,700; builders 42,850 (52 died within a second of being told `stay`); extractors 24,020; never spent about 11,000.
+- **1bdfbc7 searched beside the allies and changed nothing:** one Vehicle Plant ordered (its builder died 37 frames later),
+  no lab stood. The price refused the rest at 0.00-0.08 to stand; T1 had no builder from 20:13 while its allies had 28-47.
+- **Four advanced labs, none shared:** the first three ordered within 50 s of each other.
+
 ## 2026-12-26: a team whose labs fell looked for a new one only where they had just been lost
 
 **Fault (v1a121 T3, no lab 10:18 to 26:33).** 29 looks at a lab from 10:50 to 24:01, all in x 2560-4608, z 2048-3072, its
