@@ -388,6 +388,8 @@ adds nothing where an ally has or builds such a lab: orders go to that one (`buy
 lab stands (`team::still_wished`): ended when the lab was only ordered, it took itself out of the price the holder weighs again
 on the way, and v1a115's lab was dropped at 7:44. A lab short of energy is weighed
 with the energy buildings it needs and not struck out beforehand (`tier_options`).
+Nor does it add to a lab of ours where another kind of that tier we are building is done sooner (`serves`, jobs/lab.rs):
+that one serves the orders (v1a153: a second advanced lab begun for orders its own frame was due to serve 461 s sooner).
 
 A lab is **coming** while it is a builder's job, on the way to it or at its frame (`labs_ordered`). Until 2026-12-26 it was
 read from the claims, which end as the frame is placed: v1a117's T1 told of its lab for nine seconds, then never again, and

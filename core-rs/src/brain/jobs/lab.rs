@@ -37,6 +37,16 @@ fn labs_ordered<'a>(jobs: impl Iterator<Item = (i32, &'a Job)>, is_lab: impl Fn(
         .collect()
 }
 
+/// Whether what our allies would order of a new lab, done in `done_at` seconds, is its own to serve: not where another lab
+/// of ours of that tier is done before it (`others`, the seconds until each is). In v1a153 (4v4, Pinewood Derby) T1's
+/// Advanced Bot Lab was due in 243 s when its Advanced Vehicle Plant, due in 704, was credited with the same orders: 261,625
+/// of its 254,260. It was begun at 6:49, the frame left at 37%, and the side's first advanced lab stood at 14:52. The one done
+/// first keeps them, so of two labs weighed again on the way one always has them: v1a115 dropped its only one for
+/// having lost its own
+fn serves(others: impl IntoIterator<Item = f32>, done_at: f32) -> bool {
+    others.into_iter().all(|t| t >= done_at)
+}
+
 impl Brain {
     /// The labs other builders are ordered to build (`labs_ordered`), one of each kind: (kind, place, seconds until it is
     /// done). Its builders' work together with the turrets that reach it, from the soonest of them to arrive, less what
@@ -353,6 +363,7 @@ impl Brain {
                 // 3490-5873 'over' it, and the army stood at 0 against 1174-1348)
                 // - and the labs other builders are ordered to build, each from its finish (`labs_sharing`)
                 let (from, end) = (tt + tb, tt + tb + left);
+                let coming = self.labs_coming(bid);
                 let sharing = {
                     let done: Vec<(i32, Vec3)> = self
                         .world
@@ -361,7 +372,7 @@ impl Brain {
                         .filter(|q| q.done && self.def(q.def).is_some_and(|qd| qd.factory))
                         .map(|q| (q.def, q.pos))
                         .collect();
-                    labs_sharing(&done, &self.labs_coming(bid), opt, from, end)
+                    labs_sharing(&done, &coming, opt, from, end)
                 };
                 let kept = if disp > 0.0 {
                     // one of each kind: a lab of the same kind fed the same metal makes the same units (the twin's rule,
@@ -394,7 +405,14 @@ impl Brain {
                 // our own output is at, and later by the time to its first unit
                 // (what our own output there gains over our other labs is what an ally's constructor takes the place of)
                 let ours = ((made - kept) / eco.p_m.max(1.0), flow * left);
-                let asked = self.asked_of(d, (dm - flow).max(0.0) * left, ours) * (-(tt + tb) / h.max(f32::EPSILON)).exp();
+                // - none of it where another kind of that tier we are building is done first (`serves`; this kind's own frame
+                // is this very job, as in `labs_sharing`)
+                let others = coming.iter().filter(|c| c.0 != opt && self.def(c.0).is_some_and(|q| self.tier_above(q)));
+                let asked = if serves(others.map(|c| c.2), from) {
+                    self.asked_of(d, (dm - flow).max(0.0) * left, ours) * (-(tt + tb) / h.max(f32::EPSILON)).exp()
+                } else {
+                    0.0
+                };
                 let made = made + asked * eco.p_m.max(1.0);
                 let v = made + eyes_v - kept - cost_left - e_bought;
                 // - and a lab like one we have is one way to put that metal into the same units: build power at the one we
@@ -759,7 +777,7 @@ impl Brain {
 
 #[cfg(test)]
 mod sharing_tests {
-    use super::{labs_ordered, labs_sharing};
+    use super::{labs_ordered, labs_sharing, serves};
     use crate::game::Vec3;
     use crate::world::Job;
 
@@ -799,5 +817,14 @@ mod sharing_tests {
         assert_eq!(labs_sharing(&done, &[], ADV_BOT, 63.0, 400.0).len(), 1);
         assert_eq!(labs_sharing(&done, &[(ADV_VEHICLE, at(5.0), 500.0)], ADV_BOT, 63.0, 400.0).len(), 1);
         assert_eq!(labs_sharing(&done, &[(ADV_BOT, at(5.0), 90.0)], ADV_BOT, 63.0, 400.0).len(), 1);
+    }
+
+    /// v1a153 T1 f=12287: the Vehicle Plant, due after the Bot Lab, has none of the allies' orders; the Bot Lab, weighed
+    /// again beside it, keeps them, and so does a lab with no other coming
+    #[test]
+    fn the_allies_orders_count_for_the_lab_done_first() {
+        assert!(!serves([243.0], 704.0));
+        assert!(serves([704.0], 243.0));
+        assert!(serves([], 704.0));
     }
 }

@@ -7,6 +7,29 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: allies' orders count for the advanced lab done first; v1a154 lost at 20:19
+
+**v1a154** (Angel Crossing, 4 Armada v 4 Cortex `hard_aggressive`, 6c0293f with the way's borrowed danger): LOST at 20:19 (f=36573),
+after 22:24, 21:28 and 27:29 on this map. One game, so no verdict on that change. Its faults: docs/spectator/v1a154.md once its
+spectator is done.
+
+**Fixed: a second advanced lab begun beside our own frame.** v1a153 (Pinewood Derby), T1: the Advanced Bot Lab ordered at 3:35 was still
+building when the Advanced Vehicle Plant was picked at 6:49 (f=12287, #11081) at 254,260. The allies' orders were 17,547 of face value,
+261,625 at the metal price of 14.91: more than all of it. The told times were 243 s for the frame and 704 s for the plant, so those
+orders would have been served by the frame. The frame peaked at 37% and decayed; the side's first advanced lab stood at 14:52.
+
+- Now a lab is credited with allies' orders only where no lab of another kind of that tier we are building is done before it (`serves`,
+  jobs/lab.rs). The one done first keeps them, also when it is weighed again on the way (v1a115 dropped its only lab for having lost
+  its own wishes). A frame no builder is on isn't coming and takes nothing.
+- Orders of an advanced lab with a sooner one of another kind told as coming, v1a147 and v1a149-153: v1a153 T1 at 4:41, 4:44, 6:49, 12:55
+  and 14:41, T3 at 19:32. v1a151's T1 at 20:20-20:39 is not judged: its log line gives no finish for the lab weighed that could be compared.
+- **Disproved:** that the forecast missed the frame because the builder weighing was the one building it (told in chat). #22462 held the
+  frame, #11081 weighed the plant, and the frame was on the coming list.
+- Test: `the_allies_orders_count_for_the_lab_done_first`, failed with the rule taken out, passes with it; the 9 lab tests pass; comment
+  gate PASS. Not run: the whole tests, the gate, `perf_check`, a replay of v1a153 on the new code.
+- Still open: the frame's finish is priced at the worth it was ordered at (6,707, four minutes old); the new lab isn't charged for the
+  frame's delay; the owner ranked its own paid-for lab last 97% of 4:24-7:06.
+
 ## 2026-12-26: a builder's way borrows its danger from the ground beside it; v1a152 lost at 40:26, v1a153 at 23:28
 
 **The forecast.** `WayDeaths` tells the chance that a builder dies on its way to foes nobody saw, by twentieths of the way
