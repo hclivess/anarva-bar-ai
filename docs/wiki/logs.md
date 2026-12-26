@@ -176,7 +176,7 @@ flowchart LR
 | `[ANV-RAIDP] none` | army.rs:2057 | `free= towers= buildings= extractors= on spots= lost at= worth under loss= why: no search kept\|freed= gone= new=`: why no party went, and what changed since the last search | [army.md](army.md) |
 | `[ANV-RAIDP] killed` | mod.rs:4352 | `#id <name> at (x,z): the nearest member d off`: a building of theirs killed while a party was out | [army.md](army.md) |
 | `[ANV-WEDGED]` | army.rs:2241, 1852 | `#u <name> at (x,z) moved d of D (speed x delay) from (x,z), N short of (x,z)`; `#u free` | [army.md](army.md) |
-| `[ANV-SCOUT] send` | `Brain::scout` | `<name>#id to (x,z) t= cost= net= life= guessed= seen= looked= bases=a/b allies=` (`allies`: our allies' scouts under way) | [scouting.md](scouting.md) |
+| `[ANV-SCOUT] send` | `Brain::scout` | `<name>#id to (x,z) t= cost= net= told= book=found/told life= guessed= seen= looked= bases=a/b allies=` (`allies`: our allies' scouts under way) | [scouting.md](scouting.md) |
 | `[ANV-SCOUT] end` | `Brain::scout` | `#id at (x,z) d= los= seen= labs=[...]`; `#id dead at (x,z) on the way to (x,z) seen= trail=` | [scouting.md](scouting.md) |
 | `[ANV-SCOUT] held` | `Brain::scout` | `#id every road held, to (x,z) first, by N dead`: why this member is not sent, once until its place or the dead change | [scouting.md](scouting.md) |
 | `[ANV-COVER]` | army.rs (`check`) | each minute: `radar=lit/all radars= dark= look= theirs=`: the metal of our buildings inside a radar of ours over all of it, the radars standing, the buildings outside every radar, the seconds since a building of theirs was last in sight (-1: never) and how many of theirs we know. Read by `tools/decision_gate.py` (`scouting`, `radar`) |

@@ -7,6 +7,40 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a158 lost at 38:01; a look is priced by what the whole side's scouts found
+
+**v1a158** (Salt Reef 1.1, 4 Cortex v 4 Armada BARb hard_aggressive, fb110a8, separate teams): LOST at 38:01. Page:
+[v1a158.md](docs/spectator/v1a158.md). Commanders fell at 14:36, 30:58, 37:41 and 37:54. Lost 276,303 metal, killed 103,580.
+Income ours/theirs 98/68 at 8:00, 101/116 at 12:00, 144/218 at 20:00, 223/446 at 30:00.
+
+- Of the metal used by 6:00, 13% stood as fighters against BARb's 32%; the rest went into energy, labs and constructors.
+- Our army was the larger from 20:00 to 30:00 (45,532 v 34,718 at 28:00), yet 160 of 203 fighters stood at home. That an
+  attack would have paid is not shown.
+- **53 of 55 raids went where no enemy building stood, 51 of them in our own half.** Open.
+- The raids' book of fb110a8 took all 55. Its new line for a dead party came once and was right. False credit was not tested.
+
+**The fault worked on: scouts.** Nine 4v4s (v1a148 to v1a156), to 8:00: 123 scouts sent, 96 died on the way, 108 were dead
+within two minutes, for 6,425 of the 14,796 metal lost in fighters. A team's first scout was told to live 825 s and lived 96 s;
+later ones were told 65-90 s and lived 32-40 s. Each team learned alone. A look was also told it would find all of their metal
+we can't place: 532,181 told, 50,770 of new buildings seen, and 48 of 123 looks saw no new building.
+
+**The change:** the whole side keeps one book of its looks (told, found, seconds out, deaths; `team::scout_ended`). It gives
+the life of the next scout, and the look's worth is scaled by found over told, as raids are (`raid_worth`). It replaces
+`Army::scout_out`, each team's own count. Lines: 105 added, 18 removed, test and comments included.
+
+- Estimated on the logged choices of those games: sharing the life alone keeps 4 of 123 home, both together 23 (2,189 of 5,813
+  metal lost on the way), for 2,420 of the 50,770 seen. The kinds sent instead are not modelled. That estimate counted
+  buildings found; the code counts all of their metal placed, as the worth told does.
+- Test `a_look_is_priced_by_what_the_allies_scouts_found`: fails with the scaling taken out, passes with it. It also holds that
+  the first scout goes, a cheap one on a short walk still goes, looks that found what they were told keep their worth, and the
+  other side's book says nothing about ours.
+- Limits: a scout that dies after it arrived counts as alive; two scouts out at once are both credited with what either found;
+  what a look is worth to a fixed eye (`look_value`) is not scaled. Not run: the full tests, the gate, a replay.
+
+**Hunts are not the main early fault.** Of 109 fighters dead before 8:00 that had last hunted, 73 (6,279 of 8,808 metal) died
+after their hunt had ended, many of them as scouts. "Hunts kill more than they lose" does not hold before 8:00: walks of 15 to
+60 s killed 10,326 for 21,703 lost.
+
 ## 2026-12-26: the first game with one leader (v1a157) lost at 39:38; every raid now ends in the raids' book
 
 **v1a157** (Angel Crossing, 4 Armada v 4 Cortex BARb hard_aggressive, 1a3bea8, one leader for the side): LOST at 39:38. Page:

@@ -228,9 +228,11 @@ pub struct Army {
     /// at most d. Weighed again every army tick, every member's roads were asked anew as it stood (rs275 replayed 7:00:
     /// `q:path_length@scout.road=3912/1874` ms/calls a game minute, 65 ms an army tick)
     pub scout_roads: (Vec<(Vec3, f32)>, BTreeMap<i32, (Vec3, Vec3, bool)>),
-    /// the seconds our scouts have been out, and how many died out there: how long a new one goes on looking
-    /// (`Brain::look_value`)
-    pub scout_out: (f32, i32),
+    /// what the looks of all our side's teams did (`team::scouts_ended`, read once a world read): the worth they were told,
+    /// the metal of theirs placed while they were out, the seconds out, and how many scouts died there (`Brain::look`)
+    pub scout_book: [f32; 4],
+    /// the scout out now: the worth its look was told, and their metal placed when it left (`EnemyCtx::placed_m`)
+    pub scout_told: (f32, f32),
     /// Each member's other start when the likeliest one's road is held (`scout`): where it stood and the start whose
     /// road is open (none: every start left is past a death point). Cleared with `scout_roads`; kept while the member
     /// stays within half its sight and the start found is not ruled out (a look only takes starts away, so none found
@@ -397,6 +399,8 @@ pub struct EnemyCtx {
     pub scaled: Vec<(i32, f32)>,
     /// metal they earned that nothing of theirs we have seen or killed accounts for: what a look at them would place
     pub unplaced_m: f32,
+    /// metal of theirs we have seen or killed: what `unplaced_m` is less by, so what a look found is its rise
+    pub placed_m: f32,
     /// metal of their army whose place we don't know now: the estimate (or the fighters seen, if more) less the fighters
     /// in our sight or on our radar this moment - one seen once and gone stands somewhere we don't know (rs114: `unseen=0`
     /// from f=7200 with 282 of BARb's army never seen; owner 2026-11-30 "WHY NO RADAR", #135)
@@ -913,6 +917,8 @@ pub(crate) struct Look {
     pub life: f32,
     /// The horizon
     pub h: f32,
+    /// What our side's looks were told and found (`Army::scout_book`)
+    pub book: [f32; 4],
 }
 
 impl Look {
@@ -921,14 +927,20 @@ impl Look {
         self.unplaced.min(self.army + self.inc * (self.span - delay).max(0.0))
     }
 
-    /// What one look nets: its value by the chance the scout lives its `walk` seconds, less the scout's own `worth` in
+    /// What one look is told to find: its value by the chance the scout lives its `walk` seconds
+    pub(crate) fn told(&self, delay: f32, walk: f32) -> f32 {
+        self.value(delay) * (-walk / self.life).exp()
+    }
+
+    /// What one look nets: what it is told to find by what our side's looks found of what they were told (`raid_worth`: a
+    /// look claims all we can't place; of 123 looks to 8:00 in v1a148 to v1a156 48 saw no new building), less the scout's own `worth` in
     /// metal by the chance it dies there, and by the share of the horizon it is away from the army when it lives
     pub(crate) fn net(&self, worth: f32, delay: f32, walk: f32) -> f32 {
         if walk == f32::INFINITY {
             return f32::MIN;
         }
         let lives = (-walk / self.life).exp();
-        self.value(delay) * lives - worth * ((1.0 - lives) + lives * (walk / self.h).min(1.0))
+        raid_worth(self.told(delay, walk), &self.book) - worth * ((1.0 - lives) + lives * (walk / self.h).min(1.0))
     }
 }
 
@@ -993,7 +1005,7 @@ mod look_tests {
 
     /// The early game on Angel Crossing, our scouts living `life` seconds out there
     fn look(life: f32) -> Look {
-        Look { unplaced: 900.0, army: 400.0, inc: 8.0, span: 160.0, life, h: 300.0 }
+        Look { unplaced: 900.0, army: 400.0, inc: 8.0, span: 160.0, life, h: 300.0, book: [0.0; 4] }
     }
 
     /// Angel Crossing, 2026-12-24: a Wolverine (213 metal, 144 s to their base) against a Rascal the same Vehicle Plant
@@ -1042,6 +1054,32 @@ mod look_tests {
         assert_eq!(dead[1].1, 950.0, "far from the first");
         road_fell(&mut dead, p(4100.0, 1800.0), 450.0, 950.0);
         assert!(dead[2].1.is_infinite());
+    }
+
+    /// v1a153 f=3577: a Phobos (178 with its energy) sent on a 79 s walk as one that lives 1,226 s, after allies' scouts had
+    /// died there and found nothing. The side's looks price the next one; with none ended yet it goes, the cheap one goes on,
+    /// looks that found what they were told keep their worth, and the other side's say nothing about ours
+    #[test]
+    fn a_look_is_priced_by_what_the_allies_scouts_found() {
+        use crate::brain::team::{forget, scout_ended, scouts_ended};
+        let look = |ally: i32| {
+            let v = scouts_ended(ally);
+            let book: [f32; 4] = std::array::from_fn(|i| v.get(i).map_or(0.0, |&x| x as f32));
+            let life = if book[3] > 0.0 { book[2] / book[3] } else { 1226.0 };
+            Look { unplaced: 2172.0, army: 2172.0, inc: 8.0, span: 160.0, life, h: 1226.0, book }
+        };
+        forget();
+        assert!(look(0).net(178.0, 79.0, 79.0) > 1000.0);
+        for _ in 0..3 {
+            scout_ended(0, [2000.0, 0.0, 49.0, 1.0]);
+        }
+        assert!(look(0).net(178.0, 79.0, 79.0) < 0.0, "{}", look(0).net(178.0, 79.0, 79.0));
+        assert!(look(0).net(31.0, 20.0, 20.0) > 0.0);
+        assert!(look(1).net(178.0, 79.0, 79.0) > 1000.0);
+        // looks that live and find what they were told
+        scout_ended(1, [2000.0, 2000.0, 79.0, 0.0]);
+        assert!(look(1).net(178.0, 79.0, 79.0) > 1000.0);
+        forget();
     }
 
     /// Little left to see, and scouts dying in a minute: nobody is sent to die for it
@@ -1841,7 +1879,8 @@ impl Brain {
             .sum::<f32>()
             + self.world.killed_builder_m;
         let so_far = self.start_m.max(0.0) + self.their_income_total;
-        let unplaced = (so_far - seen_static - seen_b - shown - dead).max(0.0);
+        let placed_m = seen_static + seen_b + shown + dead;
+        let unplaced = (so_far - placed_m).max(0.0);
         // the pace seen measures their output only once we have looked at where it is made: rs243 saw two Grunts and none
         // of their base, and read `budget=98 unplaced=2473` at 3:47 (f=6810) against 691 of BARb's army at 4:00; our
         // commander walked to a Floating Converter in the middle and died there at 4:51
@@ -2025,6 +2064,7 @@ impl Brain {
             base,
             scaled,
             unplaced_m,
+            placed_m,
             unknown_m,
             bound_m,
             budget_m: budget,
@@ -2061,10 +2101,11 @@ impl Brain {
         // BARb's played by both versions: the metal a second at 4:00 went 26 -> 20 and the radar 155 -> 237 s (medians,
         // sims bz189 and bz192, the same seeds). With no life counted at all, a Rover read 7.6 times its cost against 9-24 for each further constructor, the first was chosen at 2:46 and done at 3:20 in all eight sims, and lived 37-206 s (wy1-wy8, the comp stop at 3:00; the
         // three same-map winners' first Rovers 1:24-1:50: 57d1df, 18a204, ea2503)
-        let (out, died) = self.army.scout_out;
+        // - of all our side's teams
+        let [_, _, out, died] = self.army.scout_book;
         // (none dead yet: the horizon, for the risk of one trip as well)
-        let life = if died > 0 { (out / died as f32).max(f32::EPSILON) } else { self.h.max(f32::EPSILON) };
-        let lives = if died > 0 { life * (1.0 - (-self.h / life).exp()) } else { self.h };
+        let life = if died > 0.0 { (out / died).max(f32::EPSILON) } else { self.h.max(f32::EPSILON) };
+        let lives = if died > 0.0 { life * (1.0 - (-self.h / life).exp()) } else { self.h };
         Look {
             unplaced: self.enemy_ctx().unplaced_m,
             army: army_m,
@@ -2072,6 +2113,7 @@ impl Brain {
             span: self.meet_secs() + lives,
             life,
             h: self.h.max(f32::EPSILON),
+            book: self.army.scout_book,
         }
     }
 
@@ -6122,6 +6164,15 @@ impl Brain {
         })
     }
 
+    /// A scout's outing ended: booked for the whole side (`team::scout_ended`) with what it was told to find and how much more
+    /// of their metal we can place than when it left. What an ally's scout found meanwhile counts for both: each was told all
+    /// of what can't be placed too
+    fn scout_close(&mut self, g: &Game, sent: i32, died: f32) {
+        let (told, placed) = self.army.scout_told;
+        let found = (self.enemy_ctx().placed_m - placed).max(0.0);
+        super::team::scout_ended(g.ally, [told, found, (g.frame - sent) as f32 / FPS, died]);
+    }
+
     /// Sends a scout to look at where their economy may stand, or follows the one out: clears the spots looked at
     /// once a new lab of theirs is seen and every base of theirs found, holds the roads where scouts died until one of
     /// ours sees the place and lives, ends a scout dead or arrived, and logs each send and end (`[ANV-SCOUT]`).
@@ -6186,8 +6237,7 @@ impl Brain {
                 let (_, los) = self.army.scout_at;
                 road_fell(&mut self.army.scout_dead, died, los, seen);
                 self.army.scout = None;
-                self.army.scout_out.0 += (f - sent) as f32 / FPS;
-                self.army.scout_out.1 += 1;
+                self.scout_close(g, sent, 1.0);
                 return;
             };
             let los = self.def(o.def).map_or(0.0, |d| d.los);
@@ -6242,7 +6292,7 @@ impl Brain {
                 self.world.enemies.values().filter_map(|e| self.def(e.def)).filter(|d| !d.mobile).map(|d| d.name.as_str()).collect::<Vec<_>>().join(" ")
             ));
             self.army.scout = None;
-            self.army.scout_out.0 += (f - sent) as f32 / FPS;
+            self.scout_close(g, sent, 0.0);
             // back under the army: its order. One in contact is micro's now (`commander`), and micro moves it: the Flea
             // #3331 ended its look under a Light Laser Tower's fire and was sent on by the army over micro (sim
             // seed_od20_4 f=24697, the insub stop at 13:43)
@@ -6598,6 +6648,7 @@ impl Brain {
             return;
         }
         self.army.scout = Some((u, at, f));
+        self.army.scout_told = (look.told(t, t), self.enemy_ctx().placed_m);
         self.tell_scouts(g);
         self.army.look_wait = None;
         // the look took a member from the body: a jammer walking with it goes back to the body (`jams_join`)
@@ -6613,8 +6664,8 @@ impl Brain {
             .and_then(|o| self.def(o.def))
             .map_or("?", |d| d.name.as_str());
         g.log(&format!(
-            "[ANV-SCOUT] f={f} send {name}#{u} to ({:.0},{:.0}) t={t:.0} cost={cost:.0} net={net:.0} life={:.0} guessed={guessed:.0} seen={seen:.0} looked={} bases={found}/{their_players} allies={}",
-            at.x, at.z, look.life, self.army.looked.len(), self.army.ally_scouts.len()
+            "[ANV-SCOUT] f={f} send {name}#{u} to ({:.0},{:.0}) t={t:.0} cost={cost:.0} net={net:.0} told={:.0} book={:.0}/{:.0} life={:.0} guessed={guessed:.0} seen={seen:.0} looked={} bases={found}/{their_players} allies={}",
+            at.x, at.z, self.army.scout_told.0, look.book[1], look.book[0], look.life, self.army.looked.len(), self.army.ally_scouts.len()
         ));
     }
 
@@ -11947,7 +11998,7 @@ fn came_since(pack: &[(i32, f32)], here: &BTreeSet<i32>, saw: Option<&BTreeSet<i
     pack.iter().filter(|(id, _)| here.contains(id) && saw.is_none_or(|s| !s.contains(id))).map(|p| p.1).sum()
 }
 
-/// What a raid is worth by what our side's raids did before it (`Army::raid_book`): its forecast is one more outcome beside
+/// What a raid is worth by what our side's raids did before it (`Army::raid_book`), or a look by its looks (`scout_book`): its forecast is one more outcome beside
 /// theirs, so with none ended it stands as it is, and each that took nothing of what it was sent for moves the next
 fn raid_worth(worth: f32, book: &[f32; 4]) -> f32 {
     worth * (book[1] + worth) / (book[0] + worth).max(f32::EPSILON)

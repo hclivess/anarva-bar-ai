@@ -32,6 +32,8 @@ thread_local! {
     static FATES: std::cell::RefCell<Vec<(i32, Fates)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what each side's own raids were weighed at and what they did (`raid_ended`): ally, the sums of all its teams
     static SENT_RAIDS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// and its scouts' looks the same way (`scout_ended`)
+    static SENT_SCOUTS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what raids took of each team's buildings (`est::hold::Raids::sums`): ally, team, the sums
     static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// where each team's fighters stand, as last told: (ally, team, frame, kind/x/z/count of each clump in a row)
@@ -427,7 +429,17 @@ fn lived(ally: i32, air: bool, job: f32, secs: f32, fell: Option<f32>) {
 
 /// A raid party of the side ended: worth weighed, worth taken, loss weighed, metal lost, added to what all its teams' raids did
 pub fn raid_ended(ally: i32, did: [f32; 4]) {
-    SENT_RAIDS.with(|r| {
+    add_up(&SENT_RAIDS, ally, did);
+}
+
+/// A scout's outing of the side ended: worth told, metal it placed, seconds out, 1 when it died, added to all its teams'
+pub fn scout_ended(ally: i32, did: [f32; 4]) {
+    add_up(&SENT_SCOUTS, ally, did);
+}
+
+/// One outcome added to its side's sums
+fn add_up(book: &'static std::thread::LocalKey<std::cell::RefCell<Vec<(i32, [f32; 4])>>>, ally: i32, did: [f32; 4]) {
+    book.with(|r| {
         let mut r = r.borrow_mut();
         let i = r.iter().position(|x| x.0 == ally).unwrap_or_else(|| {
             r.push((ally, [0.0; 4]));
@@ -439,7 +451,17 @@ pub fn raid_ended(ally: i32, did: [f32; 4]) {
 
 /// What the whole side's raids were weighed at and did, as `raid_ended` adds them up: nothing while none has ended
 pub fn raids_ended(ally: i32) -> Vec<f64> {
-    SENT_RAIDS.with(|r| r.borrow().iter().find(|x| x.0 == ally).map(|x| x.1.iter().map(|&v| v as f64).collect()).unwrap_or_default())
+    summed(&SENT_RAIDS, ally)
+}
+
+/// What the whole side's scouts were told to find and found, as `scout_ended` adds them up: nothing while none has ended
+pub fn scouts_ended(ally: i32) -> Vec<f64> {
+    summed(&SENT_SCOUTS, ally)
+}
+
+/// One side's sums out of such a book
+fn summed(book: &'static std::thread::LocalKey<std::cell::RefCell<Vec<(i32, [f32; 4])>>>, ally: i32) -> Vec<f64> {
+    book.with(|r| r.borrow().iter().find(|x| x.0 == ally).map(|x| x.1.iter().map(|&v| v as f64).collect()).unwrap_or_default())
 }
 
 /// How long the whole side's builders lived this game, as `Fates::read` takes it: nothing while none has worked
@@ -749,6 +771,7 @@ pub fn forget() {
     FATES.with(|f| f.borrow_mut().clear());
     RAIDS.with(|r| r.borrow_mut().clear());
     SENT_RAIDS.with(|r| r.borrow_mut().clear());
+    SENT_SCOUTS.with(|r| r.borrow_mut().clear());
     FIGHTERS.with(|r| r.borrow_mut().clear());
     FREE.with(|r| r.borrow_mut().clear());
     CALLS.with(|r| r.borrow_mut().clear());
@@ -1317,6 +1340,14 @@ impl Brain {
             crate::tape::shared(g.id, &format!("Anv_allyRaidsSent {ally}"), || raids_ended(ally))
         };
         self.army.raid_book = std::array::from_fn(|i| did.get(i).map_or(0.0, |&x| x as f32));
+        // and what our scouts' looks did: each team learned alone how long a scout lives there, so each sent its first as
+        // one that can't die. In nine 4v4s (v1a148 to v1a156) 123 scouts went by 8:00 and 108 were dead within two
+        // minutes, 6,425 of the 14,796 metal lost in fighters
+        let did = {
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyScoutsSent {ally}"), || scouts_ended(ally))
+        };
+        self.army.scout_book = std::array::from_fn(|i| did.get(i).map_or(0.0, |&x| x as f32));
         self.read_guards(g);
     }
 
