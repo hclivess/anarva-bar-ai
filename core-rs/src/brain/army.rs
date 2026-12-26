@@ -144,6 +144,9 @@ pub struct Army {
     pub order_frame: i32,
     /// members detached to run down one raider (unit -> enemy id); the rest of the army takes the main decision
     pub hunt: BTreeMap<i32, i32>,
+    /// what each hunt on was told to gain (raider -> its save less its loss): what a defence that calls it off gives up
+    /// (`called_off`)
+    pub hunt_gain: BTreeMap<i32, f32>,
     /// the raiders on a hunt now, each with the walk (s) and the strength over theirs its hunt was told at; and how the
     /// last hunts ended (`HUNT_BOOK` of them): walk, strength, whether the raider died. A hunt's chance to catch is read
     /// from them (`catch_share`)
@@ -3789,6 +3792,10 @@ impl Brain {
             .filter(|u| !self.army.away(u))
             // (one on a hunt that stands is not free for another)
             .filter(|u| !self.army.hunt.contains_key(u))
+            // nor is one at a post that stands: the post was sent on what it saves, and no hunt was weighed against that.
+            // Free for them, 31-46% of the posted were on a hunt within 10 s, 2,152 of those 2,169 on one told to gain
+            // less than the post (v1a145-149, `[ANV-SENT]`)
+            .filter(|u| !self.army.post_rid.contains_key(u))
             .filter_map(|u| self.world.own.get(u))
             .filter_map(|o| self.def(o.def).map(|d| (o.id, o.pos, d)))
             .collect();
@@ -3928,6 +3935,8 @@ impl Brain {
         let mut said: BTreeMap<i32, String> = BTreeMap::new();
         // each raider's walk and strength over theirs as told now, for the book of ended hunts (`hunt_book`)
         let mut told: BTreeMap<i32, (f32, f32)> = BTreeMap::new();
+        // and what each is told to gain (`Army::hunt_gain`)
+        let mut gains: BTreeMap<i32, f32> = BTreeMap::new();
         // each hunt sent, with the fight it forecasts and who went (`[ANV-STANCE] ... hunt`, `[ANV-SENT]`): closed with what
         // happened by `tools/fight_close.py` and the `misjudged`/`overrated` stop gates, as an attack is. Only the attack
         // logged its forecast, and the hunts (380 a game in sim fk_1, 2,905 ended) went unclosed; owner, 2026-12-21: "can
@@ -4602,6 +4611,7 @@ impl Brain {
                     meets.push((rid, m));
                 }
                 told.insert(rid, (t, a / b.max(f32::EPSILON)));
+                gains.insert(rid, saved - loss);
                 said.insert(rid, format!(
                     "[ANV-HUNT] f={f} {} #{rid} at ({:.0},{:.0}) n={} saved={saved:.0} loss={loss:.0} t={t:.0} us={a:.0} them={b:.0} stayed={:.0} met={:.0},{:.0} caught={:.0}/{:.0} razed={:.0}/{:.0} parts={:?}",
                     rd.name, rpos.x, rpos.z, hs.len(), (f - self.army.came.get(&rid).copied().unwrap_or(f)) as f32 / FPS, at.x, at.z,
@@ -4698,6 +4708,9 @@ impl Brain {
             }
         }
         self.army.hunt.extend(new);
+        self.army.hunt_gain.extend(gains);
+        let hunted_now: BTreeSet<i32> = self.army.hunt.values().copied().collect();
+        self.army.hunt_gain.retain(|e, _| hunted_now.contains(e));
         super::team::hunting(g, self.army.hunt.values().copied().collect());
         // the calls of the raiders weighed now replace theirs of before; one whose hunt is over calls nobody
         self.army.joint_no.retain(|e, at| weighed.contains(e) && f - *at < REDECIDE_FRAMES);
@@ -10658,15 +10671,45 @@ impl Brain {
                         let with = Force { dps: f_sd + b.dps, hp: f_sh + b.hp };
                         share(with.strength(), f_thr) - share(st.strength(), f_thr)
                     };
-                    for (u, t_u, um, per_s) in near {
+                    // the free fighters first; where they can't win, those on hunts worth less than what is saved here
+                    // (`called_off`), looked at only then. The hunts choose first, so a defence had what they left: T2's
+                    // buildings at (688,2960), a save of 8,078, were given up with 2 fighters weighed while a hunt told to
+                    // gain 235 went on (v1a149 f=58657). Of the refused with nobody to win them, 10-46% had hunters near
+                    // enough who outweighed what came and were after less (v1a144-149, straight distances)
+                    let mut near: std::collections::VecDeque<(i32, f32, f32, f32, Option<f32>)> =
+                        near.into_iter().map(|x| (x.0, x.1, x.2, x.3, None)).collect();
+                    let mut asked = false;
+                    loop {
+                        let Some((u, t_u, um, per_s, hunt_cost)) = near.pop_front() else {
+                            if asked || loss.is_finite() {
+                                break;
+                            }
+                            asked = true;
+                            let off: BTreeSet<i32> = posts.keys().filter_map(|u| self.army.hunt.get(u)).copied().collect();
+                            let on: Vec<(i32, i32, f32, f32)> = self
+                                .army
+                                .hunt
+                                .iter()
+                                .filter(|(u, e)| !posts.contains_key(u) && (off.contains(e) || self.army.hunt_gain.get(e).is_some_and(|&v| v < save)))
+                                .filter_map(|(u, &e)| self.world.own.get(u).map(|o| (o, e)))
+                                .filter_map(|(o, e)| {
+                                    let d = self.def(o.def).filter(|d| self.line_own(d, o.pos, at, 0.0) < t_kill)?;
+                                    Some((o.id, e, self.walk_own(d, o.pos, at, 0.0), d.value(self.defs.e_per_m)))
+                                })
+                                .filter(|x| x.2 < t_kill)
+                                .collect();
+                            near = called_off(on, &self.army.hunt_gain, &off).into_iter().map(|x| (x.0, x.1, x.2, 0.0, Some(x.3))).collect();
+                            continue;
+                        };
                         let def = self.world.own.get(&u).map_or(-1, |o| o.def);
                         // the body without this member and the party with it, each weighed as the group it is: summed a
                         // member at a time, every member read as one walker under the whole mix's fire (`force_of`)
                         let mut rest_left = rest.clone();
-                        if let Some(i) = rest_left.iter().position(|r| r.0 == def) {
+                        // (a hunter is not in the body: its going costs its hunt, not the front)
+                        if let Some(i) = rest_left.iter().position(|r| r.0 == def).filter(|_| hunt_cost.is_none()) {
                             rest_left.swap_remove(i);
                         }
-                        let left = self.force_of(&rest_left, &mix);
+                        let left = if hunt_cost.is_none() { self.force_of(&rest_left, &mix) } else { body };
                         let price_whole = if f_thr > 0.0 { f_w * (holds(body) - holds(left)).max(0.0) } else { 0.0 };
                         picked.push((def, 1.0));
                         let (with_mix, with_rd) = (self.force_of(&picked, &at_mix), self.force_of(&picked, &rd_mix));
@@ -10680,7 +10723,7 @@ impl Brain {
                         // stake (`5664,2336:w=1388 o=12950 k=21009`), and Grunts #7706 and #7869 were skipped 53 times in
                         // minutes 3 and 4, in sight and hitting: two extractors, a radar and a Construction Bot (v1a47
                         // f=4897-8797)
-                        let price = price_whole * ((t_meet + t_u) / self.h.max(1.0 / FPS)).min(1.0);
+                        let price = hunt_cost.unwrap_or(price_whole * ((t_meet + t_u) / self.h.max(1.0 / FPS)).min(1.0));
                         // and the member's own worth in the body likewise, for the time it is away: charged over the raider's
                         // whole time to kill, two Catapults (range 1350) read `held=79205` against `save=18462 loss=787` at
                         // `t_kill=162` and were skipped 696 times; they killed 24,611 and took 69 damage (v1a51 26:56-34:00)
@@ -10709,15 +10752,17 @@ impl Brain {
                         post_rid.insert(u, (rid, guarded));
                     }
                     let n = picked.len() - stand.len();
+                    // who may stand here: the body, and the hunters called off for it
+                    let pool: Vec<i32> = alive.iter().copied().chain(self.army.hunt.keys().copied().filter(|u| post_rid.get(u) == Some(&(rid, guarded)))).collect();
                     // and a guard is not sent where the keeping rule lets it go the next tick (`let go ... the body comes back
                     // in time`): the same test, on the body the members would leave. Sent on the save alone and let go on the
                     // walk back, #2793's post of 2 came and went 12 times in a minute, its raider 44-47 s away and the body
                     // 21-29 s (the gate tape v1a35 in memory, f=29257-29407)
                     let mine = |u: &i32| post_rid.get(u) == Some(&(rid, guarded)) && posts.contains_key(u);
-                    let back_in_time = guarded.is_some() && loss.is_finite() && n < alive.len() && {
+                    let back_in_time = guarded.is_some() && loss.is_finite() && n < pool.len() && {
                         let rest: Vec<Vec3> = alive.iter().filter(|u| !mine(u)).filter_map(|u| self.world.own.get(u)).map(|o| o.pos).collect();
                         let c_rest = if rest.is_empty() { c } else { rest.iter().fold(Vec3::default(), |a, p| a.add(p)).scale(1.0 / rest.len() as f32) };
-                        let posted: Vec<&Def> = alive.iter().filter(|u| mine(u)).filter_map(|u| self.world.own.get(u)).filter_map(|o| self.def(o.def)).collect();
+                        let posted: Vec<&Def> = pool.iter().filter(|u| mine(u)).filter_map(|u| self.world.own.get(u)).filter_map(|o| self.def(o.def)).collect();
                         let slowest = posted.iter().map(|d| d.speed).fold(f32::MAX, f32::min);
                         let keeps = (REDECIDE_FRAMES + 6 * super::SLOW) as f32 / FPS;
                         // the posted walk back to the rest over the ground they walk
@@ -10725,7 +10770,7 @@ impl Brain {
                             && !self.world.own.values().any(|o| o.hits.iter().rev().any(|h| h.2 == rid && f - h.0 <= 2 * super::SLOW))
                     };
                     if back_in_time {
-                        for u in alive.iter() {
+                        for u in pool.iter() {
                             posts.remove(u);
                         }
                         covered.insert(rid);
@@ -10742,7 +10787,7 @@ impl Brain {
                         .map(|(_, k)| *k);
                     if let Some(key) = other.filter(|_| loss.is_finite() && save > loss + held) {
                         notes.push(format!("[ANV-POST] f={f} #{rid} joined #{} at ({:.0},{:.0}) n=0", key.0, at.x, at.z));
-                        for u in alive.iter() {
+                        for u in pool.iter() {
                             if post_rid.get(u) == Some(&(rid, guarded)) {
                                 posts.remove(u);
                                 post_rid.remove(u);
@@ -10752,13 +10797,13 @@ impl Brain {
                         self.time_part("army.icpt", &mut tp);
                         continue 'pick;
                     }
-                    if loss.is_finite() && save > loss + held && n < alive.len() {
+                    if loss.is_finite() && save > loss + held && (n < alive.len() || pool.len() > alive.len()) {
                         notes.push(format!("[ANV-POST] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={win_react:.0} stand={stand_names}", at.x, at.z, alive.len()));
                         // the post sent, with the fight it forecasts and who went, closed as an attack is (`tools/fight_close.py`;
                         // owner, 2026-12-21: "can you add forecasting wherever it is missing?"): of ours `loss`; of theirs the
                         // raider, at the share of the posted the square law keeps (`loss` is the posted metal `m` less that
                         // share's root); the rest of `save` is what of ours it keeps standing
-                        let posted: Vec<i32> = alive.iter().copied().filter(|u| mine(u)).collect();
+                        let posted: Vec<i32> = pool.iter().copied().filter(|u| mine(u)).collect();
                         if let Some(&key) = posted.first() {
                             let rv = self.world.enemies.get(&rid).and_then(|e| self.def(e.def)).map_or(0.0, |d| d.value(self.defs.e_per_m));
                             let keep = (1.0 - loss / m.max(f32::EPSILON)).clamp(0.0, 1.0).powi(2);
@@ -10792,7 +10837,7 @@ impl Brain {
                     // went, to a different building every 2-4 s - attack=0 all game)
                     if !loss.is_finite() || save <= loss + held {
                         notes.push(format!("[ANV-SKIP] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={react:.0} stand={stand_names}", at.x, at.z, alive.len()));
-                        for u in alive.iter() {
+                        for u in pool.iter() {
                             posts.remove(u);
                         }
                         covered.insert(rid);
@@ -10800,7 +10845,7 @@ impl Brain {
                         continue 'pick;
                     }
                     // all are needed and pay: the whole body goes
-                    for u in alive.iter() {
+                    for u in pool.iter() {
                         posts.remove(u);
                     }
                 }
@@ -11299,6 +11344,18 @@ impl Brain {
             .map(|d| d.build_distance)
             .fold(0.0f32, f32::max);
         let mut kept: BTreeMap<i32, Vec3> = BTreeMap::new();
+        // a hunt a post took hunters of is over: it was sent with the fewest that win. Its other hunters get new work
+        // (`army_rest`)
+        let off: BTreeMap<i32, i32> = posts.keys().filter_map(|u| self.army.hunt.get(u).map(|&e| (e, post_rid.get(u).map_or(-1, |p| p.0)))).collect();
+        for (&u, e) in self.army.hunt.iter().filter(|(_, e)| off.contains_key(e)) {
+            g.log(&format!("[ANV-HUNT] f={f} end #{u} on #{e} called off for the defence against #{}", off[e]));
+            self.army.hunt_guard.remove(&u);
+            if !posts.contains_key(&u) {
+                self.army.rested.insert(u);
+            }
+        }
+        self.army.hunt.retain(|_, e| !off.contains_key(e));
+        self.army.hunt_gain.retain(|e, _| !off.contains_key(e));
         for (&u, &at) in &posts {
             let Some(o) = self.world.own.get(&u) else { continue };
             let at = match post_rid.get(&u).and_then(|&(rid, g_id)| g_id.map(|g_id| (rid, g_id))) {
@@ -11873,6 +11930,28 @@ fn came_since(pack: &[(i32, f32)], here: &BTreeSet<i32>, saw: Option<&BTreeSet<i
     pack.iter().filter(|(id, _)| here.contains(id) && saw.is_none_or(|s| !s.contains(id))).map(|p| p.1).sum()
 }
 
+/// The hunters a defence may call off, in the order it takes them: (unit, raider, walk (s), metal) in `on`, each back with its
+/// walk, metal and what its going costs. A hunt is sent with the fewest that win, so the first hunter taken costs all the hunt
+/// was told to gain (`gain`) and the rest of it nothing more; one of `off`, called off already, costs nothing. The hunts that
+/// give up least for the metal they bring come first, each whole, its nearest hunters first
+fn called_off(on: Vec<(i32, i32, f32, f32)>, gain: &BTreeMap<i32, f32>, off: &BTreeSet<i32>) -> Vec<(i32, f32, f32, f32)> {
+    let cost = |e: i32| if off.contains(&e) { 0.0 } else { gain.get(&e).map_or(f32::INFINITY, |g| g.max(0.0)) };
+    let mut hunts: BTreeMap<i32, (f32, Vec<(i32, f32, f32)>)> = BTreeMap::new();
+    for (u, e, walk, m) in on {
+        let h = hunts.entry(e).or_default();
+        h.0 += m;
+        h.1.push((u, walk, m));
+    }
+    let mut order: Vec<_> = hunts.into_iter().map(|(e, (m, us))| (cost(e), cost(e) / m.max(f32::EPSILON), us)).collect();
+    order.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut out = Vec::new();
+    for (cost, _, mut us) in order {
+        us.sort_by(|a, b| a.1.total_cmp(&b.1));
+        out.extend(us.into_iter().enumerate().map(|(i, (u, walk, m))| (u, walk, m, if i == 0 { cost } else { 0.0 })));
+    }
+    out
+}
+
 /// Whether a hunt weighed again keeps its hunters from another raider: unless what came there since (`came`) is worth more
 /// than the pack they hunt (`hunts`). What stood there when the hunt was weighed lost to it then, and a walk half made is
 /// thrown away for nothing: 1,414 of 1,517 raiders left between 18:00 and 20:00 were alive, the next worth the same (v1a145)
@@ -12122,6 +12201,18 @@ fn at_share(saved: f32, fight: f32, away: f32, share: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod hunt_tests {
+    /// v1a149 T2 f=58657: buildings worth 8,078 were given up with 2 fighters weighed while a hunt told to gain 235 went on. A
+    /// defence takes the hunt that gives up least first and pays for it once; one that gains more than is saved costs that much
+    #[test]
+    fn a_defence_calls_off_the_hunts_that_gain_least() {
+        let gain: BTreeMap<i32, f32> = [(7, 9000.0), (8, 235.0), (9, 500.0)].into();
+        let on = vec![(1, 7, 2.0, 100.0), (2, 8, 9.0, 100.0), (3, 8, 5.0, 100.0), (4, 9, 1.0, 100.0)];
+        let got: Vec<(i32, f32)> = super::called_off(on.clone(), &gain, &BTreeSet::new()).iter().map(|x| (x.0, x.3)).collect();
+        assert_eq!(got, [(3, 235.0), (2, 0.0), (4, 500.0), (1, 9000.0)]);
+        // called off already: the rest of it is free; one never told what it gains is not taken
+        let got: Vec<(i32, f32)> = super::called_off(on, &[(8, 235.0), (9, 500.0)].into(), &[9].into()).iter().map(|x| (x.0, x.3)).collect();
+        assert_eq!(got, [(4, 0.0), (3, 235.0), (2, 0.0), (1, f32::INFINITY)]);
+    }
     /// v1a145 T0 18:00-20:00: the pack beside a hunt's raider lost a unit to sight, another's, there all along, weighed
     /// more, and the hunters were sent 1,400 away to it, a new raider every 4 s
     #[test]

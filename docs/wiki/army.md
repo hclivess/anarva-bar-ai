@@ -220,6 +220,10 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
   counts when its held course brings `p` into its reach within `t` (`comes`), or when it can walk in and shoot between
   `react` and the next time the post may be weighed (`REDECIDE_FRAMES`). Their unseen army is not counted there. Before
   2026-12-26 every foe that could walk there in time counted: v1a146's refused defences were told 5,451, 479 came.
+- **Posts and hunts share the fighters by worth.** One at a standing post is not free for a hunt. A post the free fighters
+  can't win takes hunters (`called_off`) from hunts told to gain less than it saves, the least given up for their metal
+  first; the first taken costs the hunt's whole gain (`Army::hunt_gain`), and that hunt ends for all its hunters (v1a149
+  f=58657: a save of 8,078 refused with 2 weighed, a hunt gaining 235 went on).
 - The intercept's choice of a save counts the guard at the building with `guard_post(o, t, react)`, `react` =
   our walk there less the raider kind's sight (they walk toward it only once the raider sees ours coming, as the posts
   count it), kept per building and raider kind for the pass. With `react` 0 their whole estimated army read as arriving

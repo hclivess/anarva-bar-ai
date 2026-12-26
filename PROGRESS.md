@@ -7,6 +7,41 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a defence may call off a hunt worth less than it; v1a150 lost at 18:53
+
+**v1a150** (Pinewood Derby, 4 Legion against 4 Cortex BARb hard_aggressive, code c743f1c): LOST, the last Commander at 18:47,
+the shortest of the seven Pinewood 4v4s. Lost 37,716 metal, killed 6,745. Extractors ours/theirs 9/9, 8/9, 7/10, 1/13 at 4, 8,
+12, 16:00; six upgrades ordered, none built; all 34 constructors lost. The army went from 47 fighters at 10:00 to 13 at 12:00:
+38 of the 52 lost from 10:30 to 12:24 had a hunt as their last order, told 2,345 foe strength (middle) with 7,964 within 900 of
+where they died. One game, and the first here against Cortex: no verdict on the post change. Full report:
+[v1a150](docs/spectator/v1a150.md). **Open, next:** hunts sent into a push they were not told of.
+
+**The fault worked on.** Hunts choose their fighters before the defending posts do, and nothing weighed one against the other:
+- fighters already at a post were free for a hunt: 31-46% of the posted were on one within 10 s in v1a145-149, and in 2,152 of
+  2,169 cases the post was worth more than the hunt;
+- a post chose only from what the hunts left: of the refused with nobody to win them, 10-46% had hunters near enough who
+  outweighed what came and were after less (v1a144-149; straight distances, so an upper bound).
+
+**The change** (army.rs): one at a standing post is not free for a hunt. A post its free fighters can't win may take hunters
+(`called_off`): only from hunts told to gain less than the post saves, those giving up least for the metal they bring first; the
+first taken costs that hunt's whole gain (`Army::hunt_gain`), as a hunt is sent with the fewest that win. The hunt is then over
+and its other hunters get new work (`[ANV-HUNT] end ... called off for the defence against #raider`).
+
+**Replayed** on v1a147, 148 and 149 to 20:00, old -> new code (a replay departs from the game once orders differ):
+
+| | v1a147 | v1a148 | v1a149 |
+|---|---|---|---|
+| posted taken by a hunt within 10 s | 55 -> 0 | 12 -> 0 | 342 -> 0 |
+| units sent to posts | 183 -> 312 | 72 -> 227 | 1,037 -> 1,820 |
+| units sent on hunts | 1,980 -> 1,699 | 1,061 -> 532 | 5,111 -> 3,003 |
+| hunts called off | 21 | 29 | 144 |
+| refused posts told | 450 -> 365 | 1,183 -> 1,785 | 4,785 -> 3,525 |
+
+Test `a_defence_calls_off_the_hunts_that_gain_least`: passes, and fails with every hunter charged the whole gain and with the
+order turned round. It holds the choice and its price, not the wiring, which only the replay shows. **Not known:** whether the
+posts sent win; why v1a148 is told more refusals. **Not covered:** a team whose every fighter is on a hunt still decides no
+post at all. Not run: the whole test set, the gate, `perf_check`.
+
 ## 2026-12-26: a post is priced against the foes that come to it; v1a149 lost at 35:30
 
 **v1a149** (Salt Reef 1.1, 4 Cortex v 4 Armada BARb hard_aggressive, code 2968927): LOST, the 54th 4v4 lost of 54. Commanders T3 18:04, T0 34:09, T2 35:15, T1 35:30. Lost 214,611, killed 59,152 (metal); to 20:00 39,448 / 13,584, the least lost of the seven Salt Reef games.
