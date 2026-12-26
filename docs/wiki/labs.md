@@ -409,3 +409,6 @@ The building of a team's only lab is asked the same way (`Brain::e_frame`, `fram
 builder may go slower and on low; a second lab waits as any building does. v1a119's T3 had no lab for 25 minutes, 78 of 97 looks held by energy alone.
 Refused even then, the unit waits (`[ANV-EWAIT]`). Until 2026-12-26 only full help was asked, and sim lab5's shared advanced
 lab stood idle for ten minutes.
+
+A held plan with an advanced lab is weighed again once an ally tells of its own (`ally_lab_new`): v1a122's T0 and T1 each
+built one "as planned" after T3 had told of its lab. A team without a finished lab is left out (`ally_outdoes`).

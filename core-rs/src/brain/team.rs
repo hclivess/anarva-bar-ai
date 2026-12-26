@@ -327,6 +327,14 @@ fn tell_rows(list: &std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>>, ally: i3
     r.push((ally, team, frame, rows));
 }
 
+/// Whether a held plan is weighed again for an ally's lab of the tier above: it holds such a lab itself (`plans_one`), and
+/// was priced (`was`) before any ally told of one (`now`). What the allies would order of ours is nothing once they order
+/// there (`asked_of`). Followed on, v1a122's T0 and T1 set out for an advanced lab each "as planned" 17 and 50 s after T3
+/// had told of its own (f=7215, 7711, 8701): three stood by 9:13, none of them shared
+pub fn ally_lab_new(was: bool, now: bool, plans_one: bool) -> bool {
+    plans_one && now && !was
+}
+
 /// The rows of `team`'s allies. What was told longer ago than a plan holds is left out: a team that fell calls nobody
 fn told_rows(list: &std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>>, ally: i32, team: i32, frame: i32) -> Vec<f64> {
     let fresh = |at: i32| (0..=army::REDECIDE_FRAMES).contains(&(frame - at));
@@ -646,6 +654,14 @@ impl Brain {
     /// Whether an ally has a lab of the tier above `d` is of, or is building one: its constructors are ordered there
     pub(crate) fn ally_above(&self) -> bool {
         self.labs_above().next().is_some()
+    }
+
+    /// `ally_above` for a team with a finished lab. To one without, every lab is of a tier above (`tier_above`): an ally's
+    /// first Vehicle Plant threw T0's and T1's opening plans away at 0:38 and 0:40, and T0's first lab went behind a Solar
+    /// Collector (v1a122 replayed)
+    pub(crate) fn ally_outdoes(&self) -> bool {
+        let lab = |o: &crate::world::Own| o.done && self.def(o.def).is_some_and(|d| d.factory && !d.mobile);
+        self.world.own.values().any(lab) && self.ally_above()
     }
 
     /// Our allies' labs of the tier above ours, those only coming too (`AllyLab::lab` 0)
@@ -1137,6 +1153,16 @@ impl Brain {
 #[cfg(test)]
 mod team_tests {
     use super::*;
+
+    /// v1a122: the plans of T0 and T1 for an advanced lab each were older than T3's word of its own
+    #[test]
+    fn a_planned_advanced_lab_is_weighed_again_once_an_ally_builds_one() {
+        assert!(ally_lab_new(false, true, true));
+        // the opposite cases: priced with the ally's lab known, no ally has one, no such lab in the plan
+        assert!(!ally_lab_new(true, true, true), "it would be thrown away each time it is read");
+        assert!(!ally_lab_new(false, false, true));
+        assert!(!ally_lab_new(false, true, false));
+    }
 
     /// What a team tells of its free fighters and its calls reaches its allies: not itself, not the other side, and not
     /// once it is older than a plan, as a fallen team's would be

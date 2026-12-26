@@ -1919,6 +1919,8 @@ pub struct Plan {
     /// and 76 extractors, its store forecast empty and met, and ordered extractors through an energy stall from 2:00 to
     /// 4:50 (`banked=1098` at 5:00 where the same-map winners held 217, energy 124 where they made 220)
     pub e_binds: bool,
+    /// whether an ally had a lab of the tier above ours, or was building one, when its jobs were priced (`ally_lab_new`)
+    pub ally_above: bool,
     /// whether metal bound (`Eco::p_m` above 1) when its jobs were priced: a plan priced on energy alone binding, which
     /// metal binds since and energy no longer, valued its energy jobs at a price gone and its extractors at none. Kept,
     /// v1a12's commander built three Solars at ~40 s each in a metal stall, metal at 0 and energy at 1,000-1,500, from
@@ -4692,6 +4694,12 @@ impl Brain {
             Some("a building lost on its ground or nearest it".to_string())
         } else if let Some((l, _)) = lab_new {
             Some(format!("a lab done it did not foresee (#{l})"))
+        } else if super::team::ally_lab_new(
+            plan.ally_above,
+            self.ally_outdoes(),
+            plan.jobs.iter().any(|(j, _)| self.def(j.def).is_some_and(|d| d.factory && !d.mobile && self.tier_above(d))),
+        ) {
+            Some("an ally builds a lab of the tier above since it was priced".to_string())
         } else if plan.blind {
             Some(format!(
                 "their clock set by its own lab: their first fighter at {:.0} s, weighed against the soonest {:.0} s",
@@ -13648,6 +13656,7 @@ impl Brain {
                 made: g.frame,
                 path,
                 e_binds: eco.p_e > eco.e_floor,
+                ally_above: self.ally_outdoes(),
                 m_binds: eco.p_m > 1.0,
                 issued: None,
                 blind: self.plan_lab_first.get() == Some(g.frame),

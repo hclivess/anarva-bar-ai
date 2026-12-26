@@ -7,6 +7,37 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: two teams that called each other's fighters never let go; a held plan built a second advanced lab
+
+**The lock (v1a123, 22:35).** T0 and T3 both led a joint hunt on Janus #22920 and each called the other's fighters. A lent
+unit sits in `Army::hunt` beside our own hunters, and a call was kept as long as anyone hunted its raider, so each call was
+kept alive by the other's units. 44 of T3's fighters were held for up to 3 minutes of a hunt told to take 23-43 s; 29 died,
+the Janus lived. Now a call lasts only while a fighter of our own, not a lent one, hunts the raider (`hunted_by_own`).
+Its test fails with the lent units counted. Two leads on one raider can still arise in one frame (8 times in v1a123).
+
+**The held plan (v1a122).** T3 told of its advanced lab at f=7215; T0 (f=7711) and T1 (f=8701) set out for one each "as
+planned", in plans made before that. Such a plan is now weighed again (`ally_lab_new`, `ally_outdoes`). Replayed to 6:00,
+T0 takes an extractor and T1 a Wind Turbine instead. The first form of the rule also threw both opening plans away at 0:38
+and 0:40, since to a team without a lab every lab is of a tier above; it now asks for a finished lab of our own. Its test
+fails without the rule; the opening case is shown by the replay only. It covers few cases: over v1a117-v1a122 4 of about
+28 advanced lab orders came from a held plan, the rest were picked afresh with the ally's lab known. Still open.
+
+Not run for either: the full tests, `gate.py`, `perf_check`.
+
+## 2026-12-26: v1a123 lost (Pinewood Derby, 4 Legion v 4 Armada, 85b836a), our side fell 27:08
+
+28 of 28 4v4s lost. Report: docs/spectator/v1a123.md. Lost 52,928 metal, killed 23,790. Basic extractors ours/theirs: 8/9
+at 10:00, 8/10 at 20:00, 3/10 at 24:00, 1/11 at 26:00; no advanced one on either side.
+
+**The joint hunts closed.** 87 raiders called on; 37 died within the told time + 15 s (at most 20 with a called unit on
+them). 2,016 joins and as many leaves, held a median of 3 s against a told time of 22 s. The called unit leaves because the
+lead's hunt ends: raider home 491, weighed again to nothing 424, weighed again to another raider 327, raider dead 152.
+
+**It is not a fault of the joint hunt alone.** Hunts by one team's own fighters end as early: weighed again to nothing after
+a median of 6 s (told 21), to another raider after 4 s (told 24), raider home after 5 s (told 25). After 57 of the 288
+weighed again, the same team hunted the same raider again within 10 s. The hunts' told time does not hold: open, and larger
+than the lock.
+
 ## 2026-12-26: a raider no team beats alone was left by all four, though together they win
 
 Each of our four teams weighed a raider with its own fighters only. v1a122 to 14:00: 1,370 raider-rounds, 473 hunted, 897

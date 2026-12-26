@@ -4603,7 +4603,7 @@ impl Brain {
         self.army.joint_no.extend(joint_no.into_iter().map(|e| (e, f)));
         self.army.led.retain(|e, _| !weighed.contains(e));
         self.army.led.extend(led);
-        let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
+        let on = hunted_by_own(&self.army.hunt, &self.army.joined);
         self.army.led.retain(|e, _| on.contains(e));
         {
             let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
@@ -11487,6 +11487,14 @@ fn joint_fewest(ours: &[bool], wins: impl Fn(usize) -> bool) -> usize {
     if ours[..n].contains(&true) && ours[..n].contains(&false) { n } else { 0 }
 }
 
+/// The raiders a fighter of ours hunts for ourselves, those lent to an ally's hunt (`joined`) left out: a call of ours lasts
+/// as long as its raider is among them. With the lent ones counted, two teams that had called each other's fighters on one
+/// raider each kept its call for the other's units: 44 of T3's stood on Janus #22920 for up to 3 minutes of a hunt told to
+/// take 23-43 s, 29 of them died, and T3's home fell with 1-4 units beside it (v1a123 f=40657-46147)
+fn hunted_by_own(hunt: &BTreeMap<i32, i32>, joined: &BTreeMap<i32, i32>) -> BTreeSet<i32> {
+    hunt.iter().filter(|(u, _)| !joined.contains_key(u)).map(|(_, &e)| e).collect()
+}
+
 /// Whether a unit an ally's hunt calls goes: it is still one of our army's, free of any hunt, raid or scouting trip, and we
 /// hunt that raider with none of our own already
 fn answers(ours: bool, away: bool, on_own_hunt: bool) -> bool {
@@ -11666,6 +11674,16 @@ mod hunt_tests {
         assert!(!answers(true, true, false), "on another errand");
         assert!(!answers(false, false, false), "lost, or no longer the army's");
         assert!(!answers(true, false, true), "we hunt that raider ourselves");
+    }
+
+    /// v1a123 f=40657: only lent units are left on the raider, so our call for it is over; with one of our own on it, it stands
+    #[test]
+    fn a_call_is_over_once_only_lent_units_hunt_its_raider() {
+        let hunt = BTreeMap::from([(1, 22920), (2, 22920), (3, 500)]);
+        assert!(!hunted_by_own(&hunt, &BTreeMap::from([(1, 22920), (2, 22920)])).contains(&22920));
+        // the opposite cases: one of our own still hunts it, and a hunt with nothing lent
+        assert!(hunted_by_own(&hunt, &BTreeMap::from([(1, 22920)])).contains(&22920));
+        assert!(hunted_by_own(&hunt, &BTreeMap::new()).contains(&500));
     }
 
     // The failure it holds off (v1a80 replayed to 31:11): each front of ours walked to every other front, those that could
