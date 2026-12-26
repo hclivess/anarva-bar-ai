@@ -85,6 +85,11 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
 - **`build_site`** (site.rs:419) is cached per frame and timed in `[ANV-TIME] jobs: site=`
   ([frame-budget.md](frame-budget.md)); it spaces buildings by `spacing` (econ.rs:1104).
 
+**A team whose labs fell** (`Brain::lab_homes`): once a finished lab of ours was lost and none is left, sites about each
+ally's home are weighed beside our own home's, out to the same four build distances, and the price picks. A team with a lab,
+or before its first, looks at home alone. `lab_held` counts allied fighters (told each world read, `team::fighters_are`) and
+allied towers in reach. v1a121 T3 weighed labs only on the ground it had just lost, 10:50 to 24:01, all told 0.00 to stand.
+
 ### Facing (`facing_for`, site.rs:972)
 
 The facing chosen by `lab_site` for that site (remembered in `lab_facing`); for any other building, toward the enemy

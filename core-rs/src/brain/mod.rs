@@ -937,6 +937,10 @@ pub struct Brain {
     pub cv_open: memo::Memo<i32, std::rc::Rc<Vec<(usize, f32, f32)>>>,
     /// the metal spots our allies' builders are on their way to, at the last world read (`Brain::read_trips`)
     pub ally_trips: Vec<Vec3>,
+    /// our allies' fighters as the clumps they stand in, and their armed buildings: (where, kind[, how many]), as last
+    /// told and seen (`read_guards`)
+    pub ally_clumps: Vec<(Vec3, i32, u32)>,
+    pub ally_towers: Vec<(Vec3, i32)>,
     /// how often our side's builders die on their way, a second walked: on the ground, in the air (`read_walks`)
     pub way_rate: [f32; 2],
     /// how long our builders lived on their jobs, by how far out those were (`builder_life`)
@@ -2133,6 +2137,8 @@ impl Brain {
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),
             ally_spots: Default::default(),
             ally_trips: Vec::new(),
+            ally_clumps: Vec::new(),
+            ally_towers: Vec::new(),
             way_rate: [0.0; 2],
             fates: team::Fates::default(),
             raids: Default::default(),

@@ -662,12 +662,16 @@ impl Brain {
         let mut fighter = false;
         // the fighters in time, weighed as one group (`force_of`)
         let mut units: Vec<(i32, f32)> = Vec::new();
-        for &(pos, ud, n) in &self.own_lists().clumps {
+        // our allies' fighters and towers in reach of it too (`read_guards`): a raid on ground an ally holds meets them.
+        // An ally's commander is counted where it stands: only ours is known to be home once the lab is up
+        let own = self.own_lists();
+        let mine = own.clumps.iter().map(|&(p, k, n)| (p, k, n, true));
+        for (pos, ud, n, ours) in mine.chain(self.ally_clumps.iter().map(|&(p, k, n)| (p, k, n, false))) {
             let Some(ud) = self.def(ud) else { continue };
-            let from = if ud.commander { self.home } else { pos };
+            let from = if ud.commander && ours { self.home } else { pos };
             if self.walks_by(ud, from, at, ud.range_ground, t_kill) {
                 units.push((ud.id, n as f32));
-                fighter |= !ud.commander;
+                fighter |= ours && !ud.commander;
             }
         }
         let mut have = self.force_of(&units, &them);
@@ -681,7 +685,7 @@ impl Brain {
             }
         }
         let stand = self.raider_stand(at, self.raid_reach(&them), None);
-        for &(qpos, qd) in &self.own_lists().towers {
+        for &(qpos, qd) in own.towers.iter().chain(&self.ally_towers) {
             let Some(qd) = self.def(qd) else { continue };
             // where the raider stands to fire on it, not the spot itself (raider_stand; rs237)
             if qpos.d2(&stand) <= qd.range_ground {

@@ -149,10 +149,6 @@ impl Brain {
             let sites: Vec<(Vec3, f32, String)> = match frame {
                 Some(f) => vec![(f.0, f.1, String::new())],
                 None => {
-                    let at_home = self.home.lerp(
-                        &self.enemy_home,
-                        b.build_distance / self.home.d2(&self.enemy_home).max(1.0),
-                    );
                     let mut v: Vec<(Vec3, f32, String)> = Vec::new();
                     // - about home alone: every builder shares that place, so one search serves them all (kept,
                     // `lab_site`). About each builder too, a new Construction Bot 900 from home searched five lab kinds
@@ -180,32 +176,39 @@ impl Brain {
                     // that still fitted, a second Bot Lab, stood at 17:34 (gate_ch12, sim rd7a). Each radius's site or
                     // none is kept (`lab_site`), so a wider ask repeats nothing until the ground changes
                     // (the ground held is read only once the home disk has none: not walked for a lab that fits)
-                    let mut r = reach;
-                    let mut held: Option<f32> = None;
-                    let found = loop {
-                        let t_site = TimeOnDrop::new(self, "lab.site");
-                        let found = self.lab_site(g, opt, at_home, r);
-                        drop(t_site);
-                        let edge = *held.get_or_insert_with(|| {
-                            if found.is_some() {
-                                return r;
+                    // - and about our allies' homes once our labs have fallen (`lab_homes`), as far as `reach`: what lies
+                    // beyond is measured from our own buildings
+                    for (at, home) in self.lab_homes().into_iter().enumerate() {
+                        let at_home =
+                            home.lerp(&self.enemy_home, b.build_distance / home.d2(&self.enemy_home).max(1.0));
+                        let mut r = reach;
+                        let mut held: Option<f32> = None;
+                        let found = loop {
+                            let t_site = TimeOnDrop::new(self, "lab.site");
+                            let found = self.lab_site(g, opt, at_home, r);
+                            drop(t_site);
+                            let edge = *held.get_or_insert_with(|| {
+                                if found.is_some() || at > 0 {
+                                    return r;
+                                }
+                                self.world
+                                    .own
+                                    .values()
+                                    .filter(|q| self.def(q.def).is_some_and(|qd| !qd.mobile))
+                                    .map(|q| q.pos.d2(&self.home))
+                                    .fold(0.0, f32::max)
+                                    + reach
+                            });
+                            if found.is_some() || r >= edge {
+                                break found;
                             }
-                            self.world
-                                .own
-                                .values()
-                                .filter(|q| self.def(q.def).is_some_and(|qd| !qd.mobile))
-                                .map(|q| q.pos.d2(&self.home))
-                                .fold(0.0, f32::max)
-                                + reach
-                        });
-                        if found.is_some() || r >= edge {
-                            break found;
-                        }
-                        r = (2.0 * r).min(edge);
-                    };
-                    for found in [found] {
+                            r = (2.0 * r).min(edge);
+                        };
                         let Some((p, facing, note)) = found else {
                             // ground not read yet is no refusal: the pick goes on when it is
+                            if !v.is_empty() {
+                                continue;
+                            }
                             if self.budget.cut() {
                                 self.kind_why.borrow_mut().insert(opt, "ground[being read]".to_string());
                                 continue;
@@ -214,6 +217,7 @@ impl Brain {
                             self.kind_why.borrow_mut().insert(opt, format!("nolabsite[r={r:.0}]"));
                             continue;
                         };
+                        self.kind_why.borrow_mut().remove(&opt);
                         if v.iter().any(|x| x.0.d2(&p) < 1.0) {
                             continue;
                         }

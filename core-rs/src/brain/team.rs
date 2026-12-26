@@ -30,6 +30,8 @@ thread_local! {
     static WALKS: std::cell::RefCell<Vec<Walks>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what raids took of each team's buildings (`est::hold::Raids::sums`): ally, team, the sums
     static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// where each team's fighters stand, as last told: (ally, team, frame, kind/x/z/count of each clump in a row)
+    static FIGHTERS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The labs of each of our AIs, as last told
     static LABS: std::cell::RefCell<Vec<AllyLab>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The constructors our AIs asked an ally's lab for and have not got yet
@@ -309,6 +311,28 @@ pub fn raids_are(ally: i32, team: i32, sums: [f64; 4]) {
     });
 }
 
+/// Team `team` tells its allies where its fighters stand (`OwnLists::clumps`), in place of what it told before
+pub fn fighters_are(ally: i32, team: i32, frame: i32, clumps: &[(Vec3, i32, u32)]) {
+    let flat = clumps.iter().flat_map(|c| [c.1 as f64, c.0.x as f64, c.0.z as f64, c.2 as f64]).collect();
+    FIGHTERS.with(|r| {
+        let mut r = r.borrow_mut();
+        r.retain(|x| (x.0, x.1) != (ally, team));
+        r.push((ally, team, frame, flat));
+    });
+}
+
+/// Where the fighters of `team`'s allies stand, as they told it, each clump as kind, x, z, count. What was told longer ago
+/// than a plan holds (`REDECIDE_FRAMES`) is left out: a team that fell tells nothing more
+pub fn fighters(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+    FIGHTERS.with(|r| {
+        let r = r.borrow();
+        r.iter()
+            .filter(|x| x.0 == ally && x.1 != team && (0..=crate::brain::army::REDECIDE_FRAMES).contains(&(frame - x.2)))
+            .flat_map(|x| x.3.iter().copied())
+            .collect()
+    })
+}
+
 /// The whole side's sums of what raids took of its buildings (`est::hold::Raids::stands`)
 pub fn raids(ally: i32) -> Vec<f64> {
     RAIDS.with(|r| {
@@ -366,6 +390,11 @@ impl Fates {
     }
 }
 
+/// The homes a new lab is looked for about: our `own`, and our `allies`' too once our labs are `lost` (`lab_homes`)
+fn homes(own: Vec3, allies: impl Iterator<Item = Vec3>, lost: bool) -> Vec<Vec3> {
+    std::iter::once(own).chain(allies.filter(|_| lost)).collect()
+}
+
 /// The chance that a builder dies on a walk of `secs`, dying at `rate` a second
 pub(crate) fn dies_on_way(rate: f32, secs: f32) -> f32 {
     if rate > 0.0 { 1.0 - (-rate * secs.max(0.0)).exp() } else { 0.0 }
@@ -399,6 +428,7 @@ pub fn forget() {
     TRIPS.with(|t| t.borrow_mut().clear());
     WALKS.with(|w| w.borrow_mut().clear());
     RAIDS.with(|r| r.borrow_mut().clear());
+    FIGHTERS.with(|r| r.borrow_mut().clear());
     LABS.with(|l| l.borrow_mut().clear());
     ORDERS.with(|o| o.borrow_mut().clear());
 }
@@ -866,6 +896,36 @@ impl Brain {
             let _reader = crate::cause::Reader::new();
             crate::tape::shared(g.id, &format!("Anv_allyRaids {ally}"), || raids(ally))
         };
+        self.read_guards(g);
+    }
+
+    /// What of our allies' stands ready to fight and where, read once a world read (`ally_clumps`, `ally_towers`): their
+    /// fighters as they tell them, no question to the engine, and their armed buildings among those we know. A raid on
+    /// our building was weighed against our own team alone (`lab_held`), so ground our allies hold read as lost
+    fn read_guards(&mut self, g: &Game) {
+        if self.world.ally_home.is_empty() {
+            return;
+        }
+        let (ally, team, frame) = (g.ally, g.team, g.frame);
+        fighters_are(ally, team, frame, &self.own_lists().clumps);
+        let told = {
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyFighters {ally}"), || fighters(ally, team, frame))
+        };
+        let clumps = told.as_chunks::<4>().0.iter();
+        self.ally_clumps =
+            clumps.map(|c| (Vec3 { x: c[1] as f32, y: 0.0, z: c[2] as f32 }, c[0] as i32, c[3] as u32)).collect();
+        let armed = |k: i32| self.def(k).is_some_and(|d| !d.mobile && d.is_armed() && d.range_ground > 0.0);
+        self.ally_towers = self.world.ally_bld.values().filter(|b| armed(b.0)).map(|b| (b.1, b.0)).collect();
+    }
+
+    /// Where a new lab may stand about: our own home, and once our labs have fallen (`rebuilds`) our allies' homes too,
+    /// as a player who lost their base builds up again beside a teammate. Searched about our own home alone, v1a121's T3
+    /// weighed every lab for 16 minutes on the ground it had just lost, told 0.00 to stand, where its buildings lived 2
+    /// to 178 s; the price picks among them
+    pub(crate) fn lab_homes(&self) -> Vec<Vec3> {
+        let lost = self.world.deaths.iter().any(|x| x.5 >= 1.0 && self.def(x.0).is_some_and(|d| d.factory && !d.mobile));
+        homes(self.home, self.world.ally_home.values().copied(), lost && self.labless())
     }
 
     /// Builder `u` sets out for a job at `to`: its walk before that one is over. The commander's is not counted: its health
@@ -1014,6 +1074,26 @@ mod team_tests {
         // and more deaths at home shorten life there again
         f.fell(false, 0.1);
         assert_eq!(f.life(false, 0.1), 350.0);
+    }
+
+    /// v1a121 T3 from 10:18: its labs fell and it looked for a new one on that ground only. A team with a lab, or one that
+    /// has not built its first, still looks at home alone (rs163's corner lab)
+    #[test]
+    fn a_team_whose_labs_fell_looks_beside_its_allies() {
+        let at = |x: f32| Vec3 { x, y: 0.0, z: 900.0 };
+        let xs = |lost: bool| homes(at(3000.0), [at(6900.0), at(1600.0)].into_iter(), lost).iter().map(|p| p.x).collect::<Vec<_>>();
+        assert_eq!(xs(true), [3000.0, 6900.0, 1600.0]);
+        assert_eq!(xs(false), [3000.0]);
+    }
+
+    /// An ally reads where our fighters stand, we don't read our own back, and what a fallen team told long ago is gone
+    #[test]
+    fn an_ally_reads_where_our_fighters_stand() {
+        let (ally, late) = (77, crate::brain::army::REDECIDE_FRAMES + 1);
+        fighters_are(ally, 0, 100, &[(Vec3 { x: 5.0, y: 0.0, z: 6.0 }, 9, 3)]);
+        assert_eq!(fighters(ally, 1, 100), [9.0, 5.0, 6.0, 3.0]);
+        assert!(fighters(ally, 0, 100).is_empty());
+        assert!(fighters(ally, 1, 100 + late).is_empty());
     }
 
     /// v1a109's advanced lab: three allies wish for constructors, and an idle lab counts all of them

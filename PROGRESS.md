@@ -7,6 +7,55 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a team whose labs fell looked for a new one only where they had just been lost
+
+**Fault (v1a121 T3, no lab 10:18 to 26:33).** 29 looks at a lab from 10:50 to 24:01, all in x 2560-4608, z 2048-3072, its
+fallen base: chance to stand (`up`) 0.00, the lab's whole cost charged as risk, best value -16. The forecast was mostly
+right there: its buildings near it died within 2 to 178 s from 9:00 to 13:00, others elsewhere stood 340 to 861 s. The
+same in v1a119 T3 (`up` at most 0.0) and v1a120 T1 (median 0 to .07). A player rebuilds beside a teammate.
+
+**Now.** `Brain::lab_homes`: a team that had a finished lab and has none left looks about its allies' homes too, and the
+price picks. `lab_held` counts allied fighters and towers in reach (`read_guards`; the teams tell each other where their
+fighters stand, `[shared] Anv_allyFighters`, no engine question). That second part changes every lab's price, not only a
+lab-less team's.
+
+**Replayed** (one team against the recorded world; the old tapes hold no allied fighters, so only allied towers count):
+
+| team | labs ordered, old | new | |
+|---|---|---|---|
+| v1a121 T3 | 3 | 6 | Bot Lab (2000,2576) 10:20, Aircraft Plants 11:44, 12:55, 13:46; old: one Hovercraft Platform 11:50 by the lost base |
+| v1a119 T3 | 11 | 13 | the last five are the same Vehicle Plant at value 0 |
+| v1a118 T3 | 1 | 3 | both new ones at value 0 |
+| v1a120 T1 | 5 | 5 | **not helped**, same orders |
+
+`a_team_whose_labs_fell_looks_beside_its_allies` fails on the old rule. `an_ally_reads_where_our_fighters_stand` passes, not
+seen failing. Not run: full tests, gate.py, perf_check. Not measured: the walk questions the allied fighters add to
+`lab_held`, and the site searches (up to one more per ally and lab kind until the ground changes).
+
+## 2026-12-26: v1a121 lost (Angel Crossing, 4 Armada v 4 Cortex, 82e039d), our side fell 29:05
+
+26 of 26 4v4s lost. Spectator: [v1a121.md](docs/spectator/v1a121.md).
+
+| | 4:00 | 8:00 | 12:00 | 16:00 | 20:00 | 24:00 | 28:00 |
+|---|---|---|---|---|---|---|---|
+| extractors ours (basic+advanced) | 14 | 26 | 30 | 17+2 | 15+3 | 15+2 | 3+1 |
+| theirs | 18 | 28 | 38 | 47 | 59+3 | 60+9 | 52+24 |
+
+- Lost 99,087 metal, killed 37,350 (spectator). Fighters 40,388 of it; buildings 27,549 behind at most 360 metal of
+  defences; builders 20,350, all 14 advanced constructors among them; four Commanders.
+- T2 at 23:57 held every lab as 87-134 energy short with both stores full (725/725, 750/750): 82e039d's rule found no pace.
+  Cause unknown.
+- `ask.walk` peaked at 616,401 a minute (limit 390).
+- **Enemy-owned units of our own faction kill us in every game**, most likely our wrecks resurrected by BARb (which way they
+  came was not traced). Losses to our faction's kinds, own fire included: v1a109 68, v1a113 81, v1a114 66, v1a115 74, v1a119
+  141, v1a120 61, v1a121 55 (own fire 9). A Shellshocker of theirs killed T3's last two labs.
+
+**Disproved: letting the Commander leave for cover when that ends the fire sooner.** 28 of 32 Commander deaths (v1a113-120)
+had refused a cover reached in time because the fire on the way was over its health. Comparing leaving with standing changed
+no order in six replays: the forecast says the foes round it die in 1.6 to 7 s. That forecast is the fault: the fight told
+over was over in 37 of 216 cases. It counts every fighter in reach as firing all the time, none dying, no foe arriving.
+Patch: `runs/kept/commander_cover/`.
+
 ## 2026-12-26: a team without a lab was refused one for a few energy, for minutes
 
 **Fault.** Spans without any lab: v1a119 T3 16:43 to the end at 41:49, v1a120 T1 11:32 to 29:56, v1a118 T3 9:09 to 18:33.
