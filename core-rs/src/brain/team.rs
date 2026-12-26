@@ -176,20 +176,30 @@ pub fn labs_are(ally: i32, team: i32, frame: i32, labs: Vec<AllyLab>) {
     });
 }
 
-/// The labs of `team`'s allies as numbers, ten a lab. One still to come that isn't up by its own forecast is left out: its
-/// builder died with its team, or was turned away
+/// The labs of `team`'s allies as numbers, ten a lab. The wait of one still to come is what is left of the time told, below
+/// 0 once it is over: whether it still comes is for whoever reads it to see (`coming_in`)
 pub fn labs(ally: i32, team: i32, frame: i32) -> Vec<f64> {
     LABS.with(|l| {
         l.borrow()
             .iter()
             .filter(|x| x.ally == ally && x.team != team && x.frame <= frame)
-            .filter(|x| x.lab != 0 || (frame - x.frame) as f32 <= x.wait * FPS)
             .flat_map(|x| {
-                let n = [x.at.x, x.at.y, x.at.z, x.wait, x.making as f32, x.room[0], x.room[1]];
+                let wait = if x.lab == 0 { x.wait - (frame - x.frame) as f32 / FPS } else { x.wait };
+                let n = [x.at.x, x.at.y, x.at.z, wait, x.making as f32, x.room[0], x.room[1]];
                 [x.team, x.lab, x.def].map(f64::from).into_iter().chain(n.map(f64::from))
             })
             .collect()
     })
+}
+
+/// The seconds until an ally's coming lab stands, `told` of them left by its team's word, `up` its frame as we see it; `None`
+/// when it is not coming: the time told is over and no frame of it rises, its builder died with its team or was turned
+/// away. A team tells its labs only when it has something to decide. In v1a135 (4v4, Pinewood) team 3's builders were all at
+/// its Advanced Bot Lab from 6:40, its last word was 63 s at full pace, and at 7:43 the lab was struck off with most of it
+/// up: teams 1 and 0 began advanced labs of their own at 7:57 and 8:01, the allies' orders went to those, neither ever
+/// stood, and team 3's lab, done at 8:53 with no order, built two Telchines
+pub fn coming_in(told: f32, up: Option<&crate::world::AllyFrame>) -> Option<f32> {
+    up.and_then(crate::world::AllyFrame::left).or((told >= 0.0).then_some(told))
 }
 
 /// Asks an ally's lab for a constructor; a team has one order open at a time
@@ -791,7 +801,17 @@ impl Brain {
                 making: c[7] as i32,
                 room: [c[8] as f32, c[9] as f32],
             })
-            .filter(|x| x.lab == 0 || self.world.ally_bld.contains_key(&x.lab))
+            .filter_map(|mut x| {
+                if x.lab != 0 {
+                    return self.world.ally_bld.contains_key(&x.lab).then_some(x);
+                }
+                let foot = self.def(x.def).map_or(0.0, |d| d.xsize.max(d.zsize) as f32 * 8.0);
+                let up = self.world.ally_frames.iter().find(|(id, _)| {
+                    self.world.ally_bld.get(id).is_some_and(|b| b.0 == x.def && b.1.d2(&x.at) <= foot)
+                });
+                x.wait = coming_in(x.wait, up.map(|u| u.1))?;
+                Some(x)
+            })
             .collect();
         self.ally_orders = o
             .as_chunks::<8>()
@@ -1585,19 +1605,32 @@ mod team_tests {
     }
 
     // v1a99 (4v4, Salt Reef): five advanced labs, one a team and more, none of them known to an ally as a lab to order at.
-    // Allies read a lab standing or coming; not the team itself, not the enemy, and not a coming lab late by its forecast
+    // Allies read a lab standing or coming; not the team itself and not the enemy. A coming one's wait runs down
     #[test]
-    fn a_lab_is_told_to_allies_and_a_late_one_is_not() {
+    fn a_lab_is_told_to_allies_and_its_wait_runs_down() {
         forget();
         labs_are(0, 2, 900, vec![lab_of(40, 900, 20.0, -1), lab_of(0, 900, 60.0, -1)]);
         assert_eq!(labs(0, 1, 900).len(), 20);
         assert_eq!(labs(0, 1, 900)[..3], [2.0, 40.0, 7.0]);
         assert!(labs(0, 2, 900).is_empty() && labs(1, 5, 900).is_empty());
-        assert_eq!(labs(0, 1, 901 + 60 * 30)[1], 40.0, "the standing one stays");
-        assert_eq!(labs(0, 1, 901 + 60 * 30).len(), 10, "the coming one never came");
+        let later = labs(0, 1, 900 + 70 * 30);
+        assert_eq!([later[6], later[16]], [20.0, -10.0], "the standing one's is its own, the coming one is 10 s late");
         labs_are(0, 2, 1200, vec![]);
         assert!(labs(0, 1, 1200).is_empty(), "told again: it has none now");
         forget();
+    }
+
+    // v1a135 (4v4, Pinewood) f=14400: team 3's advanced lab was 89% up and its told 63 s were over, so its allies struck it
+    // off and began two more. A frame that rises is coming, at the pace it has kept. The opposite: late with no frame, or
+    // with one that falls apart, it isn't coming; one not begun yet and not late is
+    #[test]
+    fn a_late_lab_still_going_up_is_coming() {
+        let up = |part, was| crate::world::AllyFrame { part, was, first: 0.0, since: 7200, read: 14400 };
+        let left = coming_in(-17.0, Some(&up(0.89, 0.88))).unwrap();
+        assert!((left - 29.7).abs() < 0.1, "{left}");
+        assert_eq!(coming_in(-17.0, None), None);
+        assert_eq!(coming_in(-17.0, Some(&up(0.5, 0.6))), None);
+        assert_eq!(coming_in(40.0, None), Some(40.0));
     }
 
     // an order reaches the team whose lab it is, once a buyer, and is gone when the buyer takes it back

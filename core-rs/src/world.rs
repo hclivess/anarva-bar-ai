@@ -122,6 +122,27 @@ impl Branch {
 /// (engine fact; `CUnit::GetErrorVector`)
 pub const RADAR_ERROR: f32 = 96.0;
 
+/// An ally's building still going up, as we see it
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AllyFrame {
+    /// how far it is, 0-1, at the last read and at the one before
+    pub part: f32,
+    pub was: f32,
+    /// how far it was when we first saw it, and the frames of the first and the last read
+    pub first: f32,
+    pub since: i32,
+    pub read: i32,
+}
+
+impl AllyFrame {
+    /// The seconds until it stands, from the last read, at the pace it has kept since we first saw it: what its builders
+    /// were really paid. `None` while it has no pace yet, and for one that falls apart: nobody builds that on
+    pub fn left(&self) -> Option<f32> {
+        let up = self.part - self.first;
+        (up > 0.0 && self.part >= self.was).then(|| (1.0 - self.part) * (self.read - self.since) as f32 / up / crate::brain::FPS)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Enemy {
     pub id: i32,
@@ -306,6 +327,9 @@ pub struct World {
     /// leaves it: an ally's extractor on a patch was read as an open spot, and BAR's extractor gadget refused ours there
     /// (v2a01, the 2v1: u=16853's extractor at (1952,1760) beside its ally's at (1872,1776), `never held`)
     pub ally_bld: BTreeMap<i32, (i32, Vec3)>,
+    /// the extractors and labs of `ally_bld` still going up, and how far each is, read with the allies' list until they stand:
+    /// BAR hands an upgrade ours begins at an ally's extractor to that ally at once, so the frame is none of `own`
+    pub ally_frames: BTreeMap<i32, AllyFrame>,
     /// the facing of each allied lab in `ally_bld`, asked once as it appears (a building never turns): where its door is.
     /// Unread, an ally's Guards were set in front of our T2 lab's door (the owner's Angel Crossing game, 2026-12-24)
     pub ally_face: BTreeMap<i32, i32>,
@@ -868,6 +892,12 @@ impl World {
                 stands
             });
             self.ally_face.retain(|id, _| fr.contains(id));
+            self.ally_frames.retain(|id, f| {
+                f.was = f.part;
+                f.part = if fr.contains(id) { g.unit_progress(*id) } else { 1.0 };
+                f.read = g.frame;
+                f.part < 1.0
+            });
             self.ally_mob.retain(|id, _| fr.contains(id));
             self.ally_home.retain(|id, _| fr.contains(id));
             self.ally_team.retain(|id, _| fr.contains(id));
@@ -886,6 +916,10 @@ impl World {
                     let at = g.unit_pos(id);
                     g.lands(id, d, at);
                     self.ally_bld.insert(id, (d, at));
+                    if defs.get(d).is_some_and(|x| x.is_mex() || x.factory) && g.unit_being_built(id) {
+                        let part = g.unit_progress(id);
+                        self.ally_frames.insert(id, AllyFrame { part, was: part, first: part, since: g.frame, read: g.frame });
+                    }
                     let face = if defs.get(d).is_some_and(|x| x.factory) { g.unit_facing(id).max(0) } else { 0 };
                     if defs.get(d).is_some_and(|x| x.factory) {
                         self.ally_face.insert(id, face);

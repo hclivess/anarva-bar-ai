@@ -7,6 +7,58 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a135 lost at 21:01; a shared lab still going up stays on the allies' list, a frame at an ally's is built on
+
+**v1a135** (4 Legion, Pinewood Derby against 4 Armada BARb hard_aggressive, e849302): **lost**, 40 of 40 4v4s. Same map: v1a132
+22:54, v1a129 22:20, v1a126 19:58, v1a123 27:08. The spectator's report is `docs/spectator/v1a135.md`. Lost 36,158 metal,
+killed 14,146.
+
+| at | basic extractors ours/theirs | metal a second | army | static |
+|---|---|---|---|---|
+| 4:00 | 8/9 | 27/26 | 1,480/1,350 | 3,714/3,930 |
+| 8:00 | 8/9 | 30/32 | 2,200/3,073 | 4,875/7,390 |
+| 12:00 | 7/10 | 25/38 | 1,690/3,763 | 4,661/12,771 |
+| 16:00 | 6/10 | 19/47 | 1,160/6,486 | 3,829/16,182 |
+| 20:00 | 0/11 | 5/73 | 120/8,196 | 1,119/22,889 |
+
+No advanced extractor in the whole game, though team 3's Advanced Bot Lab stood at 8:53. Largest faults (spectator): army small
+and spent singly 12,053 (73 of 131 fighters died nearly alone); Commanders on one spot till dead 8,100; builders 5,510;
+three advanced labs begun for four teams, two never finished (about 3,000); no upgrade finished. 7 of the first 11 dead
+constructors were walking to extractor spots in the enemy's half.
+
+**Fix 1: the shared lab was struck off while it was going up.** The tapes hold what each team read of its allies. Team 3 told its
+coming lab with 335 s, 214 s, then 63 s (about 6:40), and nothing more until 8:47: a team tells its labs in its decision
+rounds, and its builders were all at the frame. The 63 s was at full pace; the team had 4 metal a second and an empty store. The
+allies read 63 s unchanged, and at about 7:43 the lab was struck off by its own forecast, with most of it up. Teams 1 and
+0 then began advanced labs of their own (7:57, 8:01), the allies' orders went to those, and the finished lab had no order: it
+built two Telchines. Now the wait told runs down, and a lab whose frame we see rising is coming, at the pace the frame has kept
+(`team::coming_in`, `World::ally_frames`). Late with no frame, or with one falling apart, it is struck off as before.
+
+**Fix 2: a builder left its own upgrade at an ally's.** #607 (team 0) had team 2's extractor at (576,928) 71% upgraded at 17:10
+when a new foe came. The frame is the ally's from its first moment and was looked for among our own only, so the
+builder was weighed as if still walking there, read the spot as taken by its own frame, and left; about 450 metal fell apart. Now
+`Brain::frame_of` finds an ally's extractor frame too, and it is built on like our own. An ally's *basic* extractor going up is
+not built over.
+
+New engine questions, in the world read: `unit_being_built` once for each new ally extractor or lab, `unit_progress` for each of
+them still going up, once per read of the allies, until it stands.
+
+**Checked:** each fix's tests fail with the old rule put back and pass with it; `brain::` 368 passed; comment gate. **Not run:** full
+tests, tool tests, `gate.py`, `perf_check`. An offline replay can't show either fix: old tapes hold no answer for the new questions.
+
+**Disproved on the way:** that the orders left team 3's lab on value; that its silence in the log meant it told nothing (`coming` is
+logged only when the kinds change); that the Telchine outscored waiting orders (none were waiting).
+
+**Measured, not coded:**
+- *Whose fighters stand where when an ally's base falls* (v1a134, five falls, 27,000 metal): the main body's choice of front is not the
+  cause. Most of the allies' fighters were on hunts: at team 1's fall at 22:00-22:26, 104 of team 0's units, 5 of them within
+  1,500; of its hunt lines near that base 407 of 467 read `not worth it`.
+- *Pricing a hunt with the whole pack's razing, not the one raider's*: flips mostly far hunts (over 60 s: 2,172 in v1a128, 6,266 in
+  v1a134; under 15 s: 60 and 377), and those catch 5-7%. Not coded.
+- *The lab's raid credit for one fighter* is far above what raiders raze: for a fighter of 3,150, 9,590 (v1a135, 8-12 min), while 105 told
+  tours of 109,078 razed 362. Open: hunts are scaled by what raiders really razed (`Razes`), labs are not.
+
+
 ## 2026-12-26: v1a134 lost at 27:32; an advanced constructor upgrades an ally's extractor too
 
 **v1a134** (4 Cortex, Salt Reef against 4 Armada BARb hard_aggressive, bc772f5): **lost**, 39 of 39 4v4s. Same map: v1a131 29:59,

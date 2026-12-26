@@ -393,6 +393,10 @@ read from the claims, which end as the frame is placed: v1a117's T1 told of its 
 two allies ordered their own. A frame that is nobody's job is not told. The seconds told are at full pace, too few for a
 frame short of metal or energy.
 
+An ally's coming lab stays on our list while its time told runs, and after that for as long as we see its frame rise, with the wait
+at the pace the frame has kept (`team::coming_in`). Until v1a136 the forecast alone decided: v1a135's shared lab was struck
+off with most of it up, and two more were begun.
+
 ## A lab's rank for metal, and what a fighter's fire is worth
 
 - **Rank** (`lab_cost`, `lab_face`, jobs/lab.rs): the job's `face` is its value with metal at 1. Output, output kept from

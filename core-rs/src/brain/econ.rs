@@ -3446,7 +3446,13 @@ impl Brain {
                 // and one an ally's builder is on its way to
                 .chain(self.ally_trips.iter().copied())
                 .collect(),
-            allied: self.world.ally_bld.values().filter(|a| is_mex(a.0)).map(|a| (a.1, a.0)).collect(),
+            allied: self
+                .world
+                .ally_bld
+                .iter()
+                .filter(|(_, a)| is_mex(a.0))
+                .map(|(id, a)| (a.1, a.0, !self.world.ally_frames.contains_key(id)))
+                .collect(),
         };
         if !self.world.ally_home.is_empty() {
             x.ally = self.ally_shares(g, &x);
@@ -3456,7 +3462,7 @@ impl Brain {
 
     /// Whether an ally's extractor stands at `p`, to the bit: an upgrade is ordered at the old one's own place
     /// (`upgrade_site`)
-    fn allys_extractor(&self, p: &Vec3) -> bool {
+    pub(super) fn allys_extractor(&self, p: &Vec3) -> bool {
         self.world.ally_bld.values().any(|a| a.1.x == p.x && a.1.z == p.z && self.def(a.0).is_some_and(|d| d.is_mex()))
     }
 
@@ -10745,8 +10751,7 @@ impl Brain {
         let walk = self.world.own.get(&bid).and_then(|o| match o.job {
             Job::Build { def, pos } if g.unit_order_count(bid) > 0 || self.in_flight(bid) => {
                 let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
-                let up = self.world.own.values().any(|q| q.def == def && !q.done && q.pos.d2(&pos) <= foot);
-                (!up).then_some((def, pos, o.job_frame, o.spend))
+                (self.frame_of(def, &pos, foot).is_none()).then_some((def, pos, o.job_frame, o.spend))
             }
             _ => None,
         });
@@ -10819,6 +10824,16 @@ impl Brain {
         })
     }
 
+    /// The frame of kind `def` within `foot` of `pos`, the furthest on: how far it is and where it stands. Ours, or an
+    /// ally's extractor going up: an upgrade begun at an ally's is the ally's from its first moment (`World::ally_frames`).
+    /// Looked for among ours alone, #607 was asked of the upgrade it had 71% up at an ally's (576,928) as if it still walked
+    /// there, read the spot as taken by its own frame and left; the frame fell apart (v1a135, 17:10-19:15)
+    fn frame_of(&self, def: i32, pos: &Vec3, foot: f32) -> Option<(f32, Vec3)> {
+        let ours = self.world.own.values().filter(|q| !q.done).map(|q| (q.def, q.progress, q.pos));
+        let allied = self.world.ally_frames.iter().filter_map(|(id, f)| self.world.ally_bld.get(id).map(|b| (b.0, f.part, b.1)));
+        frame_at(ours.chain(allied), def, pos, foot)
+    }
+
     /// Whether builder `bid`, weighed for a new foe with its frame already up, builds it on: the frame priced on its own
     /// ground (`frame_up`) with that foe in its risk, and the share of it already paid for, come to more than nothing. No
     /// order is sent then. Weighed as if nothing were built, the Construction Bot #1834 was sent its own Solar
@@ -10837,14 +10852,7 @@ impl Brain {
         }
         let Some(d) = self.def(def) else { return false };
         let foot = (d.xsize.max(d.zsize) * 8) as f32;
-        let part = self
-            .world
-            .own
-            .values()
-            .filter(|q| q.def == def && !q.done && q.pos.d2(&pos) <= foot)
-            .map(|q| (q.progress.clamp(0.0, 1.0), q.pos))
-            .max_by(|a, b| a.0.total_cmp(&b.0));
-        let Some((part, stands)) = part else { return false };
+        let Some((part, stands)) = self.frame_of(def, &pos, foot) else { return false };
         let eco = self.eco(g);
         // (a tower and a lab price what is left of their own frame: jobs/tower.rs, jobs/lab.rs)
         let paid = if d.factory || d.is_armed() { 0.0 } else { eco.cost(d) * part };
@@ -17067,7 +17075,7 @@ pub struct Extractors {
     pub ours: Vec<(Vec3, i32, bool)>,
     pub theirs: Vec<Vec3>,
     /// our allies' as (where, kind), those still going up with them: the world read tells no more of an ally's building
-    pub allied: Vec<(Vec3, i32)>,
+    pub allied: Vec<(Vec3, i32, bool)>,
     /// each spot's `ally_shares`, none in a game without allies
     pub ally: std::rc::Rc<Vec<f32>>,
 }
@@ -17077,7 +17085,7 @@ impl Extractors {
     /// ally's. Ours and our allies' alike: BAR hands an extractor begun over an ally's to that ally at once and takes the
     /// old one away when it is done (`unit_mex_upgrade_reclaimer.lua`), so one team's advanced constructor raises every
     /// team's income, as the humans of a team ask of whoever has the advanced lab.
-    /// None where it extracts as much already, where ours is still going up, or where a second one stands within `r`: the
+    /// None where it extracts as much already, where one is still going up, or where a second one stands within `r`: the
     /// gadget that judges the order (`cmd_mex_denier.lua`) looks at every extractor within the radius and refuses it
     /// whichever it names. The Moho at (5664,768), over a raised enemy extractor with an Exploiter of ours 93 off, left
     /// its builder #4521 with no order (sim vh5, the idle stop at 20:43).
@@ -17086,7 +17094,7 @@ impl Extractors {
     /// without a basic extractor of its own never upgraded one
     pub fn to_upgrade(&self, at: &Vec3, r: f32, yields: f32, makes: impl Fn(i32) -> f32) -> Option<(Vec3, i32, bool)> {
         let ours = self.ours.iter().map(|q| (q.0, q.1, q.2, false));
-        let mut here = ours.chain(self.allied.iter().map(|q| (q.0, q.1, true, true))).filter(|q| q.0.d2(at) < r);
+        let mut here = ours.chain(self.allied.iter().map(|q| (q.0, q.1, q.2, true))).filter(|q| q.0.d2(at) < r);
         let (p, kind, done, ally) = here.next()?;
         (here.next().is_none() && done && makes(kind) < yields).then_some((p, kind, ally))
     }
@@ -17095,6 +17103,14 @@ impl Extractors {
     pub fn ally_takes(&self, i: usize, frame: i32) -> f32 {
         self.ally.get(i).filter(|s| s.is_finite()).map_or(f32::INFINITY, |s| s * seconds(frame))
     }
+}
+
+/// Of the frames (kind, how far, where), the furthest on of kind `def` within `foot` of `pos`: how far, and where
+fn frame_at(frames: impl Iterator<Item = (i32, f32, Vec3)>, def: i32, pos: &Vec3, foot: f32) -> Option<(f32, Vec3)> {
+    frames
+        .filter(|q| q.0 == def && q.2.d2(pos) <= foot)
+        .map(|q| (q.1.clamp(0.0, 1.0), q.2))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 /// Of the seconds `from`..`to` from now, how many a free spot is worth to us when an ally is told to take it in `takes`
@@ -17200,7 +17216,7 @@ mod ally_tests {
         let x = Extractors {
             ours: ours.iter().map(|q| (at(q.0), q.1, q.2)).collect(),
             theirs: Vec::new(),
-            allied: allied.iter().map(|q| (at(q.0), q.1)).collect(),
+            allied: allied.iter().map(|q| (at(q.0), q.1, true)).collect(),
             ally: Vec::new().into(),
         };
         x.to_upgrade(&at(1000.0), 90.0, 4.0, |k| k as f32).map(|q| (q.0.x, q.2))
@@ -17217,6 +17233,28 @@ mod ally_tests {
         assert_eq!(over(&[], &[(1200.0, 1)]), None);
         assert_eq!(over(&[], &[(1010.0, 1), (1010.0, 4)]), None);
         assert_eq!(over(&[(980.0, 1, true)], &[(1010.0, 1)]), None);
+    }
+
+    // v1a135 (4v4, Pinewood) #607: the frame of its upgrade, 71% up at an ally's extractor, is the ally's; asked again it is
+    // the frame it builds on, the furthest one where two stand. The opposites: a frame of another kind or place is not
+    #[test]
+    fn an_upgrade_begun_at_an_allys_is_built_on() {
+        let frames = [(4, 0.71, at(1000.0)), (4, 0.2, at(1010.0)), (1, 0.9, at(1000.0)), (4, 0.95, at(1200.0))];
+        let part = |def: i32, x: f32| super::frame_at(frames.into_iter(), def, &at(x), 64.0).map(|q| (q.0, q.1.x));
+        assert_eq!(part(4, 1000.0), Some((0.71, 1000.0)));
+        assert_eq!(part(1, 1000.0), Some((0.9, 1000.0)));
+        assert_eq!(part(2, 1000.0), None);
+        assert_eq!(part(4, 1500.0), None);
+    }
+
+    // ... and an ally's basic extractor still going up is not built over yet, as ours is not
+    #[test]
+    fn an_allys_extractor_going_up_is_not_built_over() {
+        let going = |done: bool| {
+            let x = Extractors { ours: Vec::new(), theirs: Vec::new(), allied: vec![(at(1000.0), 1, done)], ally: Vec::new().into() };
+            x.to_upgrade(&at(1000.0), 90.0, 4.0, |k| k as f32).is_some()
+        };
+        assert!(going(true) && !going(false));
     }
 
     // v1a96 (4v4, Salt Reef): team 0 read `ally=63 open=0` from 5:00 on and stood at 3-4 extractors to the end. A spot the

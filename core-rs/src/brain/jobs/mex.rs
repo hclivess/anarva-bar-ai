@@ -114,8 +114,9 @@ impl Brain {
                 let mut site = if let Some(p) = framed { p } else if is_open { walked.unwrap_or_else(|| self.mex_place(g, s, d, o.pos)) } else { s.pos };
                 // which one, and that an ally's is one too: `Extractors::to_upgrade`. None where a builder of ours or an
                 // ally's is on its way there already
+                // (its frame up, it is the ally's where an ally's extractor stands under it)
                 let (old, for_ally) = if is_open {
-                    (None, false)
+                    (None, framed.is_some_and(|p| self.allys_extractor(&p)))
                 } else {
                     let r = ((d.xsize.max(d.zsize) * 8) as f32).max(g.extractor_radius());
                     let Some((p, kind, ally)) =
