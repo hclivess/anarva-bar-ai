@@ -229,10 +229,10 @@ pub struct Army {
     /// `q:path_length@scout.road=3912/1874` ms/calls a game minute, 65 ms an army tick)
     pub scout_roads: (Vec<(Vec3, f32)>, BTreeMap<i32, (Vec3, Vec3, bool)>),
     /// what the looks of all our side's teams did (`team::scouts_ended`, read once a world read): the worth they were told,
-    /// the metal of theirs placed while they were out, the seconds out, and how many scouts died there (`Brain::look`)
+    /// the metal of their buildings they saw first (`saw_first`), the seconds out, and how many scouts died there (`Brain::look`)
     pub scout_book: [f32; 4],
-    /// the scout out now: the worth its look was told, and their metal placed when it left (`EnemyCtx::placed_m`)
-    pub scout_told: (f32, f32),
+    /// the scout out now: the worth its look was told, and where it has stood since it left, a place an army tick
+    pub scout_told: (f32, Vec<Vec3>),
     /// Each member's other start when the likeliest one's road is held (`scout`): where it stood and the start whose
     /// road is open (none: every start left is past a death point). Cleared with `scout_roads`; kept while the member
     /// stays within half its sight and the start found is not ruled out (a look only takes starts away, so none found
@@ -403,8 +403,6 @@ pub struct EnemyCtx {
     pub scaled: Vec<(i32, f32)>,
     /// metal they earned that nothing of theirs we have seen or killed accounts for: what a look at them would place
     pub unplaced_m: f32,
-    /// metal of theirs we have seen or killed: what `unplaced_m` is less by, so what a look found is its rise
-    pub placed_m: f32,
     /// metal of their army whose place we don't know now: the estimate (or the fighters seen, if more) less the fighters
     /// in our sight or on our radar this moment - one seen once and gone stands somewhere we don't know (rs114: `unseen=0`
     /// from f=7200 with 282 of BARb's army never seen; owner 2026-11-30 "WHY NO RADAR", #135)
@@ -948,6 +946,12 @@ impl Look {
     }
 }
 
+/// The metal of the buildings `new` (place, metal), first known while a scout was out, that lay within its sight `los` of a
+/// place it stood at on its way: what it found itself, not what the army or an ally's scout saw elsewhere meanwhile
+fn saw_first(way: &[Vec3], los: f32, new: impl Iterator<Item = (Vec3, f32)>) -> f32 {
+    new.filter(|(at, _)| way.iter().any(|p| p.d2(at) <= los)).map(|b| b.1).sum()
+}
+
 /// Which start to look at: the most value ruled out (`gain`) per second of the walk there, the last of equals. Walked to
 /// from the most the straight line could make of one down, so one that can't be the best is not walked to. A start can be
 /// worth less than nothing (`their_starts`): then a longer walk loses less a second, and nothing a second is the most it
@@ -983,7 +987,7 @@ mod holds_tests {
 
 #[cfg(test)]
 mod look_tests {
-    use super::{Look, best_start, look_open, road_fell};
+    use super::{Look, best_start, look_open, road_fell, saw_first};
     use crate::game::Vec3;
 
     /// A start worth less than nothing is not the first looked at, however near; with only such ones the one that loses
@@ -1084,6 +1088,18 @@ mod look_tests {
         scout_ended(1, [2000.0, 2000.0, 79.0, 0.0]);
         assert!(look(1).net(178.0, 79.0, 79.0) > 1000.0);
         forget();
+    }
+
+    /// v1a159: a fight elsewhere was booked as found by the scout out meanwhile. Only a building within its own sight on its
+    /// way counts, wherever on the way it was, and one that saw none found nothing
+    #[test]
+    fn a_scout_is_credited_with_what_it_saw_itself() {
+        let v = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+        let way = [v(0.0), v(500.0), v(1000.0)];
+        let new = [(v(5000.0), 2600.0), (v(300.0), 50.0), (v(1350.0), 470.0)];
+        assert_eq!(saw_first(&way, 400.0, new.into_iter()), 520.0);
+        assert_eq!(saw_first(&way, 400.0, new[..1].iter().copied()), 0.0);
+        assert_eq!(saw_first(&[], 400.0, new.into_iter()), 0.0);
     }
 
     /// Little left to see, and scouts dying in a minute: nobody is sent to die for it
@@ -2068,7 +2084,6 @@ impl Brain {
             base,
             scaled,
             unplaced_m,
-            placed_m,
             unknown_m,
             bound_m,
             budget_m: budget,
@@ -6186,12 +6201,16 @@ impl Brain {
         })
     }
 
-    /// A scout's outing ended: booked for the whole side (`team::scout_ended`) with what it was told to find and how much more
-    /// of their metal we can place than when it left. What an ally's scout found meanwhile counts for both: each was told all
-    /// of what can't be placed too
-    fn scout_close(&mut self, g: &Game, sent: i32, died: f32) {
-        let (told, placed) = self.army.scout_told;
-        let found = (self.enemy_ctx().placed_m - placed).max(0.0);
+    /// A scout's outing ended: booked for the whole side (`team::scout_ended`) with what it was told to find and the buildings
+    /// of theirs it saw first (`saw_first`), logged as `[ANV-SCOUT] booked`. Not the rise of all their metal we can place: that held
+    /// the fighters met and killed anywhere meanwhile, so three scouts dead with little seen read 11,836 found for 5,331
+    /// told, and the next looks were priced 2.2 times too high (v1a159 f=13417). Their fighters seen aren't counted: they move on
+    fn scout_close(&mut self, g: &mut Game, sent: i32, died: f32) {
+        let (told, way) = std::mem::take(&mut self.army.scout_told);
+        let new = self.world.enemies.values().filter(|e| e.since >= sent);
+        let new = new.filter_map(|e| self.def(e.def).filter(|d| !d.mobile).map(|d| (e.pos, d.cost_m)));
+        let found = saw_first(&way, self.army.scout_at.1, new);
+        g.log(&format!("[ANV-SCOUT] f={} booked told={told:.0} found={found:.0} died={died:.0}", g.frame));
         super::team::scout_ended(g.ally, [told, found, (g.frame - sent) as f32 / FPS, died]);
     }
 
@@ -6264,6 +6283,7 @@ impl Brain {
             };
             let los = self.def(o.def).map_or(0.0, |d| d.los);
             self.army.scout_at = (o.pos, los);
+            self.army.scout_told.1.push(o.pos);
             // the ground it sees as it goes is looked at too: each time it has moved a sight past the last mark
             let (pos, last) = (o.pos, self.army.looked.last().copied());
             if last.is_none_or(|(l, _, _)| l.d2(&pos) >= los)
@@ -6670,7 +6690,7 @@ impl Brain {
             return;
         }
         self.army.scout = Some((u, at, f));
-        self.army.scout_told = (look.told(t, t), self.enemy_ctx().placed_m);
+        self.army.scout_told = (look.told(t, t), Vec::new());
         self.tell_scouts(g);
         self.army.look_wait = None;
         // the look took a member from the body: a jammer walking with it goes back to the body (`jams_join`)

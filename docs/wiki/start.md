@@ -133,3 +133,8 @@ flowchart TD
     click Init "#init"
     click Game "#raid-model"
 ```
+
+## Beside allies
+
+A place counts for our start from when we take it until anyone else would, their side or an ally whose start we have seen
+(`first_else`). Counted until their side alone, starting beside an ally paid (v1a160: 391 apart, half the box empty).

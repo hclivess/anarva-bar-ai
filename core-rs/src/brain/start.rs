@@ -372,6 +372,15 @@ fn ally_times(b: &Brain, g: &Game, allies: &[Vec3], com: &Def, h: f32) -> Vec<f3
     t
 }
 
+/// When a place is first taken without us, by their side or by an ally, or not within the horizon `h`: what our start adds
+/// at a place is counted from being there until then. Counted until their side alone, a place an ally took a second after us was
+/// worth to our start all it earns, and starting beside an ally paid: on Angel Crossing our second team chose 54 from the
+/// first's start at v=9552 against the first's own 11507 (v1a160), and stood 391 from it with half the box left empty, where
+/// their four stood 1,534 and more apart (owner, 2026-12-26: "the spawn positions barb choeses are well distributed unlike yours")
+fn first_else(theirs: f32, ally: f32, h: f32) -> f32 {
+    theirs.min(ally).min(h)
+}
+
 /// `best_value` with its steps: each spot, who holds it and from when, and the growth rate
 /// With `bound`, no route is searched: the value is bounded from above by each place it can take done at its direct
 /// step from the start (`st(n, i)`), the soonest any route reaches it (the same reading `can` rests on), each adding
@@ -478,7 +487,7 @@ fn value_why(
             let ours = con_t[i];
             let (x, z) = (items[i].0.x, items[i].0.z);
             if ours < theirs && ours < ally && ours < h && net(i, ours) > 0.0 {
-                (net(i, ours) - net(i, theirs.min(h)), format!("con({x:.0},{z:.0})@{ours:.0}"))
+                (net(i, ours) - net(i, first_else(theirs, ally, h)), format!("con({x:.0},{z:.0})@{ours:.0}"))
             } else if ally < theirs && ally < h {
                 // our side's either way: the same for every start of ours
                 (0.0, format!("ally({x:.0},{z:.0})@{ally:.0}"))
@@ -557,7 +566,8 @@ fn value_why(
     // `con(3824,4272)@127`). The commander was sent where no extractor was in its build reach: first extractor 1:20,
     // metal income 2.0 at 1:00. The Comet Catcher 1v1 winners start at (936,2562) and (957,2517), extractors at 0:09 and
     // 0:16, income 8.9 at 1:00 (runs/replays.db 18a2046b, 57d1df6a)
-    let gain = |i: usize, t: f32| net(i, t) - net(i, their_t[i].min(h)) - left_to[i].0;
+    // against an ally it is the seconds we are sooner by, the rest being our side's either way (`first_else`)
+    let gain = |i: usize, t: f32| net(i, t) - net(i, first_else(their_t[i], ally_t[i], h)) - left_to[i].0;
     // the places in reach, taken before the lab
     // less the metal the commander's own make throws away before its first build starts: the store starts full (1000 of
     // 1000, the start rules), so every second it walks to its first place is income over the cap. Not counted, a start one
@@ -1090,6 +1100,23 @@ mod first_fighter_tests {
         let ways = by_way(vec![(1, 'a', 10.0, 50.0), (1, 'b', 15.0, 100.0), (2, 'c', 0.0, 50.0)]);
         assert_eq!(first_fighter(&ways, |d| if d == 'c' { f32::INFINITY } else { 1000.0 }), 25.0);
         assert_eq!(first_fighter(&ways, |d| if d == 'c' { 100.0 } else { 1000.0 }), 2.0);
+    }
+}
+
+#[cfg(test)]
+mod beside_ally_tests {
+    use super::first_else;
+
+    /// v1a160: a place an ally reaches five seconds after us adds five seconds of its income; one only their side would
+    /// take, or nobody, adds as much as it did before, also when an ally comes after them
+    #[test]
+    fn a_place_an_ally_takes_anyway_adds_only_the_seconds_sooner() {
+        let inf = f32::INFINITY;
+        let adds = |ours: f32, theirs: f32, ally: f32| first_else(theirs, ally, 1700.0) - ours;
+        assert_eq!(adds(60.0, 1000.0, 65.0), 5.0);
+        assert_eq!(adds(60.0, 1000.0, inf), 940.0);
+        assert_eq!(adds(60.0, 1000.0, 1200.0), 940.0);
+        assert_eq!(adds(60.0, inf, inf), 1640.0);
     }
 }
 

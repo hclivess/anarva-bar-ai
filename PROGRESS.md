@@ -7,6 +7,56 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: our teams start apart; a scout is credited with what it saw itself; v1a160 lost at about 24:00
+
+**v1a160** (Angel Crossing, our 4 Armada against BARb hard_aggressive's 4 Cortex, `1bf5e86`, separate teams): LOST at about 24:00,
+all four Commanders down from 19:03. 65 of 65 finished 4v4s are lost. Its page: `docs/spectator/v1a160.md`.
+
+**Owner:** "the spawn positions barb choeses are well distributed unlike yours". Right, on Angel Crossing above all. Distance of each
+start to its nearest mate:
+
+| map (games) | ours | theirs |
+|---|---|---|
+| Angel Crossing (v1a154, v1a160) | 391, 391, 1,038, 1,322 | 1,549, 1,534, 1,549, 1,534 |
+| Salt Reef (v1a155, v1a158) | 1,193, 2,750, 1,193, 1,526 | 1,363, 1,231, 1,363, 1,231 |
+| Pinewood Derby (v1a156, v1a159) | 917, 917, 435, 435 | 1,354, 641, 464, 464 |
+
+On Angel Crossing none of ours stood right of x = 3,340 on a map 8,192 wide.
+
+**Why:** a start's worth counted a place from when we take it until when *their* side would. A place an ally reaches five seconds after us
+was so worth to our start all it earns, and the best start was the one beside our ally: team 1 weighed the spot 54 from team 0's at
+9,552 against team 0's own 11,507.
+
+**The decision changed:** a place counts until anyone else takes it, their side or an ally (`first_else`, start.rs). Read by the
+Commander's route and the first constructors' places. With no ally seen (1v1, the first team to choose) nothing changes.
+
+Replays of the first second, each team seeing the starts its allies really sent then:
+
+| game | team 0 | team 1 | team 2 | team 3 |
+|---|---|---|---|---|
+| v1a160 before | (1794,2465) | (1414,2560) | (2502,1705) | (3340,2728) |
+| v1a160 now | (1794,2465) | (7902,2538) | (7902,2538) | (7902,2538) |
+| v1a158 now | (508,4531) | (1305,508) | (1849,7504) | (1849,7504) |
+| v1a159 now | (362,2211) | (924,381) | (924,381) | (1015,2991) |
+
+Teams 2 and 3 repeat a place only because the recorded allies stand where the old rule put them; how all four stand together shows in
+the next 4v4. Not solved: the teams still choose one after another, the first for itself alone.
+
+**The scouts' book** (a fault of `0327c06`, found by v1a159's spectator): a look was credited with every enemy building newly placed
+by anyone while it lasted. In v1a159 three dead scouts were booked 11,836 found for 5,331 told, though new buildings first seen in those
+looks came to 2,540. Now it is credited with the buildings first known since it was sent and within its own sight of a place it stood
+at (`saw_first`; `[ANV-SCOUT] booked`). Limits: a building destroyed before the look ends isn't counted; what was told also holds the
+unseen army, which is not counted as found, so the book reads low.
+
+Tests, each seen failing without its fix: `a_place_an_ally_takes_anyway_adds_only_the_seconds_sooner`,
+`a_scout_is_credited_with_what_it_saw_itself`. Not run: the full test set, the gate, a whole replay.
+
+**Open, the owner's "you are getting raided from around the corner":** in v1a160 7 to 15 of their ground fighters stood in the leftmost
+1,024 of our half at each minute from 9:00 to 13:00, with 0 to 5 of ours there. The line doesn't cover the map's edge. Not fixed yet.
+
+**Shallow water** (owner: "do you even know land units can cross shallow water?"): the walking map uses each kind's own depth limit and
+slowdown. Not checked: which decisions near water still measure straight lines.
+
 ## 2026-12-26: v1a159 lost at 22:21; a guessed spot found empty is worth less to the next raid
 
 **v1a159** (Pinewood Derby, our 4 Legion against BARb hard_aggressive's 4 Cortex, `0327c06`, separate teams): LOST at 22:21.
@@ -20,7 +70,9 @@ Whole side, ours / theirs:
 | 16:00 | 17 / 52 | 1,710 / 9,317 | 5,041 / 18,118 | 17,836 / 5,729 |
 | 20:00 | 16 / 63 | 1,800 / 13,934 | 3,658 / 24,534 | 25,439 / 7,903 |
 
-Our income was level at 4:00 and never grew after it. Its faults: `docs/spectator/v1a159.md`.
+Correction: the income column holds single 5-second readings, reclaim spikes included. Metal produced in all, ours / theirs: 12,244 /
+12,470 by 8:00, 15,702 / 17,335 by 10:00, 19,414 / 21,988 by 12:00, 31,782 / 50,863 by 20:00. It was level to 8:00; they drew ahead
+first by reclaim (502 / 2,265 by 10:00), later by converters. Its faults: `docs/spectator/v1a159.md`.
 
 **The fault worked on: raids at guessed spots nobody holds.** Measured over the raids sent in v1a148 to v1a158 against the
 units that really stood there (`live_units_hist.txt`, within 150):
