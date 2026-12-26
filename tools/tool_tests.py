@@ -636,6 +636,22 @@ class LivePage(unittest.TestCase):
     def seen(self, run):
         return self.live._data(run)
 
+    def test_an_allys_extractors_are_ours(self):
+        """owner, 2026-12-26: "13 vs 76 extractors": the page gave our allies' extractors to the enemy (v1a164, 4v4: 37
+        against 49 on the map). A third team on our side counts with us; the same team on theirs counts with them."""
+        for ally, us, them in ((0, 3, 1), (1, 1, 3)):
+            run = self.play("allies%d" % ally)
+            with open(self.path(run, "script.txt"), encoding="utf-8") as fh:
+                text = fh.read()
+            self.put(self.path(run, "script.txt"), text.replace("mapname=", "[ai2]\n{\nshortname=Anarva;\nteam=2;\n}\n"
+                     "[team2]\n{\nallyteam=%d;\nside=Legion;\n}\nmapname=" % ally))
+            mex = "\tlegmex\tMetal Extractor\t900\t1200\t100\t100\t0\n"
+            self.put(self.path(run, "LuaUI", "Config", "live_units_hist.txt"),
+                     "".join("%d\n0%s2%s2%s1%s" % (f, mex, mex, mex, mex) for f in (150, 300, 450)))
+            sd = self.live.sides(self.live.setup(run))
+            t = self.live.topics(run, sd)
+            self.assertEqual([t[s]["mex_held"][-1][1] for s in ("us", "them")], [us, them])
+
     def test_the_page_says_which_barb_it_is(self):
         """owner, 2026-12-25: "why doesnt it say on the page what barb it is"; and one whose script names no level is said
         to be unknown, never passed off as one"""

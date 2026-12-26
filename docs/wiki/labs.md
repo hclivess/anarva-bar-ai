@@ -286,6 +286,8 @@ Cached per frame by a hash of the economy (rs108). What one more constructor add
 - **Build power:** `over = max(m_inc - dem_m, m_inc + store / work - use)`, `unspent = over - spare x spend`,
   `power = lives(build) x min(unspent, spend) x (H - build)` (rs067, rs072).
 - **Result:** the schedule's gain (0 if none, rs168) + power - the constructor's cost.
+  Their energy is worth no more than our cheapest way of making it (`Eco::e_worth`): valued at the uncapped price of energy,
+  a lab that lived off trees raised that price with its own worth, 0.017 to 289 in a minute (v1a163 T1).
 
 ### Fighter batch (rs081, rs082, rs087, rs092, rs093, rs202)
 

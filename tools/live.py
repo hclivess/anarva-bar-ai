@@ -1257,7 +1257,7 @@ def _data(run):
     D = dict(none, status=status, result=result, notes={"spectator": "", "ours": ""}, swing=head, pts=rows, totals=totals,
              statsrc=statsrc, checks=checks, army=army, units=units, uframe=uframe, starts=starts, sides=sd, of=of,
              anarvas=n_anv, hasmap=mapfile(run) is not None, tiers=tiers(run, sd), dmg=damage(run),
-             wtiers=winner_tiers(mapname(run)), topics=topics(run), stances=stances(run, text, dec["names"]), tape=tape(run),
+             wtiers=winner_tiers(mapname(run)), topics=topics(run, sd), stances=stances(run, text, dec["names"]), tape=tape(run),
              issues=issue_view(run, text, rows, result, sd), map=mapname(run), version=None, winners=winners(run), **dec)
     D["deaths"] = deaths(run, sd, rows)
     D["story"] = story(run, D, D["deaths"])
@@ -1941,21 +1941,22 @@ def winner_topics(mapn):
     return _TPW[mapn, ws]
 
 
-def topics(run):
-    """The topic series for us (team 0) and the opponent (every other team) from the run's unit history (every 5 game
-    seconds; finished units only), next to the winners'."""
+def topics(run, sd):
+    """The topic series for us (every team of our side, `sides`) and the opponent from the run's unit history (every 5 game
+    seconds; finished units only), next to the winners'. Until 2026-12-26 only team 0 was us and our allies were counted
+    with the enemy (v1a164 26:35, 4v4: "13 vs 76 extractors" on the page, 37 against 49 on the map)."""
     H, F = history(run), deffacts()
     W, spots, which = winner_topics(mapname(run))
-    kinds = H["kinds"]
+    kinds, ours = H["kinds"], tuple(sd["us"]["teams"])
 
     def look(i):
         side = {"us": [], "them": []}
         for k, _x, _z, _hp, b in H["snaps"][i]:
             if b >= 100:
-                side["us" if kinds[k][0] == 0 else "them"].append(kinds[k][1])
+                side["us" if kinds[k][0] in ours else "them"].append(kinds[k][1])
         return {s: [fn(alive, F, spots) for *_, fn in TOPICS] for s, alive in side.items()}
     ser = {"us": {k: [] for k, *_ in TOPICS}, "them": {k: [] for k, *_ in TOPICS}}
-    for f, v in per_snap(run, ("topics", spots), H, look).items():
+    for f, v in per_snap(run, ("topics", spots, ours), H, look).items():
         for s, vals in v.items():
             for (k, *_), x in zip(TOPICS, vals):
                 if x is not None:

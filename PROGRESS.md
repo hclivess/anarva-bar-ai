@@ -7,6 +7,27 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a tree's energy no longer raises its own price; the page counts our allies as ours
+
+- **Energy price.** v1a163 T1: the price of energy went from 0.017 to 289 metal in a minute (f=1500-2700). Reclaimed energy
+  was valued at the uncapped price, so a lab's Zagreus looked worth 20,149; that worth set the next price of energy. Energy
+  spent already had a cap (what a converter or a power plant makes it for), energy gained had none. Now both read
+  `Eco::e_worth`. Six Zagreus (780 metal, all lost by 8:00) were bought on it. Test: `valued_tests` 4 pass with it; without
+  the cap `a_trees_energy_does_not_raise_its_own_price` fails. `brain::` 421 pass. Not replayed on the tape, no full tests,
+  no gate.
+- **The page.** Owner: "13 vs 76 extractors?". `topics()` in `tools/live.py` took team 0 alone as us and gave our three
+  allies to the enemy, in every team game so far: v1a164 at 26:35 was 37 against 49 (26 of ours upgraded, 7 of theirs). It
+  now reads `sides()`, as the rest of the page does. Test: `test_an_allys_extractors_are_ours`, seen failing without it.
+- **v1a163 (Pinewood, 4 Legion v 4 Cortex, lost 15:57), measured.** Metal made level to 6:00 (8,264/8,772), 11,444/13,131 at
+  8:00. By 8:00 labs took 4,727 of ours against 2,240 (an advanced lab from 3:40 that gave one constructor and no upgraded
+  extractor), towers 395 against 1,246; reclaimed 172 against 1,252. 86 of our buildings fell, 52 of them with fighters of
+  ours at least as strong near. The spectator adds (not checked by me): from 14:32 a joint post held five Decurions against
+  a Pounder 1,480-1,850 away while ten foes killed T1's Commander, whose blast killed T3's.
+- **v1a164 while it plays (Angel Crossing, 4 Armada v 4 Cortex).** Raided from the side again: lone Grunts circled 4-6
+  minutes through our west; about 40 buildings fell there from 21:00 to 25:44. They are seen and hunts are priced; 481 of
+  them were refused as not worth it (median: saves 206, costs 614 in the fight). At 32:10 our army is 88,822 metal against
+  21,773 and stands at the middle; no team chose to attack after 24:00, and extractors are 34 against 51.
+
 ## 2026-12-26: a body ends its walk to the front it was sent to
 
 **v1a162** (Salt Reef, our 4 Cortex v 4 Armada, code 51f3e23): **LOST 40:52**, 66 of 66 4v4s. The starts were spread over 81% of

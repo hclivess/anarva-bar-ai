@@ -595,6 +595,25 @@ mod valued_tests {
         let (_, face) = Eco { p_m: 12.25, ..Default::default() }.valued(|e| (8000.0 - 230.0) * e.p_m);
         assert!(face / 230.0 > 30.0);
     }
+
+    // v1a163 T1 f=1500-2792: a wreck worker's worth in tree energy set the price of energy its next pick was valued at
+    // (0.017 to 289 metal an energy). Fed back round after round, the price stays at what making the energy costs
+    #[test]
+    fn a_trees_energy_does_not_raise_its_own_price() {
+        let mut e = Eco { p_m: 1.0, p_e: 0.5, e_make: 0.1, ..Default::default() };
+        for _ in 0..5 {
+            // 2,000 energy of trees for a worker of 130 metal, an energy drawn beside each metal
+            e.p_e = 2000.0 * e.e_worth() / 130.0;
+        }
+        assert!(e.e_worth() <= 0.1, "{}", e.e_worth());
+        assert!(e.p_e < 2.0, "{}", e.p_e);
+    }
+
+    // the opposite case: energy that is not short stays at its floor, below what making it costs
+    #[test]
+    fn energy_to_spare_is_worth_its_floor() {
+        assert_eq!(Eco { p_e: 0.017, e_make: 0.1, ..Default::default() }.e_worth(), 0.017);
+    }
 }
 
 #[cfg(test)]
@@ -1887,7 +1906,16 @@ impl Eco {
     /// energy was 13 metal while energy bound at pE=0.34, the labs drew 250 energy/s for 20 metal/s, and a Solar's 155
     /// metal was paid in full from a store throwing 1000 metal away each 30 s (sim bind1 8:00)
     pub fn cost(&self, d: &Def) -> f32 {
-        (d.cost_m - self.spill_m).max(0.0) * self.p_m + d.cost_e * self.p_e.min(self.e_make)
+        (d.cost_m - self.spill_m).max(0.0) * self.p_m + d.cost_e * self.e_worth()
+    }
+
+    /// What an energy drawn or reclaimed is worth, in metal: its price while it is short (`p_e`), and never more than
+    /// making it costs (`e_make`), as a side short of energy builds a producer and does not pay any price for it. Only a
+    /// producer reads the uncapped price. The trees' energy did too: a lab's pick was valued at them, its worth per metal
+    /// set the next price of energy (`cut_m`), and that price the next pick. In 60 s of v1a163 T1's energy went from 0.017
+    /// to 289 metal and a Zagreus from 208 to 20,149, so it made wreck workers and no constructor (f=1500-2792)
+    pub(super) fn e_worth(&self) -> f32 {
+        self.p_e.min(self.e_make)
     }
 
     /// A job's value at the plan's price of metal, and at face (metal at 1), for `Pick::value` and `Pick::face`. The face
@@ -1914,7 +1942,7 @@ impl Eco {
     /// upkeep at 23:30, and the Vehicle Plant 7 Umbras in 70 s: the store emptied and every lab stood unpaid (sims vg6
     /// and vg2, the idle stops at 23:32 and 18:44)
     pub fn upkeep(&self, d: &Def, secs: f32) -> f32 {
-        d.upkeep_e.max(0.0) * secs * self.p_e.min(self.e_make)
+        d.upkeep_e.max(0.0) * secs * self.e_worth()
     }
 
     /// Energy/s still missing over the `left` seconds that begin `after` seconds from now (a producer's life once it is
@@ -13992,7 +14020,7 @@ impl Brain {
                         let tr = t1 * lk / b.reclaim_speed;
                         spent += tr;
                         let t = spent + self.walk_own(b, p, q, 0.0);
-                        let v = m1 * lk * eco.p_m + e1 * lk * eco.p_e;
+                        let v = m1 * lk * eco.p_m + e1 * lk * eco.e_worth();
                         t > h
                             || self.foe_reach(g, q) <= t && self.our_guard_reach(q) >= self.foe_reach(g, q)
                             || com.is_some_and(|(stake, hold, rr)| {
@@ -14263,7 +14291,7 @@ impl Brain {
             return None;
         }
         let d = self.def(g.feature_rez_def(f))?;
-        let v = d.value(self.defs.e_per_m) * eco.p_m - d.cost_e * self.defs.rez_e * eco.p_e;
+        let v = d.value(self.defs.e_per_m) * eco.p_m - d.cost_e * self.defs.rez_e * eco.e_worth();
         (v > 0.0).then_some((v, d.build_time / b.rez_speed))
     }
 
@@ -14388,7 +14416,7 @@ impl Brain {
             .filter_map(|f| {
                 let (m1, e1, t1, lk) = g.feature_kept(f)?;
                 let (m, e) = (m1 * lk, e1 * lk);
-                let v = m * eco.p_m + e * eco.p_e;
+                let v = m * eco.p_m + e * eco.e_worth();
                 if v <= 0.0 {
                     return None;
                 }
@@ -14410,7 +14438,7 @@ impl Brain {
                 // the shares it may hold now (0..the share kept, and busy within the horizon) it is highest at the share
                 // kept or where a cap starts to bind: its bound is the most of those
                 let rate = |l: f32| {
-                    let most = ((m1 * l).min(room_m) + if deny { m1 * l } else { 0.0 }) * eco.p_m + (e1 * l).min(room_e) * eco.p_e;
+                    let most = ((m1 * l).min(room_m) + if deny { m1 * l } else { 0.0 }) * eco.p_m + (e1 * l).min(room_e) * eco.e_worth();
                     most / (tt0 + tfull * l).max(f32::EPSILON)
                 };
                 let lmax = if tfull > 0.0 { lk.min((h - tt0) / tfull) } else { lk };
@@ -14428,7 +14456,7 @@ impl Brain {
                 if self.their_rez_line(p) <= h && lk > 0.0 && tt0 + tfull * lk <= h {
                     let rez = self.def(g.feature_rez_def(f)).map_or(0.0, |d| d.value(self.defs.e_per_m));
                     if rez > 0.0 {
-                        let kept_all = (m1 * lk).min(room_m) * eco.p_m + (e1 * lk).min(room_e) * eco.p_e;
+                        let kept_all = (m1 * lk).min(room_m) * eco.p_m + (e1 * lk).min(room_e) * eco.e_worth();
                         bound = bound.max((kept_all + rez * eco.p_m) / (tt0 + tfull * lk).max(f32::EPSILON));
                     }
                 }
@@ -14572,7 +14600,7 @@ impl Brain {
             // (gate14 21:00 replayed: 525 `com_risk` in one frame, 18 of its 29 ms, the queue's 11 picks each pricing every
             // wreck again)
             drop(_tt);
-            let v0 = (keep_m + deny_m) * eco.p_m + keep_e * eco.p_e;
+            let v0 = (keep_m + deny_m) * eco.p_m + keep_e * eco.e_worth();
             // raised, the wreck is the unit (less the raise's energy) and denied to them all the same; taken where it pays
             // more a second than its reclaim, and only where no foe reaches it before the raise ends
             let rez = g
@@ -14895,7 +14923,7 @@ impl Brain {
                 continue;
             }
             let reclaim = (cv.can_reclaim && cv.reclaim_speed > 0.0)
-                .then(|| ((m1 * eco.p_m + e1 * eco.p_e) * lk, t1 * lk / cv.reclaim_speed));
+                .then(|| ((m1 * eco.p_m + e1 * eco.e_worth()) * lk, t1 * lk / cv.reclaim_speed));
             let raise = self.rez_of(g, eco, cv, f, lk);
             // raised or reclaimed, whichever pays more a second of the work (the walk is the cell's, shared)
             let Some((v, t, r)) = [reclaim.map(|(v, t)| (v, t, false)), raise.map(|(v, t)| (v, t, true))]

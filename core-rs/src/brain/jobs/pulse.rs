@@ -27,7 +27,7 @@ impl Brain {
         let have = self.world.own.values().filter(|q| q.def == opt).count()
             + self.claims.iter().filter(|c| c.0 == opt && c.2 != bid).count();
         // a shot's price, its metal with its energy (the Juno's 200 metal was left out, more than its energy is worth)
-        let e_shot = w.cost_m * eco.p_m + w.cost_e * eco.p_e.min(eco.e_make);
+        let e_shot = w.cost_m * eco.p_m + w.cost_e * eco.e_worth();
         let floor = w.cost_m + w.cost_e / self.defs.e_per_m.max(f32::EPSILON);
         // the most it could be worth (every stock the horizon holds, none of it spent walking or building) before a site
         // is searched: with nothing of theirs worth a blast it is weighed at its cost, and no site is looked for (gate
