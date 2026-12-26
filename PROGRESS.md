@@ -7,6 +7,27 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: disproved: a foe's course tells who will be in a hunt's fight
+
+**Question.** After b579b01, 167 hunts in v1a123's replay were still opened again, mostly for known foes that had walked
+into the fight. Would the weighing have seen them coming, had it carried each foe on along its course?
+
+**Measured** (a probe in `hunt`, taken out again): at each hunt given, every mobile foe within 4,000 was told in the fight
+or not by three rules, then looked at again when the hunt's told time was up. Metal of foes within reach of it:
+
+| Game, hunts | Rule | Told / really there | Total error | Hunts within twice |
+|---|---|---|---|---|
+| v1a123, 553 | where it stands now (the rule in use) | 0.87 | 201,941 | 219 |
+| | where its course ends | 0.48 | 212,805 | 165 |
+| | nearest it comes on its course | 1.18 | 224,167 | 236 |
+| v1a124, 678 | where it stands now (the rule in use) | 0.78 | 274,985 | 286 |
+| | where its course ends | 0.65 | 338,530 | 228 |
+| | nearest it comes on its course | 1.29 | 379,582 | 275 |
+
+The rule in use has the smallest error in both games, so nothing was coded. The finding stays open: it is still wrong by
+58-74% of what is there, and tells too little (0.78-0.87). Not covered: a foe out of sight at either look is not counted, a
+foe shot by our hunters counts as not there, and each foe is judged at one moment only.
+
 ## 2026-12-26: hunts were let go for foes they had already been weighed against
 
 **The fault (v1a123).** Hunts told 21-25 s were dropped after 3-6 s. The hunt's end line now names why it was weighed again,
@@ -30,7 +51,12 @@ loss of 29. v1a121 on the same map and sides fell at 29:05; one game each is no 
 advanced): 2:00 8/9, 4:00 14/23, 6:00 23/31, 8:00 25/32, 10:00 26/36, 12:00 23+1/43, 14:00 16+2/53, 18:00 4+2/65, 22:00
 2+2/70+3. T3 had no lab from 13:07 to the end, T2 none from 21:12. Joint hunts: 209 calls on 98 raiders, 36 of them dead within the told
 time + 15 s; called units held a median of 3 s. Hunts weighed again were told 29-34 s and held a median of 10. The
-spectator's report follows in `docs/spectator/v1a124.md`.
+spectator's report is `docs/spectator/v1a124.md`. Its largest faults by metal lost (they overlap): fighters lost in pieces
+29,654 (219 units), undefended buildings 21,317 (200; at most 700 metal of defences ever stood), builders 14,500 (94, 25 of
+them dead within a second of being told to stay), Armada kinds killing us 11,286 (raised from our wrecks is a guess), the
+four Commanders 10,800. The shared advanced lab stood 9:40 to 19:03, gave two Advanced Construction Vehicles to T1 and T0
+(both died) and none to T3, which had paid for seven orders. Three teams ordered an advanced lab within 3.5 s at 20:27:
+fresh picks at value 0 by teams already falling, not held plans, so the held-plan rule had nothing to act on.
 
 ## 2026-12-26: two teams that called each other's fighters never let go; a held plan built a second advanced lab
 
