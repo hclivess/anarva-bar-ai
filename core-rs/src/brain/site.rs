@@ -1325,6 +1325,8 @@ impl Brain {
             .borrow()
             .get(&def)
             .filter(|(_, a, p)| a.x == at.x && a.z == at.z && p.d2(&at) <= radius)
+            // in the reach of what killed a frame of ours it is no place, whatever the ground: the job there is dropped
+            .filter(|(_, _, p)| !self.killed_site(*p, self.def(def).map_or(0.0, super::econ::footprint_half)))
             .map(|e| (e.0 == taken, e.2));
         if let Some((same, p)) = kept {
             if same {
@@ -1474,7 +1476,9 @@ impl Brain {
             let b = block(g, d, p, 0);
             self.may_shut(&sg, &b) && self.shuts(&sg.grounds, b, &sg.walkers)
         };
-        let open = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0)));
+        // off the lanes, and off the ground a killer of a frame of ours still holds: `jobs_of` drops any job there
+        let half = super::econ::footprint_half(d);
+        let open = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0))) && !self.killed_site(p, half);
         let clear = |p: Vec3| open(p) && !walls(p);
         // a square the ground refuses needs no flood: the ground's answer (worked out by us) is taken before
         // the walls (a flood of the base's chain, ~0.3 ms in a grown base). vs104 replayed 28:00: 115 floods in one
@@ -1531,8 +1535,11 @@ impl Brain {
         // put the sides past all of it, and the Solars and the lab lost the near ground: sim op_z, 8.9 metal/s from 1:00
         // to 4:00 against 18.1 at 4:00 with each its own sides, op_old)
         let on = body(d, first, 0);
+        // (and of each killer's reach the first site lies in: past it the ground is free again)
+        let held = self.killed_grounds();
         let mut sides: Vec<Vec3> = lanes
             .iter()
+            .chain(held.iter())
             .filter(|l| l.overlaps(&on))
             .flat_map(|l| {
                 let (cx, cz) = ((l.x0 + l.x1) / 2.0, (l.z0 + l.z1) / 2.0);
@@ -1763,12 +1770,13 @@ impl Brain {
         };
         {
             let mut k = self.lab_sites.borrow_mut();
+            let half = self.def(def).map_or(0.0, crate::brain::econ::footprint_half);
             if let Some(e) = k
                 .iter_mut()
                 // any radius that reaches it: each builder type asks with its own (4 x its build distance), and keyed
                 // by the radius too, the same site was searched again for each (gate06 replayed to 25:00: 3,126 of 11,759
                 // searches with a site of that lab already kept)
-                .find(|e| e.0 == def && e.2.d2(&at) <= radius)
+                .find(|e| kept_serves((e.0, e.2), def, &at, radius, |p| self.killed_site(p, half)))
             {
                 e.5 = now;
                 return Some((e.2, e.3, e.4.clone()));
@@ -1794,6 +1802,10 @@ impl Brain {
                 // short of every freed spot's reach the disk still holds none: kept narrowed when one opened a site
                 let short = freed.iter().map(|(q, hq)| c.d2(q) - hq - reach).fold(r, f32::min);
                 for &(p, h) in &freed {
+                    // still in the reach of what killed a frame of ours: searched when that one is gone
+                    if self.killed_site(p, h) {
+                        continue;
+                    }
                     let found = self.lab_site_search(g, def, p, h + reach).0;
                     // ground not read yet: the freed spots stay to be searched when the pick goes on
                     if self.budget.cut() {
@@ -1819,9 +1831,9 @@ impl Brain {
                     k.push((def, radius, found.0, found.1, found.2.clone(), now));
                     return Some(found);
                 }
-                // each freed spot searched and none opened: they are answered
+                // each freed spot searched and none opened: they are answered, but those a killer still holds
                 if let Some(e) = self.lab_none.borrow_mut().iter_mut().find(|e| e.0 == def && e.1 == c && e.2 == r) {
-                    e.4.clear();
+                    e.4.retain(|&(p, h)| self.killed_site(p, h));
                 }
                 return None;
             }
@@ -1847,7 +1859,7 @@ impl Brain {
                 }
             }
         }
-        let (found, clear) = self.lab_site_search(g, def, at, radius);
+        let (found, clear, barred) = self.lab_site_search(g, def, at, radius);
         // ground not read yet: neither a site nor a none is kept, the pick goes on when it is read
         if self.budget.cut() {
             return None;
@@ -1887,30 +1899,43 @@ impl Brain {
         } else {
             let mut z = self.lab_none.borrow_mut();
             z.retain(|e| !(e.0 == def && e.1.d2(&at) + e.2 <= radius));
-            z.push((def, at, radius, now, Vec::new()));
+            z.push((def, at, radius, now, barred));
         }
         found
+    }
+
+    /// The squares about the ground killers of our frames hold (`killed_site`): their reach about where each is known to
+    /// be, or could stand unseen. From outside their sides a site is searched on (`site_in`)
+    fn killed_grounds(&self) -> Vec<Rect2> {
+        let square = |c: &Vec3, r: f32| Rect2 { x0: c.x - r, z0: c.z - r, x1: c.x + r, z1: c.z + r };
+        let known = self.frame_killed.iter().filter_map(|(_, k)| {
+            let e = self.world.enemies.get(k)?;
+            Some(square(&e.pos, self.def(e.def)?.range_ground))
+        });
+        let unseen = self.frame_dark.iter().filter_map(|x| x.places.first().map(|p| square(p, x.reach)));
+        known.chain(unseen).collect()
     }
 
     /// Searches a lab's site about `at` within `radius`: each facing's nearest buildable spot (one for a square lab or
     /// one whose units fly), weighed by its door lane and its units' walk out, with a facing that walls ground in left
     /// out. Returns the best (site, facing, note) and how far from `at` the disk holds no site (the nearest spot found,
-    /// at most `radius`), which keeps a none for a narrower ask.
+    /// at most `radius`), which keeps a none for a narrower ask; and the places passed over only for a killer that still
+    /// holds them (`killed_site`), each with the lab's half: a none found so is asked again there once that one is gone.
     fn lab_site_search(
         &self,
         g: &Game,
         def: i32,
         at: Vec3,
         radius: f32,
-    ) -> (Option<(Vec3, i32, String)>, f32) {
-        let Some(d) = self.def(def) else { return (None, 0.0) };
+    ) -> (Option<(Vec3, i32, String)>, f32, Vec<(Vec3, f32)>) {
+        let Some(d) = self.def(def) else { return (None, 0.0, Vec::new()) };
         // a lab whose units all fly has no ground for them to walk: its units lift off the pad, so no door lane and no
         // walk to their base weigh its facings (v1a52: the Air Plant's search found no ground at f=1, `none` all game,
         // and no eye of ours was ever made)
         let air = !d.options.is_empty() && d.options.iter().filter_map(|&o| self.def(o)).all(|u| u.flies);
         let ground = self.lab_ground(d);
         if ground.is_none() && !air {
-            return (None, 0.0);
+            return (None, 0.0, Vec::new());
         }
         let (max, pt) = ground.unwrap_or((f32::MAX, -1));
         // what already stands in a door, our allies' buildings too (`standing`)
@@ -1971,6 +1996,18 @@ impl Brain {
         // with a lab shut so). Kept off, the lab is searched as any building is (`site`, below), whose ground holds the
         // lanes
         let spot_ground: Vec<Rect2> = spot_ground.into_iter().chain(self.lanes(g)).collect();
+        // ground where a frame of ours died to a killer still there is no site (`killed_site`): kept there, the job on it
+        // was dropped and the decided lab had none. Left out before the wider search below, which goes on past that
+        // ground: tested after it, the lab whose nearest place was held had no site while the rest of the base was free
+        let half = crate::brain::econ::footprint_half(d);
+        let mut barred: Vec<(Vec3, f32)> = Vec::new();
+        cands.retain(|&(p, _)| {
+            let held = self.killed_site(p, half);
+            if held && !barred.iter().any(|b| b.0 == p) {
+                barred.push((p, half));
+            }
+            !held
+        });
         cands.retain(|&(p, facing)| {
             let b = block(g, d, p, facing);
             !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.shuts(&ours, b, &walkers)
@@ -1988,13 +2025,7 @@ impl Brain {
                 );
             }
         }
-        let half = crate::brain::econ::footprint_half(d);
         for (p, facing) in cands {
-            // ground where a frame of ours died to a killer still there is no site (`killed_site`): kept there, the job
-            // on it was dropped and the decided lab had none
-            if self.killed_site(p, half) {
-                continue;
-            }
             let l = lane(d, p, facing);
             // a facing whose lab closes a pocket among our buildings (`walls_in`) counts as a door lane blocked: the units
             // it walls in are as stuck as the lab's own behind a blocked door (sim self129: the Advanced Bot Lab at
@@ -2033,7 +2064,7 @@ impl Brain {
                 best = Some((key, p, facing));
             }
         }
-        (best.map(|(_, p, f)| (p, f, format!("face={f}{note}"))), clear)
+        (best.map(|(_, p, f)| (p, f, format!("face={f}{note}"))), clear, barred)
     }
 
     /// Every builder's build order, sent from here alone so that where it will stand is decided once for all of them. A
@@ -2152,6 +2183,32 @@ impl Brain {
             .iter()
             .find(|(p, _)| p.d2(&pos) < 1.0)
             .map_or_else(|| self.facing_to(pos), |&(_, f)| f)
+    }
+}
+
+/// Whether a lab's kept site (its kind, its place) answers a search for `def` within `radius` of `at`: not while a killer
+/// of a frame of ours holds that ground (`held`, `Brain::killed_site`). The job there is dropped (`jobs_of`), so answered
+/// all the same, no other place was searched and the team had no lab (v1a118 T3, 9:09 to the end, full stores)
+fn kept_serves(kept: (i32, Vec3), def: i32, at: &Vec3, radius: f32, held: impl Fn(Vec3) -> bool) -> bool {
+    kept.0 == def && kept.1.d2(at) <= radius && !held(kept.1)
+}
+
+#[cfg(test)]
+mod kept_site_tests {
+    use super::kept_serves;
+    use super::Vec3;
+
+    /// v1a118 T3: the Vehicle Plant's kept place (3536,2720) lay in the reach of what had killed a frame there, was
+    /// answered at 47 picks and dropped at each, and the team had no lab from 9:09 to the end
+    #[test]
+    fn a_kept_place_a_killer_holds_is_not_answered() {
+        let (kept, home) = ((7, Vec3::new(3536.0, 0.0, 2720.0)), Vec3::new(3394.0, 0.0, 2851.0));
+        assert!(!kept_serves(kept, 7, &home, 2000.0, |_| true));
+        // the killer gone, or holding other ground, it is the place again: a kept site is not searched afresh
+        assert!(kept_serves(kept, 7, &home, 2000.0, |p| p.x > 4000.0));
+        // another lab's place, or one out of the radius asked, never is
+        assert!(!kept_serves(kept, 8, &home, 2000.0, |_| false));
+        assert!(!kept_serves(kept, 7, &home, 100.0, |_| false));
     }
 }
 

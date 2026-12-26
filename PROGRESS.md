@@ -7,6 +7,27 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a lab's remembered place in a killer's reach kept the team from any other place
+
+v1a118 (Angel Crossing, 4 Armada against 4 Cortex): T3's Vehicle Plant fell at 9:09 and no lab stood again, with the metal
+store full. Replayed to 17:00 with a reason added at each silent exit: the plant was dropped at 47 looks as
+`killed[3536,2720]`, and the other three lab kinds the same way. `lab_site` answered with its remembered place without asking
+whether a killer of ours still held it, `jobs_of` then dropped the job there, and no other place was ever searched. The
+search had the same hole: the engine names the nearest place per facing, and one in a killer's reach was passed over only
+after the wider search had been skipped.
+
+- **Decision now:** a remembered place in a killer's reach is no answer (`kept_serves`); the search leaves held ground out
+  before it widens, and goes on from outside the killer's reach (`killed_grounds`); a "no place" found while ground was held
+  is asked again on that ground once the killer is gone. The same holds for every building's site (`site`, `site_in`).
+- **Checked:** the new unit test fails without the rule and passes with it (also the opposite: a remembered place no killer
+  holds is still kept). Replay of v1a118 T3: `killed[` on the plant 53 -> 0. Site searches 26 -> 136 to 17:00, worst minute
+  7 -> 43: killers move, and places are held and freed with them.
+- **Not cured by it:** in that replay the team still orders no lab. In 50 of 59 rounds the plant was priced below nothing,
+  mostly for the Commander's own risk (`com_risk=7130` of -7,646 at 10:15), who stood in the base at 620-830 health under
+  fire. The energy refusal, held before to be the second cause, decided 9 of the 59. That base was lost in the fighting.
+- **Tracing:** `[ANV-BELOW]` says `killed[x,z]`, `refused[x,z]` and `ground[being read]` where it said `unpriced`.
+- Not run: the full tests, `gate.py`, `perf_check`. No real game yet.
+
 ## 2026-12-26: an ally's lab was forgotten as soon as its frame stood
 
 **Fault (v1a117, Pinewood Derby, 4 Legion):** T1 ordered an advanced lab at 4:49 (f=8672). T3 ordered its own at 5:43,

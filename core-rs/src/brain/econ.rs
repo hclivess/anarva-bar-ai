@@ -6082,7 +6082,13 @@ impl Brain {
             // the opening's one site refused left every pick empty and the decision never passed to the next (v2a01, the
             // 2v1: u=19733's Solar at 1368,1256 dropped at f=1156 `can_build=true`, then 0 jobs at every pick for the
             // rest of the game, 1 extractor and 4.3 metal at 16:00)
-            out.retain(|j| !super::place_refused(&self.refused.borrow(), j.def, &j.pos));
+            out.retain(|j| {
+                let refused = super::place_refused(&self.refused.borrow(), j.def, &j.pos);
+                if refused {
+                    self.kind_why.borrow_mut().insert(j.def, format!("refused[{:.0},{:.0}]", j.pos.x, j.pos.z));
+                }
+                !refused
+            });
             // and a site that doesn't pay for itself even at face, the builder's risk counted (`face`), is no job of it:
             // the shortage's price is what the decision answered, the risk is not. With every near spot taken, the
             // nearest left stood in their half, and the decided extractor sent a Construction Vehicle there over and
@@ -7060,7 +7066,13 @@ impl Brain {
         // nor is one where a frame of ours was just killed, while its killer lives and was not seen outside its reach
         // of the site since (`frame_killed`): what happened there is the forecast
         if !(self.frame_killed.is_empty() && self.frame_dark.is_empty()) {
-            out.retain(|p| !self.killed_site(p.pos, self.def(p.def).map_or(0.0, footprint_half)));
+            out.retain(|p| {
+                let killed = self.killed_site(p.pos, self.def(p.def).map_or(0.0, footprint_half));
+                if killed {
+                    self.kind_why.borrow_mut().insert(p.def, format!("killed[{:.0},{:.0}]", p.pos.x, p.pos.z));
+                }
+                !killed
+            });
         }
         // an extractor the energy can't pay for from the second its builder stands at its spot waits (`walked`, above)
         if !walked.is_empty() {

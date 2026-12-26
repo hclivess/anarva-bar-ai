@@ -207,6 +207,7 @@ impl Brain {
                         let Some((p, facing, note)) = found else {
                             // ground not read yet is no refusal: the pick goes on when it is
                             if self.budget.cut() {
+                                self.kind_why.borrow_mut().insert(opt, "ground[being read]".to_string());
                                 continue;
                             }
                             // no lab site on the ground we hold: said in the builder's `no job of` line

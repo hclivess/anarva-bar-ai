@@ -201,6 +201,10 @@ is worth the best split of its metal, played as a game against the enemy's best 
 At the army's fronts a lab of ours yields `income / our labs x H`, the army it makes, beside its cost (army.rs:4897;
 rs240: at its cost alone the only lab read `w=516` against the middle extractor's 8000+, the army stood 600 out while one
 Incisor killed it at 3:30-3:40) ([army.md](army.md)).
+- **A place in a killer's reach is no place** (`killed_site`): ground where a frame of ours died to something still there.
+  The remembered place is passed over while it is held (`kept_serves`), the search leaves held ground out before it widens
+  and goes on from outside the reach (`killed_grounds`), and a "no place" is asked again on that ground once the killer is
+  gone. Answered with it all the same, v1a118's T3 had no lab from 9:09 to the end with a full metal store.
 
 ## What each lab makes (`factories`, econ.rs:7687-7941)
 
