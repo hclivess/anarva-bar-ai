@@ -698,11 +698,53 @@ class LivePage(unittest.TestCase):
         D = self.seen(run)
         self.assertEqual([[d[0], d[1], d[2], d[6]] for d in D["deaths"]],
                          [[20, "us", "legmex", 50], [22, "us", "legmex", 50], [26, "them", "corak", 60], [27, "them", "legmex", 50]])
+        self.assertEqual(len({d[7] for d in D["deaths"][:2]}), 1)   # what killed it, also where only the last hit named it
         row = [p for p in D["story"]["problems"] if "extractor" in p["what"]]
         self.assertEqual([(p["what"], p["metal"], p["them"]) for p in row], [("2 extractors lost", 100, 50)])
         with open(track, "a", encoding="utf-8") as fh:   # a running game: the half-written line is read once it is whole
             fh.write("1\t0\tlegmex\t900\t1200\t100\t9\t1\tcorak\n")
         self.assertEqual(len(self.live.track_deaths(run)), 8)
+
+    def test_the_map_shows_where_units_really_go(self):
+        """owner, 2026-12-26: "this is lackluster as fuck: Losses / Our orders / Starts": the layer drew one army goal for
+        four teams and nothing of the units. A walk is a unit that changed its place since the look before; one with an
+        order that stays where it is stands (held units must not look busy); a building as target has no place."""
+        self.facts()
+        run = self.play("walks")
+        self.put(self.path(run, "LuaUI", "Config", "live_track.txt"),
+                 "F\t300\nU\t1\t0\tcorak\t100\t100\t100\t10\t2000,2000\nU\t2\t0\tcorak\t120\t100\t100\t10\t2010,2000\n"
+                 "U\t3\t0\tcorak\t900\t900\t100\t10\t2000,2000\nU\t4\t1\tcorak\t3000\t3000\t100\t20\t#1\n"
+                 "F\t360\nU\t1\t0\tcorak\t200\t200\t100\t10\t2000,2000\nU\t2\t0\tcorak\t220\t200\t100\t10\t2010,2000\n"
+                 "D\t361\t9\t0\tlegmex\t9\t9\t100\t4\t1\tcorak\n"
+                 "U\t4\t1\tcorak\t2900\t2900\t100\t20\t#1\n"
+                 "U\t5\t1\tcorak\t3000\t3000\t100\t20\t#77\n")
+        w = self.live.walks(run, 13)
+        self.assertEqual((w["t"], w["us"]["moving"], w["us"]["standing"], w["them"]["moving"]), (12, 2, 1, 1))
+        self.assertEqual([a[:7] for a in w["us"]["arrows"]], [["fight", 210, 200, 2005, 2000, 2, 120]])
+        self.assertEqual([a[:7] for a in w["them"]["arrows"]], [["fight", 2900, 2900, 200, 200, 1, 60]])
+        # the recorder writes nothing of a unit that stands: unit 3 has no row at 0:12 and is there; dead, it is not
+        self.put(self.path(run, "LuaUI", "Config", "live_track.txt"),
+                 "D\t365\t3\t0\tcorak\t900\t900\t100\t4\t1\tcorak\nF\t420\nF\t480\n", "a")
+        w = self.live.walks(run, 17)
+        self.assertEqual((w["us"]["moving"], w["us"]["standing"], w["them"]["standing"], w["us"]["arrows"]), (0, 2, 2, []))
+        self.swap("MARK", 2)   # the same from a kept look as from the start
+        self.assertEqual([self.live.walks(run, t)["us"]["standing"] for t in (17, 13, 17)], [2, 1, 2])
+        self.assertIsNone(self.live.walks(run, 600)["t"])   # nothing recorded near it: said, not the last look shown
+        self.assertIsNone(self.live.walks(self.play("nowalks"), 10)["t"])
+        self.assertEqual(self.live.api("/api/walks", {"run": [run], "at": ["0:13"]})["us"]["moving"], 2)
+
+    def test_each_team_has_its_goal_and_each_side_its_box(self):
+        """The same remark: of four teams' army goals one was drawn, and only our own start box."""
+        self.facts()
+        run = self.play("goals")
+        with open(self.path(run, "infolog.txt"), "a", encoding="utf-8") as fh:
+            fh.write("[ANV-ARMY] f=300 attack (900,800) n=3 ours=5 enemy=4 @t2\n[ANV-ARMY] f=330 defend (100,200) n=1 ours=5\n")
+        with open(self.path(run, "script.txt"), "a", encoding="utf-8") as fh:
+            fh.write("[allyteam0]\n{\nstartrectleft=0; startrectright=0.2; startrecttop=0; startrectbottom=1;\n}\n"
+                     "[allyteam1]\n{\nstartrectleft=0.8; startrectright=1; startrecttop=0; startrectbottom=1;\n}\n")
+        D = self.seen(run)
+        self.assertEqual([(a[1], a[9]) for a in D["armyd"][-2:]], [("attack", 2), ("defend", 0)])
+        self.assertEqual(D["boxes"], {"us": [0, 0, .2, 1], "them": [.8, 0, 1, 1]})
 
     def test_a_stockpiled_missile_covers_no_ground(self):
         """v1a164, 2026-12-26: an anti-nuke's missile, 72,000 far, made its side hold the whole map. The weapon fired from a

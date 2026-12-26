@@ -62,6 +62,7 @@ button.t:hover{border-color:var(--us)}
 .zoom{position:absolute;right:8px;top:8px;display:flex;flex-direction:column;gap:4px}
 .zoom button{width:32px;height:32px;padding:0;font-size:17px;line-height:1}
 .layers{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.layers button{font-size:13px;padding:3px 9px}
+.mapsay{display:grid;gap:8px;margin:10px 0 4px;font-size:13px}.mapsay div{display:flex;flex-wrap:wrap;gap:2px 16px}.mapsay b{flex-basis:100%}.mapsay i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px}
 .key{display:flex;flex-wrap:wrap;gap:2px 12px;color:var(--mut);font-size:12.5px;margin-top:6px;align-items:center}
 .key svg,.key img{display:inline-block;width:18px;height:18px;vertical-align:-4px;margin-right:4px}
 
@@ -202,6 +203,7 @@ dialog::backdrop{background:rgb(0 0 0/.35)}
       <div id="mapbox"><canvas id="field" role="img"></canvas>
         <div class="zoom"><button id="zin" aria-label="Zoom in" title="Zoom in">+</button><button id="zout" aria-label="Zoom out" title="Zoom out">&minus;</button></div></div>
       <div class="layers" id="layers"></div>
+      <div class="mapsay" id="mapsay"></div>
       <div class="key" id="mapkey"></div>
     </section>
     <section class="sec" id="moms"><div class="hd"><h2>What decided it</h2><p id="momnote"></p></div><ol class="mom" id="momlist"></ol></section>
@@ -547,7 +549,12 @@ function ground(){const k=run+isDark();if(!MAP||GROUND.key===k)return;GROUND.key
 function plain(){const xs=[1024],zs=[1024];const add=(x,z)=>{if(x!=null){xs.push(x);zs.push(z)}};for(const u of D.units||[])add(u[3],u[4]);for(const a of D.armyd||[])add(a[2],a[3]);for(const s of D.scouts||[])add(s[1],s[2]);
  const up=v=>Math.ceil(Math.max(...v)/1024)*1024;return {x:up(xs),z:up(zs),step:1}}
 const field=$('#field');let VIEW={k:1,x:.5,z:.5},HITS=[];
-const LAY=[['loss','Losses',1,'units killed in the last 30 seconds'],['orders','Our orders',0,'where the army was sent, where scouts went and where builders fled, in the last two minutes'],['start','Starts',1,'the start boxes and places']];
+const LAY=[['loss','Losses',1,'what both sides lost in the last two minutes: the wider the circle, the more metal'],['orders','Movement',1,'where both sides are walking, how much of each army stands, and what each of our teams set out to do'],['start','Starts',0,'both start boxes, where each team began and how far from its nearest teammate']];
+// Where units were really going at the time shown, asked for only while its layer is on, one question at a time
+let WALK={},walkBusy=0;
+function walking(t){const k=run+':'+t;if(WALK.k!==k&&!walkBusy){walkBusy=1;fetch(`walks.json?run=${encodeURIComponent(run)}&t=${t}`).then(r=>r.json()).then(w=>{WALK={k,w}},()=>{WALK={k,w:null}}).then(()=>{walkBusy=0;drawMap()})}
+ return WALK.w&&WALK.k.startsWith(run+':')&&WALK.w.t!=null&&Math.abs(WALK.w.t-t)<=12?WALK.w:null}
+const both=(what,f)=>`<div><b>${what}</b>${['us','them'].map(s=>`<span><i style="background:var(--${s})"></i>${esc(NM[s])}: ${f(s)}</span>`).join('')}</div>`;
 const layerOn=k=>{const s=store.get('layers',{});return k in s?s[k]:LAY.find(l=>l[0]===k)[2]};
 function layers(){put($('#layers'),LAY.map(([k,n,,w])=>`<button data-lay=${k} aria-pressed=${!!layerOn(k)} title="${w}">${n}</button>`).join(''))}
 $('#layers').onclick=e=>{const b=e.target.closest('[data-lay]');if(!b)return;const s=store.get('layers',{});s[b.dataset.lay]=layerOn(b.dataset.lay)?0:1;store.set('layers',s);layers();drawMap()};
@@ -559,15 +566,25 @@ function drawMap(){if(!D||!MAP)return;ground();if(MAP.h)picture();const I=ink(),
  const X=x=>bw/2+(x-VIEW.x*MAP.x)*s,Z=z=>bh/2+(z-VIEW.z*MAP.z)*s;VIEW.s=s;HITS=[];
  c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle=I.grid;c.fillRect(0,0,bw,bh);if(MAP.h){c.imageSmoothingQuality='high';const g=GROUND.pic;if(g){c.fillStyle='#10130f';c.fillRect(X(0),Z(0),MAP.x*s,MAP.z*s);c.globalAlpha=.72}c.drawImage(g||GROUND.cv,X(0),Z(0),MAP.x*s,MAP.z*s);c.globalAlpha=1}
  const q=Math.max(5.5,Math.min(8,bw/110))*Math.sqrt(VIEW.k),t=at(),hit=(x,z,r,h)=>HITS.push([x,z,r,h]);
+ // a short label in the side's colour, readable on any ground
+ const tag=(x,z,text,sd)=>{c.font='600 11px system-ui,sans-serif';c.textAlign='center';c.textBaseline='middle';const w=c.measureText(text).width/2+6;c.globalAlpha=.94;c.fillStyle=I.card;c.strokeStyle=I[sd];c.lineWidth=2;c.beginPath();c.roundRect(x-w,z-9,2*w,18,5);c.fill();c.stroke();c.globalAlpha=1;c.fillStyle=I.fg;c.fillText(text,x,z+.5)};
  const cross=(x,z,k)=>{c.beginPath();c.moveTo(x-k,z-k);c.lineTo(x+k,z+k);c.moveTo(x-k,z+k);c.lineTo(x+k,z-k);c.stroke()};
- if(layerOn('start')){const P=D.plan||{};c.setLineDash([6,4]);c.lineWidth=1.3;if(P.box){const [a,b,d,e]=P.box;c.strokeStyle=I.us;c.globalAlpha=.6;c.strokeRect(X(a),Z(b),(d-a)*s,(e-b)*s)}
-  for(const [tm,[x,z]] of Object.entries(D.starts||{})){c.globalAlpha=.8;c.strokeStyle=I[sideOf(tm)];c.beginPath();c.arc(X(x),Z(z),q*2.6,0,7);c.stroke();hit(X(x),Z(z),5,`${esc(NM[sideOf(tm)])} started here`)}c.setLineDash([]);c.globalAlpha=1}
+ const SAY=[];
+ if(layerOn('start')){const S=Object.entries(D.starts||{}),far=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+  for(const sd of ['us','them']){const b=(D.boxes||{})[sd];if(!b)continue;const x=X(b[0]*MAP.x),z=Z(b[1]*MAP.z),w=(b[2]-b[0])*MAP.x*s,h=(b[3]-b[1])*MAP.z*s;c.globalAlpha=.13;c.fillStyle=I[sd];c.fillRect(x,z,w,h);c.globalAlpha=.85;c.lineWidth=1.5;c.setLineDash([6,4]);c.strokeStyle=I[sd];c.strokeRect(x,z,w,h);c.setLineDash([])}
+  c.globalAlpha=1;const near={us:[],them:[]};
+  for(const [tm,p] of S){const sd=sideOf(tm),m=S.filter(o=>o[0]!==tm&&sideOf(o[0])===sd).map(o=>[far(p,o[1]),o[1]]).sort((a,b)=>a[0]-b[0])[0];
+   if(m){near[sd].push(m[0]);c.strokeStyle=I[sd];c.lineWidth=2;c.globalAlpha=.7;c.beginPath();c.moveTo(X(p[0]),Z(p[1]));c.lineTo(X(m[1][0]),Z(m[1][1]));c.stroke();c.globalAlpha=1}}
+  for(const [tm,[x,z]] of S){const sd=sideOf(tm),m=S.filter(o=>o[0]!==tm&&sideOf(o[0])===sd).map(o=>far([x,z],o[1])).sort((a,b)=>a-b)[0];tag(X(x),Z(z),'T'+tm,sd);hit(X(x),Z(z),12,`<b>Team ${tm}</b> of ${esc(NM[sd])} started here${m?`<br>nearest teammate ${fmt(m)} away`:''}`)}
+  SAY.push(both('Starts',sd=>{const P=S.filter(o=>sideOf(o[0])===sd).map(o=>o[1]),b=(D.boxes||{})[sd];if(P.length<2)return'one team';
+   const long=b&&((b[2]-b[0])*MAP.x>(b[3]-b[1])*MAP.z?0:1),v=P.map(p=>p[long||0]),used=b?Math.round(100*(Math.max(...v)-Math.min(...v))/((b[2+long]-b[long])*(long?MAP.z:MAP.x))):null;
+   return`${used!=null?`spread over ${used}% of the box, `:''}nearest teammates ${fmt(near[sd].reduce((a,b)=>a+b,0)/near[sd].length)} apart`}))}
  const [L,ut]=units(),ord=['eco','def','fac','con','arm','com'];
  for(const u of L)keyOf(u[2],u[7],u[1]);
  const by={};for(const u of L)(by[KEY.of[u[2]].r]=by[KEY.of[u[2]].r]||[]).push(u);
- c.lineJoin='round';const LAB=[];
+ c.lineJoin='round';const LAB=[],faint=layerOn('orders')||layerOn('loss');   // the layer on top is what is read
  for(const r of ord)for(const [tm,code,name,x,z,hp,bp,fl] of by[r]||[]){const k=KEY.of[name],sd=sideOf(tm),px=X(x),pz=Z(z);if(px<-20||pz<-20||px>bw+20||pz>bh+20)continue;
-  const on=!HL||(HL.k===name&&HL.s===sd),w=Math.max(15,17*((ICONS[code]||[])[1]||1))*Math.pow(VIEW.k,.35)*(HL&&on?1.4:1),p=tinted(code,I[sd]);c.globalAlpha=(on?1:.15)*(bp<100?.45:1);
+  const on=!HL||(HL.k===name&&HL.s===sd),w=Math.max(15,17*((ICONS[code]||[])[1]||1))*Math.pow(VIEW.k,.35)*(HL&&on?1.4:1),p=tinted(code,I[sd]);c.globalAlpha=(on?1:.15)*(bp<100?.45:1)*(faint&&!HL?(r==='arm'||r==='com'?.7:.3):1);
   if(p)c.drawImage(p,px-w/2,pz-w/2,w,w);else{c.fillStyle=I[sd];c.beginPath();c.arc(px,pz,w*.3,0,7);c.fill()}
   if(on)LAB.push([name,px,pz+w/2,sd,r]);
   hit(px,pz,w/2,`<b>${esc(name)}</b><br>${esc(NM[sd])}${bp<100?`, being built (${bp}%)`:''}, health ${hp}%`)}
@@ -575,11 +592,21 @@ function drawMap(){if(!D||!MAP)return;ground();if(MAP.h)picture();const I=ink(),
  // zoomed in there is room for names: fighters and labs first, and a name that would cover another is left out
  if(VIEW.k>=2){const put_=[];c.font='600 11px system-ui,sans-serif';c.textAlign='center';c.textBaseline='top';c.lineWidth=3;
   for(const [n,x,y] of LAB.reverse()){const h=c.measureText(n).width/2+2;if(put_.some(b=>Math.abs(b[0]-x)<b[2]+h&&Math.abs(b[1]-y)<12))continue;put_.push([x,y,h]);c.strokeStyle=I.card;c.strokeText(n,x,y);c.fillStyle=I.fg;c.fillText(n,x,y)}}
- if(layerOn('loss')){for(const [dt,sd,,name,x,z,m] of D.deaths||[]){if(dt>t||dt<t-30)continue;const a=1-(t-dt)/38;c.globalAlpha=a;c.lineWidth=5;c.strokeStyle=I.card;cross(X(x),Z(z),q*.75);c.lineWidth=2.4;c.strokeStyle=I[sd];cross(X(x),Z(z),q*.75);hit(X(x),Z(z),q,`<b>${esc(name)}</b> of ${esc(NM[sd])} died at ${mm(dt)}<br>${fmt(m)} metal`)}c.globalAlpha=1}
- if(layerOn('orders')){const rec=l=>(l||[]).filter(a=>a[0]<=t&&a[0]>t-120);c.lineWidth=2;
-  for(const [ft,u,x,z] of rec(D.flee)){c.fillStyle=I.c8;c.globalAlpha=.6;c.beginPath();c.arc(X(x),Z(z),3,0,7);c.fill();hit(X(x),Z(z),4,`${esc(nameOf(u))} fled from here at ${mm(ft)}`)}c.globalAlpha=1;
-  for(const [st,x,z] of rec(D.scouts)){c.strokeStyle=I.fg;c.beginPath();c.arc(X(x),Z(z),q*.8,0,7);c.moveTo(X(x),Z(z)-q*.8);c.lineTo(X(x),Z(z)+q*.8);c.stroke();hit(X(x),Z(z),q,`Scout sent here at ${mm(st)}`)}
-  const a=rec(D.armyd).pop();if(a){c.strokeStyle=I.us;c.lineWidth=3;c.beginPath();c.arc(X(a[2]),Z(a[3]),q*2.4,0,7);c.stroke();hit(X(a[2]),Z(a[3]),q*2,`Our army: ${esc(a[1])} here since ${mm(a[0])}, ${plural(a[4],'unit')}`)}}
+ if(layerOn('loss')){const R=(D.deaths||[]).filter(d=>d[0]<=t&&d[0]>t-120).sort((a,b)=>b[6]-a[6]),sum={us:[0,0,{}],them:[0,0,{}]};
+  for(const [dt,sd,,name,x,z,m,by] of R){const n=sum[sd];n[0]++;n[1]+=m;if(by)n[2][by]=(n[2][by]||0)+m;const old=(t-dt)/120,r=Math.max(3,Math.min(bw/9,Math.sqrt(m)*Math.sqrt(VIEW.k)*bw/2600)),px=X(x),pz=Z(z);
+   c.globalAlpha=.3*(1-old*.75);c.fillStyle=I[sd];c.beginPath();c.arc(px,pz,r,0,7);c.fill();c.globalAlpha=.95*(1-old*.75);c.lineWidth=1.3;c.strokeStyle=I[sd];c.stroke();
+   if(dt>t-20){c.globalAlpha=1;c.lineWidth=5;c.strokeStyle=I.card;cross(px,pz,q*.7);c.lineWidth=2.4;c.strokeStyle=I[sd];cross(px,pz,q*.7)}
+   hit(px,pz,Math.max(r,q),`<b>${esc(name)}</b> of ${esc(NM[sd])}, ${fmt(m)} metal<br>${by?`killed by a ${esc(by)}`:'died'} at ${mm(dt)}`)}c.globalAlpha=1;
+  SAY.push(both('Lost in the last two minutes',sd=>{const n=sum[sd],top=Object.entries(n[2]).sort((a,b)=>b[1]-a[1]).slice(0,3);return n[0]?`${plural(n[0],'unit')}, ${fmt(n[1])} metal${top.length?`; most to ${top.map(([k,m])=>`${esc(k)} (${fmt(m)})`).join(', ')}`:''}`:'nothing'}))}
+ if(layerOn('orders')){const W=walking(Math.floor(t));
+  if(W){for(const sd of ['them','us'])for(const [kind,x,z,tx,tz,n,m,what] of W[sd].arrows){const a=X(x),b=Z(z),d=X(tx),e=Z(tz),len=Math.hypot(d-a,e-b);if(len<6)continue;const w=Math.max(1,Math.min(9,Math.sqrt(m)/9)),ux=(d-a)/len,uz=(e-b)/len,hd=Math.min(len*.6,5+w*1.8),fight=kind==='fight';
+    const go=()=>{c.beginPath();c.moveTo(a,b);c.lineTo(d-ux*hd,e-uz*hd);c.stroke()};if(fight){c.globalAlpha=.75;c.strokeStyle=I.card;c.lineWidth=w+2.5;go()}c.globalAlpha=fight?1:.55;c.strokeStyle=c.fillStyle=I[sd];c.lineWidth=fight?w:1;c.setLineDash(fight?[]:[4,4]);go();c.setLineDash([]);c.beginPath();c.moveTo(d,e);c.lineTo(d-ux*hd-uz*hd*.5,e-uz*hd+ux*hd*.5);c.lineTo(d-ux*hd+uz*hd*.5,e-uz*hd-ux*hd*.5);c.fill();
+    hit(a,b,q,`${esc(NM[sd])}, ${plural(n,'unit')} walking, ${fmt(m)} metal<br>${esc(what)}`)}c.globalAlpha=1}
+  const G={};for(const a of D.armyd||[])if(a[0]<=t&&a[0]>t-120)G[a[9]||0]=a;
+  for(const [tm,a] of Object.entries(G)){c.strokeStyle=I.fg;c.lineWidth=2;c.beginPath();c.arc(X(a[2]),Z(a[3]),q*2,0,7);c.stroke();tag(X(a[2]),Z(a[3])-q*2-8,`T${tm} ${a[1]}, ${a[4]}`,'us');hit(X(a[2]),Z(a[3]),q*2,`<b>Team ${tm}: ${esc(a[1])}</b> with ${plural(a[4],'unit')}<br>decided at ${mm(a[0])}`)}
+  for(const [st,x,z] of (D.scouts||[]).filter(a=>a[0]<=t&&a[0]>t-120)){c.lineWidth=1.5;c.strokeStyle=I.fg;c.beginPath();c.arc(X(x),Z(z),q*.6,0,7);c.stroke();hit(X(x),Z(z),q,`Our scout was sent here at ${mm(st)}`)}
+  SAY.push(W?both('Fighters',sd=>{const v=W[sd];return`${fmt(v.moving)} walking (${fmt(v.moving_m)} metal), ${fmt(v.standing)} in place (${fmt(v.standing_m)} metal)`}):`<div><b>Fighters</b><span>${walkBusy?'reading where they walk':esc(WALK.w&&WALK.w.why||'no look at the units near this time')}</span></div>`)}
+ put($('#mapsay'),SAY.join(''));
  const M=MOM!=null&&moments()[MOM];if(M&&M.x!=null&&t>=M.t-15&&t<=(M.t1||M.t)+60){c.strokeStyle=I.fg;c.lineWidth=2;c.setLineDash([3,3]);c.beginPath();c.arc(X(M.x),Z(M.z),q*5,0,7);c.stroke();c.setLineDash([])}
  const none=!L.length;$('#mapnote').textContent=none?(H?'no units recorded'+(H.frames&&H.frames.length?' yet at this time':' for this game'):'reading the units'):`units as they stood at ${mm(ut)}`;
  field.setAttribute('aria-label',`Map with ${L.length} units at ${mm(at())}; the list Units on the field says the same in words`)}

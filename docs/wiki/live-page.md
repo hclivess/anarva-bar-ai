@@ -21,7 +21,7 @@ moment. Every table and log is behind a title further down. All of it, and what 
 | At m:ss | metal and energy income, army, buildings, extractors, map control and metal killed of both sides at the moment shown, beside the players who won a 1v1 on the same map at that minute (or a line saying our library has none; never in a team game, where one winner stands against several teams added up). Map control is the share of the map within weapon range of at least one unit or tower, each place counted once; missiles that must be stockpiled don't count | `[HARNESS] stats`, `runs/replays.db`; `winners` |
 | Largest problems | what cost us most, ranked by metal, with the enemy's same count beside it (second bar and number): fights lost, fighters, constructors, extractors, Commanders and other buildings lost, income under every same-map winner's (1v1 only), stalls | `story.problems` |
 | What decided it | the lead changing hands, the costliest fights and where, the first tech 2 and 3 labs; each a jump to its time | `story.moments` |
-| Battlefield | the map's own picture (`/map.png?run=`, made once a map by `map_picture.py`, kept in `runs/maps/`; the recorded heights where the map isn't installed), every unit at the moment shown (the game's own icon for its kind, in its side's color; every icon on the field is named under the map, and beside the unit when zoomed in), zoom and drag; what was lost lately, our orders (scouts, retreats, the army's target), start box and starts, each switched on or off | `live_map.txt`, `live_units_hist.txt`, `[ANV-START]`, `[ANV-SCOUT]`, `[ANV-SAFE]` |
+| Battlefield | the map's own picture (`/map.png?run=`, made once a map by `map_picture.py`, kept in `runs/maps/`; the recorded heights where the map isn't installed), every unit at the moment shown (the game's own icon for its kind, in its side's color; every icon on the field is named under the map, and beside the unit when zoomed in), zoom and drag; three layers, each switched on or off and each with its sums under the map, both sides beside each other (*The map's layers*) | `live_map.txt`, `live_units_hist.txt`, `live_track.txt`, `script.txt`, `[ANV-ARMY]` |
 | Units on the field | every kind each side has, by role; point at a kind and its marks light up on the map while the rest fade | `live_units_hist.txt` |
 | The game over time | metal income, energy income, army, extractors, map control, metal killed and lost, with the same-map winners in grey (1v1 only); click a chart to go to that time | `live_series.txt`, `runs/replays.db` |
 | More figures | one small chart per stat, every 10 game seconds, in groups: Economy, Combat and movement, Build power, Conversion and reclaim, Produced and wasted, Sight and sensors; a stat the game lacks is named on one line; totals by team | `live_series.txt` (further stats from games of 2026-12-08 on); older: unit history x defs, `[ANV-SIM] conv=` |
@@ -47,6 +47,17 @@ time, and behind that every decision, gate, note and log. See [Watching a game l
   another folder, `--cache DIR` keeps the worked-out views there instead of in each run's `overview/`.
 - **A live game** is asked for every 5 s and followed at its end; a reader who went back stays at their moment, scroll
   place and open sections until they press *Live*. While another game is on show, a button names the one being played.
+- **The map's layers** (owner, 2026-12-26: "this is lackluster as fuck: Losses / Our orders / Starts"):
+  - *Losses*: what both sides lost in the two minutes before the moment shown, a circle by its metal, a cross for the last
+    20 s, the killer under the pointer; under the map each side's units and metal lost and the three kinds that took most.
+    A death whose killer the recorder didn't know (10-15% before v1a166) says only that it died.
+  - *Movement*: an arrow for each group walking the same way (fighters solid, wider with their metal; builders dashed), what
+    each of our teams set out to do with how many (`T3 intercept, 14`), and each side's fighters walking and in place.
+    `/walks.json?run=&t=<seconds>`, `/api/walks?run=&at=m:ss`: {t, us, them}, each {moving, standing, moving_m, standing_m,
+    unplaced, arrows: [[kind, x, z, to x, to z, units, metal, which]]}. The recorder writes a unit only when it moved, was
+    hurt or got another order, so one without a row stands where it was last told. Not drawn: reclaim and raise orders,
+    whose target is no place (`unplaced`), and why a unit walks. A game without `live_track.txt` says so.
+  - *Starts*: both start boxes, each team's start, the line to its nearest teammate, how much of the box they spread over.
 - **Players** are the 1v1 winners on the same map only (owner: "ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BARB"). A map our
   replay library has no 1v1 on says so and shows none; until 2026-12-23 v1a84 on AcidicQuarry stood beside "all 110 1v1
   winners" of other maps. The issue charts need a winner's deep capture, and say how many have one.

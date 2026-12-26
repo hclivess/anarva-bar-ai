@@ -7,6 +7,26 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: the live map shows where both sides go, what they lost and how they start
+
+Owner: "also this is lackluster as fuck: Losses / Our orders / Starts" and "work on your observability of the game meanwhile".
+
+- The three layers are rebuilt from the recorder and shown for both sides, with their sums under the map: *Losses* (two
+  minutes, by metal, with the killer), *Movement* (arrows by group and metal, each of our teams' goal, how much stands),
+  *Starts* (both boxes, spread, nearest teammate). How they count: docs/wiki/live-page.md, *The map's layers*.
+- **A fault found while checking it:** the recorder writes a unit only when it moved, was hurt or got another order. Read from
+  one look alone, 26,161 metal of our 70,832 at 28:00 was missing, all of it standing still: the layer hid the very passivity
+  it was made to show. Standing units are now carried forward: 69,399 metal of fighters against 70,832 in the harness's count
+  (theirs 43,167 against 40,521; the rest of the difference isn't explained).
+- **v1a165 at 28:00** (Salt Reef, 4 Cortex v 4 Armada), fighters in place: ours 84 of 199, 29,233 metal of 69,399 (42%); theirs
+  59 of 218, 9,584 of 43,167 (22%). Their column goes down one road; our arrows cross one another in every direction. One
+  moment of one game, not a rate.
+- Starts in v1a165: ours spread over 85% of the box, 2,493 to the nearest teammate; theirs over 34%, 1,256.
+- Tests: `LivePage` 29 OK; the two new ones and the killer's name fail on the code before. Looked at in both themes at 1:00,
+  28:00 and 41:00. Not run: the full test set, `gate.py`. Not covered by a test: the drawing itself.
+- Issue 156: "you should use ghost bots and cameras for vision too" noted with the units' facts; no camera stood in any of
+  v1a158 and v1a160-165.
+
 ## 2026-12-26: the live page's numbers are the recorded ones, beside the enemy's, with map control
 
 Owner: "FIX THE PAGE SHOWING WRONG EXTRACTORS VALUES ETC" / "ALSO SHOW THIS COMPARED TO ENEMY TEAM: Largest problems by the

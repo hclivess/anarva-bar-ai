@@ -19,11 +19,12 @@ Read-only: the game and its record are never touched. Sources, per run:
 The files that grow are read from where the last reading stopped (Tail, Log), never from the start again. A finished
 game's views are kept in runs/<run>/overview/ (or under --cache) for the next start.
 
-Serves / (the page), /data.json, /history.json[?since=frame], /map.json, /overview.json, /log.json?tag= and /api
-(/api/flags, /api/view/<key>[?at=m:ss], /api/text/<tool>, /api/log/<TAG>), all with ?run=, by default the newest run.
+Serves / (the page), /data.json, /history.json[?since=frame], /map.json, /walks.json?t=seconds, /overview.json, /log.json?tag= and /api
+(/api/flags, /api/view/<key>[?at=m:ss], /api/walks?at=m:ss, /api/text/<tool>, /api/log/<TAG>), all with ?run=, by default the newest run.
 """
 import argparse
 import bisect
+import collections
 import glob
 import gzip
 import hashlib
@@ -1283,7 +1284,7 @@ def _data(run):
             result = rm[0][0].upper() + when
         status = result
     D = dict(none, status=status, result=result, notes={"spectator": "", "ours": ""}, swing=head, pts=rows, totals=totals,
-             statsrc=statsrc, checks=checks, army=army, units=units, uframe=uframe, starts=starts, sides=sd, of=of,
+             statsrc=statsrc, checks=checks, army=army, units=units, uframe=uframe, starts=starts, sides=sd, of=of, boxes=boxes(run),
              anarvas=n_anv, hasmap=mapfile(run) is not None, tiers=tiers(run, sd), dmg=damage(run),
              wtiers=winner_tiers(mapname(run)), topics=topics(run, sd), stances=stances(run, text, dec["names"]), tape=tape(run),
              issues=issue_view(run, text, rows, result, sd), map=mapname(run), version=None, winners=winners(run), **dec)
@@ -1470,6 +1471,7 @@ def winners(run):
     return _WP[mapn, ws]
 
 
+_WALKING = threading.Lock()
 _TRACKED = Kept(8)   # run -> [bytes of its track read, the deaths in them]
 
 
@@ -1482,27 +1484,128 @@ def track_deaths(run):
         size = os.path.getsize(p)
     except OSError:
         return None
-    at, rows = _TRACKED.get(run) or (0, [])
+    at, rows, looks, marks = _TRACKED.get(run) or (0, [], [], [])
     if size < at:   # played again under its name
-        at, rows = 0, []
+        at, rows, looks, marks = 0, [], [], []
     if size > at:
         with open(p, "rb") as fh:
             fh.seek(at)
             new = fh.read()
         new = new[:new.rfind(b"\n") + 1]
         rows = list(rows)
+        looks = looks + [(int(m[1]), at + m.start()) for m in re.finditer(rb"^F\t(\d+)", new, re.M)]
         for line in new.split(b"\n"):
             if line.startswith(b"D\t"):
                 c = line.decode("utf-8", "replace").rstrip("\r").split("\t")
                 if len(c) >= 11:
                     rows.append([int(c[1]), int(c[3]), c[4], int(c[5]), int(c[6]), int(c[7]),
                                  int(c[9]) if c[9].isdigit() else None, c[10]])
-        _TRACKED[run] = (at + len(new), rows)
+        _TRACKED[run] = (at + len(new), rows, looks, marks)
     return rows
 
 
+STILL = 16     # a unit that got less far than this between two looks stands: the recorder's own bound for writing it again
+MARK = 60      # the units are kept as they stood at every 60th look (2 minutes), so no time shown is read from the start
+FLOW = 600     # walks that begin and end within one square of this size are drawn as one arrow
+
+
+def walks(run, sec, sd=None):
+    """Where both sides' units were really going at `sec`, from the recorder's own rows (`U` of live_track.txt: each
+    finished unit's place, order and target, every 2 s), not from what our logs say was decided. Per side: how many
+    fighters moved since the look before, how many stood, their metal, and the walks as arrows [kind, x, z, to x, to z,
+    units, metal], those that begin and end near each other as one. Owner, 2026-12-26: "this is lackluster as fuck: Losses /
+    Our orders / Starts", "you tend to stand passively the whole game". A target the record gives as a building or a wreck
+    has no place in it: such walks are counted (`unplaced`), not drawn. The recorder writes a unit again only when it moved,
+    was hurt or got another order, so one with no row at this look stands where it was last told, till its death
+    (v1a165 28:00: read from one look alone, 26,161 metal of our 70,832 was missing, all of it standing)."""
+    if track_deaths(run) is None:
+        return {"t": None, "why": "this game has no record of single units"}
+    size, _rows, looks, marks = _TRACKED.get(run) or (0, [], [], [])
+    i = bisect.bisect_right([f for f, _ in looks], sec * 30) - 1
+    if i < 0 or sec * 30 - looks[i][0] > 300:
+        return {"t": None, "why": "no look at the units near this time"}
+    sd = sd or sides(setup(run))
+    side, F, names = {t: k for k, v in sd.items() for t in v["teams"]}, deffacts(), unit_names(run)
+
+    with _WALKING:   # the units at look i: {id: (team, code, x, z, order, target, the last look it moved at)}
+        k = min(i // MARK, len(marks))
+        now = dict(marks[k - 1]) if k else {}
+        j = k * MARK - 1
+        with open(os.path.join(RUNS, *run.split("/"), "g00", "LuaUI", "Config", "live_track.txt"), "rb") as fh:
+            fh.seek(looks[k * MARK][1])
+            text = fh.read((looks[i + 1][1] if i + 1 < len(looks) else size) - looks[k * MARK][1])
+        for line in text.decode("utf-8", "replace").splitlines():
+            c = line.split("\t")
+            if c[0] == "F":
+                j += 1
+                if j and j % MARK == 0 and len(marks) < j // MARK:
+                    marks.append(dict(now))
+            elif c[0] == "U" and len(c) >= 9:
+                x, z, old = int(c[4]), int(c[5]), now.get(c[1])
+                went = old is not None and abs(x - old[2]) + abs(z - old[3]) >= STILL
+                now[c[1]] = (int(c[2]), c[3], x, z, c[7], c[8], j if went else old[6] if old else -1)
+            elif c[0] == "D" and len(c) > 2 and j < i:   # one that died after the look shown still stood at it
+                now.pop(c[2], None)
+    out = {k: {"moving": 0, "standing": 0, "moving_m": 0, "standing_m": 0, "unplaced": 0, "arrows": []} for k in ("us", "them")}
+    flows = {}
+    for (team, code, x, z, order, target, went) in now.values():
+        k, f = side.get(team), F.get(code, F[""])
+        if k is None:
+            continue
+        kind = "build" if f["builder"] else "fight" if f["armed"] else "other"
+        moved = went == i
+        if kind == "fight":
+            w = "moving" if moved else "standing"
+            out[k][w] += 1
+            out[k][w + "_m"] += round(f["cost"])
+        if not moved:
+            continue
+        if target.startswith("#"):
+            to = now.get(target[1:])
+            to = to and (to[2], to[3])
+        else:
+            g = re.fullmatch(r"(-?\d+),(-?\d+)", target)
+            to = (int(g[1]), int(g[2])) if g and order not in ("90", "125") else None
+        if to is None:
+            out[k]["unplaced"] += target != "-"
+            continue
+        if math.hypot(to[0] - x, to[1] - z) <= STILL:
+            continue
+        flows.setdefault((k, kind, x // FLOW, z // FLOW, to[0] // FLOW, to[1] // FLOW), []).append(
+            (x, z, to[0], to[1], f["cost"], names.get(code, code)))
+    for (k, kind, *_), rows in flows.items():
+        n = len(rows)
+        kinds = collections.Counter(r[5] for r in rows).most_common(4)
+        out[k]["arrows"].append([kind] + [round(sum(r[j] for r in rows) / n) for j in range(4)] +
+                                [n, round(sum(r[4] for r in rows)), ", ".join(f"{c} {nm}" for nm, c in kinds)])
+    for v in out.values():
+        v["arrows"].sort(key=lambda a: -a[6])
+    return dict(out, t=looks[i][0] / 30)
+
+
+def boxes(run):
+    """Both sides' start boxes from the start script, as shares of the map: {side: [left, top, right, bottom]}. How far
+    apart a side's teams start in theirs is told from it (owner, 2026-12-26: "the spawn positions barb choeses are well
+    distributed unlike yours")."""
+    text = ""
+    for fn in ("script.txt", "_script.txt"):
+        try:
+            with open(os.path.join(RUNS, *(run or "-").split("/"), "g00", fn), encoding="utf-8", errors="replace") as fh:
+                text = fh.read().lower()
+            break
+        except OSError:
+            continue
+    ally = {int(t): int(a) for t, a in re.findall(r"\[team(\d+)\]\s*\{[^}]*?allyteam=(\d+)", text)}
+    out = {}
+    for a, body in re.findall(r"\[allyteam(\d+)\]\s*\{([^}]*)\}", text):
+        v = dict(re.findall(r"startrect(left|top|right|bottom)=([\d.]+)", body))
+        if len(v) == 4:
+            out["us" if int(a) == ally.get(0, 0) else "them"] = [float(v[k]) for k in ("left", "top", "right", "bottom")]
+    return out
+
+
 def deaths(run, sd, P):
-    """Every unit killed, as [t, side, code, name, x, z, metal]: the story's names and places. From the deep capture where
+    """Every unit killed, as [t, side, code, name, x, z, metal] and, from the recorder, what killed it: the story's names and places. From the deep capture where
     the game has one (d_unit: who died where, by whom), else from the recorder's own rows (`track_deaths`): finished
     units a foe killed (owner, 2026-12-26: "FIX THE PAGE SHOWING WRONG EXTRACTORS VALUES ETC"; v1a164 at 40:50 the guess
     below named 173 constructors, 156 had been killed). Else guessed from the unit snapshots, which carry no unit ids: a kind
@@ -1526,7 +1629,8 @@ def deaths(run, sd, P):
         return got
     rows = track_deaths(run)
     if rows:
-        return [[round(f / 30, 1), side[t], d, names.get(d, d), x, z, round(F.get(d, F[""])["cost"])]
+        return [[round(f / 30, 1), side[t], d, names.get(d, d), x, z, round(F.get(d, F[""])["cost"]),
+                 names.get(kind.lstrip("~"), kind.lstrip("~"))]
                 for f, t, d, x, z, built, kt, kind in rows
                 if built >= 100 and t in side and (side.get(kt, side[t]) != side[t] or kt is None and kind[0] == "~")]
     H = history(run)
@@ -2568,7 +2672,8 @@ def decisions(run, text, cfg):
     for g in L.all(r"\[ANV-ARMY\] f=(\d+) (\w+)( kept)? \((-?\d+),(-?\d+)\) n=(\d+)([^\n]*)", "ANV-ARMY"):
         k = kv(g[6])
         army.append([int(g[0]) / 30, g[1], int(g[3]), int(g[4]), int(g[5]),
-                     k.get("ours", 0), k.get("enemy", 0), k.get("budget", 0), k.get("unseen", 0)])
+                     k.get("ours", 0), k.get("enemy", 0), k.get("budget", 0), k.get("unseen", 0),
+                     int((re.search(r"@t(\d+)\s*$", g[6]) or [0, 0])[1])])   # which of our teams
     # the builders' choice: each pick line lists the options with their value; the best one is what was chosen
     picks = []
     for g in L.all(r"\[ANV-PICK\] f=(\d+)([^\n]*)", "ANV-PICK"):
@@ -3127,6 +3232,7 @@ def api(path, q):
                 "views": {k: ("list of %d" % len(v) if isinstance(v, list) else type(v).__name__) for k, v in D.items()},
                 "view": "/api/view/<key>?run=%s[&at=m:ss]" % r,
                 "text": {s[0]: s[1] for s in ov.steps(r)}, "text_url": "/api/text/<tool>?run=%s[&fresh=1]" % r,
+                "walks": "/api/walks?run=%s&at=m:ss (where both sides' units were going)" % r,
                 "log": "/api/log/<TAG>?run=%s (TAG e.g. ARMY or ANV-ARMY)" % r,
                 "tags": sorted(e["tag"] for e in overview(r)["subsystems"])}
     if parts[0] == "flags":
@@ -3163,6 +3269,9 @@ def api(path, q):
             return {"run": r, "tool": parts[1], "text": p.stdout + p.stderr, "fresh": True}
         with open(text, encoding="utf-8", errors="replace") as fh:
             return {"run": r, "tool": parts[1], "text": fh.read(), "fresh": False}
+    if parts[0] == "walks":   # where both sides' units were going at `?at=m:ss`
+        mi, _, se = ((q.get("at") or ["0"])[0]).partition(":")
+        return dict(walks(run or (runs() or [None])[0], int(mi) * 60 + int(se or 0)), run=run)
     if parts[0] == "log" and len(parts) > 1:
         return loglines(run, parts[1])
     return {"error": "unknown", "see": "/api"}
@@ -3198,6 +3307,9 @@ class H(http.server.BaseHTTPRequestHandler):
         if "/icon/" in path:   # only a file the table names is read
             md5 = icons()["files"].get(urllib.parse.unquote(path.split("/icon/", 1)[1]))
             return None, lambda: game_files.held(md5) if md5 else b"", "image/png"
+        if path.endswith("walks.json"):
+            sec = (q.get("t") or ["0"])[0]
+            return None, lambda: js(walks(run or (runs() or [None])[0], int(sec) if sec.isdigit() else 0)), "application/json"
         if path.endswith("map.png"):
             return _mark(mapfile(run) or ""), lambda: map_png(run), "image/png"
         if path.endswith("map.json"):
