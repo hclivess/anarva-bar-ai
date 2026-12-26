@@ -7,6 +7,40 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: the game is recorded whole for the spectator, and allies hold a post together
+
+**Observation.** Owner: "is the spec complex enough? can you add to claude.md that we need continuous high quality observation and
+fill gaps in it". It wasn't. The rule is in CLAUDE.md (*Observation is continuous and of high quality*). Gaps found and filled:
+
+| gap | now |
+|---|---|
+| the 5 s snapshots have no unit ids: nobody could be followed | `live_track.txt`: each moving unit by id, every 2 s |
+| no orders of either side | the current order and its target, in the same file |
+| who killed whom only from our own log | every death with place and killer, both sides |
+| no fight was listed | `watch.py`: every fight with both sides' losses, metal lost each minute |
+| twelve pictures a game, 2-3 minutes unseen between two | a look every two minutes |
+| the spectator looked mostly after the end | PROCESS.md: `watch.py` about every five minutes of the running game |
+
+Still unseen: what each side saw of the other, damage by unit (`live_dmg_hist.txt` stays empty in 4v4), missed shots, queued orders.
+The recorder has not run in a game yet: v1a163 is the first. Two new tests (`Watch`).
+
+**The joint post.** In v1a160 652 of 1,352 refused posts to 20:00 were ones all four teams' free fighters together would have won
+(rough count: free fighters 3.1 a team on average; v1a159 253 of 665, v1a158 203 of 1,712, v1a154 266 of 1,076). A post a team
+can't win with its own hunters now asks for the allies' free fighters that are there before the raider has razed what it saves
+(`called_to_post`), and tells them as a joint hunt does (`Army::calls`). Not called: a post won alone, one that loses even with all,
+a raider an ally already leads. Both new tests fail without the time limit and the telling. Not replayed, no full gate: v1a163 judges
+it by `[ANV-TEAM] joint post`.
+
+**Where our fighters stood, v1a160** (map in fifths from the left; "corner" = within 1,000 of (1352,4264), ours/theirs):
+
+| min | ours | by fifth | biggest crowd | at home | corner |
+|---|---|---|---|---|---|
+| 8 | 49 | 9, 8, 32, 0, 0 | 12 | 23 | 0/6 |
+| 10 | 64 | 13, 32, 18, 1, 0 | 15 | 41 | 0/19 |
+| 12 | 71 | 7, 38, 26, 0, 0 | 24 | 45 | 0/3 |
+| 13 | 80 | 14, 38, 27, 1, 0 | 26 | 77 | 0/28 |
+| 14 | 91 | 6, 78, 6, 0, 1 | 54 | 74 | 0/26 |
+
 ## 2026-12-26: a builder with nothing better to do mends our fighters too
 
 **Found:** no fighter of ours was ever repaired: a hit army member was left out of the list of hurt units (`hurt`, mod.rs),

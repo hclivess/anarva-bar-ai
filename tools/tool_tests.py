@@ -1441,6 +1441,29 @@ class Watch(unittest.TestCase):
         self.assertIn("0 of the 1 buildings we lost to them had no fighter of ours", text)
         self.assertIn("at 1 ours near were at least as strong", text)
 
+    TRACK = ("F\t60\nU\t1\t0\tarmflash\t100\t100\t100\t10\t500,100\nU\t2\t4\tcorak\t900\t100\t100\t0\t-\n"
+             "F\t120\nU\t1\t0\tarmflash\t300\t100\t100\t20\t#2\n"
+             "D\t150\t1\t0\tarmflash\t300\t100\t100\t2\t4\tcorak\nD\t300\t2\t4\tcorak\t900\t100\t100\t-\t-\t-\n"
+             "D\t330\t3\t1\tarmmex\t8000\t100\t100\t2\t4\tcorak\nD\t3000\t5\t0\tarmflash\t300\t100\t100\t-\t-\t-\nF\t3000\n")
+
+    def test_deaths_near_in_time_and_place_are_one_fight(self):
+        """The Blitz and the Grunt fell in one fight; the extractor far off and the Blitz a minute and a half later did not"""
+        import watch
+        units, deaths, end = watch.parse_track(self.TRACK.splitlines(True), {0, 1})
+        self.assertEqual([[d[1] for d in o] for o in watch.fights(deaths)], [[1, 2], [3], [5]])
+        self.assertEqual((deaths[0][8], deaths[0][9], end), ("2", "corak", 3000))
+
+    def test_a_unit_can_be_followed_and_an_idle_one_is_told(self):
+        """Ours walks and gets a second order; theirs stands without one from first to last"""
+        import watch
+        units, deaths, end = watch.parse_track(self.TRACK.splitlines(True), {0, 1})
+        did = watch.lives(units, end, deaths, {"armflash", "corak"})
+        self.assertEqual((did[True][1], did[False][1]), (0, 1))
+        self.assertGreater(did[True][3], 0)
+        text = "\n".join(watch.life(units, deaths, 1))
+        self.assertIn("order 20 to #2", text)
+        self.assertIn("by corak #2", text)
+
     def test_a_report_opens_with_its_conclusions(self):
         """A page that opens with tables is refused (every page to v1a161 did); one in the new form passes"""
         import watch

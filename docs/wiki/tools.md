@@ -572,12 +572,20 @@ reporting is, i always have to draw my own conclusions and come back at you". It
 - every two minutes: fighters, the biggest crowd within 500, and the fighters' metal in each third of our half;
 - our buildings that fell with their fighters within 900: how many had none of ours near, how many had ours as strong;
 - *What stands out*, in sentences;
-- pictures in `runs/<run>/watch/`: `map1.png` and `map2.png` (twelve moments of the game), `raids.png` (where their fighters
+- **every fight** (from v1a163 on): the deaths within 900 and 20 s of each other, with place, time, metal lost by both sides, the
+  kinds and who killed ours; the ten that cost us most and our three best; metal lost by both sides each minute;
+- what the fighters of both sides did with their time: without an order, standing still, new orders a minute;
+- pictures in `runs/<run>/watch/`: `map1.png`, `map2.png`, … (a look every two minutes of the game), `raids.png` (where their fighters
   stood on our half, and each building lost, red where nobody of ours was near).
 
 `watch.py --check docs/spectator/<run>.md` refuses a page that doesn't open with its conclusions (the form is in
-[PROCESS.md](../../PROCESS.md), *The spectator's report*). What it can't see: who killed what, orders, and anything between two
-snapshots (5 s). "Near" is a straight distance: a fighter across a cliff counts as near.
+[PROCESS.md](../../PROCESS.md), *The spectator's report*). `watch.py <run> --unit <id>` prints one unit's whole life, each order
+and its killer, for either side. It works on a game still being played: run it again as the game goes on.
+
+Fights, orders and killers come from `live_track.txt`, written by the harness widget: every 2 s each moving unit, by its id, that
+moved 16 or more, was hurt or got another order, and every death with its place and killer (rows explained at `track` in
+`zz_ai_test_harness.lua`). Older games have none, and say so. What it can't see: what each side saw of the other, damage by unit,
+shots that missed, orders queued behind the first, and a unit that changes sides stays with its first. "Near" is a straight distance: a fighter across a cliff counts as near.
 
 ### `way_close.py`: how many builders were told to die on their way, and how many did
 

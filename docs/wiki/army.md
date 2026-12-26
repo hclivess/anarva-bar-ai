@@ -742,6 +742,15 @@ rs078, rs084, rs087, rs089-rs091, rs094, rs099, rs108, rs115, rs117, rs123-rs125
 rs186-rs188, rs191, rs200, rs203, rs208-rs210, rs213, rs216-rs219, rs226-rs230, rs236, rs238-rs241, rs243, rs244, rs248,
 rs251-rs253, rs255, rs257-rs259, rs264, rs266.
 
+## A post held together with allies
+
+Where our own free fighters and then our own hunters can't win a post, the allies' free fighters are asked for (`called_to_post`):
+those in their team's body, in no other call of ours, that are there before the raider has razed what the post saves, nearest
+first. The post is priced once more with them, by the same fight as before; what they leave behind costs their side, not our front.
+It is sent only when one of ours is in it and it saves more than it loses. The call is told as a joint hunt's (`Army::calls`), and
+the ally decides whether its unit answers (`answers`). A refused one isn't asked again within a round (`post_no`). Shown by v1a160:
+652 of 1,352 refused posts were ones all four teams together would have won. `[ANV-TEAM] joint post`.
+
 ## What a hunt costs the army at home
 
 `Brain::hunt` refuses a raider when what stopping it saves is less than the hunt's fight and the hunters' time away (`away=`).

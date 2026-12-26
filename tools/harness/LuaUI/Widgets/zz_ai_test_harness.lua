@@ -38,11 +38,28 @@ local function lastCommander(unitID, unitTeam)
 	end
 	return true
 end
+-- the observer's track (tools/watch.py; owner, 2026-12-26: "we need continuous high quality observation and fill gaps in
+-- it"): live_track.txt holds every finished unit that moves, by its id, each 2 s where it moved, was hurt or got another order,
+-- and every death with its place and killer. The 5 s snapshots have no ids: nobody could be followed, and who killed what
+-- was known only from our own AI's log. Rows, tab-separated:
+--   F frame
+--   U id team kind x z hp% order target     order: the engine's command id (0 none, below 0 builds that def); target: a unit
+--                                           (#id), a place (x,z) or -
+--   D frame id team kind x z built% killer-id killer-team killer-kind     (- for what the engine doesn't name)
+local track, trackLast = {}, {}   -- the rows of the 2 s in hand; unit -> its last row, cleared at its death
 local lastPos  -- each ground unit's position at the last second (the walked distance, below): forgotten at its death
 function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerDefID, attackerTeam)
 	lastPos[unitID] = nil
+	trackLast[unitID] = nil
 	local ud = UnitDefs[unitDefID]
 	if not ud or decided then return end
+	local dx, _, dz = Spring.GetUnitPosition(unitID)
+	if dx then
+		local _, _, _, _, built = Spring.GetUnitHealth(unitID)
+		local kd = attackerDefID and UnitDefs[attackerDefID]
+		track[#track + 1] = string.format("D\t%d\t%d\t%d\t%s\t%d\t%d\t%d\t%s\t%s\t%s\n", Spring.GetGameFrame(), unitID, unitTeam,
+			ud.name, dx, dz, math.floor(100 * (built or 1)), tostring(attackerID or "-"), tostring(attackerTeam or "-"), kd and kd.name or "-")
+	end
 	if attackerTeam ~= nil and attackerTeam ~= unitTeam and not Spring.AreTeamsAllied(attackerTeam, unitTeam) then
 		local _, _, _, _, progress = Spring.GetUnitHealth(unitID)
 		local m = ud.metalCost * (progress or 1)
@@ -558,7 +575,39 @@ local function liveUnits(n)
 	s:close()
 end
 
+local function writeTrack(n)
+	for _, t in ipairs(Spring.GetTeamList()) do
+		if t ~= Spring.GetGaiaTeamID() then
+			for _, u in ipairs(Spring.GetTeamUnits(t) or {}) do
+				local ud = UnitDefs[Spring.GetUnitDefID(u) or -1]
+				if ud and ud.canMove and not ud.isFactory then
+					local x, _, z = Spring.GetUnitPosition(u)
+					local hp, mhp, _, _, built = Spring.GetUnitHealth(u)
+					if x and (built or 1) >= 1 then
+						local cmd, _, _, a, b, c = Spring.GetUnitCurrentCommand(u)
+						local to = "-"
+						if a and c then to = string.format("%d,%d", a, c) elseif a and not b then to = string.format("#%d", a) end
+						local pc = math.floor(100 * (hp or 0) / math.max(1, mhp or 1))
+						local l = trackLast[u]
+						if not l or l[3] ~= cmd or l[4] ~= to or l[5] ~= pc or math.abs(l[1] - x) + math.abs(l[2] - z) >= 16 then
+							trackLast[u] = { x, z, cmd, to, pc }
+							track[#track + 1] = string.format("U\t%d\t%d\t%s\t%d\t%d\t%d\t%d\t%s\n", u, t, ud.name, x, z, pc, cmd or 0, to)
+						end
+					end
+				end
+			end
+		end
+	end
+	local f = io and io.open("LuaUI/Config/live_track.txt", n == 60 and "w" or "a")
+	if f then
+		f:write("F\t", n, "\n", table.concat(track))
+		f:close()
+	end
+	track = {}
+end
+
 function widget:GameFrame(n)
+	if n % 60 == 0 and n > 0 and not decided then writeTrack(n) end
 	if n % 30 == 0 and n > 0 and not decided then sampleSecond() end
 	if n % 15 == 1 and n > 1 and not decided then watchStall(n) end
 	if n % 30 == 0 and n > 0 and not decided then watchIdle(n) end

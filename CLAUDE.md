@@ -202,6 +202,19 @@ tracing significantly").
 - New or changed code that asks something is traced in the same step. A cut never lowers a count by hiding what is asked.
 - What the tracing can't see yet is said wherever its numbers are given.
 
+## Observation is continuous and of high quality, without gaps
+
+Owner, 2026-12-26: "can you add to claude.md that we need continuous high quality observation and fill gaps in it" (after "im
+taken aback how bad the spectator reporting is, i always have to draw my own conclusions and come back at you").
+
+- **Continuous:** every real game is watched from its first minute to its last, while it is played, not only counted up at its
+  end. No two minutes pass without a look at the map (`tools/watch.py`, also on a running game), and no fight goes untold.
+- **High quality:** the true places, orders and deaths of both sides are watched, never only what our own logs believed. Each
+  thing seen is followed to its cause, and ends in a conclusion the owner needn't draw.
+- **A gap is a bug, filled when it is found:** anything a person watching would see and the tools or the report miss (first of all
+  what the owner had to point out) goes into the recorder (`tools/harness`), `watch.py` and the report's form in the same step,
+  with its test. What still can't be seen is said in *Sight gaps*, and is the next to be filled.
+
 ## Document everything
 
 Owner, 2026-12-24: "document everything and note down in claude.md to document everything" (after "DOCUMENT ALL").

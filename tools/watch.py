@@ -10,7 +10,11 @@ corner raids, the crowded army and the huddled starts first. This reads only the
 (live_units_hist.txt, every 5 s) and tells each figure for both sides, so what is usual is not taken for a fault.
 
 Places are named as seen on the screen (north up). "Fighters" are armed units that move, without builders and Commanders.
-What it can't see: who killed what, orders, and units that came and went between two snapshots.
+From v1a163 on it also reads live_track.txt (every 2 s: each moving unit by its id with its order, and every death with its
+killer): every fight, who killed what, and what the fighters of both sides did with their time.
+  python -P -X utf8 tools/watch.py <run> --unit <id>   one unit's whole life
+It works on a game still being played: run it again as the game goes on.
+What it can't see: what each side saw of the other, shots that missed, damage by unit, and orders queued behind the first.
 """
 import math
 import os
@@ -88,6 +92,111 @@ def read(run):
         head = fh.readline().split(" ", 3)
         rows = [[int(v) for v in ln.split()] for ln in fh if len(ln.split()) > 10]
     return h["frames"], snaps, (int(head[0]), int(head[1]), int(head[2]), rows), head[3].strip()
+
+
+def track(run):
+    """The moving units and the deaths of the game: ({id: (ours?, team, kind, [(frame, x, z, hp, order, target)])}, [(frame, id,
+    ours?, team, kind, x, z, built, killer's id, killer's kind)], the last frame); None for a game before live_track.txt"""
+    import live
+    path = os.path.join(live.game(run).cfg, "live_track.txt")
+    if not os.path.exists(path):
+        return None
+    mine = {t for t, v in live.setup(run).items() if v.get("ally", 0) == 0}
+    with open(path, encoding="utf-8", errors="replace") as fh:
+        return parse_track(fh, mine)
+
+
+def parse_track(lines, mine):
+    units, deaths, f = {}, [], 0
+    for ln in lines:
+        c = ln.rstrip("\n").split("\t")
+        if c[0] == "F" and len(c) == 2:
+            f = int(c[1])
+        elif c[0] == "U" and len(c) == 9:
+            u = units.setdefault(int(c[1]), (int(c[2]) in mine, int(c[2]), c[3], []))
+            u[3].append((f, int(c[4]), int(c[5]), int(c[6]), int(c[7]), c[8]))
+        elif c[0] == "D" and len(c) == 11:
+            deaths.append((int(c[1]), int(c[2]), int(c[3]) in mine, int(c[3]), c[4], int(c[5]), int(c[6]), int(c[7]), c[8], c[10]))
+    return units, deaths, f
+
+
+def fights(deaths, gap=20):
+    """The deaths put together into fights: one belongs to a fight that had a death within NEAR of it in the `gap` seconds before"""
+    open_, done = [], []
+    for d in sorted(deaths):
+        done += [o for o in open_ if d[0] - o[-1][0] > gap * FPS]
+        open_ = [o for o in open_ if d[0] - o[-1][0] <= gap * FPS]
+        near = [o for o in open_ if any(d[0] - e[0] <= gap * FPS and math.dist(d[5:7], e[5:7]) <= NEAR for e in o)]
+        one = sorted(sum(near, []) + [d])
+        open_ = [o for o in open_ if not any(o is n for n in near)] + [one]
+    return sorted(done + open_)
+
+
+def lives(units, end, deaths, armed):
+    """What each side's fighters did with their time, {ours?: (unit-minutes, share without an order, share standing still, new
+    orders a unit-minute)}. A unit's row holds until its next one: only changes are written"""
+    died = {d[1]: d[0] for d in deaths}
+    out = {}
+    for side in (True, False):
+        t = idle = still = new = 0
+        for i, (ours, _, kind, rows) in units.items():
+            if ours != side or kind not in armed:
+                continue
+            for a, b in zip(rows, rows[1:] + [(died.get(i, end),) + rows[-1][1:]]):
+                dt = max(0, b[0] - a[0])
+                t += dt
+                idle += dt * (a[4] == 0)
+                still += dt * (math.dist(a[1:3], b[1:3]) < 16)
+                new += b[4:6] != a[4:6] and b[4] != 0
+        if t:
+            out[side] = (t / FPS / 60, idle / t, still / t, new / (t / FPS / 60))
+    return out
+
+
+def told(units, deaths, end, cost, armed, fld):
+    """The lines on every fight and on the fighters' time"""
+    out, names = [], fld.sides()
+    val = lambda ds: sum(cost.get(d[4], 0) * d[7] / 100 for d in ds)
+
+    def kinds(ds):
+        n = {}
+        for d in ds:
+            n[d[4]] = n.get(d[4], 0) + 1
+        return ", ".join(f"{c} {k}" for k, c in sorted(n.items(), key=lambda x: -x[1])[:4]) or "nothing"
+
+    all_ = []
+    for o in fights(deaths):
+        a, b = [d for d in o if d[2]], [d for d in o if not d[2]]
+        x, z = (sum(d[i] for d in o) / len(o) for i in (5, 6))
+        all_.append((val(a) - val(b), o, a, b, x, z))
+    out.append(f"\nEVERY FIGHT: {len(all_)}; the ten that cost us most beyond what they cost them, then our three best (metal)")
+    for bal, o, a, b, x, z in sorted(all_, key=lambda v: -v[0])[:10] + sorted(all_, key=lambda v: v[0])[:3]:
+        by = {}
+        for d in a:
+            by[d[9]] = by.get(d[9], 0) + 1
+        by = ", ".join(f"{k} {n}" for k, n in sorted(by.items(), key=lambda v: -v[1])[:3])
+        out.append(f"  {clock(o[0][0]):>5}-{clock(o[-1][0]):<5} ({x:.0f},{z:.0f}) {names[fld.third(x, z)]}, {'our' if fld.depth(x, z) < 0.5 else 'their'} half: "
+                   f"lost {val(a):.0f} ({kinds(a)}; by {by or '-'}) for {val(b):.0f} ({kinds(b)})")
+    out.append("\nEACH MINUTE: metal lost ours/theirs")
+    mins = {}
+    for d in deaths:
+        mins.setdefault(d[0] // FPS // 60, ([], []))[not d[2]].append(d)
+    row = [f"{k}: {val(v[0]):.0f}/{val(v[1]):.0f}" for k, v in sorted(mins.items())]
+    out += ["  " + "   ".join(row[i:i + 8]) for i in range(0, len(row), 8)]
+    out.append("\nWHAT THE FIGHTERS DID WITH THEIR TIME")
+    for side, (t, idle, still, new) in lives(units, end, deaths, armed).items():
+        out.append(f"  {'ours  ' if side else 'theirs'} {t:6.0f} unit-minutes: {idle:.0%} without an order, {still:.0%} standing still, {new:.1f} new orders a unit-minute")
+    return out
+
+
+def life(units, deaths, uid):
+    """One unit's life, a line for each new order and one for its death"""
+    ours, team, kind, rows = units[uid]
+    out = [f"#{uid} {kind}, {'ours' if ours else 'theirs'}, team {team}"]
+    for p, r in zip([None] + rows, rows):
+        if p is None or p[4:6] != r[4:6]:
+            out.append(f"  {clock(r[0]):>5} at ({r[1]},{r[2]}) {r[3]}%  order {r[4]} to {r[5]}")
+    return out + [f"  {clock(d[0]):>5} died at ({d[5]},{d[6]}), by {d[9]} #{d[8]}" for d in deaths if d[1] == uid]
 
 
 def costs():
@@ -195,8 +304,8 @@ def findings(frames, snaps, ground, cost, every=120):
     return out, fld, lost, visits
 
 
-def pictures(run, frames, snaps, ground, fld, lost, visits, panels=6):
-    """The map at even steps of the game, six to a sheet, then where theirs stood on our half and what fell there"""
+def pictures(run, frames, snaps, ground, fld, lost, visits, panels=6, every=120):
+    """The map every two minutes of the game (`every`, in seconds), six to a sheet, then where theirs stood on our half and what fell there"""
     from PIL import Image, ImageDraw, ImageFont
     w, h, step, rows = ground
     k = 620 / max(w, h)
@@ -228,7 +337,7 @@ def pictures(run, frames, snaps, ground, fld, lost, visits, panels=6):
             else:
                 d.line((x - 3, z, x + 3, z), fill=c)
                 d.line((x, z - 3, x, z + 3), fill=c)
-        prev = frames[i] - (frames[-1] / (panels * 2))
+        prev = frames[i] - every * FPS
         for l in lost:
             if prev < l[0] <= frames[i]:
                 x, z = l[1] * k, l[2] * k
@@ -238,8 +347,9 @@ def pictures(run, frames, snaps, ground, fld, lost, visits, panels=6):
         d.text((5, 2), clock(frames[i]), font=font, fill=(255, 255, 255))
         return im
 
-    made, n = [], panels * 2
-    picks = [min(len(frames) - 1, round((j + 1) * (len(frames) - 1) / n)) for j in range(n)]
+    # twelve looks at a whole game left 2-3 minutes unseen between two (owner, 2026-12-26: "continuous high quality observation")
+    made, n = [], max(1, math.ceil(frames[-1] / FPS / every))
+    picks = [min(range(len(frames)), key=lambda i: abs(frames[i] - (j + 1) * every * FPS)) for j in range(n)]
     key = "blue ours, orange theirs | big circle Commander, dot fighter, square building, cross builder | red X: a building of ours that fell since the last picture"
     for s in range(0, n, panels):
         cols = 3
@@ -293,8 +403,17 @@ def main():
             bad = check(fh.read())
         print("\n".join(bad) or "PASS: the page opens with its conclusions")
         sys.exit(bool(bad))
+    tr = track(a[0])
+    if "--unit" in a:
+        print("\n".join(life(tr[0], tr[1], int(a[a.index("--unit") + 1]))) if tr else "no live_track.txt in this game")
+        return
     frames, snaps, ground, name = read(a[0])
-    out, fld, lost, visits = findings(frames, snaps, ground, costs())
+    cost = costs()
+    out, fld, lost, visits = findings(frames, snaps, ground, cost)
+    if tr:
+        out += told(*tr, cost, {u[2] for s in snaps for u in s if fighter(u)}, fld)
+    else:
+        out.append("\n(no live_track.txt: a game before v1a163, so no fights, killers, orders or single units)")
     print(f"{a[0]} on {name}, to {clock(frames[-1])}\n" + "\n".join(out))
     if "--no-pics" not in a:
         print("\nPICTURES (look at them)\n  " + "\n  ".join(pictures(a[0], frames, snaps, ground, fld, lost, visits)))

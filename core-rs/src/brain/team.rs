@@ -1454,7 +1454,7 @@ impl Brain {
         }
     }
 
-    /// Tells our allies which of our fighters are free and which of theirs our hunts call, and reads whom they call of ours.
+    /// Tells our allies which of our fighters are free and which of theirs our hunts and posts call, and reads whom they call of ours.
     /// A call that is new, changed or over opens a hunt round at once (`raid_new`), which sends the units or frees them
     pub(super) fn read_calls(&mut self, g: &Game) {
         if self.world.ally_home.is_empty() {
@@ -1468,11 +1468,7 @@ impl Brain {
             [o.id as f64, o.def as f64, o.pos.x as f64, o.pos.z as f64, on as f64]
         });
         FREE.with(|r| tell_rows(r, ally, team, frame, free.collect()));
-        let calls = a.led.iter().flat_map(|(&e, (met, units))| {
-            let (at, until) = met.unwrap_or((Vec3::default(), -1));
-            units.iter().flat_map(move |&u| [u as f64, e as f64, at.x as f64, at.z as f64, until as f64])
-        });
-        CALLS.with(|r| tell_rows(r, ally, team, frame, calls.collect()));
+        CALLS.with(|r| tell_rows(r, ally, team, frame, a.calls()));
         let told = {
             let _reader = crate::cause::Reader::new();
             crate::tape::shared(g.id, &format!("Anv_allyCalls {ally}"), || calls_told(ally, team, frame))

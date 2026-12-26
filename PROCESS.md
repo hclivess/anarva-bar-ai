@@ -112,7 +112,11 @@ Owner, 2026-12-26: "im taken aback how bad the spectator reporting is, i always 
 you". The reports opened with tables read from our own logs. The owner looked at the map and saw first what they never said: raids
 around the corner, the army crammed into one place, our starts huddled together.
 
-1. Run `tools/watch.py <run>` and **open every picture** before reading any log. Write down what a person watching would shout.
+1. **Watch while it is played** (owner, 2026-12-26: "we need continuous high quality observation and fill gaps in it"): run
+   `tools/watch.py <run>` about every five minutes of the running game and **open every new picture** before reading any log. Write
+   down at once, with the game's minute, what a person watching would shout. At the end run it once more over the whole game.
+   Account for every one of the ten costliest fights it lists: why were we there, who else was near and what were they doing
+   (`--unit <id>`)?
 2. Find out why for each of those in the logs. The logs explain what was seen; they don't choose what is looked at.
 3. Write `docs/spectator/<run>.md` in this order:
    - the title with map, sides, result and time;
@@ -120,5 +124,5 @@ around the corner, the army crammed into one place, our starts huddled together.
      then `Why:` the cause and whether it is shown or only likely, then `Seen:` the time, the place and the figure for both sides.
      The last point says what to fix first;
    - `## What the map shows`: the game told in order, from the pictures;
-   - then the evidence, tables, *Sight gaps* and *Not checked*.
+   - then the evidence, tables, *Sight gaps* and *Not checked*. A sight gap is filled in the tools before the next game.
 4. `tools/watch.py --check docs/spectator/<run>.md` must pass.
