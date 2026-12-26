@@ -7,6 +7,34 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: energy thrown away is turned into metal also when energy runs short later
+
+**Found** with `tools/spent.py` and the recorded series of v1a165 (Salt Reef, 4 Cortex v 4 Armada, lost 48:12). From 12:00
+to 16:00 our third team stood at 0-16 metal with its energy store full, threw 35,000 of the 152,000 energy it made away,
+and kept converters for 140 energy a second throughout.
+
+**Why no converter was built.** A builder's decision weighs only the kinds that answer the shortage. Metal short alone
+weighed converters; `energy and metal short` did not. "Short" is summed over the whole forecast, so an energy gap of 5-450
+late in it counted as short of both, beside a metal gap of 9,000-18,000. In minutes 12-19 none of the 272 looks that read
+so, over the four teams, held a converter.
+
+**Changed** (`weighs_converter`, econ.rs): with metal short, alone or with energy, and energy thrown away while the jobs
+under way run, converters are weighed. One place decides it where the metal-short branch had its own rule. The converter's
+price is unchanged: only what is thrown counts, and one whose own build widens the energy gap is no job. The log line now
+says the energy thrown.
+
+**Checked.** Test `energy_thrown_away_now_is_converted_though_energy_runs_short_later` fails on the old rule; the opposite
+cases hold (nothing thrown: none, sim self80). v1a165's record replayed, old code against new:
+
+| | T2 before | T2 after | T0 before | T0 after |
+|---|---|---|---|---|
+| looks "short of both" with a converter weighed, 12:00-20:00 | 0 of 35 | 31 of 35 | 0 of 28 | 19 of 32 |
+| plans holding a converter, 10:00-20:00 | 7 | 22 | 25 | 34 |
+
+**Not shown:** how much metal it brings. A replay gives new orders to a recorded game, whose stores don't answer them.
+T0's log had fewer lines of a converter build being looked at again (15 before, 10 after), not looked into. The Advanced
+Energy Converter is still refused for its own energy (`ewait`, 6 looks of T2). Not run: the full tests, `perf_check`, a game.
+
 ## 2026-12-27: where our metal goes against theirs
 
 Owner: "work on your observability of the game meanwhile". New tool `tools/spent.py`, in the per-game overview. Metal put in

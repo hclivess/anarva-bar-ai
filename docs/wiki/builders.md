@@ -296,7 +296,11 @@ radars other builders are walking to build both count (owner, 2026-12-02, Comet 
 (`cover` = the new share of the line home-enemy_home under radar, the union of the radars' spans; rs055, rs056, rs259).
 **Note:** `[lost= secs= answered= unknown_m= covered=/way cover= info=]`.
 
-### Converter (jobs/converter.rs:18-69)
+### Converter (jobs/converter.rs)
+
+**When it is weighed:** metal is short, alone or with energy, and the forecast throws energy away while the jobs under way
+run (`weighs_converter`, econ.rs). Until 2026-12-27 it was left out whenever energy ran short too, however late in the
+forecast (v1a165, PROGRESS.md 2026-12-27).
 
 **Options:** each converter (`energyconv_capacity`, `energyconv_efficiency`), at a site within
 `max(build distance, speed x (H - build))` of home (rs116).

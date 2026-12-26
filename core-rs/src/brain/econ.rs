@@ -421,6 +421,14 @@ fn gap_answered(makes_energy: bool, makes_metal: bool, gap_e: f32, gap_m: f32, b
     }
 }
 
+/// Whether a converter is weighed for a shortage: metal is short, alone or with energy (`both`), while the forecast throws energy
+/// away. Energy short later is not energy lacking now: weighed for metal short alone, 0 of the 272 looks at 12:00-20:00 of v1a165
+/// that read `energy and metal short` held a converter, and T2 threw 35,000 of its 152,000 energy away from 12:00 to 16:00 at 0
+/// metal, for energy gaps of 5-450. Its price keeps it off energy we need (`Brain::job_conv`: what is thrown, less its own build)
+fn weighs_converter(both: bool, gap_m: f32, thrown_e: f32) -> bool {
+    (both || gap_m > 0.0) && thrown_e > 0.0
+}
+
 /// Whether the next tier is due whatever its lab's price: theirs stands at it, or metal is thrown that our tier can't spend. Not
 /// while an ally has or is building such a lab (`ally`): its constructors are ordered there, and one of our own is built only
 /// where its price pays. Read for each team alone, three teams decided on an Advanced Vehicle Plant each at -4,075 to -16,170
@@ -431,7 +439,24 @@ fn tier_due(theirs: f32, next: f32, spill: f32, ally: bool) -> bool {
 
 #[cfg(test)]
 mod gap_tests {
-    use super::{gap_answered, tier_due};
+    use super::{gap_answered, tier_due, weighs_converter};
+
+    /// v1a165 T2 at 15:13 (f=27391): energy short by 5 later on, metal by 13,899, and energy thrown away now
+    #[test]
+    fn energy_thrown_away_now_is_converted_though_energy_runs_short_later() {
+        assert!(weighs_converter(true, 13899.0, 4659.0));
+        assert!(weighs_converter(true, 0.0, 4659.0));
+    }
+
+    /// The opposite: with no energy thrown away none is weighed (sim self80, a converter at 1:14 drained the store), nor
+    /// with no metal short
+    #[test]
+    fn no_converter_without_energy_to_spare_or_metal_short() {
+        assert!(!weighs_converter(true, 13899.0, 0.0));
+        assert!(!weighs_converter(false, 7300.0, 0.0));
+        assert!(!weighs_converter(false, 0.0, 4659.0));
+        assert!(weighs_converter(false, 7300.0, 4659.0));
+    }
 
     /// The owner's game at 32:37: energy short by 31, metal by 114,577. The reactor that loses 4,298 answers 31 of it.
     #[test]
@@ -6184,7 +6209,7 @@ impl Brain {
                 .map(|d| d.value(self.defs.e_per_m))
                 .fold(f32::INFINITY, f32::min)
         };
-        let (why, v) = if both {
+        let (why, mut v) = if both {
             let mut v = pick(&is_energy);
             v.extend(pick(&|d: &Def| d.is_mex()));
             v.extend(labs());
@@ -6197,7 +6222,7 @@ impl Brain {
             if thrown_m > 0.0 {
                 v.extend(pick(&|d: &Def| d.builder && !d.factory && !d.mobile));
             }
-            (format!("energy and metal short (gap {ge:.0} metal-eq and metal {gm:.0}, metal thrown {:.0})", thrown_m), v)
+            (format!("energy and metal short (gap {ge:.0} metal-eq and metal {gm:.0}, metal thrown {:.0}, energy thrown {thrown_e:.0})", thrown_m), v)
         } else if ge > gm && ge >= thrown_m {
             // the larger loss decides, both in metal: energy short over the whole horizon against the metal thrown while the
             // plans run (`thrown_m`). Set against the metal short alone, a gap of 36 late in the horizon outweighed 825 metal thrown now,
@@ -6241,9 +6266,6 @@ impl Brain {
             };
             // one such lab makes the constructors: a second is weighed only once the first is gone
             v.extend(pick(&|d: &Def| d.factory && richer(d) && !self.world.own.values().any(|q| q.def == d.id)));
-            if thrown_e > 0.0 {
-                v.extend(pick(&is_conv));
-            }
             // - and the metal in store now that nothing draws before the shortage begins: metal short later is not metal
             // short now, as `both` reads it above. Answered with extractors alone, 12 of 30 builders reclaimed wrecks into
             // a store 3,663 -> 5,050 of 5,300 while two put up the Advanced Bot Lab, and 871 metal was thrown at 16:00
@@ -6288,6 +6310,10 @@ impl Brain {
         } else {
             return None;
         };
+        // metal short with energy thrown away: what turns the one into the other is weighed too
+        if weighs_converter(both, gm, thrown_e) {
+            v.extend(pick(&is_conv));
+        }
         let (v, was_held, was_late) = tier_options(v, &held.0, &late.0, || pick(&is_energy), thrown_e > 0.0);
         let why = why + if was_held { &held.1 } else { "" } + if was_late { &late.1 } else { "" };
         if v.is_empty() {
