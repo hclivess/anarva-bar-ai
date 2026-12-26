@@ -6292,6 +6292,11 @@ impl Play {
                 let v = crate::brain::team::raids(self.ally.get(t).copied().unwrap_or(-1));
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
             }
+            // what our side's own raids were weighed at and did
+            "shared" if key.starts_with("Anv_allyRaidsSent ") => {
+                let v = crate::brain::team::raids_ended(self.ally.get(t).copied().unwrap_or(-1));
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
+            }
             // where our allied AIs' fighters stand
             "shared" if key.starts_with("Anv_allyFighters ") => {
                 let v = crate::brain::team::fighters(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame);

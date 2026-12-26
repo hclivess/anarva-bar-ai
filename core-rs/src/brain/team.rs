@@ -30,6 +30,8 @@ thread_local! {
     static WALKS: std::cell::RefCell<Vec<Walks>> = const { std::cell::RefCell::new(Vec::new()) };
     /// how long each side's builders lived on their jobs (`Fates`): ally, the record of all its teams
     static FATES: std::cell::RefCell<Vec<(i32, Fates)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// what each side's own raids were weighed at and what they did (`raid_ended`): ally, the sums of all its teams
+    static SENT_RAIDS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what raids took of each team's buildings (`est::hold::Raids::sums`): ally, team, the sums
     static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// where each team's fighters stand, as last told: (ally, team, frame, kind/x/z/count of each clump in a row)
@@ -423,6 +425,23 @@ fn lived(ally: i32, air: bool, job: f32, secs: f32, fell: Option<f32>) {
     });
 }
 
+/// A raid party of the side ended: worth weighed, worth taken, loss weighed, metal lost, added to what all its teams' raids did
+pub fn raid_ended(ally: i32, did: [f32; 4]) {
+    SENT_RAIDS.with(|r| {
+        let mut r = r.borrow_mut();
+        let i = r.iter().position(|x| x.0 == ally).unwrap_or_else(|| {
+            r.push((ally, [0.0; 4]));
+            r.len() - 1
+        });
+        r[i].1.iter_mut().zip(did).for_each(|(sum, x)| *sum += x);
+    });
+}
+
+/// What the whole side's raids were weighed at and did, as `raid_ended` adds them up: nothing while none has ended
+pub fn raids_ended(ally: i32) -> Vec<f64> {
+    SENT_RAIDS.with(|r| r.borrow().iter().find(|x| x.0 == ally).map(|x| x.1.iter().map(|&v| v as f64).collect()).unwrap_or_default())
+}
+
 /// How long the whole side's builders lived this game, as `Fates::read` takes it: nothing while none has worked
 pub fn lives_told(ally: i32) -> Vec<f64> {
     FATES.with(|f| f.borrow().iter().find(|x| x.0 == ally).map(|x| x.1.told()).unwrap_or_default())
@@ -729,6 +748,7 @@ pub fn forget() {
     WALKS.with(|w| w.borrow_mut().clear());
     FATES.with(|f| f.borrow_mut().clear());
     RAIDS.with(|r| r.borrow_mut().clear());
+    SENT_RAIDS.with(|r| r.borrow_mut().clear());
     FIGHTERS.with(|r| r.borrow_mut().clear());
     FREE.with(|r| r.borrow_mut().clear());
     CALLS.with(|r| r.borrow_mut().clear());
@@ -1238,6 +1258,14 @@ impl Brain {
             let _reader = crate::cause::Reader::new();
             crate::tape::shared(g.id, &format!("Anv_allyRaids {ally}"), || raids(ally))
         };
+        // and what our raids did, of all four teams' together: each team learned alone that a raid brings nothing, so the
+        // first of 47 teams was priced at its full worth, and of 162 raids sent to 10:00 in v1a142 to v1a154 four killed
+        // what they went for (62 found nothing there, 62 were beaten on the way)
+        let did = {
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyRaidsSent {ally}"), || raids_ended(ally))
+        };
+        self.army.raid_book = std::array::from_fn(|i| did.get(i).map_or(0.0, |&x| x as f32));
         self.read_guards(g);
     }
 

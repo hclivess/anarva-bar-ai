@@ -656,7 +656,7 @@ v     = (worth - loss - held) / the slowest member's trip
 ```
 
 The book is the forecast set against what happened: this party's forecast counts as one more outcome beside the ended
-parties', so with none ended it stands as it is. Each end logs `[ANV-RAIDB] f= party of n weighed worth= loss=: took= lost=;
+parties' of the whole side (`team::raids_ended`), so with none ended it stands as it is. Each end logs `[ANV-RAIDB] f= party of n weighed worth= loss=: took= lost=;
 all so far worth= took= loss= lost=`. **Open faults of the book** (sims cor_n59_0-7): a party that died to the last unit
 never ends in it (51 of 178; the gate `unclosed` names it), and 31 of 46 kills count as nothing taken, because a killed
 extractor is already gone from what we know of theirs. The fix of both lost games: raid-model.md. The sent line shows both (`worth=weighed/forecast loss=weighed/forecast held=`).

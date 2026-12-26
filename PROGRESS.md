@@ -7,6 +7,61 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a raid is priced by what the whole side's raids did; what cost v1a154
+
+**What was found.** 162 raids of 12 real 4v4s (v1a142, 144 to 154) to 10:00, 234 units:
+
+| | |
+|---|---|
+| told to win (converted value) | 22,043 by the book, 36,488 before it |
+| told to lose | 2,052 |
+| targets killed in time | 4 |
+| our fighters dead within 400 of the way (by nearness, not by unit) | 42, 4,864 metal |
+| ends | 62 the spot was empty, 62 beaten, 14 the target was gone, 24 no end logged |
+
+Each team kept its own book of what its raids brought, so the first raid of every team (47 of the 162) went at its full
+worth and full hope, whatever its allies' had just shown: v1a154 T3 sent one Blitz over 2,600 at a guessed extractor at 2:58
+for `worth=154/154 loss=2/2`, and their Commander killed it.
+
+**What changed.** The book is the side's (`team::raid_ended`, `raids_ended`, the shared fact `Anv_allyRaidsSent`), read once
+a world read into `raid_book`. The formula is the same one, now in one function (`raid_worth`) in place of three copies.
+What a lab bought for raids stays its own team's (`raid_sent_worth`). In a 1v1 nothing changes.
+
+**What it doesn't do.** A guessed spot is still weighed as a seen one before the book: raiding only seen spots made every
+memory game slower (sim kf). The danger met on the way is still told too low; only the book of losses corrects it.
+
+**Disproved.** "A dropped hunter keeps following its raider on its old attack order": v1a154's tapes show its queue empty a
+few seconds after the hunt's end. It then goes forward on new orders: raids, allies' joint hunts, posts with long walks.
+
+**Where hunters die, to 10:00, 9 games:** within 60 s of a hunt's order 232 hunters died (22,763 metal), 196 of them more
+than 700 from the told meeting; in 84 of those the raider was already dead. By fifths of the map from our side, lost
+against killed: 665/3,546, 9,635/11,267, 18,281/6,205, 4,182/1,245, 1,523/0. We trade well at home and 3 to 1 against us in the
+middle.
+
+**v1a154's five faults, by metal** (lost 65,412, killed 13,927; [the spectator's page](docs/spectator/v1a154.md)):
+
+1. Bases fell: 22,315. The army was half of theirs at 8:00 (3,419 against 6,688) while two teams sat on metal.
+2. Fighters: 17,407. 53 died within 60 s of their hunt's end, 43 under a post; nobody came to 10 of 40 called-for posts.
+3. Constructors: 14,890, all 83 built. Told 46.3 deaths on the way, 74 came.
+4. Commanders: 10,800.
+5. Extractors: 5,710. 24 lost and 11 built between 8:00 and 12:00; 3 upgrades stood, all lost.
+
+Income was equal early (47/42 at 4:00, 63/74 at 8:00), and so was the metal used to 8:00 (22,864/25,131). Lost to 8:00:
+4,606 against 414.
+
+**Checked:** the new test (`a_raid_is_priced_by_what_the_allies_raids_did`) fails when ended raids are not told to the side and
+passes with the fix; `hunt_tests` 29 passed; comment gate PASS. Not run: the whole tests, the gate, `perf_check`, a replay.
++80/-10 lines.
+
+**v1a155** (Salt Reef 1.1, 4 Cortex v 4 Armada `BARb:hard_aggressive`, code 68f55c8): **LOST at 37:28**. All four teams, ours against
+theirs: metal income 98/67 at 8:00, 204/156 at 16:00, 129/262 at 20:00, 71/705 at 36:00; army 17,999/23,026 at 16:00,
+37,084/46,147 at 28:00, 3,095/126,457 at the end; metal lost 208,710/56,160.
+
+**Asked by the owner, 2026-12-26, to be tested against four separate players:** "give ... every commander ... in the start of
+the game to one player, and all the resources ... have one dominant player, and everyone else just fill the resources" /
+"The single problem with this is that resources are full in the start, so you have to wait some time to give the rest" /
+"just test it". It is a workaround: competitive separate teams stay the aim.
+
 ## 2026-12-26: allies' orders count for the advanced lab done first; v1a154 lost at 20:19
 
 **v1a154** (Angel Crossing, 4 Armada v 4 Cortex `hard_aggressive`, 6c0293f with the way's borrowed danger): LOST at 20:19 (f=36573),

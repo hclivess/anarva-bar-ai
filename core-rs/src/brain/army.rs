@@ -285,8 +285,11 @@ pub struct Army {
     pub raid_dared: f32,
     /// what the parties ended so far were weighed at against what they did: worth forecast, worth taken (the target
     /// gone at the end), loss forecast, loss in truth (the members dead at the end). The next party's forecast is
-    /// weighed by them (`raid_party`)
+    /// weighed by them (`raid_party`). Of all our side's teams (`team::raids_ended`), read once a world read
     pub raid_book: [f32; 4],
+    /// the worth our own team's parties were weighed at, of `raid_book[0]`: what our labs bought for raids is known of our
+    /// own team alone, and is set against this (`our_raid_takes`)
+    pub raid_sent_worth: f32,
     /// the attack out as it was chosen: what it was weighed to destroy (`taken + killed`) and to lose, the body's members
     /// with the metal of each, their kinds, and the metal those kinds had destroyed when it went (`did`)
     pub att_open: Option<(f32, f32, Vec<(i32, f32)>, BTreeSet<i32>, f32, i32, f32, f32)>,
@@ -2827,8 +2830,9 @@ impl Brain {
         // - and set against the raid worth the labs bought, not only the parties sent: a kind bought for its raids and
         // never sent on one takes nothing, and the parties' book can't see it. Weighed by the parties alone, Hammers read
         // `armham=27.999 ... fight=210 prey=4187` at 15:56 with 7 parties sent all game, worth 2,039 weighed and 172
-        // taken (sim yx4 f=28680, `[ANV-RAIDB]`)
-        let sent = b[0].max(self.army.prey_bought);
+        // taken (sim yx4 f=28680, `[ANV-RAIDB]`). The book is the whole side's, the raid worth bought our own team's: what
+        // we bought past what our own parties were sent for is added to it
+        let sent = b[0] + (self.army.prey_bought - self.army.raid_sent_worth).max(0.0);
         (take(w + n) - take(w)).max(0.0) * (b[1] + c) / (sent + c).max(f32::EPSILON)
     }
 
@@ -5159,11 +5163,12 @@ impl Brain {
     fn raid_close(&mut self, g: &mut Game, taken: bool) {
         let Some((worth, loss, sent)) = self.army.raid_open.take() else { return };
         let dead: f32 = sent.iter().filter(|m| !self.world.own.contains_key(&m.0)).map(|m| m.1).sum();
+        // told to the whole side, and into our own copy at once: the next party is weighed in this same look
+        let did = [worth, if taken { worth } else { 0.0 }, loss, dead];
+        super::team::raid_ended(g.ally, did);
+        self.army.raid_sent_worth += worth;
         let b = &mut self.army.raid_book;
-        b[0] += worth;
-        b[1] += if taken { worth } else { 0.0 };
-        b[2] += loss;
-        b[3] += dead;
+        b.iter_mut().zip(did).for_each(|(sum, x)| *sum += x);
         g.log(&format!(
             "[ANV-RAIDB] f={} party of {} weighed worth={worth:.0} loss={loss:.0}: took={:.0} lost={dead:.0}; all so far worth={:.0} took={:.0} loss={:.0} lost={:.0}",
             g.frame, sent.len(), if taken { worth } else { 0.0 }, b[0], b[1], b[2], b[3]
@@ -5610,7 +5615,7 @@ impl Brain {
             let (seen, book) = (&self.army.raid_weighed, self.army.raid_book);
             let body = freed.iter().filter_map(|m| self.def(m.2)).map(|d| self.in_body(d)).fold(f32::MAX, f32::min);
             spots.retain(|s| {
-                let worth_up = s.1 * ((book[1] + s.1) / (book[0] + s.1).max(f32::EPSILON)).max(1.0);
+                let worth_up = raid_worth(s.1, &book).max(s.1);
                 seen.binary_search(&s.5).is_err()
                     || worth_up / quickest(&freed, s.0).max(1.0 / FPS) > body
                     || gone.iter().any(|x| free.iter().any(|m| seg_dist(x.1, m.1, s.0) <= x.2))
@@ -5635,7 +5640,7 @@ impl Brain {
             if best.as_ref().is_some_and(|b| bound <= b.0) {
                 break;
             }
-            let worth_up = worth * ((book[1] + worth) / (book[0] + worth).max(f32::EPSILON)).max(1.0);
+            let worth_up = raid_worth(worth, &book).max(worth);
             if worth_up <= least_body * worth / bound.max(f32::EPSILON) {
                 dear += 1;
                 continue;
@@ -5759,7 +5764,7 @@ impl Brain {
                 // sent for: 13 of 15 beaten where they stood, the whole army of 3 and then of 4 sent at a Construction
                 // Turret by their start on `loss=122` and `loss=98` and lost (v1a32 f=8077-12247; 2,438 metal lost for
                 // 238 by 9:00)
-                let worth_b = worth * (book[1] + worth) / (book[0] + worth).max(f32::EPSILON);
+                let worth_b = raid_worth(worth, &book);
                 let loss_b = (loss * (book[3] + loss) / (book[2] + loss).max(f32::EPSILON)).min(party_m.max(loss));
                 // and what its members are worth in the body meanwhile, as a post is charged (`in_body`): free, a party
                 // of one went out on `v=0.1` for a worth of 16 (v1a32 replayed f=12187), 51% of the army away at the mean
@@ -11926,6 +11931,12 @@ fn came_since(pack: &[(i32, f32)], here: &BTreeSet<i32>, saw: Option<&BTreeSet<i
     pack.iter().filter(|(id, _)| here.contains(id) && saw.is_none_or(|s| !s.contains(id))).map(|p| p.1).sum()
 }
 
+/// What a raid is worth by what our side's raids did before it (`Army::raid_book`): its forecast is one more outcome beside
+/// theirs, so with none ended it stands as it is, and each that took nothing of what it was sent for moves the next
+fn raid_worth(worth: f32, book: &[f32; 4]) -> f32 {
+    worth * (book[1] + worth) / (book[0] + worth).max(f32::EPSILON)
+}
+
 /// The hunters a defence may call off, in the order it takes them: (unit, raider, walk (s), metal) in `on`, each back with its
 /// walk, metal and what its going costs. A hunt is sent with the fewest that win, so the first hunter taken costs all the hunt
 /// was told to gain (`gain`) and the rest of it nothing more; one of `off`, called off already, costs nothing. The hunts that
@@ -12197,6 +12208,32 @@ fn at_share(saved: f32, fight: f32, away: f32, share: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod hunt_tests {
+    /// v1a154: T3 sent a lone Blitz at an extractor at 2:58 for its full worth, as each team did its first, whatever its
+    /// allies' raids had brought. A raid is priced by what the whole side's did; one of a side whose raids took what they
+    /// were sent for keeps its worth, and the other side's raids say nothing about ours
+    #[test]
+    fn a_raid_is_priced_by_what_the_allies_raids_did() {
+        use crate::brain::team::{forget, raid_ended, raids_ended};
+        let book = |ally: i32| -> [f32; 4] {
+            let v = raids_ended(ally);
+            std::array::from_fn(|i| v.get(i).map_or(0.0, |&x| x as f32))
+        };
+        forget();
+        assert_eq!(raid_worth(154.0, &book(0)), 154.0);
+        // two allied teams' parties found nothing
+        raid_ended(0, [154.0, 0.0, 2.0, 110.0]);
+        raid_ended(0, [154.0, 0.0, 2.0, 0.0]);
+        let ours = raid_worth(154.0, &book(0));
+        assert!((ours - 154.0 / 3.0).abs() < 0.01, "{ours}");
+        assert_eq!(raid_worth(154.0, &book(1)), 154.0);
+        // the other side's took all they went for
+        raid_ended(1, [154.0, 154.0, 2.0, 0.0]);
+        assert_eq!(raid_worth(154.0, &book(1)), 154.0);
+        assert_eq!(raid_worth(154.0, &book(0)), ours);
+        forget();
+        assert_eq!(raid_worth(154.0, &book(0)), 154.0);
+    }
+
     /// v1a150: hunters walked through a force we knew of and that no price held. A foe whose guns cover the way of any of them
     /// is in the fight; one beside the way, out of its reach, is not, however soon it could be there (v1a103's lone Goblin)
     #[test]
