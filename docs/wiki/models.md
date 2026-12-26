@@ -60,6 +60,9 @@ the model's. `sim_check` replays every logged state through the same code the AI
 truth, so a change to a forecast is checked on every logged game before a single game is played. Reading the
 converter level off the game, for example, cut the energy error from 901 to 249 (rs122) without a game.
 
+**A worn cloak** (`cloak_price`, 2026-12-26) counts in the upkeep at the game's moving price only past the speed the game
+calls moving (the root of 0.2 elmos a frame), else at the standing one. The look's price is held for the whole forecast.
+
 **Builders on low priority** (`Flow::low`, 2026-12-26; the `-` after a flow's rank in the log). BAR's
 `unit_builder_priority.lua` lets a builder on low build only out of what the ones on high leave, less a margin
 (`State::low_margin`). The model does the same: the high ones share first, the low ones get the rest, smallest draw

@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a cloaked Commander's price in the economy forecast; v1a145 lost at 27:29
+
+**v1a145 LOST at 27:29** (4 Armada v 4 Cortex `hard_aggressive`, Angel Crossing 1.5.1, on 129a355): the 50th 4v4 lost of
+50 (v1a96-145). Its spectator's report follows in its own step.
+
+**Found.** The energy use the forecast tells is too high mostly in a few states: in v1a143 T2 the worst tenth of them held
+72% of the excess, and there `upkeep=` rose and fell by exactly 900 a second from one look to the next. That is the
+Commander's cloak: 100 a second standing, 1,000 moving. `cloak_draw` took any drift between two reads for moving; the
+game (`unit_cloak.lua`, `CLOAK_MOVE_THRESHOLD`) only a speed over the root of 0.2 elmos a frame. The forecast holds one
+look's upkeep for its whole 30 s, so one nudge while building was 27,000 energy that was never drawn.
+
+**Measured** on that Commander's 139 cloaked looks, against its own way over the next 30 s:
+
+| Told by | told | true | mean miss |
+|---|---|---|---|
+| any drift (until now) | 696 | 222 | 506 |
+| the game's speed (now) | 204 | 222 | 118 |
+| always standing | 100 | 222 | 122 |
+
+**The forecast of the store** over all of T2's logged states (79 of them changed), mean miss in energy: 10 s ahead 666 to
+416, 30 s ahead 857 to 593. The guess that nothing changes still does better (267 and 506). One team of one game: the
+other teams' logs show no such rise and fall, or once or twice.
+
+**Tests** (`cloak_tests`): a nudged Commander pays the standing price (fails with the old rule), a walking one the moving
+price. **Not run:** the whole test set, tool tests, `gate.py`, `perf_check`. **Still missing:** a walk is held at its price
+for the whole 30 s, not until it ends.
+
+**Disproved on the way:** the 900 is not a gun's shots (`firing`). A first count read the Commander as standing 96% of the
+time; it came from a script that stopped after 60 lines and was thrown away.
+
 ## 2026-12-26: builders on low priority in the economy forecast; v1a144 lost at 23:23
 
 Owner: "does your in memory forecasting work?" Answer: not well enough. `sim_check --team N` on 4v4s, mean miss of the

@@ -1230,10 +1230,45 @@ pub(crate) fn span_union(mut s: Vec<(f32, f32)>) -> f32 {
 pub fn cloak_draw(d: &Def, o: &crate::world::Own) -> f32 {
     if !o.cloaked || !d.can_cloak {
         0.0
-    } else if o.vel.len2() > 0.0 {
+    } else {
+        cloak_price(d, o.vel.len2())
+    }
+}
+
+/// The energy a second the game takes for a cloak worn at `speed` (elmos a frame): the moving price only past the speed
+/// the game calls moving (`CLOAK_MOVE_THRESHOLD`, unit_cloak.lua: the root of 0.2), the standing one below it. Any drift
+/// paid the moving price until v1a143, where T2's Commander, nudged while it built, was told 696 a second over 139 looks
+/// and drew 222: its forecast lost 900 a second at one look and had it back at the next
+pub fn cloak_price(d: &Def, speed: f32) -> f32 {
+    if speed * speed > 0.2 {
         d.cloak_cost_moving
     } else {
         d.cloak_cost
+    }
+}
+
+#[cfg(test)]
+mod cloak_tests {
+    use super::*;
+
+    /// A Commander's cloak: 100 a second standing, 1,000 moving
+    fn com() -> Def {
+        Def { can_cloak: true, cloak_cost: 100.0, cloak_cost_moving: 1000.0, ..Default::default() }
+    }
+
+    /// One nudged while it builds pays the standing price (v1a143 T2: 79 of 92 looks told as moving were below the
+    /// game's speed)
+    #[test]
+    fn a_nudged_commander_pays_the_standing_price() {
+        assert_eq!(cloak_price(&com(), 0.0), 100.0);
+        assert_eq!(cloak_price(&com(), 0.3), 100.0);
+    }
+
+    /// The opposite case: one that walks, at its own speed (1.25 elmos a frame), pays the moving price
+    #[test]
+    fn a_walking_commander_pays_the_moving_price() {
+        assert_eq!(cloak_price(&com(), 1.25), 1000.0);
+        assert_eq!(cloak_price(&com(), 0.5), 1000.0);
     }
 }
 
