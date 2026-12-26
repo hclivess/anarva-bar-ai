@@ -7,6 +7,14 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: the list of what went wrong can be read again
+
+v1a165's page said "717 things flagged"; 187 of them were one fault told once a minute, 173 another told once per unit, and
+the same fault came from two gate tools. Flags that say the same of another unit, place or minute are now one row with its
+count, and `/api/flags` keeps every one in `each` (`folded` in tools/live.py; tools/stances.py too): 133 rows. No fault is
+left out and no gate changed. Test: fails on the code before (there was no such function); `LivePage` 32 pass. 133 is
+still long: 78 of the 686 are "issue … ungated", work on our gates and not a fault of the game.
+
 ## 2026-12-26: a warning when the heavier army stays at home
 
 Owner: "work on your observability of the game meanwhile", "you tend to stand passively the whole game".

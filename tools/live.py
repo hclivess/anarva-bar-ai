@@ -1172,7 +1172,7 @@ def dress(run, got, gates=None):
     if was and was[0] == over and was[1] is st:
         return was[2], was[3]
     d = dict(D, **over)
-    F = flags(d) if d.get("status") != "no log" else []
+    F = folded(flags(d), d.get("names") or {}) if d.get("status") != "no log" else []
     mark = hashlib.sha1(repr((st, over)).encode()).hexdigest()[:16]
     _DRESSED[run] = (over, st, d, F, mark)
     return d, F
@@ -3056,6 +3056,31 @@ def gate_rows(run, faults):
     rows.sort(key=lambda r: (order[r["result"]], r["tool"] != "stop", secs(r["when"]), -(r["real"] + r["sim"])))
     return {"rows": rows, "faults": faults, "n_real": sm.get("n_real", 0), "n_sim": sm.get("n_sim", 0),
             "across_at": sm.get("at", 0)}
+
+
+def folded(F, names):
+    """Flags that say the same of another unit, place or minute, as one: how many (`n`), the first of them as its evidence,
+    and every one in `each` ([when, what, evidence]). The same fault told by two gate tools counts once. v1a165, 2026-12-26:
+    717 flags, 187 of them "more than one decision per 50 observations", hid the few faults that cost the game."""
+    unit = re.compile(r"\b(%s)\b(?: ?#\d+)?" % "|".join(sorted(map(re.escape, names), key=len, reverse=True))) if names else None
+    rows, seen = {}, set()
+    for f in F:
+        one = (f.get("when"), f["what"], f.get("evidence"))
+        s = re.sub(r"\(-?\d+, ?-?\d+\)", "(\u2026)", unit.sub("a unit", f["what"]) if unit else f["what"])
+        r = rows.setdefault(re.sub(r"#?\d[\d:.,]*", "\u2026", s), dict(f, what=s, n=0, parts=[], each=[]))
+        if f["part"] not in r["parts"]:
+            r["parts"].append(f["part"])
+        if one not in seen:
+            seen.add(one)
+            r["each"].append(list(one))
+    out = []
+    for key, r in rows.items():
+        whats = {e[1] for e in r["each"]}
+        r.update(n=len(r["each"]), part=", ".join(r.pop("parts")), what=key if len(whats) > 1 else whats.pop())
+        if r["n"] == 1:
+            del r["each"]
+        out.append(r)
+    return out
 
 
 def flags(D):

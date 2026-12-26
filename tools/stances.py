@@ -31,8 +31,8 @@ def main(run):
     end = max([p["t"] for p in P] + [a[0] for a in S["army"]] + [0])
     print(f"{run}: {D.get('result') or ''} game to {mm(end)}")
     print("\nWhat is wrong (/api/flags):")
-    for f in live.flags(D):
-        print(f"  {f['when']:>5} {f['part']:<16} {f['what']}: {f['evidence']}")
+    for f in live.folded(live.flags(D), D.get("names") or {}):
+        print(f"  {f['when']:>5} {f['part']:<16} {f['what']}{' x%d' % f['n'] if f['n'] > 1 else ''}: {f['evidence']}")
     A = S["army"]
     if A:
         tot = spans(A, end)

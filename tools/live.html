@@ -634,7 +634,7 @@ const J=p=>`/api/view/${p}?run=${encodeURIComponent(run)}`;
 const apiLink=(p,t)=>`<a href="${esc(p)}">${esc(t||p.split('?')[0])}</a>`;
 let ALLF=false;
 function wrongView(){const F=D.flags||[],S=ALLF?F:F.slice(0,25);if(!F.length)return `<p class=mut>${D.status==='live'?'Nothing flagged so far.':'Nothing flagged.'}</p>`;
- return (D.swing?`<p>${esc(named(D.swing))}</p>`:'')+`<div class=scroll data-s=flags><table class=grid><tr><th>When</th><th>Part</th><th>What is wrong</th></tr>${S.map(f=>`<tr><td>${stamps(f.when)}</td><td class=mut>${esc(f.part)}</td><td><b>${esc(named(f.what))}</b><small>${esc(named(f.evidence||''))}</small></td></tr>`).join('')}</table></div>`+
+ return (D.swing?`<p>${esc(named(D.swing))}</p>`:'')+`<div class=scroll data-s=flags><table class=grid><tr><th>When</th><th>Part</th><th>What is wrong</th></tr>${S.map(f=>`<tr><td>${stamps(f.when)}</td><td class=mut>${esc(f.part)}</td><td><b>${esc(named(f.what))}</b>${f.n>1?` ${f.n} times, the first:`:''}<small>${esc(named(f.evidence||''))}</small></td></tr>`).join('')}</table></div>`+
   (F.length>25?`<button class=more data-act=allf>${ALLF?'Show the first 25':`Show all ${F.length}`}</button>`:'')+`<p class=nrec>The same list for tools: ${apiLink('/api/flags?run='+encodeURIComponent(run))}</p>`}
 const stamps=w=>{const m=String(w??'').match(/^(\d+:\d\d)$/);return m?tb(secs(m[1])):esc(w??'')};
 // the version this game belongs to: no version is judged on fewer than 4 (owner, 2026-12-17: "yes you should play one

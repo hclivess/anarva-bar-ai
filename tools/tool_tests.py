@@ -746,6 +746,19 @@ class LivePage(unittest.TestCase):
         self.assertEqual([(a[1], a[9]) for a in D["armyd"][-2:]], [("attack", 2), ("defend", 0)])
         self.assertEqual(D["boxes"], {"us": [0, 0, .2, 1], "them": [.8, 0, 1, 1]})
 
+    def test_the_same_fault_is_told_once_with_its_count(self):
+        """v1a165, 2026-12-26: 717 flags on one game. One fault of two units at two places is one row that keeps both; the
+        same fault told by two tools counts once; two different faults stay two; a word like a unit's code is no unit."""
+        def f(part, what, when="1:00"):
+            return {"part": part, "what": what, "evidence": "e", "when": when}
+        got = self.live.folded([f("decision gate", "armpw #12 hit corca at (10, 20)"), f("decision gate", "armham #7 hit corcv at (3, 4)", "2:00"),
+                                f("decision gate", "no Commander"), f("issue gate", "no Commander"), f("army", "the army stood")],
+                               {"armpw": "Pawn", "armham": "Mace", "corca": "x", "corcv": "y"})
+        self.assertEqual([(r["part"], r["what"], r["n"]) for r in got],
+                         [("decision gate", "a unit hit a unit at (\u2026)", 2), ("decision gate, issue gate", "no Commander", 1),
+                          ("army", "the army stood", 1)])
+        self.assertEqual([e[0] for e in got[0]["each"]], ["1:00", "2:00"])
+
     def test_a_heavier_army_at_home_is_told(self):
         """owner, 2026-12-26: "you tend to stand passively the whole game" (v1a165: heavier from 23:00 to 34:00 with none of
         it on their half, and no flag said so). Heavier and over there, or lighter and at home, is not that fault."""
