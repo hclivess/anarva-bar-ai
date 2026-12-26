@@ -7,6 +7,58 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a136 lost at 27:17; a constructor is priced by how long the whole side's lived
+
+**v1a136** (4 Armada, Angel Crossing against 4 Cortex BARb hard_aggressive, f8e519f): **lost**, 41 of 41 4v4s. Same map: v1a133
+22:49, v1a130 20:50, v1a127 18:40. The spectator's report is `docs/spectator/v1a136.md`: lost 109,281 metal, killed 27,619; at
+22:49 it stood at 70,307 / 20,130 against v1a133's 63,645 / 22,502, so it lasted longer and traded no better.
+
+| at | basic extractors ours/theirs | advanced | metal a second | army | static |
+|---|---|---|---|---|---|
+| 4:00 | 13/17 | 0/0 | | 735/1,535 | |
+| 8:00 | 34/28 | 0/0 | | 4,172/5,858 | |
+| 10:00 | | | 73/125 | 6,654/9,398 | 6,207/14,518 |
+| 12:00 | 29/44 | 0/0 | | 9,295/14,498 | |
+| 16:00 | 25/51 | 3/2 | 87/152 | 15,235/23,723 | |
+| 20:00 | 8/58 | 6/6 | 64/179 | 19,653/31,418 | 9,351/54,883 |
+
+What worked: **one** advanced lab for the side (team 1, stood 10:25; three in v1a135), at least 12 advanced constructors given
+to allies, ten extractors upgraded, five of them at an ally's; the old extractor went in the frame the new one stood. Nine
+upgrade frames were lost, and seven of the ten were shot 0:56 to 6:54 after they stood. The lab was never late, so the
+coming-lab fix was hardly tested, and the told list still emptied once (f=16725 to 17100, frame 0.8 up; its cause isn't known).
+
+Largest faults (spectator, they overlap): Commanders and their blasts among our own 25,331; builders 22,070 (106); team 2's
+base fell beside team 1's army 20,788; hunters at least 11,012; extractors not held 9,070 (no defence built after 12:25).
+
+**Fix: a team knew only its own dead builders.** The lab prices a constructor by how long one lives on its jobs
+(`builder_life`), from each team's own record. Over v1a125, 128, 131 and 133 to 136, 59 of 97 constructor orders were priced
+at `life=inf`, 46 of those after allies had lost constructors like it. Every Construction Aircraft of v1a134 (41) and v1a131
+(43) was shot down, mostly by Falcons; v1a134's team 1 bought one at 8:38 at `life=inf`. The seconds worked and the
+deaths are now one record for the side (`team::lived`, `lives_told`, key `Anv_allyFates`), by band and by ground or air as
+before. A side that lost none still reads no end of life, and allies' safe seconds count with their deaths. The test
+`a_team_learns_how_long_its_allies_builders_lived` fails with the sharing taken out.
+
+Not fixed: a flying builder's way counts Falcons only where they were last seen, not as flying to meet it (`way_foes`
+leaves flying foes out, and is skipped for flying builders).
+
+**Hunts by the strength they were told** (`v1a136`): 19,440 metal lost on hunts, 11,775 of it on hunts told 1.0 to 1.2 to 1
+and 4,094 at 1.2 to 1.4; they killed 6,028. v1a133: 4,475 of 8,305 at 1.0 to 1.2. The costliest are fights in our own base.
+
+**Metal lost by 10:00, by class** (metal/units):
+
+| game | fighters | builders | extractors | other buildings |
+|---|---|---|---|---|
+| v1a129 | 4,062/40 | 1,900/19 | | |
+| v1a130 | 3,624/43 | 3,555/26 | 950/19 | 1,671 |
+| v1a131 | 1,985/40 | 2,410/20 | 1,250/25 | |
+| v1a132 | 4,117/42 | 1,250/12 | | |
+| v1a133 | 4,991/56 | 2,815/21 | 1,100/19 | 1,910 |
+| v1a134 | 1,945/48 | 2,655/21 | 950/19 | |
+| v1a135 | 3,650/37 | 1,200/12 | | |
+| v1a136 | 4,515/48 | 2,580/19 | 1,050/21 | 1,751 |
+
+Run: `brain::` tests (369 pass), the comment gate. Not run: the full tests, tool tests, `gate.py`, `perf_check`.
+
 ## 2026-12-26: v1a135 lost at 21:01; a shared lab still going up stays on the allies' list, a frame at an ally's is built on
 
 **v1a135** (4 Legion, Pinewood Derby against 4 Armada BARb hard_aggressive, e849302): **lost**, 40 of 40 4v4s. Same map: v1a132

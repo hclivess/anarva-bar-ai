@@ -6282,6 +6282,11 @@ impl Play {
                 let v = crate::brain::team::walks(self.ally.get(t).copied().unwrap_or(-1));
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
             }
+            // how long our side's builders lived on their jobs
+            "shared" if key.starts_with("Anv_allyFates ") => {
+                let v = crate::brain::team::lives_told(self.ally.get(t).copied().unwrap_or(-1));
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
+            }
             // what raids took of our side's buildings
             "shared" if key.starts_with("Anv_allyRaids ") => {
                 let v = crate::brain::team::raids(self.ally.get(t).copied().unwrap_or(-1));

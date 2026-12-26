@@ -28,6 +28,8 @@ thread_local! {
     static TRIPS: std::cell::RefCell<Vec<SpotTrip>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what each side's builders walked and lost on the way (`walks`): one entry a side for the ground, one for the air
     static WALKS: std::cell::RefCell<Vec<Walks>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// how long each side's builders lived on their jobs (`Fates`): ally, the record of all its teams
+    static FATES: std::cell::RefCell<Vec<(i32, Fates)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what raids took of each team's buildings (`est::hold::Raids::sums`): ally, team, the sums
     static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// where each team's fighters stand, as last told: (ally, team, frame, kind/x/z/count of each clump in a row)
@@ -395,6 +397,26 @@ pub fn walks(ally: i32) -> Vec<f64> {
     })
 }
 
+/// A builder of the side was `secs` on a job `job` of the way out, and died at `fell` of it when it did
+fn lived(ally: i32, air: bool, job: f32, secs: f32, fell: Option<f32>) {
+    FATES.with(|f| {
+        let mut f = f.borrow_mut();
+        let i = f.iter().position(|x| x.0 == ally).unwrap_or_else(|| {
+            f.push((ally, Fates::default()));
+            f.len() - 1
+        });
+        f[i].1.worked(air, job, secs);
+        if let Some(out) = fell {
+            f[i].1.fell(air, out);
+        }
+    });
+}
+
+/// How long the whole side's builders lived this game, as `Fates::read` takes it: nothing while none has worked
+pub fn lives_told(ally: i32) -> Vec<f64> {
+    FATES.with(|f| f.borrow().iter().find(|x| x.0 == ally).map(|x| x.1.told()).unwrap_or_default())
+}
+
 /// Team `team`'s sums of what raids took of its buildings, in the place of the last ones it told
 pub fn raids_are(ally: i32, team: i32, sums: [f64; 4]) {
     RAIDS.with(|r| {
@@ -586,7 +608,7 @@ fn along(from: f32, to: f32) -> impl Iterator<Item = f32> {
 /// How many bands the way from our start to theirs is counted in (`Fates`, `WayDeaths`): how fine the record is, not what is decided
 const BANDS: usize = 20;
 
-/// What became of our builders by how far out they worked: the seconds they spent on jobs in each band of the way from our
+/// What became of our side's builders by how far out they worked: the seconds they spent on jobs in each band of the way from our
 /// start to theirs, and the deaths in it, on the ground ([0]) and in the air ([1]). One life for the whole map priced an
 /// upgrade inside our base like a trip to the front: over v1a110 to v1a114 to 15:00 a builder died once in 350 s on jobs in
 /// the nearest .30 of the way and once in 85 s beyond .45, and v1a114's T0 read its home upgrade (208,2216) at 1,414 at
@@ -607,6 +629,22 @@ impl Fates {
     /// the jobs in it deadly too (owner's game 2026-12-19: Construction Aircraft made on under three of their Fighters)
     pub fn fell(&mut self, air: bool, out: f32) {
         self.died[air as usize][band(out)] += 1.0;
+    }
+
+    /// The record as one row of numbers, for the other teams: seconds and deaths of each band, ground and then air
+    fn told(&self) -> Vec<f64> {
+        self.secs.iter().chain(&self.died).flatten().map(|&x| x as f64).collect()
+    }
+
+    /// The record `told` by the side; a row of another length (none told yet) is an empty one
+    pub fn read(told: &[f64]) -> Fates {
+        let mut f = Fates::default();
+        if told.len() == 4 * BANDS {
+            for (x, &t) in f.secs.iter_mut().chain(&mut f.died).flatten().zip(told) {
+                *x = t as f32;
+            }
+        }
+        f
     }
 
     /// How long a builder lives on jobs `out` of the way, in seconds: the time spent no farther out than that over the
@@ -650,6 +688,7 @@ pub fn forget() {
     HUNTS.with(|h| h.borrow_mut().clear());
     TRIPS.with(|t| t.borrow_mut().clear());
     WALKS.with(|w| w.borrow_mut().clear());
+    FATES.with(|f| f.borrow_mut().clear());
     RAIDS.with(|r| r.borrow_mut().clear());
     FIGHTERS.with(|r| r.borrow_mut().clear());
     FREE.with(|r| r.borrow_mut().clear());
@@ -1147,6 +1186,13 @@ impl Brain {
             crate::tape::shared(g.id, &format!("Anv_allyWalks {ally}"), || walks(ally))
         };
         self.way_deaths = way_deaths(&v);
+        // and how long they lived on their jobs, of all four teams' builders too. With each team's own dead only, 46 of
+        // the 97 constructors ordered in v1a125, 128, 131 and 133 to 136 were priced as never dying after allies had lost
+        // theirs: v1a134's T1 bought a Construction Aircraft at 8:38 at `life=inf`, six of T2's shot down by then
+        self.fates = Fates::read(&{
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyFates {ally}"), || lives_told(ally))
+        });
         // and how often raids take the side's buildings, learned from all four teams' together the same way
         self.raids.side = {
             let _reader = crate::cause::Reader::new();
@@ -1289,10 +1335,7 @@ impl Brain {
         let gone = (g.frame - from) as f32 / FPS;
         // the whole job, walk and work, for how long a new constructor would live on one like it (`builder_life`)
         let (job_out, fell_out) = (self.out_of(&to), self.out_of(&at));
-        self.fates.worked(air, job_out, gone);
-        if dead {
-            self.fates.fell(air, fell_out);
-        }
+        lived(g.ally, air, job_out, gone, dead.then_some(fell_out));
         let died = dead && at.d2(&to) > reach;
         let took = if died { gone } else { gone.min(secs) };
         // as far as it came by its walk's own time
@@ -1310,7 +1353,7 @@ impl Brain {
         ours / (ours + theirs).max(f32::EPSILON)
     }
 
-    /// How long a builder like `d` lives on a job at `p`, by what became of ours no farther out than that (`Fates`)
+    /// How long a builder like `d` lives on a job at `p`, by what became of the side's no farther out than that (`Fates`)
     pub fn builder_life(&self, d: &crate::defs::Def, p: &Vec3) -> f32 {
         self.fates.life(d.flies, self.out_of(p))
     }
@@ -1462,6 +1505,26 @@ mod team_tests {
         // and more deaths at home shorten life there again
         f.fell(false, 0.1);
         assert_eq!(f.life(false, 0.1), 350.0);
+    }
+
+    /// v1a134: T2 had lost its Construction Aircraft to Falcons when T1 bought one as if it never died. A side's teams
+    /// learn from each other's dead and from each other's safe hours; the other side's and the ground's stay apart, and
+    /// while nobody has lost one, one still lives without end
+    #[test]
+    fn a_team_learns_how_long_its_allies_builders_lived() {
+        forget();
+        let life = |ally, air| Fates::read(&lives_told(ally)).life(air, 0.3);
+        assert_eq!(life(0, true), f32::INFINITY, "nothing told yet");
+        lived(0, true, 0.2, 300.0, None);
+        assert_eq!(life(0, true), f32::INFINITY, "none has died");
+        lived(0, true, 0.2, 100.0, Some(0.2));
+        assert_eq!(life(0, true), 400.0);
+        lived(0, true, 0.2, 200.0, None);
+        assert_eq!(life(0, true), 600.0, "an ally's safe seconds count too");
+        assert_eq!(life(0, false), f32::INFINITY, "none died on the ground");
+        assert_eq!(life(1, true), f32::INFINITY, "the other side's");
+        forget();
+        assert_eq!(life(0, true), f32::INFINITY, "a new game");
     }
 
     /// v1a121 T3 from 10:18: its labs fell and it looked for a new one on that ground only. A team with a lab, or one that

@@ -943,7 +943,7 @@ pub struct Brain {
     pub ally_towers: Vec<(Vec3, i32)>,
     /// how deadly the way is for our side's builders, by where it leads: on the ground, in the air (`read_walks`)
     pub way_deaths: [team::WayDeaths; 2],
-    /// how long our builders lived on their jobs, by how far out those were (`builder_life`)
+    /// how long our side's builders lived on their jobs, by how far out those were (`builder_life`, `read_walks`)
     pub fates: team::Fates,
     /// how often raids take our buildings, against the fight each was told (`Raids::stands`)
     pub raids: est::hold::Raids,
