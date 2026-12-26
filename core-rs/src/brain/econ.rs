@@ -37,6 +37,12 @@ pub(crate) fn raid_comes(reach: f32, busy: f32, life: f32, there: bool) -> f32 {
     1.0 - (-(busy - reach).max(0.0) / life).exp()
 }
 
+/// Whether a place `far` off can still be reached alive: walked straight at `speed` it is there before the `t_die` seconds
+/// left are over. The least the walk can take, so what fails here fails the walk itself, and is not worth asking for
+pub(crate) fn in_time(far: f32, speed: f32, t_die: f32) -> bool {
+    far < speed * t_die
+}
+
 /// The chance that what we put up stands: a raider we see comes to it with chance `came` (`Brain::threat_came`) and is the
 /// fight we win `fight` of, and where that one does not come it stands as often as raids not seen leave it (`else_stands`,
 /// `Raids::stands`). That a raider could be there was read as its being there: over v1a134 to v1a137 (four real 4v4s) 895
@@ -1763,7 +1769,15 @@ mod stood_tests {
 
 #[cfg(test)]
 mod frame_tests {
-    use super::{frame_deal, raid_comes, stands_if_met};
+    use super::{frame_deal, in_time, raid_comes, stands_if_met};
+
+    /// v1a144's T1 Commander, 83 s before its death: an ally's fighters 23 s off with 40 s left are cover; v1a147's T0, 4 s
+    /// left, has none in those 10 s off, and doesn't run for them
+    #[test]
+    fn an_allys_fighters_are_cover_only_in_time() {
+        assert!(in_time(23.0 * 37.0, 37.0, 40.0));
+        assert!(!in_time(10.0 * 37.0, 37.0, 4.3));
+    }
 
     // v1a134-v1a137: a frame no one of ours holds, a raider seen that comes one time in two: it stands half the time, not
     // never. The opposites: theirs at the site (rs088, a lab frame beside a Grunt) is the fight in full, and one that never
@@ -8957,6 +8971,16 @@ impl Brain {
                     .chain(heard.iter().map(|h| h.1))
                     .filter(|r| *r > 0.0)
                     .fold(f32::INFINITY, f32::min);
+                // our allies' fighters are cover for the commander as ours are, those it can reach alive (`in_time`). Only ours
+                // and home were weighed: of 16 Commanders lost in v1a142, 144, 145 and 147, on `stay` in most of their last
+                // looks, 7 had an ally's fighters out of fire within reach and none of ours, 40-85 s before
+                // they fell and with 2,900-3,700 hp
+                let mates: Vec<(Vec3, &Def, f32)> = if d.commander && ends {
+                    let near = self.ally_clumps.iter().filter(|c| in_time(c.0.d2(&o.pos), d.speed, t_die));
+                    near.filter_map(|&(p, k, n)| self.def(k).map(|kd| (p, kd, n as f32))).collect()
+                } else {
+                    Vec::new()
+                };
                 // a place ends a chase only once what stands there kills the chasers: our fighters whose reach covers it,
                 // each chaser in turn, and never past the time it takes them to kill us. Home was read as ending it
                 // whatever stood there, and the commander, at (2524,1381) with home at (2530,1374) and nothing of ours
@@ -8981,8 +9005,14 @@ impl Brain {
                             })
                             .map(|ud| self.defs.dps(ud, ed))
                             .sum();
+                        // - and our allies' fighters whose reach covers it, as ours
+                        let theirs: f32 = mates
+                            .iter()
+                            .filter(|(at, ud, _)| at.d2(p) <= ud.range_ground)
+                            .map(|(_, ud, n)| self.defs.dps(ud, ed) * n)
+                            .sum();
                         let ehp = self.world.enemy_hp(e, ed);
-                        t += ehp / ours.max(f32::EPSILON);
+                        t += ehp / (ours + theirs).max(f32::EPSILON);
                     }
                     t.min(t_die)
                 };
@@ -9083,6 +9113,7 @@ impl Brain {
                     .then(|| (self.home, price(&self.home, false)));
                 let mut cands: Vec<(Vec3, (f32, f32))> = army
                     .iter()
+                    .chain(mates.iter().map(|m| &m.0))
                     .chain(std::iter::once(&self.home))
                     .filter(|p| !shot(p))
                     .map(|p| (*p, price(p, true)))

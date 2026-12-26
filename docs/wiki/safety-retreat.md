@@ -13,7 +13,8 @@ econ.rs:4644).
 fleeing rule is FUCKED", choosing "retreat to cover"): a builder that neither fights nor stays for its work leaves only to
 **cover** - the nearest of our fighters or towers (army members and armed buildings) whose fire reaches the place - and
 only when it gets there alive (`t_go` short of `t_die`). With no such cover it stays at its work (the 2026-12-10 rule:
-never run anywhere). The commander keeps its own rule. The leave line carries `to_cover=1 t_go=`, and the `flee` gate
+never run anywhere). The commander keeps its own rule; its cover is our fighters, home, and our allies' fighters it can
+reach alive (`in_time`, 2026-12-26). The leave line carries `to_cover=1 t_go=`, and the `flee` gate
 passes only those.
 
 Why: rs065 (the commander stood 18 s on a lab while one Grunt took it from 3724 hp to 0); rs061 (a Leveler killed it at

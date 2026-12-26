@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: an ally's fighters are cover for the Commander; v1a148 lost at 21:28
+
+**v1a148** (Angel Crossing 1.5.1, 4 Armada v 4 Cortex BARb hard_aggressive, code 93c74b0): LOST. Commanders fell T3 8:47, T2 11:51, T1 20:56, T0 21:28. The hunt claim (93c74b0) against v1a147, median time a raider was kept:
+0-8 min 20 s (was 10 s; n 66 and 357), 8-16 10 s (10), 16-18 10 s (9), 18-20 4 s (5), 20+ 6 s (9). It acts early only, on another map and with fewer hunts, so one game proves nothing yet; after 8:00 it does not hold.
+Allies told to the line against their bodies (medians, still the old rule): 5-10 1,273/471, 10-15 2,509/161, 15+ 4,609/75, and in 30 of 37 choices none of them was going there.
+
+**The Commander under fire.** In v1a142, 144, 145 and 147 all 16 Commanders stood 32-90 s between the first heavy fire (2,500-3,700 hp) and death; 1,032 of 1,232 looks in their last 90 s said `stay`. By the best cover listed: 530 failed on time and fire, 269 on fire
+alone, 97 on time alone, 93 on neither, 43 had none weighed. Only the team's own fighters and home were weighed. By the unit history (958 stays under fire; cover = a fighter with no enemy fighter within 800, straight-line walk
+inside `t_die`): own in time 52, an ally's 144, only an ally's 101; in 7 of 16 deaths an ally's was the only one, 40-85 s before it, at 2,900-3,700 hp.
+**Now** allied fighters it can reach alive (`in_time`) are weighed as cover, and what they kill of the chasers counts. The rule that it leaves only to cover it reaches alive is unchanged. Commander only; builders as before.
+Test `an_allys_fighters_are_cover_only_in_time`, failing with the time rule always true and always false; it does not cover the wiring. For that v1a144's T1 was replayed to 16:12: from 14:43 35 looks leave (played: 2), 62 stay (94);
+part of it can come from other changes since. A replay's foes don't react, so it says nothing of survival.
+**Still open:** 9 of 16 had no cover in time at all: it stands too far forward or its base has fallen. Not run: whole test set, gate.py, perf_check.
+
 ## 2026-12-26: the front line counts only on allies who are free to come
 
 **v1a147's report** ([notes](docs/spectator/v1a147.md)): the foes told at a stretch are now right (mean 2,143 told, 2,157 came; within half to twice 65%, was 16% in v1a144), refusals 49 of 185 (was 166 of 209), and the line was
