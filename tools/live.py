@@ -843,6 +843,40 @@ def coverage(run, pts, sd):
     return bool(got)
 
 
+def forward(run, pts, sd, starts):
+    """`fwd` of each side at every chart point: the share of its army's metal (finished armed units that move, no builders)
+    on the other side's half, nearer the middle of their starts than of its own. v1a165, 2026-12-26 (Salt Reef): from
+    23:00 to 34:00 our army was the heavier one with none of it past the middle, and more than half of theirs was. Whether
+    units stand or walk doesn't tell it: over a whole minute ours stood no more than theirs (11% and 12%), they walked
+    back and forth at home."""
+    H, F = history(run), deffacts()
+    at = {k: [starts[t] for t in v["teams"] if t in starts] for k, v in sd.items()}
+    if not H["src"] or not F or not (at.get("us") and at.get("them")):
+        return False
+    mid = {k: (sum(p[0] for p in ps) / len(ps), sum(p[1] for p in ps) / len(ps)) for k, ps in at.items()}
+    side = {t: k for k, v in sd.items() for t in v["teams"]}
+    # flags of a kind: 1 moves, 2 armed, 8 builds
+    ks = [(side.get(k[0]), (F.get(k[1]) or {}).get("cost") or 0) if k[3] & 11 == 3 else (None, 0) for k in H["kinds"]]
+
+    def share(i):
+        got = {k: [0, 0] for k in mid}
+        for k, x, z, _hp, built in H["snaps"][i]:
+            sk, m = ks[k]
+            if sk in got and built >= 100:
+                got[sk][0] += m
+                other = mid["them" if sk == "us" else "us"]
+                if math.dist((x, z), other) < math.dist((x, z), mid[sk]):
+                    got[sk][1] += m
+        return {k: {"fwd": round(100 * a / m, 1)} for k, (m, a) in got.items() if m}
+
+    got = per_snap(run, "fwd", H, share, pts)
+    for f, sv in got.items():
+        for sk, v in sv.items():
+            if sk in pts.get(f, {}):
+                pts[f][sk].update(v)
+    return bool(got)
+
+
 def derive(rows):
     """Each side's stats read from others, per chart point: energy per metal of income, the build power in use (the
     average between two points from the summed seconds, else the reading at the point) and its share of what stands."""
@@ -1252,6 +1286,8 @@ def _data(run):
     starts = {int(t): (int(x), int(z)) for t, x, z in text.all(r"\[HARNESS\] start team=(\d+) x=(\d+) z=(\d+)", "HARNESS")}
     if of:  # Gaia and any team outside the two sides
         starts = {t: v for t, v in starts.items() if t in of}
+    if forward(run, pts, sd, starts):
+        statsrc["fwd"] = "unit history x the sides' starts"
     checks = [c for c, in text.all(r"\[ANV-CHECK\] (t=\d+m[^\n]*)", "ANV-CHECK")[-5:]]
     army = [a[:240] for a, in text.all(r"\[ANV-ARMY\] ([^\n]*)", "ANV-ARMY")[-8:]]
     head = ""
@@ -3043,6 +3079,16 @@ def flags(D):
                 best = (v, u)
         return best
 
+    # the heavier army stayed at home (owner, 2026-12-26: "you tend to stand passively the whole game"): over the points where
+    # ours was at least a fifth heavier (as watch.py counts it), less of it was on their half than of theirs on ours
+    H = [p for p in P if (p.get("us") or {}).get("fwd") is not None and (p.get("them") or {}).get("fwd") is not None
+         and p["us"].get("army", 0) >= 1.2 * p["them"].get("army", 0) > 0]
+    if H:
+        ours, theirs = (sum(p[k]["fwd"] for p in H) / len(H) for k in ("us", "them"))
+        if ours < theirs:
+            out.append({"part": "army", "what": "the heavier army stayed at home",
+                        "evidence": f"at least a fifth heavier for {len(H) * STEP / 1800:.0f} minutes, {ours:.0f}% of it on "
+                                    f"their half; {theirs:.0f}% of theirs was on ours", "when": mm(H[0]["t"])})
     # nothing repaired while build power stood unused: the Comet Catcher 1v1 winners repair their towers, Solars and
     # constructors (ea25036b's commander, 18a2046b's Construction Vehicles in the fight at 11-12:00; runs/replays_deep.db
     # `d_cmd` REPAIR); v1a22 repaired 0 hp with 63% of its build power unused (`repair_pick`, econ.rs)

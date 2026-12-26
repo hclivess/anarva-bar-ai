@@ -181,7 +181,10 @@ metal or energy, any minute the army decided anew (stance or target, an `[ANV-AR
 its looks or more (stance thrash), any look whose guard posts held more units than the body (`stances.post_hold`), nothing repaired while build power stood unused (`totals.rep_hp` 0, `bp_used_s` under `bp_s`), the start search over a second before frame 0 (`plan.ms`, from `[ANV-START] ms`; `start_all` holds the other parts), any part of our work more than once a frame (2,160 calls a game minute) and all parts together over 35,000 a game minute (`busy`: minute, busiest part, its calls, its ms, all parts' calls; from `[ANV-TIME] jobs`, the engine's questions too; drawn as
 *Busiest part* and *All parts*), and every issue topic below every same-map 1v1 winner at 5, 10 or 15 minutes; none where the map has no such winner), `/api/view/<key>`
 (one key of `data.json`, dotted to reach inside one: `stances.raids`; `?at=m:ss` cuts its time rows there), `/api/text/<tool>` (an overview tool's kept text;
-`?fresh=1` runs a Python one again) and `/api/log/<TAG>`. The page shows the flags as *What is wrong*.
+`?fresh=1` runs a Python one again) and `/api/log/<TAG>`. The page shows the flags as *What is wrong*. *Army on the other
+half* (`fwd` of each side in the chart points) is the share of a side's fighters' metal, builders left out, that is nearer the
+middle of the other side's starts than of its own; the flag "the heavier army stayed at home" tells the minutes ours was at
+least a fifth heavier with less of it over there than of theirs on our half.
 `/icons.json` is the icon and size of every unit kind, and `/icon/<file>` one picture, both read from the installed game's own
 package (`icons()`, `gamedata/icontypes.lua`); with no game installed the map draws dots in the side's color.
 `/api/view/version` is the version the game belongs to and every game it played (`version()`): in memory the build, read from the folder's name (`seed_<version>_<seed>` or `<version>_<seed>`), with every other version that played the same seeds and how many; in real games the commit in `code.json`. A version with fewer than 4 finished games, or compared with another over fewer than 4 shared seeds, is a flag (`version`): no version is judged on fewer than 4 games (owner, 2026-12-17). The page shows it in *Gates and version*.

@@ -746,6 +746,28 @@ class LivePage(unittest.TestCase):
         self.assertEqual([(a[1], a[9]) for a in D["armyd"][-2:]], [("attack", 2), ("defend", 0)])
         self.assertEqual(D["boxes"], {"us": [0, 0, .2, 1], "them": [.8, 0, 1, 1]})
 
+    def test_a_heavier_army_at_home_is_told(self):
+        """owner, 2026-12-26: "you tend to stand passively the whole game" (v1a165: heavier from 23:00 to 34:00 with none of
+        it on their half, and no flag said so). Heavier and over there, or lighter and at home, is not that fault."""
+        def told(us, them, ours, theirs):
+            pts = [{"t": t, "us": {"army": us, "fwd": ours}, "them": {"army": them, "fwd": theirs}} for t in (600, 610, 620)]
+            return [f["when"] for f in self.live.flags({"pts": pts}) if f["what"] == "the heavier army stayed at home"]
+        self.assertEqual(told(1300, 1000, 0.0, 55.0), ["10:00"])
+        self.assertEqual(told(1300, 1000, 60.0, 5.0), [])
+        self.assertEqual(told(1000, 1300, 0.0, 55.0), [])
+
+    def test_the_share_of_an_army_past_the_middle(self):
+        """Counted by metal, over finished fighters only: a tower, a constructor or a frame past the middle is no army there"""
+        self.facts()
+        kinds = [(0, "corak", "", 3), (1, "corak", "", 3), (0, "legcom", "", 11), (0, "legmex", "", 0)]
+        snap = [(0, 100, 0, 100, 100), (0, 900, 0, 100, 100), (0, 950, 0, 100, 40), (2, 900, 0, 100, 100),
+                (3, 900, 0, 100, 100), (1, 800, 0, 100, 100)]
+        self.swap("history", lambda run: {"src": "x", "kinds": kinds, "snaps": [snap], "frames": [300]})
+        pts = {300: {"us": {}, "them": {}}}
+        sd = {"us": {"teams": [0]}, "them": {"teams": [1]}}
+        self.assertTrue(self.live.forward(self.play("forward"), pts, sd, {0: (0, 0), 1: (1000, 0)}))
+        self.assertEqual((pts[300]["us"]["fwd"], pts[300]["them"]["fwd"]), (50.0, 0.0))
+
     def test_a_stockpiled_missile_covers_no_ground(self):
         """v1a164, 2026-12-26: an anti-nuke's missile, 72,000 far, made its side hold the whole map. The weapon fired from a
         stock is left out; the same unit's gun, and a unit without a stock, keep their range."""

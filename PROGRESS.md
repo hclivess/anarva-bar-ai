@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a warning when the heavier army stays at home
+
+Owner: "work on your observability of the game meanwhile", "you tend to stand passively the whole game".
+
+- **Disproved first: "our units stand still more than theirs".** Fighters' metal that had not moved 64 in a whole minute, in
+  v1a165 at 23-28:00: ours 11%, theirs 12%; at 29-34:00 7% and 11%. (The 42% against 22% told for 28:00 is one look of 2 s.)
+  Ours walk about 1,240 a minute and get 600 from where they were; theirs walk 2,260 and get 1,490.
+- **What tells the sides apart is where the army is.** Ours never leaves its half: v1a165 0-1% of its metal past the middle
+  from 5:00 to the end, theirs 44-71% from 11:00; v1a164 0-10% against 14-86%.
+- New on the page and in the API: *Army on the other half* (`fwd`), a row, a chart, and the flag "the heavier army stayed at
+  home". v1a165: at least a fifth heavier for 19 minutes with 1% of it over there, 50% of theirs on our half; v1a164: 24
+  minutes, 1% against 31%. The 1v1 we won (v1a161) gives no flag: 26-77% of ours was over there in its second half.
+- Tests: both new ones fail on the code before; `LivePage` 31 pass. Not run: the whole tool tests, `gate.py`.
+
 ## 2026-12-26: the live map shows where both sides go, what they lost and how they start
 
 Owner: "also this is lackluster as fuck: Losses / Our orders / Starts" and "work on your observability of the game meanwhile".
