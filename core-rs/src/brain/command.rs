@@ -315,6 +315,28 @@ impl Brain {
         Ok((s, (pace < (power - helped).max(own).min(power)).then_some(pace)))
     }
 
+    /// The side's one energy decision (`e_decide`) for builder `u` of `b` putting up `d`, `from` seconds from now and in
+    /// `secs` at full pace: its seconds, and the builder's power if it has to be on low for it (`frame_pace`), or what it is
+    /// short of. Asked at full pace only, a team without a lab was refused every one for a few energy, for minutes: v1a119
+    /// T3 had none from 16:43 to the end at 41:49, 78 of its 97 looks held by energy alone, a Vehicle Plant typically 23
+    /// short, with 547 of 550 metal in store; v1a118 T3 38 of 78 looks, v1a120 T1 10 of 12.
+    /// Only while it has no lab (`labless`): asked so for every lab, v1a118's T3 put an Advanced Vehicle Plant up at 5:14
+    /// beside the ally's of 3:31 (replayed)
+    pub(crate) fn e_frame(&self, g: &Game, u: i32, b: &crate::defs::Def, d: &crate::defs::Def, (from, secs): (f32, f32), book: bool) -> Result<(f32, Option<f32>), (usize, f32)> {
+        let ask = |s: f32, book: bool| self.e_decide(g, u, d.id, from, 0.0, s, d.cost_e, self.e_stands(g, d), book);
+        let (s, slower) = frame_pace(d.factory && self.labless(), d.build_time, secs, b.build_speed, self.h, book, |s| ask(s, false))?;
+        // (booked at the pace it was found payable at, so every later draw of the round counts that one)
+        match book.then(|| ask(s, true)).flatten() {
+            Some(short) => Err(short),
+            None => Ok((s, slower)),
+        }
+    }
+
+    /// Whether the team has no lab, not even one begun
+    pub(crate) fn labless(&self) -> bool {
+        !self.world.own.values().any(|o| self.def(o.def).is_some_and(|d| d.factory && !d.mobile))
+    }
+
     /// The build power on lab `lab` that the high/low switch can hold back: the builders helping it on a job of command's
     /// (`priorities`). A Construction Turret is never switched, so its draw stays counted in full: four of them beside a
     /// Bot Lab at 110 energy a second made it 700, and the store ran out at 12:46 (sim es10 f=22500)
@@ -351,7 +373,11 @@ impl Brain {
     pub fn priorities(&mut self, g: &mut Game) {
         self.prio_due = None;
         self.low.retain(|u| self.world.own.contains_key(u));
-        self.paced.retain(|u, _| self.world.own.contains_key(u));
+        // (a builder's pace is its lab frame's: with other work it is at its full power again, `e_frame`)
+        let mut paced = std::mem::take(&mut self.paced);
+        let lab = |def: i32| self.def(def).is_some_and(|d| d.factory);
+        paced.retain(|u, _| self.world.own.get(u).is_some_and(|o| lab(o.def) || matches!(o.job, Job::Build { def, .. } if lab(def))));
+        self.paced = paced;
         let h = self.h.max(1.0 / FPS);
         let budget = [
             g.income(g.res_m) + g.current(g.res_m) / h,
@@ -729,7 +755,7 @@ impl Brain {
                     self.def(j.def).is_some_and(|d| {
                         let walk = self.walk_own(b, at, j.pos, b.build_distance);
                         let secs = self.frame_secs(b, d, j.pos);
-                        self.e_decide(g, u, d.id, walk, 0.0, secs, d.cost_e, self.e_stands(g, d), false).is_none()
+                        self.e_frame(g, u, b, d, (walk, secs), false).is_ok()
                     })
                 });
             }
@@ -922,6 +948,22 @@ fn paid_secs(fast: f32, slow: f32, best: bool, mut short: impl FnMut(f32) -> Opt
     Ok(yes)
 }
 
+/// The seconds a builder's frame of `build` build time takes that the energy pays (`Brain::e_frame`), and the builder's power
+/// where that is less than its `own`, for which it goes on low (`Brain::paced`). `fast` is its full pace, the turrets that
+/// join it unasked in it: they are never switched, so they set the slowest pace (`slowest`).
+/// Only the lab of a team without one (`lab`) is built slower: such a team makes nothing at all, and waiting for the last few energy cost
+/// v1a119's T3 25 minutes. Anything else short of energy waits as before, for a producer first
+fn frame_pace(lab: bool, build: f32, fast: f32, own: f32, h: f32, best: bool, mut short: impl FnMut(f32) -> Option<(usize, f32)>) -> Result<(f32, Option<f32>), (usize, f32)> {
+    if !lab {
+        return short(fast).map_or(Ok((fast, None)), Err);
+    }
+    let power = build / fast.max(f32::EPSILON);
+    let s = paid_secs(fast, slowest(build, power, 0.0, own, h), best, short)?;
+    // (what the turrets on it give is not the builder's to slow)
+    let pace = (build / s.max(f32::EPSILON) - (power - own).max(0.0)).max(0.0);
+    Ok((s, (s > fast).then_some(pace)))
+}
+
 /// The energy a second that running work gives up over the `secs` from `from` on to a unit worth `worth` per metal: of each
 /// (its worth, its draw a second, the energy it still takes), that of the ones worth less, and no more than each has left
 /// by then (`Brain::e_unit`)
@@ -1094,6 +1136,37 @@ mod high_low_tests {
         // and what is built of metal alone runs beside it while the metal pays both
         let both = [(MOHO, false, 4.0), ([5.0, 0.0], false, 1.0), (MEX, false, 0.5)];
         assert_eq!(high_low(&both, [20.0, 100.0]).0, [false, false, true]);
+    }
+}
+
+#[cfg(test)]
+mod frame_pace_tests {
+    use super::frame_pace;
+
+    /// What a Vehicle Plant (1,550 energy) lacks built over `secs` on `inc` spare a second and `sto` in store
+    fn lacks(secs: f32, inc: f32, sto: f32) -> Option<(usize, f32)> {
+        let short = 1550.0 - inc * secs - sto;
+        (short > 0.0).then_some((secs as usize, short))
+    }
+
+    /// A Construction Vehicle (90 power) puts up a Vehicle Plant (5,700 build time) in 63 s; 23 energy short at that pace it
+    /// builds slower, on low, and is not refused for 25 minutes (v1a119 T3)
+    #[test]
+    fn a_lab_a_little_short_is_built_slower() {
+        let fast = 5700.0 / 90.0;
+        let (s, pace) = frame_pace(true, 5700.0, fast, 90.0, 480.0, true, |s| lacks(s, 20.0, 260.0)).unwrap();
+        assert!(s > fast && s < fast + 3.0, "the fastest pace paid: {s}");
+        assert!(pace.is_some_and(|p| p < 90.0 && p > 85.0), "{pace:?}");
+    }
+
+    /// One the energy pays is not slowed; on an empty store with nothing to spare a lab is still refused, so the Solars come
+    /// first (sim dbgw f=1036, the stalls of ym3 and zj1); and what is no lab waits as before
+    #[test]
+    fn a_real_shortage_and_other_buildings_wait() {
+        let fast = 5700.0 / 90.0;
+        assert_eq!(frame_pace(true, 5700.0, fast, 90.0, 480.0, true, |s| lacks(s, 30.0, 0.0)), Ok((fast, None)));
+        assert!(frame_pace(true, 5700.0, fast, 90.0, 480.0, true, |s| lacks(s, -5.0, 0.0)).is_err());
+        assert!(frame_pace(false, 5700.0, fast, 90.0, 480.0, true, |s| lacks(s, 20.0, 260.0)).is_err());
     }
 }
 

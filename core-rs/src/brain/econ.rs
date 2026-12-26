@@ -2823,13 +2823,15 @@ impl Brain {
                 None
             }
         };
+        // (a builder on low for its lab's energy draws at the pace it was given: `e_frame`)
+        let pace = |u: i32, power: f32| self.paced.get(&u).map_or(power, |p| p.min(power));
         for o in self.world.own.values().filter(|o| o.done) {
             let (Some(d), Some(job)) = (self.def(o.def), jobs.get(&o.id)) else {
                 continue;
             };
             match job {
                 Job::Build { def, pos } => {
-                    *bp_on.entry((*def, pos.x as i32, pos.z as i32)).or_default() += d.build_speed;
+                    *bp_on.entry((*def, pos.x as i32, pos.z as i32)).or_default() += pace(o.id, d.build_speed);
                 }
                 Job::Assist(t) => {
                     if let Some((_, Some(k), _, _)) = helps(*t) {
@@ -3041,7 +3043,7 @@ impl Brain {
                 .unwrap_or(d.build_speed)
                 .max(f32::EPSILON);
             ix.insert(o.id, flows.len());
-            let mut f = super::sim::Flow { rank: o.born as f32, who: Self::who(d), ..self.job_flow(g, d.build_speed, bp, b, pos, start, done_part) };
+            let mut f = super::sim::Flow { rank: o.born as f32, who: Self::who(d), ..self.job_flow(g, pace(o.id, d.build_speed), bp, b, pos, start, done_part) };
             if !given.insert((def, pos.x as i32, pos.z as i32)) {
                 (f.gives_m, f.gives_e, f.then_m, f.then_e, f.sto_m, f.sto_e) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
             }
@@ -4584,7 +4586,7 @@ impl Brain {
             let walk = self.walk_own(b, at, j.pos, b.build_distance);
             let secs = self.frame_secs(b, d, j.pos);
             // asked of the side's one energy decision (`e_decide`), from the second its builder gets there
-            self.e_decide(g, bid, d.id, walk, 0.0, secs, d.cost_e, self.e_stands(g, d), false)
+            self.e_frame(g, bid, b, d, (walk, secs), false).err()
         });
         let class = self.eco_class(g, &eco);
         // the state its forecast had for now: the same test on the stores it foresaw at this second
@@ -5846,7 +5848,7 @@ impl Brain {
                 .iter()
                 .filter_map(|&i| self.def(i))
                 .filter(|d| tier(d) == next && d.cost_m == our_lab)
-                .find_map(|d| self.e_decide(g, bid, d.id, 0.0, 0.0, d.build_time / b.build_speed.max(f32::EPSILON), d.cost_e, self.e_stands(g, d), false));
+                .find_map(|d| self.e_frame(g, bid, b, d, (0.0, d.build_time / b.build_speed.max(f32::EPSILON)), false).err());
             // - but a lab the energy alone holds back, while its metal is paid and the tier is due, is decided
             // with the energy producers that pay it: the builders' job list keeps it behind one (`e_late`), and the order
             // search puts the producer first, as a player puts up energy for the lab. Held out of the decision, every
@@ -5932,7 +5934,7 @@ impl Brain {
         // Without it, short of both at 0:10, the commander planned 77 Solars and extractors and worked them alone to
         // 4:38, no lab before 5:00 (sim m1v1g), where the same-map winners' lab stood at 56-71 s. The plan search weighs
         // it against the rest (at 0:00 it put a Solar before it)
-        let no_lab = !self.world.own.values().any(|o| self.def(o.def).is_some_and(|d| d.factory && !d.mobile));
+        let no_lab = self.labless();
         let labs = || if no_lab { pick(&|d: &Def| d.factory && !d.mobile && tier(d) <= ours.max(1.0)) } else { vec![] };
         // the least a spending of the energy thrown can cost: the cheapest of what that decision would weigh (below).
         // Energy thrown alone, nothing short and no metal spilled, is a decision only when it pays for that much over
@@ -6543,7 +6545,15 @@ impl Brain {
             .into_iter()
             .filter(|&o| match self.def(o).filter(|_| !news).and_then(|d| {
                 let secs = d.build_time / b.build_speed.max(f32::EPSILON);
-                self.e_decide(g, bid, d.id, 0.0, 0.0, secs, d.cost_e, self.e_stands(g, d), false).map(|w| (d, w))
+                let paid = self.e_frame(g, bid, b, d, (0.0, secs), false);
+                // (a lab the energy pays only slower still lacks it at full pace, and stays in the demand the price reads:
+                // left out, the mean of the rest rose, energy was priced at 11.9 for 2.8, and v1a119's T1, replayed, put a
+                // Bot Lab up at 1:42 beside the Vehicle Plant done at 1:36)
+                if !d.is_mex() && !matches!(paid, Ok((_, None))) {
+                    let per = b.build_speed / d.build_time.max(f32::EPSILON);
+                    refused.push((d.cost_m * per, d.cost_e * per));
+                }
+                paid.err().map(|w| (d, w))
             }) {
                 Some((d, (t, short))) => {
                     if d.is_mex() {
@@ -6551,8 +6561,6 @@ impl Brain {
                         return true;
                     }
                     wait.push(format!("{}@{t}s:{short:.0}", d.name));
-                    let per = b.build_speed / d.build_time.max(f32::EPSILON);
-                    refused.push((d.cost_m * per, d.cost_e * per));
                     // said in the builder's `no job of` line too: a held option read `unpriced` there (the gate's game at
                     // b8c47c8, f=9992: `armadvsol:unpriced` beside `waits: armadvsol@8s:93`)
                     self.kind_why.borrow_mut().insert(d.id, format!("ewait[{t}s:{short:.0}]"));
@@ -13113,7 +13121,7 @@ impl Brain {
                 };
                 let walk = self.walk_own(b, at, j.pos, b.build_distance);
                 let secs = self.frame_secs(b, d, j.pos);
-                self.e_decide(g, bid, d.id, walk, 0.0, secs, d.cost_e, self.e_stands(g, d), false).is_some()
+                self.e_frame(g, bid, b, d, (walk, secs), false).is_err()
             };
             if jobs.get(lead).is_some_and(|j| unpaid(j)) {
                 if let Some(i) = jobs.iter().position(|j| j.value > 0.0 && !self.is_late(bid, j.def) && !unpaid(j)) {
@@ -13853,7 +13861,7 @@ impl Brain {
             let Some(d) = self.def(n.def).filter(|_| n.value > 0.0) else { continue };
             let walk = self.walk_own(b, at, n.pos, b.build_distance);
             let secs = self.frame_secs(b, d, n.pos);
-            if self.e_decide(g, bid, d.id, walk, 0.0, secs, d.cost_e, self.e_stands(g, d), false).is_some() {
+            if self.e_frame(g, bid, b, d, (walk, secs), false).is_err() {
                 continue;
             }
             g.log(&format!("[ANV-PLAN] f={} u={bid} first held on energy: its job {} of the plan {}@{:.0},{:.0} v={:.0} in its place", g.frame, i + 1, d.name, n.pos.x, n.pos.z, n.value));
@@ -13894,9 +13902,19 @@ impl Brain {
         if let Some((d, b, at)) = self.def(j.def).zip(self.world.own.get(&bid).and_then(|o| self.def(o.def).map(|b| (b, o.pos)))).map(|(d, (b, at))| (d, b, at)) {
             let walk = self.walk_own(b, at, j.pos, b.build_distance);
             let secs = self.frame_secs(b, d, j.pos);
-            if let Some((t, short)) = self.e_decide(g, bid, d.id, walk, 0.0, secs, d.cost_e, self.e_stands(g, d), true) {
-                g.log(&format!("[ANV-EWAIT] f={} u={bid} {}@{:.0},{:.0} held by the energy decision: {short:.0} short at {t} s", g.frame, d.name, j.pos.x, j.pos.z));
-                return Some(false);
+            match self.e_frame(g, bid, b, d, (walk, secs), true) {
+                Err((t, short)) => {
+                    g.log(&format!("[ANV-EWAIT] f={} u={bid} {}@{:.0},{:.0} held by the energy decision: {short:.0} short at {t} s", g.frame, d.name, j.pos.x, j.pos.z));
+                    return Some(false);
+                }
+                // a lab the energy pays only slower: its builder on low for it (`priorities`), until its next order
+                Ok((s, Some(power))) => {
+                    g.log(&format!("[ANV-PACED] f={} u={bid} {} at {power:.0} of {:.0} power on low: {s:.0} s, the energy pays no faster", g.frame, d.name, b.build_speed));
+                    self.paced.insert(bid, power);
+                }
+                Ok(_) => {
+                    self.paced.remove(&bid);
+                }
             }
         }
         let ret = if held { 0 } else { self.build_order(g, bid, j.def, j.pos) };

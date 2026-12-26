@@ -1112,7 +1112,8 @@ pub struct Brain {
     /// ones leave
     pub low: std::collections::BTreeSet<i32>,
     /// The labs whose unit was given at a pace below their own power, the only one the energy pays (`Brain::e_unit`), and
-    /// that power: on low until the next unit is given
+    /// that power: on low until the next unit is given. And the builders putting up a lab so (`Brain::e_frame`), until their
+    /// next order
     pub paced: BTreeMap<i32, f32>,
     /// each builder's and lab's work at the switch's last decision (`Brain::priorities`): unit, the kind it builds, the
     /// frame or lab it works. A unit's switch is decided again only when its entry changes

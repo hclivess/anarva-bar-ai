@@ -400,5 +400,7 @@ down to the power the high/low switch can't hold back (`slowest`): the lab's Con
 own power the lab itself goes on low until its next unit (`Brain::paced`, `[ANV-PACED]`): the game then gives it only what the other work
 leaves, and the forecast (`sim_state`) draws it at that pace. Never slower than the horizon. Until later that day the lab's own power was the floor, and an
 advanced lab (600) without helpers had no slower pace: v1a117's built nothing from 13:53 to 23:51.
+The building of a team's only lab is asked the same way (`Brain::e_frame`, `frame_pace`): while the team has no lab, not even a frame, its
+builder may go slower and on low; a second lab waits as any building does. v1a119's T3 had no lab for 25 minutes, 78 of 97 looks held by energy alone.
 Refused even then, the unit waits (`[ANV-EWAIT]`). Until 2026-12-26 only full help was asked, and sim lab5's shared advanced
 lab stood idle for ten minutes.

@@ -7,6 +7,51 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a team without a lab was refused one for a few energy, for minutes
+
+**Fault.** Spans without any lab: v1a119 T3 16:43 to the end at 41:49, v1a120 T1 11:32 to 29:56, v1a118 T3 9:09 to 18:33.
+Of v1a119 T3's 97 looks at a basic lab in that time 78 were held by energy alone, a Vehicle Plant by a median of 23 energy,
+with 547 of 550 metal in store. v1a118 T3: 38 of 78 looks. v1a120 T1: 10 of 12.
+**Cause:** the builder's lab was asked only at its full pace; what short energy makes slower was refused outright.
+**Decision now** (`Brain::e_frame`, `frame_pace`): a team with no lab, not even a frame, is asked for the fastest pace its
+energy does pay, down to what turrets beside it draw anyway, and its builder goes on low for it (`[ANV-PACED]`). The job
+list, the order going out, the plan, the tier choice, the high/low switch and the forecast all read the same pace. A second
+lab and every other building wait as before.
+**Checked:** unit test `a_lab_a_little_short_is_built_slower` fails on the old rule and passes now; the opposite cases pass
+(empty store with nothing to spare: refused; no lab: waits). Replays, old code against new:
+
+| Game | Old | New |
+|---|---|---|
+| v1a119 T3, whole game | no lab ordered after 9:02 | a Vehicle Plant from 18:58, six orders, at 150-301 of 310 power |
+| v1a118 T3, whole game | 88 orders | the same 88: **no help there** |
+| v1a120 T1, whole game | 39 orders, last lab 6:27 | the same 39: **no help there** |
+| v1a120 T0, v1a119 T1, v1a118 T2, to 5:00 | | the same orders |
+
+**Tried and taken out:** the slower pace for every lab (v1a118 T3 then ordered an Advanced Vehicle Plant at 5:14 beside the
+ally's of 3:31); leaving the slow lab out of the refused demand (energy priced at 11.9 for 2.8, v1a119 T1 ordered a Bot Lab
+at 1:42 beside its Vehicle Plant).
+**Open:** what else keeps v1a118 T3 and v1a120 T1 without a lab; the replayed orders of 18:58 are at value 0; nothing closes
+the told seconds of `[ANV-PACED]` yet. Not run: the full tests, `gate.py`, `perf_check`. No real game yet.
+
+## 2026-12-26: v1a119 and v1a120, both lost
+
+| | v1a119 | v1a120 |
+|---|---|---|
+| Map, sides | Salt Reef 1.1, 4 Cortex v 4 Armada | Pinewood Derby, 4 Legion v 4 Armada |
+| Code | b619b79 | ec66bdf |
+| Lost at | 41:49 | 29:49 |
+| Extractors ours/theirs at 4:00 | 18/17 | 6/9 |
+| at 10:00 | 42/36 | 5/9 |
+| at 20:00 (basic+advanced) | 12+7 / 67+4 | 3+1 / 10 |
+| Metal lost / killed | 204,398 / 110,232 | 59,811 / 23,147 |
+| Largest loss | fighters 103,319 | fighters 24,888 |
+
+BARb is the opponent, not the yardstick: the library has no player winners on Salt Reef. 25 of 25 4v4s are lost (v1a96 to
+v1a120). Reports: [v1a119](docs/spectator/v1a119.md), [v1a120](docs/spectator/v1a120.md).
+- **Two advanced labs again (v1a119):** T1 ordered its own at 9:42 though T0's was known; priced by its own fighters alone.
+- **Commanders stay until dead:** all four fell in each game, told `stay` with seconds or less to live.
+- **The same extractor place ordered again and again:** (1824,2800) 19 times in v1a120; 78 extractor orders, 18 built, all lost.
+
 ## 2026-12-26: a lab's remembered place in a killer's reach kept the team from any other place
 
 v1a118 (Angel Crossing, 4 Armada against 4 Cortex): T3's Vehicle Plant fell at 9:09 and no lab stood again, with the metal
