@@ -2757,6 +2757,13 @@ impl Game {
         };
         self.order(u, COMMAND_UNIT_SET_MOVE_STATE, &mut c, || format!("{u} {s}"))
     }
+    /// Repair this unit only while it is about `p`: the engine ends the order itself once the unit is farther than
+    /// `radius` (and 100 more) from there, or walks out of the builder's reach while it is mended (Recoil
+    /// `CBuilderCAI::ExecuteRepair`, the order with five parameters). `repair` follows a unit wherever it goes
+    #[track_caller]
+    pub fn repair_near(&self, u: c_int, target: c_int, p: Vec3, radius: f32) -> c_int {
+        self.custom(u, CMD_REPAIR, &[target as f32, p.x, p.y, p.z, radius], 0)
+    }
     /// Repair (help build) this before everything in the unit's queue, which is kept behind it: one order where a repair
     /// that replaces the queue needs the rest of it sent again (Recoil `CCommandAI::ExecuteInsert`: with ALT the first
     /// parameter is the place in the queue, then the order's id, its options and its parameters)

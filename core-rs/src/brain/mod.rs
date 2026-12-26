@@ -6932,8 +6932,9 @@ impl Brain {
                 d.value(self.defs.e_per_m) / d.health.max(f32::EPSILON)
             });
         self.world.damaged(g, &self.defs, u, attacker, dmg * per_hp, dmg);
-        // a unit of ours hit is a repair to weigh (`repair_pick`); a moving army member walks on, and is its own
-        if self.world.own.contains_key(&u) && !self.army.has(u) {
+        // a unit of ours hit is a repair to weigh (`repair_pick`), a fighter too (owner, 2026-12-26: "allow pulling back
+        // units for repair"). Until then no army member was ever put in, and no builder of ours ever mended a fighter
+        if self.world.own.contains_key(&u) {
             self.hurt.insert(u);
         }
         // unseen as World::damaged reads it: the engine names the attacker even out of our sight and radar (rs133: a

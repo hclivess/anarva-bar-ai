@@ -1098,6 +1098,28 @@ fn share_met(mut by: Vec<(f32, f32)>, hp: f32) -> f32 {
     worst
 }
 
+/// What a repair of `secs` seconds worth `worth` gives when its builder is there after `walk` seconds and the hurt unit
+/// stays in its reach for `stays`: the part done by then, and its seconds. None when the unit is gone before
+fn mend_there(worth: f32, secs: f32, walk: f32, stays: f32) -> Option<(f32, f32)> {
+    let left = (stays - walk).min(secs);
+    (left > 0.0).then(|| (worth * left / secs.max(f32::EPSILON), left))
+}
+
+#[cfg(test)]
+mod mend_tests {
+    use super::mend_there;
+
+    /// A fighter that marches off is not walked after: gone before the builder is there, it is no repair; passing a
+    /// Construction Turret, it gets what the seconds in reach give. One that stands gets the whole of it, however far
+    #[test]
+    fn a_fighter_is_mended_only_while_it_is_there() {
+        assert_eq!(mend_there(60.0, 10.0, 8.0, 5.0), None);
+        assert_eq!(mend_there(60.0, 10.0, 0.0, 5.0), Some((30.0, 5.0)));
+        assert_eq!(mend_there(60.0, 10.0, 40.0, f32::INFINITY), Some((60.0, 10.0)));
+        assert_eq!(mend_there(60.0, 10.0, 5.0, 1e9), Some((60.0, 10.0)));
+    }
+}
+
 /// What the foes met on the way take off a job worth `value`: the builder (`stake`), and the job with it, as one that dies
 /// on its way builds nothing
 fn way_loss(met: f32, stake: f32, value: f32) -> f32 {
@@ -4380,6 +4402,28 @@ impl Brain {
             .map(|t| (seen_first(t.worth, t.risk, stake), t.busy))
             .collect();
         trips_in(gains, left)
+    }
+
+    /// What a constructor risks by going to `pos` to mend a fighter for `secs` seconds, `walk` seconds away, for a repair
+    /// worth `value`: as a job's way is charged (`jobs_of`): their army on the road, the ground our builders died on, and
+    /// their guns' fire on the way and there. A fighter is hurt where they shoot, so this is what keeps a constructor
+    /// home; `help_risk` charges only the commander
+    fn mend_risk(&self, g: &Game, eco: &Eco, bid: i32, pos: Vec3, (walk, secs): (f32, f32), value: f32) -> f32 {
+        let Some((o, b)) = self.world.own.get(&bid).and_then(|o| self.def(o.def).map(|b| (o, b))) else {
+            return 0.0;
+        };
+        if b.commander || !b.mobile {
+            return 0.0;
+        }
+        let stake = self.at_stake(g, eco, b);
+        let mut movers = self.way_foes(b);
+        if b.flies {
+            movers.retain(|f| f.4 > 0.0);
+        }
+        let met = way_loss(self.way_met(g, b, o.hp, (o.pos, pos), secs, &movers), stake, value);
+        let died = self.way_deaths[b.flies as usize].dies(self.out_of(&o.pos), self.out_of(&pos), walk);
+        let w = self.route_fire(g, b, o.pos, pos);
+        met + way_loss(died, stake, value) + fire_loss(w.1 + secs * w.3, o.hp, stake, value)
     }
 
     /// What sending the builder `bid` to help at `pos` for `busy` seconds risks: 0 for all but the commander, whose death
@@ -16836,12 +16880,12 @@ impl Brain {
         let mut cands: Vec<(f32, i32, f32, f32, Vec3, f32)> = Vec::new();
         let hurt: Vec<i32> = self.hurt.iter().copied().collect();
         for h in hurt {
-            let Some((hpos, hp, hd)) = self
+            let Some((hpos, hp, hv, hd)) = self
                 .world
                 .own
                 .get(&h)
                 .filter(|q| q.done && h != bid)
-                .and_then(|q| self.def(q.def).map(|hd| (q.pos, q.hp, hd.clone())))
+                .and_then(|q| self.def(q.def).map(|hd| (q.pos, q.hp, q.vel.x.hypot(q.vel.z) * FPS, hd.clone())))
             else {
                 self.hurt.remove(&h);
                 continue;
@@ -16858,6 +16902,8 @@ impl Brain {
             if !d.mobile && least > 0.0 {
                 continue;
             }
+            // a fighter under way is mended only while it is in reach there: what is left of it after the walk (`mend_there`)
+            let Some((worth, secs)) = mend_there(worth, secs, least, reach / hv.max(f32::EPSILON)) else { continue };
             cands.push((worth / (least + secs).max(f32::EPSILON), h, worth, secs, hpos, reach));
         }
         cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
@@ -16876,6 +16922,10 @@ impl Brain {
             if !walk.is_finite() {
                 continue;
             }
+            // - and the seconds the longer walk leaves of a fighter under way
+            let fighter = self.army.has(h);
+            let hv = self.world.own.get(&h).map_or(0.0, |q| q.vel.x.hypot(q.vel.z) * FPS);
+            let Some((worth, secs)) = mend_there(worth, secs, walk, reach / hv.max(f32::EPSILON)) else { continue };
             // what the others of ours on it give back is not this one's: what they mend before it is there, and their share
             // from then on. Two Construction Bots were sent to the Sentry #2631 for one second's repair, one 24 s away
             // (sim wd7 f=32641). The worth and the seconds shrink alike, so the bound above still holds
@@ -16893,6 +16943,12 @@ impl Brain {
             // the commander's walk there is charged as its builds are (`help_risk`): a repair of #5053 by their base was
             // taken for its health alone on the way to the death at 28:23 (sim vw4)
             let worth = worth - self.help_risk(g, eco, bid, hpos, secs) / eco.p_m.max(f32::EPSILON);
+            // - and any builder's walk to a fighter, which stands where they shoot
+            let worth = if fighter && worth > 0.0 {
+                worth - self.mend_risk(g, eco, bid, hpos, (walk, secs), worth * eco.p_m) / eco.p_m.max(f32::EPSILON)
+            } else {
+                worth
+            };
             if worth <= 0.0 {
                 continue;
             }
@@ -16920,9 +16976,13 @@ impl Brain {
             .filter(|q| self.def(q.def).is_some_and(|x| !x.mobile))
             .map(|q| q.pos)
             .is_some_and(|p| self.foe_reach(g, p) <= 0.0);
+        // a fighter is mended where it is now and never followed: the army marches it off, and the builder would go with it
+        let place = self.world.own.get(&h).filter(|_| self.army.has(h)).map(|q| q.pos);
         if self.chain(g, bid, "job") {
             if under_fire {
                 g.guard(bid, h, 0);
+            } else if let Some(p) = place {
+                g.repair_near(bid, h, p, d.build_distance);
             } else {
                 g.repair(bid, h, 0);
             }

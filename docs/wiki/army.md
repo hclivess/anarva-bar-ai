@@ -508,6 +508,8 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
 - **Tumbleweeds** (a unit whose weapon is its death) stand out of their blast's reach of our commander (army.rs:5205-5246;
   rs241: our own Tumbleweeds' chain of blasts killed the commander at full health).
 - A retreat has no formation: every member moves home at its own speed.
+- A hurt fighter is mended by a builder that found nothing better (`repair_pick`, econ.rs), where it stands and only while
+  it stays in the builder's reach. No fighter is pulled back to a repairer yet: allowed (owner, 2026-12-26), not coded.
 
 ### Giving the order (army.rs:5185-5329)
 

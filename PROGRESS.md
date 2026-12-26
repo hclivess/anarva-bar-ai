@@ -7,6 +7,37 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a builder with nothing better to do mends our fighters too
+
+**Found:** no fighter of ours was ever repaired: a hit army member was left out of the list of hurt units (`hurt`, mod.rs),
+so no builder saw it. Now it is in, and a builder that found nothing that pays may mend it.
+
+**How:** where it stands, by the engine's repair order with an area (it ends once the unit is gone; a plain repair follows
+the unit, and would lead a builder to the front); worth only what the seconds in reach give (`mend_there`); a
+constructor's risk on the way and there is charged (`mend_risk`: their army on the road, the ground our builders died on,
+their guns), as until now only the Commander's was.
+
+**What pulling back could save, counted first.** Our fighters lost to 24:00, each death in the log matched to the 5 s
+looks before it (by kind and place, as the looks carry no unit number; 74-95% matched):
+
+| Game | Fighters lost (metal) | Under half health at a look before death | - for 10 s or longer | - for 30 s or longer | - with no foe within 900 at some look |
+|---|---|---|---|---|---|
+| v1a160 Angel | 336 (38,314) | 19,454 | 4,505 | 2,361 | 1,260 |
+| v1a159 Pinewood | 158 (15,730) | 10,673 | 3,320 | 1,300 | 460 |
+| v1a158 Salt Reef | 276 (37,673) | 18,364 | 5,695 | 3,119 | 1,692 |
+| v1a156 Pinewood | 188 (16,698) | 9,563 | 1,840 | 1,220 | 860 |
+| v1a154 Angel | 153 (17,407) | 6,511 | 831 | 540 | 430 |
+
+So walking a hurt fighter back could have saved at most 5-21% of the fighters' metal, as 10 s is about the least it needs
+to get out. Badly hurt fighters standing quietly were 9-163 metal at any one look in v1a159 and v1a160, up to 953 in v1a158. The
+pull-back itself is allowed and not coded; the posts refused by one team that all four together would win come first.
+
+**A count of mine that was wrong:** the first version matched units nearest-first and counted 997 dead fighters where the
+log has 336. Its shares were never used.
+
+**Checked:** `mend_there` has its test, failing without the limit. That fighters enter the list has no test (none can build
+a `Brain`): the next game's `[ANV-REPAIR]` lines show it. Not run: the full test set, the gate, a replay.
+
 ## 2026-12-26: a spectator that looks at the map; v1a161 (1v1) won; damaged units may be pulled back
 
 **The spectator** (owner: "im taken aback how bad the spectator reporting is, i always have to draw my own conclusions and come back

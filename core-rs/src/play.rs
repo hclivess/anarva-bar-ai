@@ -6739,6 +6739,14 @@ impl Play {
                         self.give(c.unitId, o, FIRST | UNIT_COMMAND_OPTION_SHIFT_KEY as i16);
                     }
                 }
+                // a repair of a unit about a place (`Game::repair_near`). Not modelled: the engine ends it once the unit has
+                // left the place, here the builder follows
+                if c.cmdId == crate::game::CMD_REPAIR && c.params_size == 5 {
+                    let o = Order::Repair(*c.params as i32);
+                    if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                        self.give(c.unitId, o, c.options);
+                    }
+                }
                 // BAR's build priority (`unit_builder_priority.lua` `AllowCommand`): a builder or a lab low from now, weighed at the
                 // gadget's next update; set high, its build speed is whole again at once. Taken as it is sent, a frame before
                 // the engine reads it from the net: the gadget's update comes up to six frames after either way
