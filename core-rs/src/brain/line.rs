@@ -296,12 +296,24 @@ impl Brain {
     }
 
     /// The allies' fighters whose guns reach `at` within `t` seconds from where they stand, as (kind, count). Commanders
-    /// aren't: they build, and come to no line. An ally's fighter out on a hunt is counted as one that could come
+    /// aren't: they build, and come to no line. Who of them would come is not said here (`come_by`)
     pub(crate) fn allies_by(&self, at: Vec3, t: f32) -> Vec<(i32, f32)> {
         self.ally_clumps
             .iter()
             .filter_map(|&(p, d, n)| self.def(d).map(|d| (p, d, n)))
             .filter(|(p, d, _)| !d.commander && d.speed > 0.0 && self.walks_by(d, *p, at, d.range_ground, t))
+            .map(|(_, d, n)| (d.id, n as f32))
+            .collect()
+    }
+
+    /// Of these clumps of our allies' free fighters, those whose guns reach `at` within `t` seconds and don't yet, as (kind,
+    /// count): the ones that reach it now are counted where they stand (`allies_by` at 0)
+    pub(crate) fn come_by(&self, mates: &[(Vec3, i32, u32)], at: Vec3, t: f32) -> Vec<(i32, f32)> {
+        mates
+            .iter()
+            .filter_map(|&(p, d, n)| self.def(d).map(|d| (p, d, n)))
+            .filter(|(p, d, _)| !d.commander && d.speed > 0.0 && p.d2(&at) > d.range_ground)
+            .filter(|(p, d, _)| self.walks_by(d, *p, at, d.range_ground, t))
             .map(|(_, d, n)| (d.id, n as f32))
             .collect()
     }

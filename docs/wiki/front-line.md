@@ -37,6 +37,8 @@ Each stretch is weighed in the army's front choice beside our own extractors, la
 worth x what we add x what is left of the horizon after the walk, less what we would lose there.
 
 - What stands there already: our towers, allies' towers, and the allied fighters who are there now.
+- **Which allies count:** those standing there now, whatever they do; of the rest only the free ones (`come_by`, `comes_free`):
+  a fighter on a hunt or at a post doesn't come. Counted all, the allies were told 3,542 strong where their bodies were 422 (v1a147, 5:00-10:00).
 - **What we add** (`line::part`): what we and the allies who can come as soon as we win together, over what stands there
   already, and of that our part by strength. A stretch the allies hold already draws nobody; one that none can hold alone
   is worth something to each of the four. Counted as there already, the others left each army 0.01-0.04 of the fight and all

@@ -7,6 +7,27 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: the front line counts only on allies who are free to come
+
+**v1a147's report** ([notes](docs/spectator/v1a147.md)): the foes told at a stretch are now right (mean 2,143 told, 2,157 came; within half to twice 65%, was 16% in v1a144), refusals 49 of 185 (was 166 of 209), and the line was
+chosen 101 times (was 15). It did not help: in 65 of the 101 choices what all four teams had there was weaker than what came. The friend's side of the forecast was wrong.
+
+**Measured** (v1a147, 40 choices told in `[ANV-ARMY]`, the allies' last `ours=` within 20 s; medians, strength):
+
+| minutes | n | allies told (`a=`) | the three allied bodies together | of these, bound for that place | our own body | came by the forecast (`m=`) |
+|---|---|---|---|---|---|---|
+| 5-10 | 20 | 3,542 | 422 | 156 | 222 | 1,624 |
+| 10-15 | 11 | 3,735 | 365 | 153 | 153 | 2,320 |
+
+**Why:** every ally's fighter that could walk there in time was counted, those on hunts and at posts too; only a body is ever sent to the line. **Now** (`comes_free`, `bound_to` team.rs; `come_by` line.rs): those standing there
+count whatever they do; of the rest only the free ones. The rows told for joint hunts (`Anv_allyFree`) carry it: -1 free, -2 at a post, from 0 a raider. A hunt may still call a fighter from its post.
+Test `the_line_counts_only_on_free_allies`: fails with all counted, and with none counted. 37 team tests pass.
+**To expect:** the line is chosen less often. It is not a stronger line: the bodies are 1-6 fighters a team, the rest at posts and on hunts, and that is the larger fault behind it. Still too hopeful: an ally's body bound for
+another front counts as free. Not run: the whole test set, gate.py, perf_check, a replay.
+
+**v1a147's largest faults** (metal, they overlap): bases from 15:00 34,981 lost for 10,413, 58 of 99 buildings with no fighter of ours within 500 of the foe; Commanders told `stay` till dead 10,800; constructors 6,695, all 46,
+(4400,960) ordered 8 times with 7 builders dead; hunts 6,000 for 3,362, 173 of 357 begun under 1.1:1. Extractors ours/theirs 7/9 at 4:00, 8/9 at 8:00, 3/12 at 20:00; 2 upgrades built of 7. Two advanced labs, not one.
+
 ## 2026-12-26: a hunt weighed again keeps its own hunters; v1a147 lost at 22:43
 
 **v1a147** (4 Legion v 4 Armada `hard_aggressive`, Pinewood Derby, 9bd74d9): LOST, `RESULT winners=1`, the last Commander at 22:38. 52 of 52 4v4s lost (v1a96-147).

@@ -10241,14 +10241,21 @@ impl Brain {
                             ((e.def, e.n), crate::brain::line::Foe { pos: e.pos, gone: e.u, range: d.range_ground, speed })
                         })
                         .unzip();
+                    // our allies' fighters that go where their body goes, those at posts and on hunts left out (`comes_free`)
+                    let mates: Vec<(Vec3, i32, u32)> = if line.is_empty() || self.world.ally_home.is_empty() {
+                        Vec::new()
+                    } else {
+                        let free = super::team::free_of_allies(g).0;
+                        super::clumps(&free.iter().filter(|m| super::team::comes_free(m.3)).map(|m| (m.2, m.1)).collect::<Vec<_>>())
+                    };
                     for (i, s) in line.iter().enumerate().filter(|(_, s)| clear(s.at)) {
                         let p = s.at;
                         let t = self.walk_group(body_defs.iter().copied(), c, p, 0.0, speed);
                         let threat = guard_in(p, span.max(t), 0.0, None, false, &|q| comes_to(q) == Some(i), comes_to(self.enemy_home) == Some(i), 0.0);
-                        // the allies who can be there as soon as we, and of them those who are there now (in `st`)
-                        let allies = self.force_of(&self.allies_by(p, t), &mix);
+                        // the allies there now, whatever they are bound to (in `st`), and the free ones who can be there as soon as we
                         let standing = self.force_of(&self.allies_by(p, 0.0), &mix);
-                        let coming = Force { dps: (allies.dps - standing.dps).max(0.0), hp: (allies.hp - standing.hp).max(0.0) };
+                        let coming = self.force_of(&self.come_by(&mates, p, t), &mix);
+                        let allies = Force { dps: standing.dps + coming.dps, hp: standing.hp + coming.hp };
                         let mut st = armed
                             .iter()
                             .filter(|a| a.0.d2(&p) <= a.1)

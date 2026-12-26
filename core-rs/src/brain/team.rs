@@ -502,7 +502,25 @@ pub fn calls_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
     CALLS.with(|r| told_rows(r, ally, team, frame))
 }
 
-/// Our allies' free fighters (unit, kind, place, the raider of a joint hunt it is on or -1), and the raiders an ally
+/// What a fighter told to our allies is bound to, the last value of its row: nothing, a post of its own team, or (from 0)
+/// the raider of a joint hunt. A hunt may call one at a post as before; the line counts on none that is bound (`comes_free`)
+const FREE_OF_ALL: i32 = -1;
+/// See `FREE_OF_ALL`
+const AT_A_POST: i32 = -2;
+
+/// The last value of a fighter's row (`FREE_OF_ALL`): the raider of the joint hunt it is on, else whether it holds a post
+fn bound_to(raider: Option<i32>, posted: bool) -> i32 {
+    raider.unwrap_or(if posted { AT_A_POST } else { FREE_OF_ALL })
+}
+
+/// Whether an ally's fighter so bound can be counted on to come to a stretch of the line: only one in its team's body is
+/// sent there with it. Counted all together, those on hunts and at posts too, v1a147's line told on its allies for a middle
+/// 3,542 from 5:00 to 10:00 where their bodies were 422, and in 65 of 101 choices less stood there than what came
+pub fn comes_free(on: i32) -> bool {
+    on == FREE_OF_ALL
+}
+
+/// Our allies' free fighters (unit, kind, place, what it is bound to: `FREE_OF_ALL`), and the raiders an ally
 /// already leads a joint hunt on: read when a raider of ours is won by no set of our own (`Brain::hunt`)
 pub fn free_of_allies(g: &Game) -> (Vec<(i32, i32, Vec3, i32)>, std::collections::BTreeSet<i32>) {
     let _reader = crate::cause::Reader::new();
@@ -1274,7 +1292,7 @@ impl Brain {
         let a = &self.army;
         let free = a.members.iter().filter(|u| !a.away(u) || a.joined.contains_key(u)).filter_map(|u| self.world.own.get(u));
         let free = free.flat_map(|o| {
-            let on = a.joined.get(&o.id).copied().unwrap_or(-1);
+            let on = bound_to(a.joined.get(&o.id).copied(), a.post_rid.contains_key(&o.id));
             [o.id as f64, o.def as f64, o.pos.x as f64, o.pos.z as f64, on as f64]
         });
         FREE.with(|r| tell_rows(r, ally, team, frame, free.collect()));
@@ -1550,6 +1568,15 @@ mod team_tests {
         assert_eq!(fighters(ally, 1, 100), [9.0, 5.0, 6.0, 3.0]);
         assert!(fighters(ally, 0, 100).is_empty());
         assert!(fighters(ally, 1, 100 + late).is_empty());
+    }
+
+    /// v1a147: a fighter at a post or on a joint hunt is not counted on to come to the line, one in the body is. A hunt may
+    /// still call the one at its post: it takes any row under 0, or its own raider's
+    #[test]
+    fn the_line_counts_only_on_free_allies() {
+        assert!(comes_free(bound_to(None, false)));
+        assert!(!comes_free(bound_to(None, true)) && bound_to(None, true) < 0);
+        assert!(!comes_free(bound_to(Some(7), false)) && bound_to(Some(7), true) == 7);
     }
 
     /// v1a109's advanced lab: three allies wish for constructors, and an idle lab counts all of them
