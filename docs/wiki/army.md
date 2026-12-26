@@ -224,6 +224,9 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
   can't win takes hunters (`called_off`) from hunts told to gain less than it saves, the least given up for their metal
   first; the first taken costs the hunt's whole gain (`Army::hunt_gain`), and that hunt ends for all its hunters (v1a149
   f=58657: a save of 8,078 refused with 2 weighed, a hunt gaining 235 went on).
+- **A hunt fights what its way passes.** Its price counts the raider's pack and every known armed foe whose guns cover the
+  straight way of any hunter to the meeting (`way_gap`), walking or built, on either half; one out of sight counts by its
+  share (`in_pack`). A foe that could only come there is not counted.
 - The intercept's choice of a save counts the guard at the building with `guard_post(o, t, react)`, `react` =
   our walk there less the raider kind's sight (they walk toward it only once the raider sees ours coming, as the posts
   count it), kept per building and raider kind for the pass. With `react` 0 their whole estimated army read as arriving

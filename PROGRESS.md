@@ -7,6 +7,43 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a hunt counts the foes its way passes; v1a151 lost at 22:24
+
+**v1a151** (Angel Crossing, our 4 Armada v 4 Cortex `BARb:hard_aggressive`, code 01e3ebd): LOST at 22:24 (f=40325). The
+faults, by metal, are in [docs/spectator/v1a151.md](docs/spectator/v1a151.md).
+
+**The fault worked on: hunts sent into a much bigger force than told.** Asked of v1a145, 147, 148 and 150, by replaying each
+team with a dump of every foe it knew of every 5 s, set beside where its hunters died:
+
+- **The foes were known.** Armed metal within 900 of the hunters' deaths (weighted by the metal lost), there / in sight when
+  the hunt was told / remembered: v1a145 5,464 / 4,142 / 512; v1a147 2,092 / 1,086 / 1,029; v1a148 2,405 / 2,111 / 140;
+  v1a150 4,152 / 2,017 / 1,256. So it was the price that missed them, not sight.
+- **They were on the way, not at the raider.** Of the hunters' metal lost, 3-39% fell within 600 of the raider's place,
+  33-64% within 600 of where they set out, the rest between or beyond.
+- **By the known armed metal the straight way passes** (its reach + 250), over the hunters' own (taken as 130 each: the log
+  has no own metal):
+
+| foes on the way / own | hunts | units | died within 60 s | raider dead |
+|---|---|---|---|---|
+| none | 1,291 | 8,003 | 169 (2%) | 8% |
+| under 0.5 | 291 | 2,171 | 82 (4%) | 13% |
+| 0.5-1 | 125 | 541 | 43 (8%) | 9% |
+| 1-2 | 112 | 312 | 31 (10%) | 12% |
+| 2 or more | 174 | 377 | 86 (23%) | 7% |
+
+**The fix.** `pack` counted the foes at the raider or the meeting, and only towers, only on their half, on the way. Every known
+armed foe whose guns cover the way of any hunter (`way_gap`, `in_pack`) is now in the fight, on either half; the tower
+exception is gone. A hunt remembers them as weighed, so meeting them is no news to it.
+
+- Its test `a_hunt_counts_the_foes_its_way_passes` failed under both mutations (only the distance to the meeting; every foe
+  counted). The opposite case in it: a foe beside the way, out of reach, stays uncounted (v1a103's lone Goblin).
+- Replayed to 20:00, before → after: hunts through a known force of twice their own 59 → 19 (units 90 → 19); all hunts
+  1,329 → 1,135, units 5,055 → 4,848; units to posts 2,792 → 2,703.
+- **Limits.** A replay can't say whether the hunts now sent win. The test covers the choice, not the wiring. The way is a
+  straight line. Hunters who start under fire are charged for it though staying is no safer. `seg_dist` measures by hand
+  and is in no count of the questions. In v1a145's third team the last logged minute's `hunt.force` went from 3,728 to 6,930
+  calls. +38/-26 lines. Not run: the whole test set, the gate, `perf_check`.
+
 ## 2026-12-26: a defence may call off a hunt worth less than it; v1a150 lost at 18:53
 
 **v1a150** (Pinewood Derby, 4 Legion against 4 Cortex BARb hard_aggressive, code c743f1c): LOST, the last Commander at 18:47,

@@ -3896,13 +3896,6 @@ impl Brain {
             .map(|d| mex_time / d.build_speed)
             .fold(0.0, f32::max);
         let their_bp = self.their_bp();
-        // their armed buildings, for the walk to prey on their half: place and reach
-        let towers: Vec<(i32, Vec3, f32)> = self
-            .world
-            .enemies
-            .values()
-            .filter_map(|e| self.def(e.def).filter(|d| !d.mobile && d.is_armed()).map(|d| (d.id, e.pos, d.range_ground)))
-            .collect();
         // how far ahead a raider left alone is priced: the plans' horizon (`horizon`), what every value is weighed over
         let h = self.horizon(g);
         // Two passes over one pool, as one decision: the first gives every raider the fewest that win it, the second
@@ -4239,20 +4232,7 @@ impl Brain {
             } else {
                 (span0 / 2.0 - ((rpos.x - home.x) * dx0 + (rpos.z - home.z) * dz0) / span0).max(0.0)
             };
-            // the towers the hunters' walk to prey on their half passes under are fought as well (not those at the prey:
-            // `armed` has them by their reach of it)
             type Hunters<'a> = [(i32, Vec3, &'a Def)];
-            let on_walk = |cands: &Hunters, k: usize| -> Vec<(i32, f32)> {
-                if !abroad {
-                    return Vec::new();
-                }
-                towers
-                    .iter()
-                    .filter(|t| t.1.d2(&rpos) > t.2)
-                    .filter(|t| cands[..k].iter().any(|c| seg_dist(t.1, c.1, rpos) <= t.2))
-                    .map(|t| (t.0, 1.0))
-                    .collect()
-            };
             // the seconds until all `k` are there, where, and the seconds until the raider leaves there
             // - a stop it leaves before one of them could be there even along the line is passed over with no walk asked, and
             // the first walk that comes too late ends the asking: what the rest take changes nothing then
@@ -4293,8 +4273,11 @@ impl Brain {
                 run_down(cands, k).into_iter().chain(meet(cands, k)).min_by(|a, b| a.0.total_cmp(&b.0))
             };
             // whom the first `k` hunters fight when they meet it at `at`: its pack (`in_pack`), the raider itself always, and
-            // the towers their walk passes. Until v1a103 every armed one that could have run there by then was counted: a
-            // lone Goblin (335) was read as 5,157-9,336, refused 242 times and took six extractors
+            // every foe we know of whose guns cover their way there (`way_gap`), walking or built, on either half. Only towers
+            // on their half were, until v1a150: of the hunts told in v1a145, 147, 148 and 150 the ones whose way passed known
+            // foes of twice the hunters' metal lost 86 of 377 units, those with a clear way 169 of 8,003. Until v1a103 every
+            // armed one that could have run there by then was counted: a lone Goblin (335) was read as 5,157-9,336, refused
+            // 242 times and took six extractors
             let gap: Vec<f32> = armed.iter().map(|a| a.1.d2(&rpos)).collect();
             let pack = |cands: &Hunters, k: usize, at: &Vec3| -> Vec<(i32, f32)> {
                 let ours = cands[..k].iter().map(|c| c.2.range_ground).sum::<f32>() / k.max(1) as f32;
@@ -4303,10 +4286,12 @@ impl Brain {
                     .zip(&gap)
                     .filter_map(|(&(id, p, reach, speed, u, eid), &now)| {
                         let near = if speed > 0.0 { reach + ours } else { reach };
-                        let w = if eid == rid { 1.0 } else { in_pack(now.min(p.d2(at)), near, u) };
+                        let mut w = if eid == rid { 1.0 } else { in_pack(now.min(p.d2(at)), near, u) };
+                        if w < 1.0 {
+                            w = w.max(in_pack(way_gap(p, cands[..k].iter().map(|c| c.1), *at), reach, u));
+                        }
                         (w > 0.0).then_some((id, w))
                     })
-                    .chain(on_walk(cands, k))
                     .collect::<Vec<_>>();
                 super::econ::merge_kinds(&of)
             };
@@ -4637,8 +4622,13 @@ impl Brain {
                 new.extend(hs.iter().map(|&h| (h, rid)));
                 let (n, sum) = (free0.iter().filter(|x| hs.contains(&x.0))).fold((0.0, 0.0), |(n, s), x| (n + 1.0, s + x.2.range_ground));
                 let ours = sum / f32::max(n, 1.0);
-                against.insert(rid, counted(armed.iter().map(|&(_, p, reach, speed, u, eid)| {
-                    (eid, p.d2(&rpos).min(p.d2(&at)), if speed > 0.0 { reach + ours } else { reach }, u)
+                let from: Vec<Vec3> = free0.iter().filter(|x| hs.contains(&x.0)).map(|x| x.1).collect();
+                against.insert(rid, counted(armed.iter().flat_map(|&(_, p, reach, speed, u, eid)| {
+                    // at the raider or the meeting, or passed on the way there, as `pack` counts them
+                    [
+                        (eid, p.d2(&rpos).min(p.d2(&at)), if speed > 0.0 { reach + ours } else { reach }, u),
+                        (eid, way_gap(p, from.iter().copied(), at), reach, u),
+                    ]
                 })));
                 given.insert(rid, hs);
                 // the pack in this fight: answered by this hunt (a second pass's meeting replaces the first's). A pack is
@@ -11795,6 +11785,12 @@ mod tests {
     }
 }
 
+/// How near a foe at `p` the hunters standing at `from` pass on their way to `at`: with its reach for `near`, `in_pack` says
+/// how much of it they walk into. (along: the straight line stands for the walk, as for every line under fire)
+fn way_gap(p: Vec3, from: impl Iterator<Item = Vec3>, at: Vec3) -> f32 {
+    from.map(|h| seg_dist(p, h, at)).fold(f32::INFINITY, f32::min)
+}
+
 /// How much of a foe is in the fight at a raider: 1 when its guns cover it or a hunter of ours that stands off it, from
 /// `gap` away with `near` its reach and ours together; one unseen, for the share of the disc of radius `unsure` it may be
 /// in that lies so near. `gap` is taken now, to the raider or to the meeting, whichever is nearer: some leave its pack and
@@ -12201,6 +12197,22 @@ fn at_share(saved: f32, fight: f32, away: f32, share: f32) -> (f32, f32) {
 
 #[cfg(test)]
 mod hunt_tests {
+    /// v1a150: hunters walked through a force we knew of and that no price held. A foe whose guns cover the way of any of them
+    /// is in the fight; one beside the way, out of its reach, is not, however soon it could be there (v1a103's lone Goblin)
+    #[test]
+    fn a_hunt_counts_the_foes_its_way_passes() {
+        let v = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
+        let (at, reach) = (v(3000.0, 0.0), 300.0);
+        let hunters = [v(0.0, 0.0), v(0.0, 1500.0)];
+        let met = |p: Vec3, n: usize| in_pack(way_gap(p, hunters[..n].iter().copied(), at), reach, 0.0);
+        assert_eq!(met(v(1500.0, 200.0), 1), 1.0);
+        assert_eq!(met(v(1500.0, 700.0), 1), 0.0);
+        // the second hunter comes from elsewhere and passes it
+        assert_eq!(met(v(1500.0, 700.0), 2), 1.0);
+        // behind them, away from the way
+        assert_eq!(met(v(-900.0, 0.0), 2), 0.0);
+    }
+
     /// v1a149 T2 f=58657: buildings worth 8,078 were given up with 2 fighters weighed while a hunt told to gain 235 went on. A
     /// defence takes the hunt that gives up least first and pays for it once; one that gains more than is saved costs that much
     #[test]
