@@ -144,10 +144,11 @@ pub struct Army {
     pub order_frame: i32,
     /// members detached to run down one raider (unit -> enemy id); the rest of the army takes the main decision
     pub hunt: BTreeMap<i32, i32>,
-    /// the raiders on a hunt now, each with its worth when the hunt began; and what hunts ended so far did: the worth of
-    /// the raiders hunted, and of those that died on it. A hunt's forecast is weighed by them
-    pub hunted: BTreeMap<i32, f32>,
-    pub hunt_book: [f32; 2],
+    /// the raiders on a hunt now, each with the walk (s) and the strength over theirs its hunt was told at; and how the
+    /// last hunts ended (`HUNT_BOOK` of them): walk, strength, whether the raider died. A hunt's chance to catch is read
+    /// from them (`catch_share`)
+    pub hunted: BTreeMap<i32, (f32, f32)>,
+    pub hunt_book: std::collections::VecDeque<(f32, f32, bool)>,
     /// where a hunt meets its raider and the frame it leaves there (raider -> (place, frame, stops)), for a hunt that
     /// meets it at one of our buildings on its way rather than runs it down from behind: the hunters walk there, and the
     /// hunt stands while the raider is out of sight until then (`Brain::hunt`). `stops`: the buildings its forecast tour
@@ -3903,6 +3904,8 @@ impl Brain {
         let mut in_call: BTreeSet<i32> = BTreeSet::new();
         let mut joint_no: Vec<i32> = Vec::new();
         let mut said: BTreeMap<i32, String> = BTreeMap::new();
+        // each raider's walk and strength over theirs as told now, for the book of ended hunts (`hunt_book`)
+        let mut told: BTreeMap<i32, (f32, f32)> = BTreeMap::new();
         // each hunt sent, with the fight it forecasts and who went (`[ANV-STANCE] ... hunt`, `[ANV-SENT]`): closed with what
         // happened by `tools/fight_close.py` and the `misjudged`/`overrated` stop gates, as an attack is. Only the attack
         // logged its forecast, and the hunts (380 a game in sim fk_1, 2,905 ended) went unclosed; owner, 2026-12-21: "can
@@ -4460,19 +4463,19 @@ impl Brain {
                     * stay;
                 saved += denied;
                 pt[4] = denied;
-                // all of it is saved only if the raider is caught: weighed by the raiders our hunts caught of those they
-                // went after (`hunt_book`), this raider one more outcome at what it is worth, as a raid party is weighed by
-                // what the parties before it took. Priced as caught every time, 63 of the 99 attacking their Moho Mine
+                // all of it is saved only if the raider is caught: weighed by how our hunts like this one ended, as near and
+                // as strong against theirs (`catch_share`). Priced as caught every time, 63 of the 99 attacking their Moho Mine
                 // went after a Mist and a Brute at (5416,1517) on `saved=14425`, the 35 left went home, and that game's
                 // hunts ended `raider home` 1,455 times and `raider not met` 330 times against 458 `raider dead` (sim ys2
                 // f=39697)
-                let bk = self.army.hunt_book;
-                let rv = rd.value(ev);
-                // ... and so is what the fight costs us: a raider that got away was not fought to the end either. The time
-                // away is paid caught or not. Charged in full against a saving at a tenth, a pack razing a base was let
-                // be: over v1a125's 5,286 raider-minutes refused as not worth it, 3,426 pay with both sides at the share;
-                // and its 76 raiders hunted to their death were told to cost 61,381 and cost 1,026
-                let share = (bk[1] + rv) / (bk[0] + rv).max(f32::EPSILON);
+                // One share for them all sent the army after what it never reached: over v1a122-131 raiders under 10 s off
+                // died in 141 of 484 chases, those over 30 s off in 337 of 4,039, on more than half of all the hunters' time
+                let share = catch_share(&self.army.hunt_book, t, a / b.max(f32::EPSILON));
+                // ... and the fight's cost at the same share, the time away caught or not. In full, a pack razing a base was
+                // let be: over v1a125's 5,286 raider-minutes refused as not worth it, 3,426 pay with both sides at the share.
+                // The share is no truth about the cost: over v1a122-131 nine tenths of what hunters lost fell on hunts whose
+                // raider got away. It stands because the fight told whole is far too dear: v1a131's cost told at the share
+                // was 138,700 and the real one 11,909
                 let lp = loss_parts.get();
                 let (saved, loss) = at_share(saved, lp[0] + lp[2], lp[1], share);
                 pt[5] = share;
@@ -4555,10 +4558,11 @@ impl Brain {
                 if let Some(m) = met {
                     meets.push((rid, m));
                 }
+                told.insert(rid, (t, a / b.max(f32::EPSILON)));
                 said.insert(rid, format!(
                     "[ANV-HUNT] f={f} {} #{rid} at ({:.0},{:.0}) n={} saved={saved:.0} loss={loss:.0} t={t:.0} us={a:.0} them={b:.0} stayed={:.0} met={:.0},{:.0} caught={:.0}/{:.0} parts={:?}",
                     rd.name, rpos.x, rpos.z, hs.len(), (f - self.army.came.get(&rid).copied().unwrap_or(f)) as f32 / FPS, at.x, at.z,
-                    self.army.hunt_book[1], self.army.hunt_book[0], parts.get().map(|x| x.round())
+                    self.army.hunt_book.iter().filter(|x| x.2).count(), self.army.hunt_book.len(), parts.get().map(|x| x.round())
                 ));
                 // the forecast: what dies of theirs is the raider and its pack (`pt[0]`, `pt[2]`), what dies of ours `loss`,
                 // both at the hunts' measured catch (`pt[5]`); the rest of `saved` is what of ours it keeps standing
@@ -4663,7 +4667,7 @@ impl Brain {
             self.army.hunt_saw.retain(|e, _| on.contains(e));
         }
         // a raider no hunter is on any more goes into the book by its fate: caught if it died, escaped if it went home or
-        // out of sight; one newly hunted is entered at its worth now. One still in sight on our ground has no fate yet:
+        // out of sight; one newly hunted is entered at the walk and strength it was told at. One still in sight on our ground has no fate yet:
         // its hunt was dropped by this round's weighing (`not worth it`, its hunters given elsewhere), not outrun, and it
         // waits in `hunted` for one. Booked as escaped, every hunt the round let go lowered the share caught, which made
         // the next hunt worth less and let go again: 1,264 caught of 8,384 hunted (15%), so 14-25 hunters on Raiders and
@@ -4671,7 +4675,7 @@ impl Brain {
         // Vehicle from four builds in 39 s, none finished (sim shot23 f=28327-29348, the `unfinished` stop at 16:18)
         {
             let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
-            let ended: Vec<(i32, f32)> = self
+            let ended: Vec<(i32, (f32, f32))> = self
                 .army
                 .hunted
                 .iter()
@@ -4679,19 +4683,18 @@ impl Brain {
                 .filter(|(e, _)| !self.world.enemies.get(e).is_some_and(|x| (x.los || x.radar) && held(x.pos)))
                 .map(|(&e, &v)| (e, v))
                 .collect();
-            for (e, v) in ended {
+            for (e, (secs, over)) in ended {
                 self.army.hunted.remove(&e);
                 let dead = !self.world.enemies.contains_key(&e) && self.world.died.contains(&e);
-                self.army.hunt_book[0] += v;
-                if dead {
-                    self.army.hunt_book[1] += v;
+                if self.army.hunt_book.len() == HUNT_BOOK {
+                    self.army.hunt_book.pop_front();
                 }
+                self.army.hunt_book.push_back((secs, over, dead));
             }
             // an ally's hunt we joined is booked by the ally, whose forecast it is
             for e in on.into_iter().filter(|e| !self.army.joined.values().any(|j| j == e)) {
-                if !self.army.hunted.contains_key(&e) {
-                    let v = self.world.enemies.get(&e).and_then(|x| self.def(x.def)).map_or(0.0, |d| d.value(ev));
-                    self.army.hunted.insert(e, v);
+                if let (false, Some(&at)) = (self.army.hunted.contains_key(&e), told.get(&e)) {
+                    self.army.hunted.insert(e, at);
                 }
             }
         }
@@ -11758,14 +11761,52 @@ fn tour_takes(stops: &[(Stop, Vec3)], t: f32, h: f32) -> f32 {
     taken
 }
 
-/// What a hunt saves and what it costs, both at the share of raiders our hunts catch (`hunt_book`): a raider that got
-/// away saved us nothing, and was not fought to the end either. The time away from the body is paid either way.
+/// How many ended hunts the book keeps. The busiest game, v1a128, had 1,667 chases, about 417 a team, and each look at
+/// the book is a sum over it.
+const HUNT_BOOK: usize = 256;
+
+/// The chance that a hunt `secs` off and `over` times as strong as what it meets catches its raider, from how our hunts
+/// ended: each weighed by its likeness to this one, the nearer walk over the farther times the lesser strength over the
+/// greater, beside one outcome nothing is known of, half caught. Closed over the 6,621 chases of v1a122-131 it forecast
+/// better than the one share before it in all ten games (log loss .854 to .607 in v1a126, .307 to .257 in v1a131). Most of
+/// that is the unknown outcome: the old share took the raider at hand as caught already (told .71, .30 of them died). The
+/// likeness adds a little, in eight of the ten. It does not end the far hunts: v1a131 replayed to 18:00, hunters sent over
+/// 30 s went from 3,296 to 3,388.
+fn catch_share(book: &std::collections::VecDeque<(f32, f32, bool)>, secs: f32, over: f32) -> f32 {
+    let like = |a: f32, b: f32| a.min(b).max(f32::EPSILON) / a.max(b).max(f32::EPSILON);
+    let (mut all, mut dead) = (1.0, 0.5);
+    for &(s, o, died) in book {
+        let w = like(s, secs) * like(o, over);
+        all += w;
+        dead += if died { w } else { 0.0 };
+    }
+    dead / all
+}
+
+/// What a hunt saves and what it costs, both at its chance to catch (`catch_share`). The time away from the body is paid
+/// caught or not.
 fn at_share(saved: f32, fight: f32, away: f32, share: f32) -> (f32, f32) {
     (saved * share, fight * share + away)
 }
 
 #[cfg(test)]
 mod hunt_tests {
+    /// v1a131: 1,593 of 1,679 hunts caught nothing, most of them far off, and a near raider was priced by the same share.
+    /// Raiders caught near and lost far: the near hunt is worth more than the far one, the strong one than the even one.
+    /// The opposite: far hunts lost, however many, leave a near one well worth sending; and nothing known is no certainty
+    #[test]
+    fn a_hunt_is_weighed_by_the_hunts_like_it() {
+        let near = (5.0, 2.0, true);
+        let far = (50.0, 1.1, false);
+        let book: std::collections::VecDeque<_> = std::iter::repeat_n(near, 5).chain(std::iter::repeat_n(far, 40)).collect();
+        let at = |secs, over| super::catch_share(&book, secs, over);
+        assert!(at(5.0, 2.0) > 3.0 * at(50.0, 1.1), "{} {}", at(5.0, 2.0), at(50.0, 1.1));
+        assert!(at(20.0, 2.0) > at(20.0, 1.1));
+        assert!(at(5.0, 2.0) > 0.5);
+        let none = super::catch_share(&Default::default(), 5.0, 2.0);
+        assert!(none > 0.0 && none < 1.0, "{none}");
+    }
+
     /// v1a122: a raider three teams of ours refused one by one, each with too few, is hunted by them together, and by no
     /// more of them than it takes. The opposite: a set that is no joint one, or doesn't win, calls nobody
     #[test]

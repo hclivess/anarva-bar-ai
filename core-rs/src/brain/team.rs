@@ -230,6 +230,16 @@ pub fn orders(ally: i32, team: i32, frame: i32) -> Vec<f64> {
     })
 }
 
+/// Whose constructor is in a lab's yard, and the orders left to choose from for the unit behind it: all but that ally's.
+/// `given` is what the lab was given for allies, `yard` the kind in its yard now: a unit chosen and never begun is no
+/// claim. Until v1a131 the unit behind an ally's was always the lab's own: team 3's queued a Mammoth at 10 a second over
+/// team 1's Advanced Construction Vehicle at 172 (f=28156), and a scout car at 5 over one at 416 (f=32760)
+pub fn behind(orders: &[Order], given: &[(i32, i32)], yard: Option<i32>) -> (Vec<(i32, i32)>, Vec<Order>) {
+    let making: Vec<_> = given.iter().take(1).filter(|x| Some(x.1) == yard).copied().collect();
+    let open = orders.iter().filter(|o| making.iter().all(|m| m.0 != o.buyer)).copied().collect();
+    (making, open)
+}
+
 /// The order lab `lab` takes before its own best pick, which brings `own` a second in the yard: the ally's constructor that
 /// brings the most a second (`pace`), where that is more than what the lab would build for its own team. So a team that needs its next tank more keeps
 /// building tanks, and one whose lab has nothing better to do builds the whole side's constructors.
@@ -736,7 +746,7 @@ impl Brain {
             .map(|(o, d)| {
                 let next = self.fac_next.get(&o.id).and_then(|n| self.def(n.1)).map_or(0.0, |n| n.build_time / d.build_speed);
                 let wait = self.lab_rem(o.id, d.build_speed).unwrap_or(0.0) + next;
-                one(o.id, o.def, o.pos, wait, self.for_ally.get(&o.id).map_or(-1, |x| x.0))
+                one(o.id, o.def, o.pos, wait, self.for_ally.get(&o.id).and_then(|x| x.first()).map_or(-1, |x| x.0))
             })
             .collect();
         let coming = self.labs_coming(-1);
@@ -1028,8 +1038,8 @@ impl Brain {
     /// Hands constructor `u`, just finished in our lab `lab`, to the ally it was built for; whether it went. A team that
     /// has died takes nothing, and the constructor stays ours
     pub fn deliver(&mut self, g: &Game, lab: i32, u: i32, d: &Def) -> bool {
-        let Some(&(to, _)) = self.for_ally.get(&lab).filter(|x| x.1 == d.id) else { return false };
-        self.for_ally.remove(&lab);
+        let Some(given) = self.for_ally.get_mut(&lab).filter(|x| x.first().is_some_and(|x| x.1 == d.id)) else { return false };
+        let to = given.remove(0).0;
         self.ally_orders.retain(|o| o.buyer != to);
         order_over(g.ally, to);
         let went = g.send_unit(u, to);
@@ -1625,6 +1635,22 @@ mod team_tests {
         assert!(!gives(Yard { has: [60.0, 900.0], ..starved }, [7.3, 200.0]), "it pays for its own");
         // what is already paid is no longer waited for
         assert!(starved.secs(11500.0, [0.0, 0.0], [0.0; 2]) < starved.secs(11500.0, [400.0, 6900.0], [7.3, 200.0]));
+    }
+
+    /// Behind an ally's constructor the lab takes the next ally's where it brings more than its own best (v1a131 f=28156:
+    /// 172 against a Mammoth's 10). The opposite: the ally in the yard isn't served twice, an own unit worth more goes
+    /// first, and a unit chosen but never begun shuts nobody out
+    #[test]
+    fn the_unit_behind_an_allys_is_the_best_of_all() {
+        let orders = [order_of(2, 710.0), order_of(1, 172.0)];
+        let next = |given: &[(i32, i32)], yard, own| {
+            let (making, open) = behind(&orders, given, yard);
+            (making, taken(&open, 40, &[9], own, |o| o.worth).map(|o| o.buyer))
+        };
+        assert_eq!(next(&[(2, 9)], Some(9), 10.0), (vec![(2, 9)], Some(1)));
+        assert_eq!(next(&[(2, 9)], Some(9), 200.0), (vec![(2, 9)], None));
+        assert_eq!(next(&[(2, 9)], None, 10.0), (vec![], Some(2)));
+        assert_eq!(next(&[(2, 9)], Some(7), 10.0), (vec![], Some(2)));
     }
 
     /// The debt told goes with its order: what is left, and what is paid a second

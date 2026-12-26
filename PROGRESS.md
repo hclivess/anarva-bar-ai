@@ -7,6 +7,47 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: v1a131 lost at 29:59; the unit behind an ally's in a shared lab goes to the best order; a hunt is weighed by hunts like it
+
+**v1a131** (4 Cortex, Salt Reef against 4 Armada BARb hard_aggressive, e06af48): **lost**, 36 of 36 4v4s. Same map: v1a128
+37:35, v1a125 34:51, v1a122 40:18, v1a119 41:49. The spectator's report is `docs/spectator/v1a131.md`. Sums of the four teams,
+ours/theirs:
+
+| min | metal made | metal a second | army | static | lost |
+|---|---|---|---|---|---|
+| 6 | 13,946/14,251 | 82/64 | 1,427/4,804 | 7,633/8,661 | 1,093/63 |
+| 10 | 37,449/32,523 | 88/96 | 8,371/12,021 | 14,523/17,459 | 5,017/878 |
+| 14 | 59,016/61,752 | 98/136 | 17,431/23,124 | 16,654/30,060 | 11,099/1,616 |
+| 18 | 80,538/98,917 | 77/170 | 22,641/27,463 | 9,760/47,416 | 27,427/9,634 |
+| 22 | 94,861/152,362 | 45/266 | 24,762/33,390 | 8,875/78,363 | 41,184/12,218 |
+| 26 | 106,648/229,344 | 24/341 | 14,680/37,401 | 3,512/120,005 | 62,530/21,502 |
+
+We had made more metal until about 12:00; then our income stopped at 98 and fell. By the last order given, 92-98% of our
+army's metal was on hunts from 20:00 to 24:00 while the bases fell one after another.
+
+**The unit behind an ally's.** A lab picks its next unit while one is in its yard. Behind an ally's constructor that was always
+the lab's own unit, because `for_ally` held one ally a lab. Team 3's shared Advanced Bot Lab queued a Mammoth at 10 a second
+over team 1's order at 172 (f=28156), and a scout car at 5 over one at 416 (f=32760). Now `team::behind` leaves out only the
+ally whose constructor is in the yard, and the rest compete with the lab's own best. Team 3 replayed to 22:00: ally orders
+queued behind another unit 4 -> 10, constructors the replay hands over 6 -> 10. A replay runs in the recorded world, so this
+is no count of what a game would give. The test fails on the old rule.
+
+**8bcf78c's reason was wrong.** It put the fight's cost at the share of raiders caught "since a raider that got away was not
+fought to the end". Metal lost while on a hunt, over v1a122-130: 89-100% of it fell on hunts whose raider got away (v1a125
+9,382 of 10,042; v1a128 38,758 of 42,423). The formula stays, because the cost told is still 3 to 12 times the real one.
+
+**A hunt's chance to catch** now comes from how our last 256 hunts ended, the ones alike in walk and strength counting more
+(`catch_share`). Over 6,621 chases of v1a122-131, raiders under 10 s off died in 29% of chases, those over 30 s off in 8%, on
+55% of all the hunters' time. Backtest on those same ten games, log loss: old .307-.854, new .257-.607, better in all ten.
+- The first try, likeness beside the old hopeful start, was no better than the one share. The old share
+  counted the raider at hand as caught already: told .71, .30 died. Starting from one half-caught outcome did most of the gain;
+  likeness then adds a little in 8 of 10. Five forms were compared on the games they are judged by, so the gain is flattered.
+- **It does not do what it was meant for.** Team by team v1a131 replayed to 18:00: hunters sent over 30 s 3,296 -> 3,388,
+  under 10 s 258 -> 391, refusals 7,890 -> 6,785. The army still goes on far hunts: open, and the largest fault with bases
+  falling beside allies' armies (36,117 metal lost there, spectator's count).
+
+Not run for this step: the full tests, gate.py, perf_check.
+
 ## 2026-12-26: v1a130 lost at 20:50; a shared lab weighs orders by the second; allies' dead scouts close no road of ours
 
 **v1a130** (4 Armada, Angel Crossing against 4 Cortex BARb hard_aggressive, 6b427f3): **lost**, 35 of 35 4v4s. Same map:

@@ -1138,8 +1138,8 @@ pub struct Brain {
     pub ally_orders: Vec<team::Order>,
     /// what each ally would order of a lab of the tier above, had one of us one: worth, metal (`asked_of`)
     pub ally_wishes: Vec<(f32, f32)>,
-    /// lab of ours -> the ally it builds a constructor for, and which (`team::taken`)
-    pub for_ally: BTreeMap<i32, (i32, i32)>,
+    /// lab of ours -> the allies it builds a constructor for, and which: in its yard, then behind it (`team::taken`)
+    pub for_ally: BTreeMap<i32, Vec<(i32, i32)>>,
     /// the constructor we asked an ally's lab for, and the metal and energy still owed to its team
     pub bought: Option<team::Order>,
     pub owed: Option<(i32, [f32; 2])>,

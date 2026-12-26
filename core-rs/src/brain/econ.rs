@@ -16272,13 +16272,16 @@ impl Brain {
             let (mut picks, faces, mut batches, mut scout_note, yard) = self.lab_picks(g, &eco, lab, lpos, Some(lid));
             // a constructor an ally asked for goes first where it brings more a second in the yard than our own best
             // (`yard_pace`, `taken`): the ally pays for it, so where our store is empty it is done long before our own.
-            // One at a time a lab: the unit behind the ally's is ours to choose
+            // So is the unit behind an ally's in the yard, the order in the yard left out (`behind`)
+            let yard_def = self.lab_gap.get(&lid).filter(|e| e.1 < 0).and_then(|e| self.world.own.get(&e.0)).filter(|o| !o.done).map(|o| o.def);
+            let given = self.for_ally.get(&lid).map_or(&[][..], |x| x);
+            let (making, open) = super::team::behind(&self.ally_orders, given, yard_def);
             let own = picks.first().map_or(0.0, |p| self.yard_pace(&yard, p.1, p.0, None));
             let asked = |o: &super::team::Order| self.yard_pace(&yard, o.def, o.worth, Some((o.left, o.pays)));
             for o in self.ally_orders.iter().filter(|o| o.lab == lid || o.lab == 0) {
                 scout_note += &format!(" ally{}:{:.1}(pays={:.1}/{:.0})", o.buyer, asked(o), o.pays[0], o.pays[1]);
             }
-            let ally = super::team::taken(&self.ally_orders, lid, &lab.options, own, asked).filter(|_| !ahead || !self.for_ally.contains_key(&lid));
+            let ally = super::team::taken(&open, lid, &lab.options, own, asked);
             if let Some(o) = ally {
                 picks.insert(0, (o.worth, o.def, "ally"));
                 batches.remove(&o.def);
@@ -16397,12 +16400,8 @@ impl Brain {
             if let Some(&(v, def, what)) = picks.first().filter(|p| p.0 > 0.0) {
                 // proposed, not ordered: command gives a plant its unit (`next_phase`)
                 self.proposed.push((lid, lpos, def));
-                // whose it is: an ally's, or ours
-                match ally {
-                    Some(o) => _ = self.for_ally.insert(lid, (o.buyer, o.def)),
-                    None if !ahead => _ = self.for_ally.remove(&lid),
-                    None => {}
-                }
+                // whose it is, behind whose is in the yard: an ally's, or ours
+                self.for_ally.insert(lid, making.into_iter().chain(ally.map(|o| (o.buyer, o.def))).collect());
                 // the raid worth it is bought for, booked when it is begun (`prey_bought`)
                 if let Some(pv) = self.def(def).map(|d| self.our_raid_one(d)) {
                     self.lab_prey.insert(lid, (def, pv));

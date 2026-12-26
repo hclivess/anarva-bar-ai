@@ -145,7 +145,7 @@ flowchart LR
 | `[ANV-CLAIM]` | mod.rs (`on_created`) | `u= <kind> at (x,z) void: #id <kind> went up on its ground`: a builder's claim ended by another building landing on its site | [builders.md](builders.md) |
 | `[ANV-POST] dropped ... not worth it` | army.rs | `save= loss= held= a= gs=`: a kept post whose save no longer pays for its loss and the members' time | [army.md](army.md) |
 | `[ANV-SKIP]` | army.rs:5158 | the post's fields with `react=` and `stand=`: a post not sent | [army.md](army.md) |
-| `[ANV-HUNT]` | army.rs:3653 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=`; `saved` and the fight in `loss` are at the share of raiders our hunts catch, the walk away whole | [army.md](army.md) |
+| `[ANV-HUNT]` | army.rs:3653 | `<name> #raider at (x,z) n= saved= loss= t= us= them= stayed=`; `saved` and the fight in `loss` are at the hunt's chance to catch, read from our last hunts alike in walk and strength (`catch_share`), the walk away whole | [army.md](army.md) |
 | `[ANV-EWAKE]` | mod.rs:2433 | `store= at=`: the energy store reached what a held plant was short, and the next round decides it again (`e_wake`) | [economy-sim.md](economy-sim.md) |
 | `[ANV-NUKE]` | mod.rs (`on_damaged`) | `weapon <id> landed on #u`: a nuke of theirs known by its blast, its launcher seen or not (`Brain::nuked`) | [architecture.md](architecture.md) |
 | `[ANV-HUNT] end` | army.rs:2977 | `#hunter on #raider <reason>`; `weighed again (<why>): none` or `now on #n`, why = `its raider is gone`, `a hunter died`, `N s old, N new elsewhere`, or `N new in its fight, N known before` (known to us when the hunt was weighed) | [army.md](army.md) |
