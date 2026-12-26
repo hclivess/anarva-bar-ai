@@ -532,7 +532,10 @@ const swatch=(code,col)=>{const p=tinted(code,col);return p?`<img src="${p.url}"
 const snapAt=t=>{const F=H&&H.frames;if(!F||!F.length||t*30<F[0])return -1;let lo=0,hi=F.length-1;while(lo<hi){const m=(lo+hi+1)>>1;if(F[m]<=t*30)lo=m;else hi=m-1}return lo};
 function units(){if(T==null&&(D.units||[]).length)return [D.units,(D.uframe||0)/30];const i=snapAt(at());if(i<0)return [[],null];
  return [H.snaps[i].map(([k,x,z,hp,bp])=>{const q=H.kinds[k];return [q[0],q[1],q[2],x,z,hp,bp,q[3]]}),H.frames[i]/30]}
-const GROUND={key:'',cv:document.createElement('canvas')};let INK=null;
+const GROUND={key:'',cv:document.createElement('canvas'),pic:null,of:null};
+// the map's own picture, asked for once a game; until it is here, or where the map isn't installed, the heights are drawn
+function picture(){if(GROUND.of===run)return;GROUND.of=run;GROUND.pic=null;const p=new Image(),r=run;p.onload=()=>{if(GROUND.of===r&&p.width>1){GROUND.pic=p;drawMap()}};p.src='map.png?run='+encodeURIComponent(run||'')}
+let INK=null;
 const ink=()=>INK||(INK=Object.fromEntries(['us','them','guess','fg','card','mut','grid','c3','c4','c8'].map(k=>[k,getComputedStyle(document.documentElement).getPropertyValue('--'+k).trim()])));
 function ground(){const k=run+isDark();if(!MAP||GROUND.key===k)return;GROUND.key=k;const Z=MAP.h,cv=GROUND.cv;if(!Z){cv.width=cv.height=1;return}
  const nz=Z.length,nx=Z[0].length,cx=cv.getContext('2d');cv.width=nx;cv.height=nz;const img=cx.createImageData(nx,nz);let lo=1e9,hi=-1e9;for(const r of Z)for(const v of r){if(v<lo)lo=v;if(v>hi)hi=v}
@@ -548,13 +551,13 @@ const LAY=[['loss','Losses',1,'units killed in the last 30 seconds'],['orders','
 const layerOn=k=>{const s=store.get('layers',{});return k in s?s[k]:LAY.find(l=>l[0]===k)[2]};
 function layers(){put($('#layers'),LAY.map(([k,n,,w])=>`<button data-lay=${k} aria-pressed=${!!layerOn(k)} title="${w}">${n}</button>`).join(''))}
 $('#layers').onclick=e=>{const b=e.target.closest('[data-lay]');if(!b)return;const s=store.get('layers',{});s[b.dataset.lay]=layerOn(b.dataset.lay)?0:1;store.set('layers',s);layers();drawMap()};
-function drawMap(){if(!D||!MAP)return;ground();const I=ink(),dpr=Math.min(3,devicePixelRatio||1),bw=$('#mapbox').clientWidth,bh=Math.min(bw*MAP.z/MAP.x,Math.max(300,innerHeight-300));
+function drawMap(){if(!D||!MAP)return;ground();if(MAP.h)picture();const I=ink(),dpr=Math.min(3,devicePixelRatio||1),bw=$('#mapbox').clientWidth,bh=Math.min(bw*MAP.z/MAP.x,Math.max(300,innerHeight-300));
  if(field.width!==Math.round(bw*dpr)||field.height!==Math.round(bh*dpr)){field.width=Math.round(bw*dpr);field.height=Math.round(bh*dpr);field.style.height=bh+'px'}
  field.classList.toggle('zoomed',VIEW.k>1);$('#zout').disabled=VIEW.k<=1;
  const c=field.getContext('2d'),fit=Math.min(bw/MAP.x,bh/MAP.z),s=fit*VIEW.k;
  const half=[bw/2/s/MAP.x,bh/2/s/MAP.z];VIEW.x=half[0]>=.5?.5:Math.max(half[0],Math.min(1-half[0],VIEW.x));VIEW.z=half[1]>=.5?.5:Math.max(half[1],Math.min(1-half[1],VIEW.z));
  const X=x=>bw/2+(x-VIEW.x*MAP.x)*s,Z=z=>bh/2+(z-VIEW.z*MAP.z)*s;VIEW.s=s;HITS=[];
- c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle=I.grid;c.fillRect(0,0,bw,bh);if(MAP.h){c.imageSmoothingQuality='high';c.drawImage(GROUND.cv,X(0),Z(0),MAP.x*s,MAP.z*s)}
+ c.setTransform(dpr,0,0,dpr,0,0);c.fillStyle=I.grid;c.fillRect(0,0,bw,bh);if(MAP.h){c.imageSmoothingQuality='high';const g=GROUND.pic;if(g){c.fillStyle='#10130f';c.fillRect(X(0),Z(0),MAP.x*s,MAP.z*s);c.globalAlpha=.72}c.drawImage(g||GROUND.cv,X(0),Z(0),MAP.x*s,MAP.z*s);c.globalAlpha=1}
  const q=Math.max(5.5,Math.min(8,bw/110))*Math.sqrt(VIEW.k),t=at(),hit=(x,z,r,h)=>HITS.push([x,z,r,h]);
  const cross=(x,z,k)=>{c.beginPath();c.moveTo(x-k,z-k);c.lineTo(x+k,z+k);c.moveTo(x-k,z+k);c.lineTo(x+k,z-k);c.stroke()};
  if(layerOn('start')){const P=D.plan||{};c.setLineDash([6,4]);c.lineWidth=1.3;if(P.box){const [a,b,d,e]=P.box;c.strokeStyle=I.us;c.globalAlpha=.6;c.strokeRect(X(a),Z(b),(d-a)*s,(e-b)*s)}

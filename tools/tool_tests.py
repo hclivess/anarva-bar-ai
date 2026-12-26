@@ -793,6 +793,27 @@ class LivePage(unittest.TestCase):
         self.assertTrue(all(p["t"] <= 60 for p in self.get("/api/view/pts?run=g1&at=1:00")["value"]))
         self.assertEqual(len(self.get("/history.json?run=g1&since=2700")["frames"]), 3)
 
+    def test_the_page_draws_the_maps_own_picture(self):
+        # owner, 2026-12-26: "the map on the gif is nice but on the live map i see the old blocky one"
+        from unittest import mock
+        self.play("g1")
+        made = []
+
+        def draw(cmd, **_):
+            made.append(cmd[-2])
+            os.makedirs(os.path.dirname(cmd[-1]), exist_ok=True)
+            with open(cmd[-1], "wb") as fh:
+                fh.write(b"PNG")
+        with mock.patch.object(self.live.subprocess, "run", draw):
+            self.assertEqual([self.live.map_png("g1"), self.live.map_png("g1")], [b"PNG", b"PNG"])
+        self.assertEqual(made, [self.MAP])   # made once, then kept
+        with mock.patch.object(self.live.subprocess, "run", lambda *a, **k: None):   # a map that isn't installed
+            self.assertEqual(self.live.map_png("g1", os.path.join(self.runs, "none")), b"")
+        with open(os.path.join(os.path.dirname(os.path.abspath(self.live.__file__)), "live.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertIn("'map.png?run='", page)
+        self.assertIn("drawImage(g||GROUND.cv", page)   # the heights stay for a map without a picture
+
     def test_a_tag_answers_with_and_without_its_prefix(self):
         # /api itself named ARMY as the example, and it answered no line
         self.play("g1")

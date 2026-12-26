@@ -2550,6 +2550,24 @@ def ground(run):
     return g
 
 
+_DRAWING = threading.Lock()
+
+
+def map_png(run, folder=None):
+    """The map's own picture as the game's lobby shows it, for the page to draw the units on: made once a map by
+    `map_picture.py` and kept in runs/maps. Empty where the map isn't installed: the page then draws the heights."""
+    name = ground(run)["name"]
+    out = os.path.join(folder or os.path.join(ROOT, "runs", "maps"), re.sub(r"[^\w. -]", "_", name) + ".png")
+    with _DRAWING:   # two viewers asking at once make it once
+        if not os.path.exists(out):
+            subprocess.run([sys.executable, "-P", os.path.join(ROOT, "tools", "map_picture.py"), name, out],
+                           capture_output=True, timeout=60)
+    if not os.path.exists(out):
+        return b""
+    with open(out, "rb") as fh:
+        return fh.read()
+
+
 _SRC = {}
 
 
@@ -3065,6 +3083,8 @@ class H(http.server.BaseHTTPRequestHandler):
         if "/icon/" in path:   # only a file the table names is read
             md5 = icons()["files"].get(urllib.parse.unquote(path.split("/icon/", 1)[1]))
             return None, lambda: game_files.held(md5) if md5 else b"", "image/png"
+        if path.endswith("map.png"):
+            return _mark(mapfile(run) or ""), lambda: map_png(run), "image/png"
         if path.endswith("map.json"):
             return _mark(mapfile(run) or ""), lambda: js(ground(run)), "application/json"
         if path.endswith("overview.json"):

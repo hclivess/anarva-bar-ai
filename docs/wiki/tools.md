@@ -828,7 +828,7 @@ deaths before v1a163.
 
 ### `map_picture.py`: a map as the game draws it
 
-`python -P tools/map_picture.py "<map name>" <out.png>`: the small picture inside the installed map file, 1024 pixels a side,
+The live page calls it for its battlefield. `python -P tools/map_picture.py "<map name>" <out.png>`: the small picture inside the installed map file, 1024 pixels a side,
 its water tinted. Read by `make_replay_gif.py --run`.
 
 ### `make_sim_gif.py`: the simulator as a GIF

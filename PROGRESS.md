@@ -7,6 +7,14 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: the live page draws the real map
+
+Owner: "the map on the gif is nice but on the live map i see the old blocky one". The page drew the recorded heights as a
+small grid stretched over the field. It now draws the map's own picture (`/map.png`, made once a map in 1.1 s by
+`map_picture.py` and kept in `runs/maps/`), a little dimmed so the units stay readable; a map that isn't installed still
+shows its heights. Looked at on v1a165 (Salt Reef) in the dark theme; not in the light one. Test in `LivePage`, failing on the
+old page.
+
 ## 2026-12-26: the pictures others link to are back; the README shows today's game
 
 Owner: "i told you to update readme and you renamed the thumb so my profile.md is now broken and you havent updated the
