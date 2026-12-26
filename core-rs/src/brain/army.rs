@@ -758,7 +758,17 @@ pub fn stakes_of(b: &Brain) -> f32 {
     2.0 * inc * b.h
 }
 
-/// Ground distance from p to the segment a-b.
+/// How long their army has to gather at a target we attack: from our last chance to turn back (the attack is weighed again
+/// every `REDECIDE_FRAMES`), or from when they can first know of us (`react`) if that is later, to our arrival after `t`
+/// seconds, and then while the target is killed (`kill`). Counted over the whole walk, nearly their whole army guarded
+/// everything: v1a164 (4v4, Angel Crossing) 32:07-43:37, a Geothermal Powerplant in the corner with 1-7 defenders was told a
+/// guard of 26,680-31,407 over walks of 124-172 s, and no team attacked in the whole game. In 66 cases of 8 or more of ours
+/// beside a building of theirs (v1a155-162), 18,955-64,505 of theirs a game could have walked in within two minutes and
+/// 2,400-6,020 stood there two minutes on (`guardcame.py`).
+fn gathers(t: f32, react: f32, kill: f32) -> f32 {
+    (t - react).clamp(0.0, REDECIDE_FRAMES as f32 / FPS) + kill
+}
+
 /// How far a walk goes before anything of theirs can see it: the length walked to the first point inside one of their
 /// sight or radar discs (`sight`: centre and reach), the walk's whole length when it crosses none. A segment enters a
 /// disc at the smaller root of |a + s(b-a) - p|^2 = r^2, or stands in it from its start.
@@ -9076,8 +9086,11 @@ impl Brain {
                     // along: `walk` is the route asked of the engine, or the line where no tower stood near it
                     let seen_at = unseen_len(&walk, &sight) / speed.max(f32::EPSILON);
                     let react = seen_at.min(t);
-                    let t_fight = t + d.kill_secs(d.health, ours.dps.max(f32::EPSILON));
-                    let mut g = guard_in(at, t_fight, react, None, false, &|_| true, true, body_r);
+                    let kill = d.kill_secs(d.health, ours.dps.max(f32::EPSILON));
+                    // - and of that walk only what is left after our last look counts: the attack is weighed again on the way,
+                    // so an army that comes to meet us is seen and turned away from (`gathers`)
+                    let late = gathers(t, react, kill);
+                    let mut g = guard_in(at, late, 0.0, None, false, &|_| true, true, body_r);
                     // the commander we have not seen is not in the guard by itself: it stands there and fights
                     // - and where we have not looked, their base, stands what they built that we have not seen: the metal we
                     // can't place less their unseen army, armed in the share their buildings seen are, as strong a metal as
@@ -9097,7 +9110,7 @@ impl Brain {
                     // base, `home_lost=0`, while they killed 2318 metal of ours). So the attack is valued twice - their army
                     // home (the guard as it can gather, the rest raiding) and their army out (only what stands there now
                     // guards, all else raids) - and it is worth the lesser
-                    let g_army = guard_in(at, t_fight, react, None, true, &|_| true, true, body_r);
+                    let g_army = guard_in(at, late, 0.0, None, true, &|_| true, true, body_r);
                     let g_there = guard_in(at, 0.0, 0.0, None, true, &|_| true, true, body_r);
                     let less = |a: Force, b: Force| Force {
                         dps: (a.dps - b.dps).max(0.0),
@@ -9448,7 +9461,7 @@ impl Brain {
                             let Some(ed) = self.def(e.def).filter(|ed| ed.mobile && !ed.commander && ed.is_armed()) else {
                                 continue;
                             };
-                            let s = disc_within(e.pos.d2(&at), e.u, ed.range_ground + ed.speed * (t_fight - react).max(0.0) + body_r);
+                            let s = disc_within(e.pos.d2(&at), e.u, ed.range_ground + ed.speed * late + body_r);
                             if s > 0.0 && s < 1.0 {
                                 let m = e.n * ed.value(self.defs.e_per_m);
                                 part_m += m * s;
@@ -12924,6 +12937,29 @@ mod hunt_tests {
     #[test]
     fn a_dead_hunter_is_news() {
         assert!(!hunt_stands(90, &[], true));
+    }
+}
+
+#[cfg(test)]
+mod gather_tests {
+    use super::{disc_within, gathers};
+
+    /// v1a164 32:07: a walk of 139 s to the Geothermal Powerplant, known of from its start; a Grunt (81 a second, reach
+    /// 215) 3,000 away does not guard it, one 700 away does: it is there before we can turn back
+    #[test]
+    fn an_army_across_the_map_does_not_guard_a_corner() {
+        let near = 215.0 + 81.0 * gathers(139.0, 0.0, 10.0);
+        assert_eq!(disc_within(3000.0, 0.0, near), 0.0);
+        assert_eq!(disc_within(700.0, 0.0, near), 1.0);
+    }
+
+    /// the opposite cases: a long fight over the target lets their army come in all the while it lasts, and a walk they
+    /// know nothing of until its end gives them only the fight
+    #[test]
+    fn a_long_siege_draws_their_army() {
+        assert!(gathers(139.0, 0.0, 60.0) > gathers(139.0, 0.0, 10.0) + 49.0);
+        assert_eq!(gathers(20.0, 20.0, 5.0), 5.0);
+        assert_eq!(gathers(4.0, 0.0, 5.0), 9.0);
     }
 }
 

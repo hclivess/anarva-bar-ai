@@ -116,6 +116,48 @@ pub fn asked(name: &'static str, part: &'static str) {
     }
 }
 
+thread_local! {
+    /// the name of each line that asked outside every timed part: one a line of code, so bounded by the code
+    static LINES: RefCell<std::collections::HashMap<(&'static str, u32), &'static str>> = RefCell::default();
+}
+
+/// The name an asker is counted under: the timed part it asked in, else its file and line (`brain/army.rs#8983`)
+pub fn asker(part: Option<&'static str>, at: &'static std::panic::Location<'static>) -> &'static str {
+    part.unwrap_or_else(|| line_of(at))
+}
+
+/// A line of code as an asker's name
+fn line_of(at: &'static std::panic::Location<'static>) -> &'static str {
+    LINES.with(|l| {
+        *l.borrow_mut().entry((at.file(), at.line())).or_insert_with(|| {
+            let file = at.file().replace('\\', "/");
+            let file = file.rsplit_once("src/").map_or(file.as_str(), |(_, f)| f);
+            Box::leak(format!("{file}#{}", at.line()).into_boxed_str())
+        })
+    })
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::asker;
+
+    /// v1a164: a third of the questions were asked by nobody (`ask.walk@-`): each line has its own name, the same each time
+    #[test]
+    fn an_asker_outside_every_part_is_its_line() {
+        #[track_caller]
+        fn who() -> &'static str {
+            asker(None, std::panic::Location::caller())
+        }
+        let two = [0, 1].map(|_| who());
+        assert!(std::ptr::eq(two[0], two[1]));
+        let there = who();
+        assert_ne!(two[0], there);
+        assert!(there.starts_with("cause.rs#"), "{there}");
+        // inside a part the part is the asker, as before
+        assert_eq!(asker(Some("tower"), std::panic::Location::caller()), "tower");
+    }
+}
+
 /// The frames asked in since the last take (`[ANV-ASKING]`, once a game minute)
 pub fn take_asking() -> Asking {
     ASKING.with(|a| a.borrow_mut().take())

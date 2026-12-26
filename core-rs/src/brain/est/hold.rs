@@ -263,6 +263,7 @@ impl Brain {
     /// our fighters there again: 846,136 walks of `retake` and 362,681 of `spot_fight` in 31 minutes, of 5.6 million in
     /// all, though `retake` asked for about 10,100 places in 10 s windows (v1a80 replayed, n38). Read once by each asker
     /// (`ask.muster`)
+    #[track_caller]
     fn muster(&self, at: Vec3) -> std::rc::Rc<[Mustered]> {
         self.tally("ask.muster");
         let (hold, now) = (self.hold_news.get().0, (self.now * crate::brain::FPS) as i32);

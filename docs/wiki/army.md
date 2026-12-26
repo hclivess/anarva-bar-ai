@@ -339,6 +339,10 @@ All are compared on one scale: metal per second of the trip. The first strictly 
                 attack owns only what its absence changes. As a lump the same for every target and divided
                 by t, the nearest target won whatever it was worth (v1a33 f=31657: a Guard at v=80 with
                 taken=0 killed=32 loss=449)                                                                 (v1a33)
+     guards   : what of theirs comes to the defence is what can be there between our being seen (`react`)
+                and one redecide later, and while we fight (`gathers`), not in our whole walk
+                (v1a164: `gs_min=81266` at a corner held by 5-7 fighters; of 66 times our army stood at
+                their buildings in 7 games, half of what the old rule expected came in 1)                (v1a164)
      field    = wreck_share x (loss + killed) x (2 x hold - 1),  hold = min(t_hold / H, 1)                 (rs208)
      v        = (taken + killed + raiders - loss - home_lost + field) / t
      walks    : with towers on the shortest walk, the target is weighed a second time by the walk of least

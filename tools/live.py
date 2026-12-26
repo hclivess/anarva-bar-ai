@@ -1237,7 +1237,7 @@ def _data(run):
         fell = [re.sub(r"^SWING at", "Stopped, behind on both at", re.sub(r"^SWING \(played on\) at", "Behind on both from", l)) for l in fell]
         res = [re.sub(r"^no swing stop: (\S+)(.*?)\(winners=([^)]*)\).*", r"RESULT: \1\2(winners=\3)", l) for l in res]
         head = " | ".join(res[:1] + fell[:1])
-    dec = decisions(text, cfg)
+    dec = decisions(run, text, cfg)
     over = text.all(r"(RESULT)")
     status = "finished" if (over or head) else ("live" if playing(run) else "silent")
     # the result the moment the game ends, from the harness's own line in the infolog (swing.txt holds it only once
@@ -2306,6 +2306,33 @@ DECIDED = (("carried out", "a job given"), ("outvalued", "another job worth more
            ("more thrown", "more thrown away than short"), ("no job for it", "no job for it"), ("no decision left", "nothing left to decide"))
 
 
+def fn_at(text, line):
+    """The name of the function that line number `line` of Rust source `text` stands in, None outside every function"""
+    for l in reversed(text.splitlines()[:line]):
+        m = re.match(r"\s*(?:pub(?:\([a-z]+\))? )?fn (\w+)", l)
+        if m:
+            return m[1]
+    return None
+
+
+def code_line(run, who, memo={}):
+    """An asker logged as a line of our code (`brain/army.rs#8983`: it asked outside every timed part) in words: its
+    function, file and line, read from the code that game ran on. Any other asker as it is"""
+    m = re.fullmatch(r"([\w/]+\.rs)#(\d+)", who)
+    if not m:
+        return who
+    try:
+        with open(os.path.join(ROOT, "runs", run, "code.json"), encoding="utf8") as f:
+            commit = json.load(f)["commit"]
+    except (OSError, ValueError, KeyError):
+        return f"{m[1]} line {m[2]}"
+    if (commit, m[1]) not in memo:
+        got = subprocess.run(["git", "-C", ROOT, "show", f"{commit}:core-rs/src/{m[1]}"], capture_output=True)
+        memo[commit, m[1]] = got.stdout.decode("utf8", "replace")
+    fn = fn_at(memo[commit, m[1]], int(m[2]))
+    return f"{fn} ({m[1]} line {m[2]})" if fn else f"{m[1]} line {m[2]}"
+
+
 def asked_by(L):
     """[minute's end frame, the parts with their calls, the names among them that are questions] of every `[ANV-TIME] jobs`
     line. A question is told by the log itself (`question_counts.asked_names`) as well as by the core's own list: a log of
@@ -2320,7 +2347,7 @@ def asked_by(L):
     return out
 
 
-def churn(L, g00):
+def churn(run, L, g00):
     """The work done over again, by game minute, for the page's charts (owner, 2026-12-23: "Just like questions per
     minute, make sure that every other possible part of the churn is well charted on that site"). Every list is
     [minute, {what: count}] but `slow` ([minute, slowest update in ms, updates over the frame limit]). `one` needs the
@@ -2368,6 +2395,7 @@ def churn(L, g00):
             if k == "distance":
                 dist.append([(f - 1) // 1800, c])
             elif c and k in names:
+                who = code_line(run, who)
                 a = asked.setdefault((kind, who if "@" in k else ""), [0, 0, 0, 0])
                 a[0] += c
                 a[3] += c >= PART_MAX
@@ -2412,7 +2440,7 @@ def churn(L, g00):
     return rows
 
 
-def decisions(text, cfg):
+def decisions(run, text, cfg):
     """Every decision Anarva logged, as series for the page: what it built, what each lab made, what the builders
     weighed and chose, what the army did and why, where scouts went, where units fled, how long each part thought,
     and the minute-by-minute check."""
@@ -2462,7 +2490,7 @@ def decisions(text, cfg):
         if ps:
             who = sorted(((c, k.split("@", 1)[1]) for k, c in ps if k.startswith("ask.walk@")), reverse=True)[:3]
             asks.append([f / 30 - 60, sum(c for k, c in ps if "@" not in k), dict(ps).get("ask.walk", 0),
-                         [[k, c] for c, k in who]])
+                         [[code_line(run, k), c] for c, k in who]])
     # queries and events a game minute (owner, 2026-12-08: "the most important chart should be queries per minute" /
     # "another chart: events per minute"): `[ANV-RATE]`; before it was logged, the offline `[ANV-ASK]` count of a sim
     rate = []
@@ -2503,7 +2531,7 @@ def decisions(text, cfg):
         plan["ms"] = {k: int(v.split("/")[0]) for k, v in re.findall(r"(start_\w+)=(\d+/\d+)", sm[0])}
     return {"names": names, "built": built, "fac": fac, "armyd": army, "picks": picks, "scouts": scouts,
             "flee": flee, "stand": stand, "think": think, "busy": busy, "checkrows": checks, "plan": plan,
-            "rate": rate, "asks": asks, "churn": churn(L, os.path.dirname(os.path.dirname(cfg))), "euse": euse, "wind": wind, "turbines": tb[0] if tb else None}
+            "rate": rate, "asks": asks, "churn": churn(run, L, os.path.dirname(os.path.dirname(cfg))), "euse": euse, "wind": wind, "turbines": tb[0] if tb else None}
 
 
 def ground(run):

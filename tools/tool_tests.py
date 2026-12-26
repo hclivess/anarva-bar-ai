@@ -269,6 +269,26 @@ class PushMain(unittest.TestCase):
         self.assertIsNone(push_main.why_not(["?? ab_crate/"], lambda: True))
 
 
+class Askers(unittest.TestCase):
+    """Every question names who asked it (owner, 2026-12-26, of v1a164's page: "nobody named????? most requests and we dont
+    know who??????")"""
+
+    def test_a_question_nobody_asked_fails(self):
+        import calls_gate
+        quiet = "[ANV-ASKING] f=1800 frames=60 early=0 questions=9 by=ask.walk@%s:9\n"
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertFalse(calls_gate.judge_asking(quiet % "-", "x"))
+            self.assertFalse(calls_gate.judge_asking(quiet % "tower" + "[ANV-TIME] f=9 jobs ms/calls: walk_field@-=14/2\n", "x"))
+            self.assertTrue(calls_gate.judge_asking(quiet % "brain/army.rs#4109", "x"))
+
+    def test_a_line_is_told_with_its_function(self):
+        import live
+        code = "pub fn hunt(&self) {\n    let a = 1;\n}\n\n    fn raid<'a>(x: i32) {\n        ask();\n    }\n"
+        self.assertEqual([live.fn_at(code, n) for n in (2, 6)], ["hunt", "raid"])
+        # a timed part keeps its name
+        self.assertEqual(live.code_line("no_such_run", "tower.loop"), "tower.loop")
+
+
 class Calls(unittest.TestCase):
     """`calls_gate` names the worst question and runs before the game in memory: 4,985,417 walks in a minute were told by no
     gate (owner, 2026-12-22: "a gate should catch this, absolutely unacceptable")"""

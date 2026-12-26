@@ -201,6 +201,7 @@ impl Brain {
 
     /// Seconds until the first armed enemy we know is in reach of `p` (0: it is now; INFINITY: none comes): what stands, or
     /// was seen to stay, only where it reaches from there
+    #[track_caller]
     pub(crate) fn foe_reach(&self, g: &Game, p: Vec3) -> f32 {
         self.tally("ask.reach");
         self.first_there(&self.foes_now(g), p, false)
@@ -242,12 +243,14 @@ impl Brain {
     }
 
     /// Seconds until the first of our armed units or towers has `p` in range
+    #[track_caller]
     pub(crate) fn our_guard_reach(&self, p: Vec3) -> f32 {
         self.tally("ask.ours");
         self.first_there(&self.guards_now(), p, false)
     }
 
     /// Seconds until the first of our fighters on the ground, or the commander, has `at` in range: what answers a raid there
+    #[track_caller]
     pub(crate) fn ours_in(&self, at: Vec3) -> f32 {
         self.tally("ask.ours");
         self.first_there(&self.guards_now(), at, true)
@@ -255,6 +258,7 @@ impl Brain {
 
     /// Seconds until the first of their builders is in build range of `p`: those seen from where they are, and the fastest
     /// kind known from their base
+    #[track_caller]
     pub(crate) fn their_builder_reach(&self, p: Vec3) -> f32 {
         self.tally("ask.reach");
         self.first_there(&self.builders_now(), p, false)
@@ -279,6 +283,7 @@ impl Brain {
 
     /// Seconds until a resurrector of theirs is in build range of `p`: those seen walk from where they are, the fastest of
     /// the kinds seen from their base (`their_starts`, best first); none ever seen, never
+    #[track_caller]
     pub(crate) fn their_rez_reach(&self, p: Vec3) -> f32 {
         self.tally("ask.reach");
         self.first_there(&self.raisers_now(), p, false)

@@ -91,6 +91,15 @@ def asking(text):
             for m in re.finditer(r"\[ANV-ASKING\] f=(\d+) frames=(\d+) early=(\d+) questions=(\d+) by=(\S+)", text)]
 
 
+def nameless(text):
+    """{question: times} asked by nobody named (`@-`), in the counts and in the timed questions of a log"""
+    out = {}
+    for line in re.findall(r"\[ANV-(?:ASKING|TIME)\][^\n]*", text):
+        for k, n in re.findall(r"([\w.]+)@-(?::|=\d+/)(\d+)", line):
+            out[k] = out.get(k, 0) + int(n)
+    return out
+
+
 def judge_asking(text, name):
     """Tells the frames that asked within 30 of another and who asked in them; whether there were none. A log without the
     count fails: nothing says it kept to it"""
@@ -109,7 +118,10 @@ def judge_asking(text, name):
             by[k] = by.get(k, 0) + n
     for k, n in sorted(by.items(), key=lambda x: -x[1])[:SHOWN]:
         print(f"  {k:32} {n:>12,} asked too soon")
-    return early == 0
+    nobody = nameless(text)
+    for k, n in sorted(nobody.items(), key=lambda x: -x[1])[:SHOWN]:
+        print(f"  {k:32} {n:>12,} asked by nobody named: a tracing gap")
+    return early == 0 and not nobody
 
 
 def judge(parts, name):

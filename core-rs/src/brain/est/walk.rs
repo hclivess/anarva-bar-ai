@@ -260,6 +260,7 @@ impl Brain {
     /// spot behind a cliff read as near as one in the open: the army and the builders planned trips the engine walked the
     /// long way round, or not at all (owner, 2026-12-15: "i remember you running into cliffs"). A ground unit whose move
     /// type the ground doesn't know is timed straight and counted (`line`, `[ANV-LINE]`): the game ends on it
+    #[track_caller]
     pub(crate) fn walk_secs(&self, d: &Def, from: Vec3, to: Vec3, reach: f32, speed: f32) -> f32 {
         let straight = from.d2(&to);
         if straight <= reach {
@@ -274,10 +275,14 @@ impl Brain {
     /// Counts one question asked at a door the timed parts share (`ask.walk`, `ask.home`, `ask.reach`), in all and by the
     /// part asking, on the `[ANV-TIME] jobs` line: no time is taken, the count alone is what the gates hold (`PART_MAX`).
     /// Uncounted, 892,130 walks from their home in 11 minutes stood behind a `raid.front` told as 390 calls a minute
-    /// (v1a80 replayed; owner, 2026-12-22: "completely unacceptable and your gates should tell you taht")
+    /// (v1a80 replayed; owner, 2026-12-22: "completely unacceptable and your gates should tell you taht").
+    /// Asked outside every timed part, the asker is the line that asked (`#[track_caller]` through the helpers here): in
+    /// v1a164's last minute 265,813 of 861,748 questions were walks of nobody (owner, 2026-12-26: "most requests and we
+    /// dont know who??????")
+    #[track_caller]
     pub(crate) fn tally(&self, name: &'static str) {
         self.job_ms.borrow_mut().entry(name).or_insert((0.0, 0)).1 += 1;
-        let by = self.scope.borrow().last().copied().unwrap_or("-");
+        let by = crate::cause::asker(self.scope.borrow().last().copied(), std::panic::Location::caller());
         self.asked_by.borrow_mut().entry((name, by)).or_insert((0.0, 0)).1 += 1;
         crate::cause::asked(name, by);
     }
@@ -286,12 +291,14 @@ impl Brain {
     /// length for its move type (`start::walk_len_now`), never shorter than the line; INFINITY where the ground has no way;
     /// the line for what flies. A ground unit whose move type the ground doesn't know is measured straight and counted
     /// (`line`, `[ANV-LINE]`): the game ends on it
+    #[track_caller]
     pub(crate) fn walk_len(&self, d: &Def, from: Vec3, to: Vec3) -> f32 {
         self.walk_len_by(d, from, to, crate::brain::start::walk_len_now)
     }
 
     /// `walk_len` with the ground's length read by `len`: either end's field (`walk_len_now`), or always the one at `to`
     /// (`walk_len_to`, for an answer that is kept)
+    #[track_caller]
     fn walk_len_by(&self, d: &Def, from: Vec3, to: Vec3, len: fn(&Brain, i32, Vec3, Vec3) -> Option<Option<f32>>) -> f32 {
         self.tally("ask.walk");
         let straight = from.d2(&to);
@@ -324,6 +331,7 @@ impl Brain {
 
     /// One search over the ground of `d` from all of `at` at once (counted: `ask.flood`), to be read by `nearest_secs` from
     /// as many places as are asked. For a question of many against many: a walk each is their product
+    #[track_caller]
     pub(crate) fn nearest_to(&self, d: &Def, at: Vec<Vec3>) -> Places {
         self.tally("ask.flood");
         let field = if d.flies || d.path_type < 0 { None } else { crate::brain::start::nearest_now(self, d.path_type, &at) };
@@ -332,6 +340,7 @@ impl Brain {
 
     /// The seconds a unit of `d` walks from `from` to the nearest of `p`, a search made for its move type; INFINITY for
     /// none reached. A read of the search, counted as one question (`ask.near`)
+    #[track_caller]
     pub(crate) fn nearest_secs(&self, d: &Def, p: &Places, from: Vec3) -> f32 {
         self.tally("ask.near");
         let len = match &p.field {
@@ -347,6 +356,7 @@ impl Brain {
 
     /// `walk_secs` for a group that moves together at `speed` (its slowest): the longest of its members' walks, as each
     /// move type finds its own way and the group is there when the last is
+    #[track_caller]
     pub(crate) fn walk_group<'a>(&self, members: impl IntoIterator<Item = &'a Def>, from: Vec3, to: Vec3, reach: f32, speed: f32) -> f32 {
         let mut seen: Vec<i32> = Vec::new();
         let mut t = 0.0f32;
@@ -374,6 +384,7 @@ impl Brain {
     /// raid read a cliff as open ground (owner, 2026-12-15: "i remember you running into cliffs")
     /// The walk's length is kept for each place (`HomeWalks`): the front asks it of every building of ours each time it is
     /// worked out, 892,130 times in 11 minutes, 9.3 of the 12.7 s the front took (v1a80 replayed, 20:00-31:11)
+    #[track_caller]
     pub(crate) fn raid_home(&self, at: Vec3, ready: f32, raider: f32) -> f32 {
         ready + self.raid_len(at) / raider.max(f32::EPSILON)
     }
@@ -381,6 +392,7 @@ impl Brain {
     /// How far the raid of theirs walks from their home to `at` (`HomeWalks`; counted: `ask.home`): one length for when it
     /// comes (`raid_home`) and for who has come by a time (`raid_by`, `unseen_from`). The last two walked it apart, once for
     /// each time asked: 96,000 of the 505,100 walks of one game minute (v1a80 replayed, 30:00-31:00)
+    #[track_caller]
     pub(crate) fn raid_len(&self, at: Vec3) -> f32 {
         self.tally("ask.home");
         let key = self.now.to_bits();
@@ -421,6 +433,7 @@ impl Brain {
     }
 
     /// Whether `walk_own` takes at most `t` seconds: not walked where even the line takes longer
+    #[track_caller]
     pub(crate) fn walks_by(&self, d: &Def, from: Vec3, to: Vec3, reach: f32, t: f32) -> bool {
         self.line_own(d, from, to, reach) <= t && self.walk_own(d, from, to, reach) <= t
     }
@@ -436,6 +449,7 @@ impl Brain {
     }
 
     /// `walk_secs` at the unit's own speed
+    #[track_caller]
     pub(crate) fn walk_own(&self, d: &Def, from: Vec3, to: Vec3, reach: f32) -> f32 {
         self.walk_secs(d, from, to, reach, d.speed)
     }
@@ -445,6 +459,7 @@ impl Brain {
     /// site this move type was seen never to reach (`no_reach`). Until 2026-12-15 a flyer, a ground the engine gave no
     /// path on, and a pick past its share of looks were timed along the straight line (owner: "we are adding a new hard
     /// gate against walking in straight lines")
+    #[track_caller]
     pub(crate) fn travel_secs(&self, g: &Game, b: &Def, from: Vec3, to: Vec3) -> f32 {
         // the ground is read once, a fixed fact, before the first walk is weighed on it
         let _ = crate::brain::start::ground_of(self, g);
@@ -489,6 +504,7 @@ impl Brain {
     /// (v1a29 replayed, f=8762, `walk_field@reclaim.weigh`; 445 ms in the real game at 19:40). Not kept per end: one read
     /// of the field (~0.24 us) each. A pick past its share of looks walked the line until 2026-12-15; the field at `from`
     /// is one, read once, whatever the share
+    #[track_caller]
     pub(crate) fn travel_secs_out(&self, g: &Game, b: &Def, from: Vec3, to: Vec3) -> f32 {
         if b.speed <= 0.0 || b.flies || b.path_type < 0 || !crate::brain::start::ground_of(self, g).knows(b.path_type) {
             return self.travel_secs(g, b, from, to);
@@ -510,6 +526,7 @@ impl Brain {
     }
 
     /// `travel_secs` with no look at the ground's fields taken past the door's own (`walk_secs`): the same walk
+    #[track_caller]
     pub(crate) fn travel_line_secs(&self, b: &Def, from: Vec3, to: Vec3) -> f32 {
         if !self.can_work(b, from, to) {
             return f32::INFINITY;

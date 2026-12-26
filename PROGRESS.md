@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: an attack is weighed against who comes, not against their whole army; every question names who asked
+
+- **v1a164 (Angel Crossing, our 4 Armada v 4 BARb Cortex, d6e23db): LOST 61:03**, the longest 4v4 so far (68 of 68 lost).
+  Army metal 88,822 v 21,773 at 32:10, 32,148 v 340,790 at 58:25. No attack in 953 army decisions. Page:
+  [docs/spectator/v1a164.md](docs/spectator/v1a164.md). Owner: "that was the closest to victory with some severe problems
+  you can focus on"; "that corner was so easy to take and not taking it will cost you the game".
+  Its four severe problems, worked in this order: no attacks; each team weighs its army alone against all four of theirs;
+  hunts into the middle valley from 35:30 (150,458 metal lost, 47,488 killed); 385 constructors and resurrection bots lost
+  (70,505 metal).
+- **Why no attack.** The guard at a target counted every enemy fighter that could walk there during our own walk. For the
+  Geothermal Powerplant corner (1032,360), held by 5-7 fighters, that was 31,407 of strength at 32:07 plus 47,626 still to
+  be built. Measured on 66 times at least 8 of our fighters stood within about 1,000 of an enemy building (v1a155-162):
+  half of what could walk there in 120 s came in **1**; more came within 60 s than could be there in 10 s in **8**. Limits:
+  straight distances, gatherings and not told attacks, the enemy is BARb.
+- **Fix** (`gathers`, army.rs): a foe guards if it can be there from the moment it sees us to one redecide later, or during
+  the fight. `gather_tests`: 2 pass with it, 1 of 2 fails without; the opposite case (a long siege does draw their army)
+  passes in both.
+- **Replayed on v1a164's own record to 34:00**, looks that chose an attack: T1 0 -> 2, T3 0 -> 23. The record's enemy doesn't
+  answer, so this shows the choice, not that the attacks win. T0 and T2 not replayed.
+- **Disproved: "their army comes to guard what we walk at"** (1 of 66).
+- **All four together** would beat the weakest target in about 70-90% of looks from 16:00 on (v1a164, v1a162), one team
+  alone in 15-60%. The joint attack is the next step; not coded.
+- **Nobody named.** Owner: "nobody named????? most requests and we dont know who??????". 265,813 walks in the last minute of
+  v1a164 were asked outside any timed part. Now such a question carries the line that asked (`cause::asker`,
+  `#[track_caller]`), the page adds the function, and `calls_gate` fails on `@-`. Seen failing without: the core test and the
+  gate's test. Replay, minute to 34:00, T3: 492,954 questions; the largest is the hunters' walk to a raider (army.rs line
+  4109, 58,058). The number itself is **not cut yet**.
+- Not checked: gate.py, perf_check, the whole test set (`brain::` 423 passed).
+
+
 ## 2026-12-26: a tree's energy no longer raises its own price; the page counts our allies as ours
 
 - **Energy price.** v1a163 T1: the price of energy went from 0.017 to 289 metal in a minute (f=1500-2700). Reclaimed energy

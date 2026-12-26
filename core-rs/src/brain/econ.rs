@@ -3595,8 +3595,10 @@ impl Brain {
     /// An engine query of `kind` that took `ms`, counted under the timed part that asked it (the innermost
     /// `TimeOnDrop`): the jobs line's `path@lab.site=` says which decision spends the engine's time (rs266 live:
     /// `path=41517/156479`, 311 a builder pick, and no line said whose)
+    /// Outside every timed part the line that asked is named (`cause::asker`; v1a164's `walk_field` had nobody)
+    #[track_caller]
     pub fn asked(&self, kind: &'static str, ms: f64) {
-        let who = self.scope.borrow().last().copied().unwrap_or("-");
+        let who = crate::cause::asker(self.scope.borrow().last().copied(), std::panic::Location::caller());
         let mut a = self.asked_by.borrow_mut();
         let e = a.entry((kind, who)).or_insert((0.0, 0));
         e.0 += ms;
