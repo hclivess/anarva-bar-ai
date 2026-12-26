@@ -742,6 +742,13 @@ rs078, rs084, rs087, rs089-rs091, rs094, rs099, rs108, rs115, rs117, rs123-rs125
 rs186-rs188, rs191, rs200, rs203, rs208-rs210, rs213, rs216-rs219, rs226-rs230, rs236, rs238-rs241, rs243, rs244, rs248,
 rs251-rs253, rs255, rs257-rs259, rs264, rs266.
 
+## A walk to a front is ended
+
+A body sent to defend a front goes on to it (`kept_front`, `Army::front_to`) while that front still pays, unless more of theirs is
+met at the front worth the most now. It chooses anew once it is there (within its reach), when the front is gone or pays no more,
+and after any order that is not a defence. Before, each look's sightings changed the best front, and the teams' bodies turned round
+on the way: v1a162's four teams moved their place to defend more than 1,000 away 41 to 64 times each from 5:00 to 30:00.
+
 ## A post held together with allies
 
 Where our own free fighters and then our own hunters can't win a post, the allies' free fighters are asked for (`called_to_post`):

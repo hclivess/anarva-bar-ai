@@ -17,7 +17,7 @@ moment. Every table and log is behind a title further down. All of it, and what 
 
 | Section | What it shows | From |
 |---|---|---|
-| Header | the result or the clock, the map, both sides with their factions and BARb's level (`hard aggressive`), and in a sentence who led and since when | `[HARNESS] RESULT` and `stats`, the start script; `story.head` |
+| Header | the result or the clock, the map, both sides with their factions and BARb's level (`hard aggressive`), for a finished game when the last Commander died and to when the replay goes on after it, and in a sentence who led and since when | `[HARNESS] RESULT` and `stats`, the start script; `story.head` |
 | At m:ss | metal and energy income, army, buildings, extractors and metal killed of both sides at the moment shown, beside the players who won a 1v1 on the same map at that minute (or a line saying our library has none) | `[HARNESS] stats`, `runs/replays.db`; `winners` |
 | Largest problems | what cost us most, ranked by metal: fights lost, constructors and extractors lost, income under every same-map winner's, stalls | `story.problems` |
 | What decided it | the lead changing hands, the costliest fights and where, the first tech 2 and 3 labs; each a jump to its time | `story.moments` |

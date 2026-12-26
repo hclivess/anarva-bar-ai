@@ -7,6 +7,55 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: a body ends its walk to the front it was sent to
+
+**v1a162** (Salt Reef, our 4 Cortex v 4 Armada, code 51f3e23): **LOST 40:52**, 66 of 66 4v4s. The starts were spread over 81% of
+the width (theirs 33%), so the start fix acts. The bottom base fell from 16:00 to 18:00: theirs had 10,804 metal of army there at
+16:00, ours 3,070, while our other three teams had 15,997 elsewhere.
+
+**Its spectator** ([page](docs/spectator/v1a162.md)): from 18:00 only 2 of 47 looks show a fighter of ours past the middle, though
+the armies were near level at 28:00 (46,437 v 49,782 metal; extractors 22 v 79). At 16:00 the other three teams had 83 fighters and
+none in the bottom third, against 98 of theirs there; the bottom Commander died at 20:02 with no fighter near. Two Commanders died
+in one frame at 40:52, about 100 apart at the front, told to `stay` with 1-4 s to live by their own reckoning and a cover point
+60-320 away. Builders mended 39 fighters (54 orders, told worth 3,345 converted); 10 of those died within about a minute, and so did
+10 of the 23 builders. That the mending killed them is not shown. Tools: `help_close.py` tells 0 minutes of a team left alone, which
+is false here, and `fight_close.py` counts a kill once per nearby fight.
+
+**v1a163** (Pinewood, our 4 Legion v 4 Cortex, code 253dc32, the first with joint posts and the unit track): **LOST 15:57**, 67 of 67,
+the earliest loss there. 12 joint posts were led, calling 1 to 5 fighters each; the first at 5:45.
+
+**Found.** The army body's choice of front had no hold, though an attack, a raid and an intercept have one (`Army::held`). From
+5:00 to 30:00 the four teams' `defend` places moved more than 1,000 away 41 to 64 times each, standing a median of 10 to 20 s, on
+walks that take longer. T3 sent 13 units to the bottom at 15:33 and turned them to the far north at 15:43.
+
+| game | defend to defend moves over 1,000 | kept by the rule below |
+|---|---|---|
+| v1a162 | 109 | 42 |
+| v1a160 | 35 | 9 |
+| v1a159 | 10 | 5 |
+| v1a158 | 108 | 49 |
+| v1a157 | 34 | 9 |
+
+These are counted from the logs, each move by itself: a body that walks on is elsewhere at the next look, so the real count differs.
+
+**Fix** (`kept_front`, `Army::front_to`): a body on its way to a front goes on to it while that front still pays, unless more of
+theirs is met at the front worth the most now. It is free again when it is there (within its reach), when the front is gone or no
+longer pays, or when it is sent on anything but a defence. Its test fails without the fix and passes with it, and holds the
+opposite cases too. **Not checked:** no replay, no full tests, no gate; first played in v1a164.
+
+**Still open, the larger part:**
+- Each team counts every free ally within reach as coming to a front (`come_by`), though those go to other fronts. At 16:00 the
+  bottom was worth 4 to 26% of its stake to each of the four, and nobody went.
+- The body's units are handed to posts right after it sets out (T3: 13 units to 1 within 20 s).
+- The line counts the foes gathered there at 1,300-3,400 strength, where the refused posts read 6,075-16,493.
+
+**Plasma shields** (owner: "do you ever build plasma shields? there are basilicas aimed against you"): never built. Figures and the
+request are in issue 156 (#149).
+
+**The page** says under its headline when the last Commander died and to when the replay goes on (owner, of "Lost at 40:52, replay:
+41:05": "does it include loading/picking or is there a mismatch?"). Both count game time from its first second; the replay also
+holds the 13 s in which the rest blew up.
+
 ## 2026-12-26: the game is recorded whole for the spectator, and allies hold a post together
 
 **Observation.** Owner: "is the spec complex enough? can you add to claude.md that we need continuous high quality observation and

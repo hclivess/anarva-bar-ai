@@ -82,6 +82,9 @@ pub struct Army {
     /// to its raid spot while the whole read `intercept`, and every raider coming into sight let it go (the gate game
     /// in memory, 14:00: `raid` / `intercept` 13 times in a minute, the same body, the whole's `v=` steady)
     pub held: std::cell::Cell<[Option<(u64, u64, usize, &'static str, Vec3, f32, f32)>; 2]>,
+    /// the front each body was sent to defend, until it decides for something else: it walks on there while that still
+    /// pays (`kept_front`)
+    pub front_to: std::cell::Cell<[Option<Vec3>; 2]>,
     /// the raider each body's held intercept set out on (0: none): the intercept stands while it is known, on sight or
     /// radar, and ends when it dies or is lost, as a player keeps after the raider they sent the army to
     pub held_raider: std::cell::Cell<[i32; 2]>,
@@ -10384,7 +10387,7 @@ impl Brain {
                             let onward_most: f32 = on.iter().map(|x| x.0).sum();
                             let stake_most = worth.max((worth + onward_most).min(killable));
                             let most = if met >= with.strength() { 0.0 } else { stake_most * gain * stay_most - cost };
-                            (p, most, (worth, killable, gain, cost), on, threat.strength(), st.dps, st.hp)
+                            (p, most, (worth, killable, gain, cost), on, threat.strength(), st.dps, st.hp, met)
                         })
                         .collect::<Vec<_>>();
                     // The fronts from the most they can be worth down, each then walked, until none left can beat the best:
@@ -10454,10 +10457,10 @@ impl Brain {
                         let worth = s.worth.min(killable);
                         held_log.push(format!("{:.0},{:.0}:w={worth:.0}(line={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/k={killable:.0}/t={:.0}/a={:.0}", p.x, p.z, s.worth, threat.strength(), allies.strength()));
                         let most = if met >= with.strength() { 0.0 } else { worth * gain - cost };
-                        front.push((p, most, (worth, killable, gain, cost), Vec::new(), threat.strength(), st.dps, st.hp));
+                        front.push((p, most, (worth, killable, gain, cost), Vec::new(), threat.strength(), st.dps, st.hp, met));
                     }
-                    let front = best_first(&front.iter().map(|x| x.1).collect::<Vec<_>>(), |k| {
-                        let (p, _, (worth, killable, gain, cost), on, threat, dps, hp) = &front[k];
+                    let mut weigh = |k: usize| {
+                        let (p, _, (worth, killable, gain, cost), on, threat, dps, hp, _) = &front[k];
                         let mut onward = 0.0f32;
                         for &(_, i) in on {
                             if worth + onward >= *killable {
@@ -10468,9 +10471,20 @@ impl Brain {
                         }
                         let stake = worth.max((worth + onward).min(*killable));
                         let stay = (1.0 - self.walk_group(body_defs.iter().copied(), c, *p, 0.0, speed) / self.h.max(1.0 / FPS)).max(0.0);
-                        held_log[k].push_str(&format!("/o={onward:.0}/s={stay:.2}"));
+                        if !held_log[k].contains("/s=") {
+                            held_log[k].push_str(&format!("/o={onward:.0}/s={stay:.2}"));
+                        }
                         (stake * gain * stay - cost, (*p, stake, *threat, *dps, *hp))
-                    });
+                    };
+                    let best = best_first(&front.iter().map(|x| x.1).collect::<Vec<_>>(), |k| (weigh(k).0, k));
+                    // a body on its way to a front ends that walk while the front still pays, unless more comes elsewhere
+                    let to = self.army.front_to.get()[usize::from(self.army.whole.get())];
+                    let met: Vec<(Vec3, f32)> = front.iter().map(|x| (x.0, x.7)).collect();
+                    let kept = best.map(|b| kept_front(to, c, our_range, &met, b, |k| weigh(k).0 > 0.0));
+                    let front = kept.map(|k| weigh(k).1);
+                    if kept != best {
+                        held_log.push("walks on".to_string());
+                    }
                     self.army.front.set(front.map_or((0.0, 0.0, 0.0, 0.0), |x| (x.1, x.2, x.3, x.4)));
                     bare = front.is_none();
                     let front = front.map_or(self.home, |x| x.0);
@@ -10652,6 +10666,9 @@ impl Brain {
                     self.army.held_raider.set(hr);
                 }
                 self.army.held.set(held);
+                let mut to = self.army.front_to.get();
+                to[pass] = (mode == "defend" && !bare).then_some(target);
+                self.army.front_to.set(to);
                 // the army whole was weighed first; the posts standing are then kept as they were sent and the rest decides
                 // again. When the whole would go out and the rest, less the posts kept, would not, the posts are what keeps
                 // it home (v1a38): they end and all of it goes. While the rest still goes out, the posts stay on their
@@ -12234,6 +12251,25 @@ fn best_first<T>(most: &[f32], mut weigh: impl FnMut(usize) -> (f32, T)) -> Opti
     best.map(|b| b.2)
 }
 
+/// The front a body at `at` goes on to, of `fronts` (each its place and what is met there), `best` the one worth the most
+/// now: the one it was sent to (`to`, or the front that a stand there covers, within `reach`) until it is there, while that
+/// still pays, unless more of theirs is met at the best. A walk turned round has defended nothing: the best changed with
+/// each look's sightings and the teams' bodies were turned to a front over 1,000 away 225 times from 5:00 to 30:00, half of
+/// them within 20 s (v1a162: T3's 13 units sent to the falling bottom base at 15:33 and to the
+/// far north at 15:43). An attack or an intercept under way was kept so already (`Army::held`)
+fn kept_front(to: Option<Vec3>, at: Vec3, reach: f32, fronts: &[(Vec3, f32)], best: usize, mut pays: impl FnMut(usize) -> bool) -> usize {
+    let Some(q) = to.filter(|q| q.d2(&at) > reach) else {
+        return best;
+    };
+    let own = (0..fronts.len())
+        .filter(|&k| fronts[k].0.d2(&q) <= reach)
+        .min_by(|&a, &b| fronts[a].0.d2(&q).total_cmp(&fronts[b].0.d2(&q)));
+    match own {
+        Some(k) if k != best && fronts[best].1 <= fronts[k].1 && pays(k) => k,
+        _ => best,
+    }
+}
+
 /// What a raider finds at a building of ours on its tour (`tour_takes`)
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Held {
@@ -12720,6 +12756,25 @@ mod hunt_tests {
         // the opposite cases: one of our own still hunts it, and a hunt with nothing lent
         assert!(hunted_by_own(&hunt, &BTreeMap::from([(1, 22920)])).contains(&22920));
         assert!(hunted_by_own(&hunt, &BTreeMap::new()).contains(&500));
+    }
+
+    // The failure it holds off (v1a162): T3's body sent to the bottom base at 15:33 was turned to the far north at 15:43
+    #[test]
+    fn a_body_ends_its_walk_to_a_front() {
+        let at = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
+        let (bottom, north) = (at(2648.0, 6728.0), at(2680.0, 632.0));
+        let from = at(3200.0, 2400.0);
+        let go = |to, at, met: (f32, f32), pays| kept_front(to, at, 400.0, &[(bottom, met.0), (north, met.1)], 1, |_| pays);
+        assert_eq!(go(Some(bottom), from, (3000.0, 1000.0), true), 0);
+        // the line's stretch is worked out again a little beside where it was
+        assert_eq!(go(Some(at(2632.0, 6700.0)), from, (3000.0, 1000.0), true), 0);
+        // the opposite cases: more of theirs comes elsewhere, it no longer pays, it is there already, it is no front any
+        // more, and one sent nowhere
+        assert_eq!(go(Some(bottom), from, (1000.0, 3000.0), true), 1);
+        assert_eq!(go(Some(bottom), from, (3000.0, 1000.0), false), 1);
+        assert_eq!(go(Some(bottom), at(2700.0, 6500.0), (3000.0, 1000.0), true), 1);
+        assert_eq!(go(Some(at(700.0, 2900.0)), from, (3000.0, 1000.0), true), 1);
+        assert_eq!(go(None, from, (3000.0, 1000.0), true), 1);
     }
 
     // The failure it holds off (v1a80 replayed to 31:11): each front of ours walked to every other front, those that could

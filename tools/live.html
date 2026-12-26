@@ -478,7 +478,7 @@ function renderHead(){
  NM={us:(S&&S.us.short)||'Anarva',them:(S&&S.them.short)||'enemy',guess:'our guess'};if(NM.us===NM.them){NM.us+=' (ours)';NM.them+=' (theirs)'}
  const h=R[0]==='WIN'?'Won at '+R[1]:R[0]==='LOSS'?'Lost at '+R[1]:live?'Playing now, '+mm(END):!(D.pts||[]).length?'Nothing recorded yet':D.status==='silent'?'No news since '+mm(END):'Ended at '+mm(END)+' without a result';
  put($('#h1'),(live?'<span id=livedot class=good aria-hidden=true>&#9679;</span> ':'')+esc(h));document.title=`${h}, ${D.run}`;
- put($('#who'),(S?`<span><i class="sw us"></i>${esc(label(S.us))}</span><span><i class="sw them"></i>${esc(label(S.them))}</span>`:'')+`<span class=mut>${esc(D.map||'map unknown')}${(D.run||'').startsWith('sim/')?', played in memory':''}</span>`);
+ put($('#who'),(S?`<span><i class="sw us"></i>${esc(label(S.us))}</span><span><i class="sw them"></i>${esc(label(S.them))}</span>`:'')+`<span class=mut>${esc(D.map||'map unknown')}${(D.run||'').startsWith('sim/')?', played in memory':''}</span>`+(R[1]&&!live&&END>secs(R[1])+1?`<span class=mut>${R[0]==='WIN'?'Their':'Our'} last Commander died at ${R[1]}; the replay goes on to ${mm(END)}, while the rest blew up (game time, loading not counted)</span>`:''));
  put($('#lead'),esc((st.head&&st.head.text)||''));
  const other=(D.live||[]).filter(r=>r!==D.run)[0],n=$('#livenote');n.hidden=!other;if(other){n.textContent=`${other} is being played now. Watch it`;n.href='/?run='+encodeURIComponent(other)}
  const list=D.runs.filter(r=>r.startsWith('sim/')===(D.run||'').startsWith('sim/')),i=list.indexOf(D.run);
