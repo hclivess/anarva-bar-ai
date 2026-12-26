@@ -23,7 +23,8 @@ upgrade 11:33, 19 ordered, 7 built, 6 lost):
 
 **What 01e3ebd did there** (one game, no verdict): 104 hunts called off, 349 hunters let go, each with a post sent; 42 foes
 (6,061) died round those posts within 60 s, 74 of our fighters (11,916) too. Nobody came to 31 posts, a stronger force to 33.
-**Its fault: fighters went hunt, post, hunt within 60 s 204 times, against 12 in v1a150**; 189 of the 349 reached the post.
+189 of the 349 reached the post. Fighters going hunt, post, hunt within 60 s are not its doing, as first written here: by one
+count over the logs v1a147 242, v1a149 1,094, v1a150 37, v1a151 216, and the post was held 5, 4, 7 and 20 s at the middle.
 
 **The fault worked on: hunts sent into a much bigger force than told.** Asked of v1a145, 147, 148 and 150, by replaying each
 team with a dump of every foe it knew of every 5 s, set beside where its hunters died:
