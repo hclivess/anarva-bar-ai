@@ -26,7 +26,7 @@ thread_local! {
     static HUNTS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<i32>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The metal spots the builders of our AIs are sent to
     static TRIPS: std::cell::RefCell<Vec<SpotTrip>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// what each team's builders walked and lost on the way (`walks`): one entry a team
+    /// what each side's builders walked and lost on the way (`walks`): one entry a side for the ground, one for the air
     static WALKS: std::cell::RefCell<Vec<Walks>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what raids took of each team's buildings (`est::hold::Raids::sums`): ally, team, the sums
     static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
@@ -270,36 +270,67 @@ pub struct SpotTrip {
     pub at: Vec3,
 }
 
-/// The seconds a side's builders of one team walked to their jobs and how many of them died on the way, on the ground
-/// ([0]) and in the air ([1])
+/// The walks of a side's builders to their jobs, on the ground or in the air: the seconds walked and the deaths in each band
+/// of the way from their team's start to the enemy's, and the seconds the side had walked at each of its later deaths
 struct Walks {
     ally: i32,
-    team: i32,
-    secs: [f64; 2],
-    died: [f64; 2],
+    air: bool,
+    secs: [f64; BANDS],
+    died: [f64; BANDS],
+    /// all the seconds walked, all the deaths
+    walked: f64,
+    deaths: usize,
+    /// `walked` at each death of the later half, and at the one before them
+    marks: std::collections::VecDeque<f64>,
 }
 
-/// A builder's walk is over: `secs` of it walked, `died` when it was killed before it came to its job
-fn walked(ally: i32, team: i32, air: bool, secs: f32, died: bool) {
+/// How many of `deaths` are the later half
+fn later(deaths: usize) -> usize {
+    deaths.div_ceil(2)
+}
+
+/// A builder's walk is over: `secs` of it walked, from `from` to `to` of the way out, killed at `died` before it came to
+/// its job
+fn walked(ally: i32, air: bool, secs: f32, (from, to): (f32, f32), died: Option<f32>) {
     WALKS.with(|w| {
         let mut w = w.borrow_mut();
-        let i = w.iter().position(|x| (x.ally, x.team) == (ally, team)).unwrap_or_else(|| {
-            w.push(Walks { ally, team, secs: [0.0; 2], died: [0.0; 2] });
+        let i = w.iter().position(|x| (x.ally, x.air) == (ally, air)).unwrap_or_else(|| {
+            let marks = std::collections::VecDeque::new();
+            w.push(Walks { ally, air, secs: [0.0; BANDS], died: [0.0; BANDS], walked: 0.0, deaths: 0, marks });
             w.len() - 1
         });
-        w[i].secs[air as usize] += secs as f64;
-        w[i].died[air as usize] += if died { 1.0 } else { 0.0 };
+        let x = &mut w[i];
+        for out in along(from, to) {
+            x.secs[band(out)] += secs as f64 / BANDS as f64;
+        }
+        x.walked += secs as f64;
+        if let Some(out) = died {
+            x.died[band(out)] += 1.0;
+            x.deaths += 1;
+            x.marks.push_back(x.walked);
+            while x.marks.len() > later(x.deaths) + 1 {
+                x.marks.pop_front();
+            }
+        }
     });
 }
 
-/// What the whole side's walks came to this game: seconds and deaths on the ground, seconds and deaths in the air
+/// What the whole side's walks came to this game, on the ground and then in the air: the deaths a second over the later
+/// half of the deaths, the seconds walked in each band and the deaths in each (`way_deaths`)
 pub fn walks(ally: i32) -> Vec<f64> {
     WALKS.with(|w| {
-        let mut v = vec![0.0; 4];
-        for x in w.borrow().iter().filter(|x| x.ally == ally) {
-            for i in 0..2 {
-                v[2 * i] += x.secs[i];
-                v[2 * i + 1] += x.died[i];
+        let w = w.borrow();
+        let mut v = Vec::with_capacity(2 * WAY_ROW);
+        for air in [false, true] {
+            match w.iter().find(|x| (x.ally, x.air) == (ally, air)) {
+                Some(x) => {
+                    let n = later(x.deaths);
+                    let since = if x.marks.len() > n { x.marks[0] } else { 0.0 };
+                    v.push(if x.walked > since { n as f64 / (x.walked - since) } else { 0.0 });
+                    v.extend(x.secs);
+                    v.extend(x.died);
+                }
+                None => v.extend([0.0; WAY_ROW]),
             }
         }
         v
@@ -395,16 +426,66 @@ pub fn raids(ally: i32) -> Vec<f64> {
     })
 }
 
-/// The deaths a second of walking that `walks` tell, on the ground and in the air: none while nobody has walked
-fn death_rate(v: &[f64]) -> [f32; 2] {
-    let of = |i: usize| match (v.get(2 * i), v.get(2 * i + 1)) {
-        (Some(&s), Some(&d)) if s > 0.0 => (d / s) as f32,
-        _ => 0.0,
-    };
-    [of(0), of(1)]
+/// One kind of walk as `walks` tells it: the pace, the seconds and the deaths of each band
+const WAY_ROW: usize = 1 + 2 * BANDS;
+
+/// How deadly the way is for our side's builders this game (`read_walks`): by where it leads, at the pace of the later half
+/// of the deaths. One rate for the whole map and game told the walks to jobs beyond .4 of the way 109 deaths where 228
+/// came; over 13 real 4v4s (v1a115 to v1a127, 1,758 walks to 15:00) this one is nearer in every game, log likelihood -1,515
+/// to -1,423, 268 deaths told for 424 that came (`told=` had 232)
+#[derive(Clone, Copy, Default)]
+pub struct WayDeaths {
+    /// deaths a second lately, and the seconds walked per death over the whole game
+    pace: f32,
+    per: f32,
+    secs: [f32; BANDS],
+    died: [f32; BANDS],
 }
 
-/// How many bands the way from our start to theirs is counted in (`Fates`): how fine the record is, not what is decided
+impl WayDeaths {
+    /// The deaths a second `out` of the way: the band's own record, begun with one death in the side's mean time to one, so
+    /// a band nobody walked reads as the side's mean and not as safe; all of it by how much deadlier the game is lately
+    fn rate(&self, out: f32) -> f32 {
+        let i = band(out);
+        self.pace * self.per * (self.died[i] + 1.0) / (self.secs[i] + self.per).max(f32::EPSILON)
+    }
+
+    /// The chance that a builder dies on a walk of `secs` from `from` to `to` of the way out. None while nobody has died
+    pub fn dies(&self, from: f32, to: f32, secs: f32) -> f32 {
+        if self.pace <= 0.0 {
+            return 0.0;
+        }
+        let rate = along(from, to).map(|out| self.rate(out)).sum::<f32>() / BANDS as f32;
+        1.0 - (-rate * secs.max(0.0)).exp()
+    }
+}
+
+/// What `walks` tells, on the ground and in the air. A tape of before the bands tells none
+fn way_deaths(v: &[f64]) -> [WayDeaths; 2] {
+    let of = |v: &[f64]| {
+        let mut d = WayDeaths { pace: v[0] as f32, ..Default::default() };
+        for i in 0..BANDS {
+            d.secs[i] = v[1 + i] as f32;
+            d.died[i] = v[1 + BANDS + i] as f32;
+        }
+        let died: f32 = d.died.iter().sum();
+        d.per = if died > 0.0 { d.secs.iter().sum::<f32>() / died } else { 0.0 };
+        d
+    };
+    if v.len() == 2 * WAY_ROW { [of(&v[..WAY_ROW]), of(&v[WAY_ROW..])] } else { Default::default() }
+}
+
+/// The band of a place `out` of the way from our start (0) to theirs (1)
+fn band(out: f32) -> usize {
+    ((out.clamp(0.0, 1.0) * BANDS as f32) as usize).min(BANDS - 1)
+}
+
+/// The places a walk from `from` to `to` of the way passes, as many as there are bands
+fn along(from: f32, to: f32) -> impl Iterator<Item = f32> {
+    (0..BANDS).map(move |i| from + (to - from) * (i as f32 + 0.5) / BANDS as f32)
+}
+
+/// How many bands the way from our start to theirs is counted in (`Fates`, `WayDeaths`): how fine the record is, not what is decided
 const BANDS: usize = 20;
 
 /// What became of our builders by how far out they worked: the seconds they spent on jobs in each band of the way from our
@@ -419,26 +500,21 @@ pub struct Fates {
 }
 
 impl Fates {
-    /// The band of a place `out` of the way from our start (0) to theirs (1)
-    fn band(out: f32) -> usize {
-        ((out.clamp(0.0, 1.0) * BANDS as f32) as usize).min(BANDS - 1)
-    }
-
     /// A builder was `secs` on a job `out` of the way
     pub fn worked(&mut self, air: bool, out: f32, secs: f32) {
-        self.secs[air as usize][Self::band(out)] += secs.max(0.0);
+        self.secs[air as usize][band(out)] += secs.max(0.0);
     }
 
     /// A builder died `out` of the way: counted where it fell, not where it was going, so aircraft shot over our base make
     /// the jobs in it deadly too (owner's game 2026-12-19: Construction Aircraft made on under three of their Fighters)
     pub fn fell(&mut self, air: bool, out: f32) {
-        self.died[air as usize][Self::band(out)] += 1.0;
+        self.died[air as usize][band(out)] += 1.0;
     }
 
     /// How long a builder lives on jobs `out` of the way, in seconds: the time spent no farther out than that over the
     /// deaths there. Without end while none has died there
     pub fn life(&self, air: bool, out: f32) -> f32 {
-        let (i, to) = (air as usize, Self::band(out));
+        let (i, to) = (air as usize, band(out));
         let died: f32 = self.died[i][..=to].iter().sum();
         if died > 0.0 { (self.secs[i][..=to].iter().sum::<f32>() / died).max(f32::EPSILON) } else { f32::INFINITY }
     }
@@ -447,11 +523,6 @@ impl Fates {
 /// The homes a new lab is looked for about: our `own`, and our `allies`' too once our labs are `lost` (`lab_homes`)
 fn homes(own: Vec3, allies: impl Iterator<Item = Vec3>, lost: bool) -> Vec<Vec3> {
     std::iter::once(own).chain(allies.filter(|_| lost)).collect()
-}
-
-/// The chance that a builder dies on a walk of `secs`, dying at `rate` a second
-pub(crate) fn dies_on_way(rate: f32, secs: f32) -> f32 {
-    if rate > 0.0 { 1.0 - (-rate * secs.max(0.0)).exp() } else { 0.0 }
 }
 
 /// Tells our allies that a builder is sent to an extractor. Its trip before that one is over
@@ -944,7 +1015,7 @@ impl Brain {
             .collect();
     }
 
-    /// How often our side's builders die on their way, a second walked, read once a world read (`way_rate`): four teams
+    /// How often our side's builders die on their way, a second walked, read once a world read (`WayDeaths`): four teams
     /// learn it from each other's dead. Over the trips to extractors of v1a110 to v1a114 the foes we knew of told 132
     /// deaths on the way where 256 happened; with this rate of the whole side 231 (log loss 1.00 to 0.58, 0.63 with each
     /// team's own dead only)
@@ -954,7 +1025,7 @@ impl Brain {
             let _reader = crate::cause::Reader::new();
             crate::tape::shared(g.id, &format!("Anv_allyWalks {ally}"), || walks(ally))
         };
-        self.way_rate = death_rate(&v);
+        self.way_deaths = way_deaths(&v);
         // and how often raids take the side's buildings, learned from all four teams' together the same way
         self.raids.side = {
             let _reader = crate::cause::Reader::new();
@@ -1038,7 +1109,9 @@ impl Brain {
         let Some(b) = self.def(def).filter(|b| b.speed > 0.0 && !b.commander) else { return };
         let (secs, air) = (self.travel_secs(g, b, at, to), b.flies);
         if secs.is_finite() && secs > 0.0 {
-            self.walking.insert(u, (g.frame, secs, to, dies_on_way(self.way_rate[air as usize], secs)));
+            let from = self.out_of(&at);
+            let told = self.way_deaths[air as usize].dies(from, self.out_of(&to), secs);
+            self.walking.insert(u, (g.frame, secs, to, told, from));
         }
     }
 
@@ -1046,7 +1119,7 @@ impl Brain {
     /// still out of reach of its job. One that came to its job and dies there is the site's to price (`exposure`), not
     /// the way's. `[ANV-WAY]` closes what was told (`tools/way_close.py`)
     pub fn walk_over(&mut self, g: &mut Game, u: i32, dead: bool) {
-        let Some((from, secs, to, told)) = self.walking.remove(&u) else { return };
+        let Some((from, secs, to, told, set_out)) = self.walking.remove(&u) else { return };
         let Some((at, def)) = self.world.own.get(&u).map(|o| (o.pos, o.def)) else { return };
         let Some((reach, air)) = self.def(def).map(|b| (b.build_distance, b.flies)) else { return };
         let gone = (g.frame - from) as f32 / FPS;
@@ -1058,7 +1131,9 @@ impl Brain {
         }
         let died = dead && at.d2(&to) > reach;
         let took = if died { gone } else { gone.min(secs) };
-        walked(g.ally, g.team, air, took, died);
+        // as far as it came by its walk's own time
+        let came = set_out + (job_out - set_out) * (took / secs).min(1.0);
+        walked(g.ally, air, took, (set_out, came), died.then_some(fell_out));
         g.log(&format!(
             "[ANV-WAY] f={} u={u} from={from} secs={secs:.0} walked={took:.0} told={told:.3} died={}",
             g.frame, died as i32
@@ -1066,7 +1141,7 @@ impl Brain {
     }
 
     /// How far `p` lies on the way from our start (0) to theirs (1)
-    fn out_of(&self, p: &Vec3) -> f32 {
+    pub(crate) fn out_of(&self, p: &Vec3) -> f32 {
         let (ours, theirs) = (p.d2(&self.home), p.d2(&self.enemy_home));
         ours / (ours + theirs).max(f32::EPSILON)
     }
@@ -1482,17 +1557,48 @@ mod team_tests {
     #[test]
     fn a_side_learns_the_way_from_all_its_dead() {
         forget();
-        walked(0, 1, false, 100.0, false);
-        assert_eq!(dies_on_way(death_rate(&walks(0))[0], 121.0), 0.0);
-        walked(0, 1, false, 50.0, true);
-        walked(0, 3, false, 50.0, true);
-        walked(1, 5, false, 10.0, true);
-        let r = death_rate(&walks(0));
-        assert!((r[0] - 0.01).abs() < 1e-6 && r[1] == 0.0);
-        assert!((dies_on_way(r[0], 121.0) - 0.702).abs() < 0.001);
-        assert!(dies_on_way(r[0], 10.0) < 0.1);
-        assert_eq!(death_rate(&[]), [0.0, 0.0]);
+        walked(0, false, 100.0, (0.0, 1.0), None);
+        assert_eq!(way_deaths(&walks(0))[0].dies(0.0, 1.0, 121.0), 0.0);
+        walked(0, false, 50.0, (0.0, 1.0), Some(0.5));
+        walked(1, false, 10.0, (0.0, 1.0), Some(0.5));
+        let d = way_deaths(&walks(0));
+        assert!((d[0].per - 150.0).abs() < 0.01 && (d[0].pace - 1.0 / 150.0).abs() < 1e-6);
+        assert!(d[0].dies(0.0, 1.0, 121.0) > d[0].dies(0.0, 1.0, 10.0) && d[0].dies(0.0, 1.0, 10.0) > 0.0);
+        assert_eq!(d[1].dies(0.0, 1.0, 121.0), 0.0);
+        assert_eq!(way_deaths(&[])[0].dies(0.0, 1.0, 121.0), 0.0);
         forget();
-        assert_eq!(walks(0), vec![0.0; 4]);
+        assert!(walks(0).iter().all(|&x| x == 0.0));
+    }
+
+    /// v1a127: 11 builders of four teams were sent 15 times to the extractor at (4064,4064) in the middle, the walk there
+    /// priced as one inside the base. The way to where ours die is dearer than one at home; ground nobody walked reads as
+    /// the side's mean, neither safe nor certain death
+    #[test]
+    fn the_way_to_where_builders_die_is_the_dearer_one() {
+        forget();
+        for _ in 0..10 {
+            walked(0, false, 100.0, (0.0, 0.2), None);
+            walked(0, false, 50.0, (0.4, 0.5), Some(0.47));
+        }
+        let d = way_deaths(&walks(0))[0];
+        let (home, front, new) = (d.dies(0.0, 0.2, 10.0), d.dies(0.4, 0.5, 10.0), d.dies(0.8, 0.9, 10.0));
+        assert!(front > 2.0 * new && new > 2.0 * home && home > 0.0, "{home} {new} {front}");
+        assert!((new - (1.0 - (-10.0 * d.pace).exp())).abs() < 1e-4, "{new}");
+        forget();
+    }
+
+    /// The later half of the deaths sets the pace: four deaths 1,000 s of walking apart and then four 100 s apart are one in
+    /// 100 s, not one in 550; and a side that walks on unharmed is safer again
+    #[test]
+    fn the_pace_is_that_of_the_later_deaths() {
+        forget();
+        for secs in [1000.0, 1000.0, 1000.0, 1000.0, 100.0, 100.0, 100.0, 100.0] {
+            walked(0, false, secs, (0.0, 0.5), Some(0.3));
+        }
+        let pace = way_deaths(&walks(0))[0].pace;
+        assert!((pace - 0.01).abs() < 1e-6, "{pace}");
+        walked(0, false, 1600.0, (0.0, 0.5), None);
+        assert!((way_deaths(&walks(0))[0].pace - 0.002).abs() < 1e-6);
+        forget();
     }
 }

@@ -94,7 +94,7 @@ flowchart LR
 
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
-| `[ANV-WAY]` | team.rs (`walk_over`) | `f= u= from= secs= walked= told= died=`: a builder's walk to a job is over, by its next job or its death: the walk's seconds, those walked, the chance told that it dies on the way from foes nobody saw (`read_walks`), and whether it did | [tools.md](tools.md) (`way_close.py`) |
+| `[ANV-WAY]` | team.rs (`walk_over`) | `f= u= from= secs= walked= told= died=`: a builder's walk to a job is over, by its next job or its death: the walk's seconds, those walked, the chance told that it dies on the way from foes nobody saw, by the ground it crosses (`WayDeaths`), and whether it did | [tools.md](tools.md) (`way_close.py`) |
 | `[ANV-SAFE] hold` | econ.rs:3654 | `<name> #id hold at (x,z) hp= dps_in= t_die= t_kill= taken= range= foes= near= reach= fleeing= coming= outpaces= on_ours=` | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-SAFE] fight/leave` | econ.rs:4044 | `<name> #id fight\|leave at (x,z) to (x,z) hp= dps_in= t_die= t_kill= taken= fin= e_free= dps= foes= [name#id:dps ...] line=[...] <cover>` | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-SAFE] stay` | econ.rs (`safety`) | `<name> #id stay at (x,z) dps_in= t_die= fire_at= foes= fire= hp= t_go= work= worth= job= <cover>`: a builder (never the commander) with work where it stands (`job=` build, assist or reclaim; one with none leaves) kept at its job, its walk to the best cover longer than its time to die or costing more work there and back than it is worth | [safety-retreat.md](safety-retreat.md) |

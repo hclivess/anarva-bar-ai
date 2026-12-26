@@ -7,7 +7,71 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
-## 2026-12-26: more than the fewest hunters go where the rest at home holds nothing (not yet judged in a real game)
+## 2026-12-26: a walk is as deadly as the ground it crosses (not yet judged in a real game)
+
+- **Fault.** v1a127: 34 of the 45 builders lost by 15:00 died within 1,000 of a place where another had died in the five
+  minutes before; the extractor spot (4064,4064) was ordered 15 times by 11 builders of all four teams. v1a119-v1a126 the
+  same: 9 of 12 up to 36 of 46.
+- **Why.** The chance of dying on the way from foes nobody saw was one rate for the side's whole map and game.
+  Walk deaths by how far out the job lies (0 our start, 1 theirs), v1a115-v1a127 to 15:00, deaths told by that rate and come:
+
+  | out | walks | seconds | told | came | came per 1,000 s |
+  |---|---|---|---|---|---|
+  | .0 | 725 | 9,614 | 25 | 70 | 7.3 |
+  | .1 | 257 | 5,821 | 17 | 27 | 4.6 |
+  | .2 | 292 | 9,191 | 32 | 34 | 3.7 |
+  | .3 | 265 | 9,078 | 27 | 52 | 5.7 |
+  | .4 | 291 | 11,357 | 37 | 74 | 6.5 |
+  | .5 | 240 | 8,734 | 29 | 74 | 8.5 |
+  | .6+ | 288 | 9,426 | 29 | 91 | 9.7 |
+
+- **What an extractor order comes to, by how far out** (v1a121, 122, 124, 125, 127): the builder died on the trip in 1% (.0),
+  9%, 21%, 21%, 33% (.4), 38%, 47% (.6+); the spot's extractor fell a mean 892, 409, 433, 318, 237, 269, 201 s after the order.
+- **Which rate forecasts best** (log likelihood over 1,958 walks): one rate -1,540; by place -1,522; the later half of the
+  deaths -1,514; **both -1,492**; the last sqrt(n) deaths and place -1,498; the last 4 -1,504; the last 8 -1,494.
+- **Decision.** `WayDeaths` (team.rs) replaces the one rate: each twentieth of the way has its own record, begun with one
+  death in the side's mean time to one, all of it at the pace of the later half of the deaths. Readers, all three: a building
+  job's price (`jobs_of`), a wreck's (`job_reclaim`), the chance told in `[ANV-WAY]`.
+- **Against the chance the games themselves told** (`told=`, 1,758 walks): nearer in all 13 games, log likelihood -1,515 ->
+  -1,423; deaths told 232 -> 268, came 424. **Still too hopeful**, most in the nearest and the farthest bands. The form was
+  chosen on these same 13 games, so v1a128 is its first game of new data.
+- **Opposites kept:** a side with no death prices nothing; ground nobody walked reads as the side's mean, neither safe nor
+  certain death; a quiet stretch lowers the pace again.
+- **Tests** `the_way_to_where_builders_die_is_the_dearer_one` (fails on one flat rate) and
+  `the_pace_is_that_of_the_later_deaths` (fails on the pace of the whole game).
+- **Not known:** whether dearer far trips leave builders without work or cost extractors. A replay can't tell: the tapes hold
+  the old four sums, which the new code reads as no danger. v1a128 is judged on extractors first, then on `way_close.py`.
+- **Not run:** replay, full tests, gate.py, perf_check.
+
+## 2026-12-26: v1a127, Angel Crossing, 4 Armada v 4 Cortex (06550c5): lost at 18:40, 32 of 32 4v4s lost
+
+- The shortest of three on this map and sides: v1a124 24:20, v1a121 29:05. Spectator: docs/spectator/v1a127.md.
+- Extractors ours/theirs every two minutes from 2:00: 7/10, 13/20, 21/27, 24/31, 20/35, 13/49, 11/56, 4/65, 1/72; 55 built, 54
+  lost. The one player winner on this map (a 1v1) had 25 alone at 8:00; our four teams together 24.
+- Metal lost 48,698, killed 18,775. Build power used 37-49%.
+- **Largest faults (amounts overlap):** undefended buildings 15,534 (never over 340 metal of defences); fighters a few at a
+  time 12,679, of which 6,790 on hunts that killed 2,040; four Commanders 10,800; builders 9,685 (67); the advanced lab's
+  chain 3,700 (it stood 2:29, ten upgrade orders built nothing, both constructors went to (4064,4064) first).
+- T3 had no lab after 8:47; T1 reclaimed its only Vehicle Plant (590 metal, f=22562) and built none again.
+- **`hunters_sent` can't be judged from one game:** hunts 290 (v1a124 448), 3.45 hunters each (4.45), median ratio 1.23 (1.14),
+  raider metal killed per hunter metal lost 0.30 (0.56).
+- **Refused hunts did not decide it:** "not worth it" 110 times (v1a125 34,701, v1a124 5,411, v1a126 71).
+- **Hunts by told strength, share whose raider died, metal killed/lost.** Under 1.2 to 1 they mostly lose more than they kill
+  (v1a125 excepted); from there they break even or better on Pinewood and Angel Crossing. A hunt weighed again counts again.
+
+  | game | under 1.05 | 1.05-1.2 | 1.2-1.5 | 1.5-2 | 2-4 |
+  |---|---|---|---|---|---|
+  | v1a123 | 11% 1,941/3,000 | 13% 2,470/1,840 | 28% 1,567/1,300 | 20% 235/420 | 24% 231/250 |
+  | v1a124 | 7% 770/1,173 | 4% 1,119/4,281 | 9% 1,234/573 | 11% 601/465 | 18% 297/189 |
+  | v1a125 | 4% 4,843/2,998 | 5% 12,465/3,902 | 4% 2,785/1,466 | 2% 583/1,476 | 5% 453/292 |
+  | v1a126 | 10% 794/3,040 | 15% 1,363/1,830 | 25% 1,412/1,370 | 27% 596/110 | 50% 591/110 |
+  | v1a127 | 4% 560/635 | 10% 975/1,241 | 25% 2,016/1,056 | 18% 670/911 | 32% 504/330 |
+
+- **How hunts end.** v1a125: 631 by the 10 s limit, 365 for a new foe in the fight, 142 raider home, 84 not met, 76 raider dead,
+  31 lost. Of the 631, 164 went to a raider worth more, 327 stood idle, 140 went to one worth less: about three in four were
+  let go for nothing better. Open.
+
+## 2026-12-26: more than the fewest hunters go where the rest at home holds nothing (played as v1a127)
 
 - **Fault.** By 16:00 v1a126 lost 76 fighters on hunts, sent at a median of 1.08 of the foe's strength (v1a123: 54 at 1.15;
   v1a124: 63 at 1.12). The spectator: 104 hunts under 1.1 to 1 lost 2,270 metal and 15 had their raider die.

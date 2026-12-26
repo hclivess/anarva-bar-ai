@@ -6958,6 +6958,7 @@ impl Brain {
             // risk=0`, their tanks (`corraid`) and Thugs known by it, and was killed among them at (4797,1812) (the
             // owner's game of 2026-12-23, f=27842-28621)
             let movers = if b.commander || b.flies { Vec::new() } else { self.way_foes(b) };
+            let set_out = self.out_of(&o.pos);
             for p in out.iter_mut() {
                 // (a job under way is asked what their fire adds whatever it is worth now: `foe_undoes`)
                 if p.value <= 0.0 && !self.foe_asked.get() {
@@ -6980,13 +6981,13 @@ impl Brain {
                     p.note.push_str(&format!("[way_met={risk:.0} share={met:.2}]"));
                 }
                 let tt = self.travel_secs(g, b, o.pos, p.pos);
-                // and the foes nobody saw: as often as our side's builders died on their way this game, by the seconds of
-                // this walk (`read_walks`). Over v1a110 to v1a114, 147 builders sent to extractors with no danger told
+                // and the foes nobody saw: as often as our side's builders died this game on the ground this walk crosses,
+                // by its seconds (`WayDeaths`). Over v1a110 to v1a114, 147 builders sent to extractors with no danger told
                 // died, 105 of them on the walk. Not when a job under way is asked what the foes in sight add to it
                 let unseen = if b.commander || self.foe_asked.get() {
                     0.0
                 } else {
-                    super::team::dies_on_way(self.way_rate[b.flies as usize], tt)
+                    self.way_deaths[b.flies as usize].dies(set_out, self.out_of(&p.pos), tt)
                 };
                 if unseen > 0.0 {
                     let risk = way_loss(unseen, stake, p.value);
@@ -14219,6 +14220,7 @@ impl Brain {
         let hold = if b.commander { self.com_hold() } else { 0.0 };
         drop(_tc);
         let from_here = ComStand::default();
+        let set_out = self.out_of(&at);
         let stand = (b.build_distance * std::f32::consts::SQRT_2).max(1.0);
         // (the risk, how far our army is, the stay it was priced for, whether the way was priced in: without it the risk is at
         // least this)
@@ -14382,8 +14384,8 @@ impl Brain {
                         let (_, dmg, _, over, _) = self.route_fire(g, b, at, p);
                         let fire = ((dmg + over * (busy - tt)) / b.health.max(f32::EPSILON)).min(1.0);
                         // it dies once, of whichever of them
-                        // - the foes nobody saw among them, as on the way to a building job (`dies_on_way`)
-                        let unseen = if b.commander { 0.0 } else { super::team::dies_on_way(self.way_rate[b.flies as usize], tt) };
+                        // - the foes nobody saw among them, as on the way to a building job (`WayDeaths`)
+                        let unseen = if b.commander { 0.0 } else { self.way_deaths[b.flies as usize].dies(set_out, self.out_of(&p), tt) };
                         let dies = |way: f32| stake * (1.0 - (1.0 - site.max(way)) * (1.0 - fire) * (1.0 - unseen));
                         // a wreck that the place alone makes worth less than the best found is out, whatever meets it on the
                         // way: the way is the dear part, and is looked at only for one that could still be the pick

@@ -941,15 +941,15 @@ pub struct Brain {
     /// told and seen (`read_guards`)
     pub ally_clumps: Vec<(Vec3, i32, u32)>,
     pub ally_towers: Vec<(Vec3, i32)>,
-    /// how often our side's builders die on their way, a second walked: on the ground, in the air (`read_walks`)
-    pub way_rate: [f32; 2],
+    /// how deadly the way is for our side's builders, by where it leads: on the ground, in the air (`read_walks`)
+    pub way_deaths: [team::WayDeaths; 2],
     /// how long our builders lived on their jobs, by how far out those were (`builder_life`)
     pub fates: team::Fates,
     /// how often raids take our buildings, against the fight each was told (`Raids::stands`)
     pub raids: est::hold::Raids,
     /// the builders on their way to a job: since which frame, the walk's seconds, where to, the chance told that it dies
-    /// (`sets_out`, `walk_over`)
-    pub walking: BTreeMap<i32, (i32, f32, Vec3, f32)>,
+    /// and how far out it set out (`sets_out`, `walk_over`)
+    pub walking: BTreeMap<i32, (i32, f32, Vec3, f32, f32)>,
     /// when an ally would take each spot itself (`econ::ally_shares`), by the extractors and starts it was worked out for
     pub ally_spots: std::cell::RefCell<(Vec<(i32, i32)>, std::rc::Rc<Vec<f32>>)>,
     /// per frame: one more of a fighter def, at its own cost, against the army as seen this frame (`fighter_value`)
@@ -2139,7 +2139,7 @@ impl Brain {
             ally_trips: Vec::new(),
             ally_clumps: Vec::new(),
             ally_towers: Vec::new(),
-            way_rate: [0.0; 2],
+            way_deaths: Default::default(),
             fates: team::Fates::default(),
             raids: Default::default(),
             walking: BTreeMap::new(),
