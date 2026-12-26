@@ -1537,6 +1537,96 @@ class Watch(unittest.TestCase):
         self.assertIn("order 20 to #2", text)
         self.assertIn("by corak #2", text)
 
+    def test_two_fronts_are_not_one_fight(self):
+        """v1a165 read as one fight from 28:11 to 48:02: deaths strung out between two places joined them. Two fights 1,600 apart
+        with one death between them stay two; the test above holds the opposite, one fight kept whole"""
+        import watch
+        row = lambda f, x: (f, f, True, 0, "armflash", x, 0, 100, "-", "-")
+        deaths = [row(0, 0), row(1, 1600), row(2, 0), row(3, 1600), row(4, 800), row(5, 0), row(6, 1600)]
+        self.assertEqual(sorted(len(o) for o in watch.fights(deaths)), [3, 4])
+
+    def test_a_commanders_death_is_told_with_who_stood_there(self):
+        """v1a163 lost two Commanders to one blast and no line said so"""
+        import watch
+        frames, snaps, _ = self.game((4200, 1200))
+        d = [(200, 1, True, 0, "armcom", 4000, 1000, 100, "9", "corak"), (201, 2, True, 1, "armcom", 4100, 1000, 100, "1", "armcom"),
+             (210, 3, True, 0, "armflash", 4000, 1000, 100, "9", "corak")]
+        text = watch.commanders(frames, snaps, d, self.COST)
+        self.assertIn("COMMANDERS THAT DIED: 2", text[0])
+        self.assertIn("its own side's 10 (1100 metal), the other's 0", text[1])
+        self.assertIn("ANOTHER COMMANDER DIED BESIDE IT", text[1])
+        self.assertNotIn("ANOTHER", watch.commanders(frames, snaps, d[:1], self.COST)[1])
+
+    def passed(self, army, foes, minutes=3):
+        """What `unanswered` says of `minutes` with our Blitzes at `army` and their units `foes` (kind, flags, x, z), us in the north"""
+        import watch
+        ours = [(True, 0, "armflash", 3, x, z, 100, 100) for x, z in army]
+        them = [(False, 4, k, fl, x, z, 100, 100) for k, fl, x, z in foes]
+        n = minutes * 12 + 1
+        fld = watch.Field(9000, 9000, [(4500, 1000)], [(4500, 8000)])
+        out, say = watch.unanswered([i * 150 for i in range(n)], [ours + them] * n, dict(self.COST, corllt=80), fld)
+        return "\n".join(out + say)
+
+    def test_foes_round_both_our_sides_are_told(self):
+        """Owner, of v1a165: "barb is executing cauldron tactics against you and you let him"; no tool said it. With ours at both
+        sides, as strong as what came, nobody may say so"""
+        mid = [(4500 + i, 4000) for i in range(10)]
+        round_ = [("corak", 3, 500, 2000), ("corak", 3, 8500, 2000)]
+        text = self.passed(mid, round_)
+        self.assertIn("round both our sides at once", text)
+        self.assertIn("100% (metal x time) had nobody of ours near", text)
+        text = self.passed(mid + [(600, 2000), (8400, 2000)], round_)
+        self.assertNotIn("round both our sides", text)
+        self.assertIn("100% walked beside ours that were at least as strong", text)
+
+    def test_a_building_we_stand_at_and_leave_is_told(self):
+        """Owner, of v1a164: "you are surrounding a geothermal plant in the corner and make no moves against it". Guarded by a
+        fighter of theirs, or with ours elsewhere, it isn't told"""
+        at = [(4500 + i, 6500) for i in range(5)]
+        tower, guard = ("corllt", 2, 4500, 6800), ("corak", 3, 4500, 6900)
+        far = ("corak", 3, 500, 8000)
+        self.assertIn("LEFT ALONE (two or more fighters within 900, none of theirs, a minute or longer): 1\n  corllt", self.passed(at, [tower, far]))
+        self.assertIn("a minute or longer): 0", self.passed(at, [tower, guard]))
+        self.assertIn("a minute or longer): 0", self.passed([(500, 1000)] * 3, [tower, far]))
+
+    def test_a_heavier_army_at_home_is_told(self):
+        """v1a165: at least a fifth heavier for 18 minutes with 1% of it on their half, and no line said so"""
+        foe = [("corak", 3, 4500, 8000)]
+        self.assertIn("heavier than theirs for 3 minutes; 0% of it", self.passed([(4500, 1000)] * 5, foe))
+        self.assertIn("heavier than theirs for 3 minutes; 100% of it", self.passed([(4500, 7000)] * 5, foe))
+
+    def test_what_changed_hands_is_told(self):
+        """v1a164: "they stole your cons", which no tool could see. A gift between allies is no theft; an id used again after a
+        death is a new unit, not a captured one"""
+        import watch
+        rows = ("U\t1\t0\tarmck\t100\t100\t100\t0\t-\nU\t2\t4\tcorcom\t100\t100\t100\t0\t-\nU\t3\t0\tarmcom\t1\t1\t100\t0\t-\n"
+                "F\t60\nG\t60\t1\t4\tarmck\t100\t100\t0\nG\t61\t7\t1\tarmack\t100\t100\t0\nR\t62\t8\t4\tarmham\t5\t5\n"
+                "U\t1\t4\tarmck\t100\t100\t100\t0\t-\n").splitlines(True)
+        units, deaths, _ = watch.parse_track(rows, {0, 1})
+        text = "\n".join(watch.changed_hands(units, deaths, watch.hands(rows, {0, 1})))
+        self.assertIn("CHANGED HANDS: 1 went over alive", text)
+        self.assertIn("armck went over to them alive", text)
+        self.assertIn("they raised 1 from wrecks: 1 armham", text)
+        self.assertIn("they held 1 units of a make only the other side plays: 1 armck", text)
+        old = [r for r in rows if r[0] not in "GR"]
+        self.assertIn("1 went over alive", watch.changed_hands(*watch.parse_track(old, {0, 1})[:2])[0])
+        died = old[:3] + ["D\t30\t1\t0\tarmck\t100\t100\t100\t2\t4\t~corak\n"] + old[3:]
+        units, deaths, _ = watch.parse_track(died, {0, 1})
+        self.assertIn("0 went over alive", watch.changed_hands(units, deaths)[0])
+        self.assertEqual(deaths[0][9], "corak")
+
+    def test_the_recorder_writes_what_watch_reads(self):
+        """No game may be played to see it (the owner is playing), so the widget's own text is held to: the rows, the last seconds,
+        and a killer known from the blow of that same frame only"""
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness", "LuaUI", "Widgets", "zz_ai_test_harness.lua"), encoding="utf-8") as fh:
+            t = fh.read()
+        over = t[t.index("function widget:GameOver("):]
+        self.assertLess(over.index("writeTrack("), over.index("quitforce"))
+        self.assertIn('came("G", unitID', t)
+        self.assertIn('came("R", unitID', t)
+        self.assertIn("hit[4] == Spring.GetGameFrame()", t)
+        self.assertEqual(t.count("function widget:UnitGiven("), 1)
+
     def test_a_report_opens_with_its_conclusions(self):
         """A page that opens with tables is refused (every page to v1a161 did); one in the new form passes"""
         import watch

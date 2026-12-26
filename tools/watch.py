@@ -14,8 +14,9 @@ From v1a163 on it also reads live_track.txt (every 2 s: each moving unit by its 
 killer): every fight, who killed what, and what the fighters of both sides did with their time.
   python -P -X utf8 tools/watch.py <run> --unit <id>   one unit's whole life
 It works on a game still being played: run it again as the game goes on.
-What it can't see: what each side saw of the other, shots that missed, damage by unit, and orders queued behind the first.
+What it can't see: what each side saw of the other, shots that missed, and orders queued behind the first.
 """
+import bisect
 import math
 import os
 import re
@@ -96,14 +97,15 @@ def read(run):
 
 def track(run):
     """The moving units and the deaths of the game: ({id: (ours?, team, kind, [(frame, x, z, hp, order, target)])}, [(frame, id,
-    ours?, team, kind, x, z, built, killer's id, killer's kind)], the last frame); None for a game before live_track.txt"""
+    ours?, team, kind, x, z, built, killer's id, killer's kind)], the last frame, `hands`); None for a game before live_track.txt"""
     import live
     path = os.path.join(live.game(run).cfg, "live_track.txt")
     if not os.path.exists(path):
         return None
     mine = {t for t, v in live.setup(run).items() if v.get("ally", 0) == 0}
     with open(path, encoding="utf-8", errors="replace") as fh:
-        return parse_track(fh, mine)
+        lines = fh.readlines()
+    return (*parse_track(lines, mine), hands(lines, mine))
 
 
 def parse_track(lines, mine):
@@ -113,23 +115,185 @@ def parse_track(lines, mine):
         if c[0] == "F" and len(c) == 2:
             f = int(c[1])
         elif c[0] == "U" and len(c) == 9:
-            u = units.setdefault(int(c[1]), (int(c[2]) in mine, int(c[2]), c[3], []))
+            i, t = int(c[1]), int(c[2])
+            if t != units.get(i, (0, t))[1]:
+                # another team holds it now: given, captured, or a new unit under a dead one's id. The new holder's rows are its own
+                units[(i, f)] = units.pop(i)
+            u = units.setdefault(i, (t in mine, t, c[3], []))
             u[3].append((f, int(c[4]), int(c[5]), int(c[6]), int(c[7]), c[8]))
         elif c[0] == "D" and len(c) == 11:
-            deaths.append((int(c[1]), int(c[2]), int(c[3]) in mine, int(c[3]), c[4], int(c[5]), int(c[6]), int(c[7]), c[8], c[10]))
+            deaths.append((int(c[1]), int(c[2]), int(c[3]) in mine, int(c[3]), c[4], int(c[5]), int(c[6]), int(c[7]), c[8], c[10].lstrip("~")))
     return units, deaths, f
 
 
+def hands(run_or_lines, mine):
+    """What changed hands, from the recorder's own rows (from v1a166 on): [(frame, "G" given or captured / "R" raised, kind, x, z,
+    its new holder ours?, the holder before ours?)]"""
+    out = []
+    for ln in run_or_lines:
+        c = ln.rstrip("\n").split("\t")
+        if c[0] in ("G", "R") and len(c) >= 7:
+            out.append((int(c[1]), c[0], c[4], int(c[5]), int(c[6]), int(c[3]) in mine, int(c[7]) in mine if c[0] == "G" else None))
+    return out
+
+
 def fights(deaths, gap=20):
-    """The deaths put together into fights: one belongs to a fight that had a death within NEAR of it in the `gap` seconds before"""
+    """The deaths put together into fights: one joins the nearest fight whose middle, over its deaths of the `gap` seconds before,
+    is within NEAR. Never two fights into one: joined by any death near any other, v1a165 read as one fight from 28:11 to 48:02
+    over a third of the map"""
     open_, done = [], []
     for d in sorted(deaths):
         done += [o for o in open_ if d[0] - o[-1][0] > gap * FPS]
         open_ = [o for o in open_ if d[0] - o[-1][0] <= gap * FPS]
-        near = [o for o in open_ if any(d[0] - e[0] <= gap * FPS and math.dist(d[5:7], e[5:7]) <= NEAR for e in o)]
-        one = sorted(sum(near, []) + [d])
-        open_ = [o for o in open_ if not any(o is n for n in near)] + [one]
+        best = (NEAR, None)
+        for o in open_:
+            late = [e for e in o if d[0] - e[0] <= gap * FPS]
+            mid = [sum(e[i] for e in late) / len(late) for i in (5, 6)]
+            best = min(best, (math.dist(d[5:7], mid), o), key=lambda b: b[0])
+        if best[1] is None:
+            open_.append([d])
+        else:
+            best[1].append(d)
     return sorted(done + open_)
+
+
+COM = re.compile(r"(arm|cor|leg)com(lvl\d+)?$")
+
+
+def look(frames, snaps, f):
+    """The last snapshot not after frame `f`"""
+    return snaps[max(0, bisect.bisect_right(frames, f) - 1)]
+
+
+def near(us, x, z, r=NEAR):
+    return [u for u in us if math.dist((x, z), (u[4], u[5])) <= r]
+
+
+def commanders(frames, snaps, deaths, cost):
+    """Every Commander's death: when, whose, by what, and who stood near it. No report named them until 2026-12-26"""
+    m = lambda us: sum(cost.get(u[2], 0) for u in us)
+    out = []
+    for d in deaths:
+        if COM.match(d[4]):
+            by = near(look(frames, snaps, d[0]), d[5], d[6])
+            a, b = ([u for u in by if u[0] == side and fighter(u) and u[7] == 100] for side in (d[2], not d[2]))
+            too = [e for e in deaths if e is not d and COM.match(e[4]) and abs(e[0] - d[0]) <= 2 * FPS and math.dist(d[5:7], e[5:7]) <= NEAR]
+            out.append(f"  {clock(d[0]):>5} {'ours  ' if d[2] else 'theirs'} team {d[3]} at ({d[5]},{d[6]}) by {d[9]}; fighters within {NEAR}: "
+                       f"its own side's {len(a)} ({m(a):.0f} metal), the other's {len(b)} ({m(b):.0f})"
+                       + ("; ANOTHER COMMANDER DIED BESIDE IT" if too else ""))
+    return ["\nCOMMANDERS THAT DIED: " + str(len(out))] + out
+
+
+def parties(us):
+    """`us` split into groups that stand together: each within CROWD of another of its group"""
+    left, out = list(us), []
+    while left:
+        g, i = [left.pop()], 0
+        while i < len(g):
+            by = [u for u in left if math.dist(g[i][4:6], u[4:6]) <= CROWD]
+            left = [u for u in left if u not in by]
+            g += by
+            i += 1
+        out.append(g)
+    return out
+
+
+def unanswered(frames, snaps, cost, fld, step=4):
+    """What a watcher calls out and no table told: foes behind our army with nobody going at them, both our sides turned at once,
+    a building of theirs we stand around and leave alone, and a heavier army that stays at home. (lines, what stands out)"""
+    m = lambda us: sum(cost.get(u[2], 0) for u in us)
+    names, looks = fld.sides(), []
+    kinds = {"nobody near": 0.0, "ours weaker": 0.0, "ours as strong": 0.0}
+    left, heavy, away = {}, 0, 0.0
+    for i in range(0, len(frames), step):
+        s = [u for u in snaps[i] if u[7] == 100]
+        ours, foes = ([u for u in s if u[0] == side and fighter(u)] for side in (True, False))
+        if not ours or not foes:
+            continue
+        dt = ((frames[i + step] if i + step < len(frames) else frames[-1]) - frames[i]) / FPS / 60
+        mid = sorted(fld.depth(u[4], u[5]) for u in ours)[len(ours) // 2]
+        third = [[0.0, 0.0] for _ in range(3)]
+        for p in parties(u for u in foes if fld.depth(u[4], u[5]) < mid):
+            by = {id(u): u for q in p for u in near(ours, q[4], q[5])}.values()
+            a, b = m(by), m(p)
+            kinds["nobody near" if not by else "ours weaker" if a < b else "ours as strong"] += b * dt
+            t = third[fld.third(p[0][4], p[0][5])]
+            t[0] += b
+            t[1] += min(a, b)
+        # a side is turned where what stands behind our middle is more than what meets it there
+        looks.append((frames[i], dt, [b for b, _ in third], [b > 0 and a < b for b, a in third]))
+        if m(ours) >= 1.2 * m(foes):
+            heavy += dt
+            away += dt * m(u for u in ours if fld.depth(u[4], u[5]) > 0.5) / m(ours)
+        for u in s:
+            if not u[0] and not u[3] & MOVES:
+                a = near(ours, u[4], u[5])
+                k = (u[2], u[4], u[5])
+                if len(a) > 1 and not near(foes, u[4], u[5]):
+                    r = left.setdefault(k, [frames[i], 0.0, 0.0])
+                    r[1] += dt
+                    r[2] = max(r[2], m(a))
+    out, say = [], []
+    tot = sum(kinds.values())
+    out.append(f"\nTHEIR FIGHTERS BEHIND OUR ARMY'S MIDDLE (metal x minutes; ours counted within {NEAR}): "
+               + ", ".join(f"{k} {v:.0f}" for k, v in kinds.items()))
+    if tot:
+        say.append(f"Of their fighters behind our army's middle, {kinds['nobody near'] / tot:.0%} (metal x time) had nobody of ours near "
+                   f"and {kinds['ours as strong'] / tot:.0%} walked beside ours that were at least as strong.")
+    rows = {}
+    for f, dt, b, open_ in looks:
+        r = rows.setdefault(f // FPS // 180, [0, 0, [0, 0, 0]])
+        r[0] += 1
+        r[1] += open_[0] and open_[2]
+        r[2] = [x + y for x, y in zip(r[2], b)]
+    out.append(f"  each 3 minutes, their metal there on the {'/'.join(names)}, and at how many looks both outer sides were open at once:")
+    cells = [f"{k * 3}: {'/'.join(f'{x / n:.0f}' for x in b)} ({c / n:.0%})" for k, (n, c, b) in sorted(rows.items())]
+    out += ["    " + "   ".join(cells[i:i + 5]) for i in range(0, len(cells), 5)]
+    ring = sum(dt for _, dt, _, o in looks if o[0] and o[2])
+    if ring:
+        first = next(f for f, _, _, o in looks if o[0] and o[2])
+        say.append(f"They were round both our sides at once, {names[0]} and {names[2]}, for {ring:.0f} minutes, first at {clock(first)}.")
+    stood = sorted(((r[1], r[2], k, r[0]) for k, r in left.items() if r[1] >= 1), key=lambda v: -cost.get(v[2][0], 0) * v[0])
+    out.append(f"\nTHEIR BUILDINGS WE STOOD AT AND LEFT ALONE (two or more fighters within {NEAR}, none of theirs, a minute or longer): {len(stood)}")
+    out += [f"  {k[0]} at ({k[1]:.0f},{k[2]:.0f}) from {clock(f)}: {t:.0f} minutes, up to {a:.0f} metal of ours beside it" for t, a, k, f in stood[:6]]
+    if stood:
+        t, a, k, f = stood[0]
+        say.append(f"{len(stood)} buildings of theirs stood unguarded beside our fighters for a minute or longer; first a {k[0]} at "
+                   f"({k[1]:.0f},{k[2]:.0f}), {t:.0f} minutes from {clock(f)}.")
+    if heavy:
+        say.append(f"Our army was at least a fifth heavier than theirs for {heavy:.0f} minutes; {away / heavy:.0%} of it was on their half then.")
+    return out, say
+
+
+def changed_hands(units, deaths, moved=()):
+    """Units that went to the other side alive (captured; `moved` is `hands`), those each side raised, and units in a side's hands of a make only the other side's players have
+    (raised from wrecks, or built by a captured constructor)"""
+    out, first = [(f, now, k) for f, how, k, _, _, now, was in moved if how == "G" and now != was], {}
+    for i, u in units.items():
+        if isinstance(i, tuple) and not moved:
+            v = units.get(i[0])
+            gone = any(d[1] == i[0] and d[3] == u[1] and d[0] <= i[1] for d in deaths)
+            if v and v[0] != u[0] and not gone:
+                out.append((v[3][0][0], v[0], v[2]))
+        first.setdefault(u[0], set())
+        if COM.match(u[2]):
+            first[u[0]].add(u[2][:3])
+    taken = [f"  {clock(f)} {k} went over to {'us' if o else 'them'} alive" for f, o, k in sorted(out)]
+    lines = [f"\nCHANGED HANDS: {len(taken)} went over alive"] + taken[:12]
+    for side in (True, False):
+        up = [k for _, how, k, _, _, now, _ in moved if how == "R" and now == side]
+        if up:
+            lines.append(f"  {'we' if side else 'they'} raised {len(up)} from wrecks: "
+                         + ", ".join(f"{up.count(k)} {k}" for k in sorted(set(up), key=lambda k: -up.count(k))[:6]))
+        makes, other = first.get(side, set()), first.get(not side, set())
+        n = {}
+        for u in units.values():
+            if u[0] == side and u[2][:3] in other - makes:
+                n[u[2]] = n.get(u[2], 0) + 1
+        if n:
+            lines.append(f"  {'we' if side else 'they'} held {sum(n.values())} units of a make only the other side plays: "
+                         + ", ".join(f"{c} {k}" for k, c in sorted(n.items(), key=lambda x: -x[1])[:6]))
+    return lines
 
 
 def lives(units, end, deaths, armed):
@@ -142,7 +306,8 @@ def lives(units, end, deaths, armed):
         for i, (ours, _, kind, rows) in units.items():
             if ours != side or kind not in armed:
                 continue
-            for a, b in zip(rows, rows[1:] + [(died.get(i, end),) + rows[-1][1:]]):
+            last = i[1] if isinstance(i, tuple) else died.get(i, end)   # a tuple: until another team held it
+            for a, b in zip(rows, rows[1:] + [(last,) + rows[-1][1:]]):
                 dt = max(0, b[0] - a[0])
                 t += dt
                 idle += dt * (a[4] == 0)
@@ -161,7 +326,8 @@ def told(units, deaths, end, cost, armed, fld):
     def kinds(ds):
         n = {}
         for d in ds:
-            n[d[4]] = n.get(d[4], 0) + 1
+            k = d[4] + ("" if d[7] >= 100 else " unfinished")
+            n[k] = n.get(k, 0) + 1
         return ", ".join(f"{c} {k}" for k, c in sorted(n.items(), key=lambda x: -x[1])[:4]) or "nothing"
 
     all_ = []
@@ -298,6 +464,9 @@ def findings(frames, snaps, ground, cost, every=120):
         x = [l for l in lost if l[4] == 0]
         say.append(f"{len(x)} of the {len(lost)} buildings we lost to them had no fighter of ours within {NEAR}; at "
                    f"{sum(l[4] >= l[5] for l in lost)} ours near were at least as strong as the attackers.")
+    more, too = unanswered(frames, snaps, cost, fld)
+    out += more
+    say += too
     out.append("\nWHAT STANDS OUT\n  " + "\n  ".join(say))
     if unknown:
         out.append(f"  (no cost known for: {', '.join(sorted(unknown))})")
@@ -411,7 +580,8 @@ def main():
     cost = costs()
     out, fld, lost, visits = findings(frames, snaps, ground, cost)
     if tr:
-        out += told(*tr, cost, {u[2] for s in snaps for u in s if fighter(u)}, fld)
+        out += commanders(frames, snaps, tr[1], cost) + changed_hands(tr[0], tr[1], tr[3])
+        out += told(*tr[:3], cost, {u[2] for s in snaps for u in s if fighter(u)}, fld)
     else:
         out.append("\n(no live_track.txt: a game before v1a163, so no fights, killers, orders or single units)")
     print(f"{a[0]} on {name}, to {clock(frames[-1])}\n" + "\n".join(out))

@@ -115,7 +115,7 @@ around the corner, the army crammed into one place, our starts huddled together.
 1. **Watch while it is played** (owner, 2026-12-26: "we need continuous high quality observation and fill gaps in it"): run
    `tools/watch.py <run>` about every five minutes of the running game and **open every new picture** before reading any log. Write
    down at once, with the game's minute, what a person watching would shout. At the end run it once more over the whole game.
-   Account for every one of the ten costliest fights it lists: why were we there, who else was near and what were they doing
+   Account for each line under *What stands out*, each Commander's death, and every one of the ten costliest fights it lists: why were we there, who else was near and what were they doing
    (`--unit <id>`)?
 2. Find out why for each of those in the logs. The logs explain what was seen; they don't choose what is looked at.
 3. Write `docs/spectator/<run>.md` in this order:

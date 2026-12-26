@@ -574,6 +574,11 @@ reporting is, i always have to draw my own conclusions and come back at you". It
 - *What stands out*, in sentences;
 - **every fight** (from v1a163 on): the deaths within 900 and 20 s of each other, with place, time, metal lost by both sides, the
   kinds and who killed ours; the ten that cost us most and our three best; metal lost by both sides each minute;
+- **what we left unanswered**: their fighters behind our army's middle, by whether ours near were none, weaker or as strong, and
+  whether they were round both our sides at once; their buildings two or more of ours stood at, unguarded, for a minute or longer;
+  how long our army was a fifth heavier than theirs, and how much of it was on their half;
+- every Commander's death, with its killer, the fighters of both sides within 900, and another Commander lost beside it;
+- **what changed hands**: units captured alive, raised from wrecks, and held of a make only the other side plays;
 - what the fighters of both sides did with their time: without an order, standing still, new orders a minute;
 - pictures in `runs/<run>/watch/`: `map1.png`, `map2.png`, … (a look every two minutes of the game), `raids.png` (where their fighters
   stood on our half, and each building lost, red where nobody of ours was near).
@@ -584,8 +589,9 @@ and its killer, for either side. It works on a game still being played: run it a
 
 Fights, orders and killers come from `live_track.txt`, written by the harness widget: every 2 s each moving unit, by its id, that
 moved 16 or more, was hurt or got another order, and every death with its place and killer (rows explained at `track` in
-`zz_ai_test_harness.lua`). Older games have none, and say so. What it can't see: what each side saw of the other, damage by unit,
-shots that missed, orders queued behind the first, and a unit that changes sides stays with its first. "Near" is a straight distance: a fighter across a cliff counts as near.
+`zz_ai_test_harness.lua`). Older games have none, and say so. From v1a166 on it also has units given, captured or raised, and
+marks a killer known only by its weapon. What it can't see: what each side saw of the other, damage by one unit, shots that missed,
+orders queued behind the first, and which body, post or hunt a unit belongs to. "Near" is a straight distance: a fighter across a cliff counts as near.
 
 ### `way_close.py`: how many builders were told to die on their way, and how many did
 

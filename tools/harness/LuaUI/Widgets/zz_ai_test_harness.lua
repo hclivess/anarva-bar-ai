@@ -45,8 +45,24 @@ end
 --   F frame
 --   U id team kind x z hp% order target     order: the engine's command id (0 none, below 0 builds that def); target: a unit
 --                                           (#id), a place (x,z) or -
---   D frame id team kind x z built% killer-id killer-team killer-kind     (- for what the engine doesn't name)
+--   D frame id team kind x z built% killer-id killer-team killer-kind     (- for what the engine doesn't name; ~ before the
+--                                           kind: not named at the death, so what hurt it in that same frame, by its weapon)
+--   G frame id team kind x z from-team      it changed hands alive: given by an ally or captured
+--   R frame id team kind x z                it was raised from a wreck
 local track, trackLast = {}, {}   -- the rows of the 2 s in hand; unit -> its last row, cleared at its death
+local lastHit = {}   -- unit -> what last hurt it (id, team, kind, frame; the engine often names only the weapon), cleared at its death
+local function came(row, unitID, unitDefID, unitTeam, from)
+	local ud = UnitDefs[unitDefID]
+	local x, _, z = Spring.GetUnitPosition(unitID)
+	if ud and x then
+		track[#track + 1] = string.format("%s\t%d\t%d\t%d\t%s\t%d\t%d%s\n", row, Spring.GetGameFrame(), unitID, unitTeam, ud.name, x, z,
+			from and ("\t" .. from) or "")
+	end
+end
+function widget:UnitGiven(unitID, unitDefID, unitTeam, oldTeam)
+	trackLast[unitID] = nil
+	came("G", unitID, unitDefID, unitTeam, oldTeam)
+end
 local lastPos  -- each ground unit's position at the last second (the walked distance, below): forgotten at its death
 function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerDefID, attackerTeam)
 	lastPos[unitID] = nil
@@ -57,9 +73,13 @@ function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerD
 	if dx then
 		local _, _, _, _, built = Spring.GetUnitHealth(unitID)
 		local kd = attackerDefID and UnitDefs[attackerDefID]
+		local by, bt, bk = attackerID, attackerTeam, kd and kd.name
+		local hit = lastHit[unitID]
+		if not by and hit and hit[4] == Spring.GetGameFrame() then by, bt, bk = hit[1], hit[2], "~" .. hit[3] end
 		track[#track + 1] = string.format("D\t%d\t%d\t%d\t%s\t%d\t%d\t%d\t%s\t%s\t%s\n", Spring.GetGameFrame(), unitID, unitTeam,
-			ud.name, dx, dz, math.floor(100 * (built or 1)), tostring(attackerID or "-"), tostring(attackerTeam or "-"), kd and kd.name or "-")
+			ud.name, dx, dz, math.floor(100 * (built or 1)), tostring(by or "-"), tostring(bt or "-"), bk or "-")
 	end
+	lastHit[unitID] = nil
 	if attackerTeam ~= nil and attackerTeam ~= unitTeam and not Spring.AreTeamsAllied(attackerTeam, unitTeam) then
 		local _, _, _, _, progress = Spring.GetUnitHealth(unitID)
 		local m = ud.metalCost * (progress or 1)
@@ -188,16 +208,20 @@ function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weap
 	local foes = foesOf(unitTeam)
 	if #foes == 0 then return end
 	-- widgets get no attacker (v1a29: 0 rows in 271 blocks), but they get the weapon: the shooter's type is the unit def
-	-- that carries it (weaponOwner, once from the defs), its team the victim's one foe (a 1v1); more foes and no attacker:
-	-- not credited to a team
-	local at = attackerTeam or (#foes == 1 and foes[1]) or nil
-	if at and at ~= gaia and not Spring.AreTeamsAllied(at, unitTeam) then
-		local bt = dmgBy[at] or {}
-		dmgBy[at] = bt
-		local k = attackerDefID or (weaponDefID and weaponOwner[weaponDefID]) or "-"
-		local v = bt[k] or { 0, 0 }
-		bt[k] = v
-		v[1], v[2] = v[1] + took, v[2] + m
+	-- that carries it (weaponOwner, once from the defs), its team the victim's one foe (a 1v1)
+	-- several foes and no attacker (every team game): shared evenly between the foes' teams like the totals below, so a side's
+	-- sum is right and one team's share is not known (until 2026-12-26 it was left out: no 4v4 had any damage by unit kind)
+	local kd = attackerDefID or (weaponDefID and weaponOwner[weaponDefID])
+	if kd and UnitDefs[kd] then lastHit[unitID] = { attackerID, attackerTeam, UnitDefs[kd].name, Spring.GetGameFrame() } end
+	local by = attackerTeam and { attackerTeam } or foes
+	for _, at in ipairs(by) do
+		if at ~= gaia and not Spring.AreTeamsAllied(at, unitTeam) then
+			local bt = dmgBy[at] or {}
+			dmgBy[at] = bt
+			local v = bt[kd or "-"] or { 0, 0 }
+			bt[kd or "-"] = v
+			v[1], v[2] = v[1] + took / #by, v[2] + m / #by
+		end
 	end
 	dmgInM[unitTeam] = (dmgInM[unitTeam] or 0) + m
 	addTaken(unitTeam, unitDefID, m)
@@ -373,6 +397,7 @@ function widget:UnitCreated(unitID, unitDefID, unitTeam, builderID)
 	local task = Spring.GetUnitWorkerTask and Spring.GetUnitWorkerTask(builderID)
 	if task == CMD.RESURRECT or Spring.GetUnitRulesParam(unitID, "resurrected") then
 		local ud = UnitDefs[unitDefID]
+		came("R", unitID, unitDefID, unitTeam)
 		revived[unitTeam] = (revived[unitTeam] or 0) + 1
 		revivedM[unitTeam] = (revivedM[unitTeam] or 0) + (ud and ud.metalCost or 0)
 	end
@@ -650,6 +675,7 @@ end
 
 function widget:GameOver(winners)
 	logAll("final")
+	if #track > 0 then writeTrack(Spring.GetGameFrame()) end  -- the last seconds: v1a163's last Commander's death was missing
 	Spring.Echo("[HARNESS] RESULT winners=" .. table.concat(winners or {}, ","))
 	Spring.SendCommands("quitforce")
 end

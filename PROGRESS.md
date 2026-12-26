@@ -7,6 +7,31 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: the watcher says what the owner had to point out
+
+Owner: "pause real games im gonna play some", "work on your observability of the game meanwhile". No real game is started until
+the owner says so. What `tools/watch.py` now says by itself, for each remark that had to come from the owner or a spectator:
+
+| remark | what it says now | v1a165 |
+|---|---|---|
+| "barb is executing cauldron tactics against you and you let him" | when they stood round both our sides at once | 5 minutes, first at 39:45 |
+| "if 3 units go past your frontline you should react to it" | their fighters behind our army's middle, and who of ours was near (metal x minutes) | nobody 13%, ours weaker 67%, ours as strong 20% |
+| "you tend to stand passively the whole game" | how long our army was a fifth heavier, and how much of it was on their half | 18 minutes, 1% |
+| "you are surrounding a geothermal plant ... and make no moves against it" | their buildings we stood at, unguarded, for a minute or longer | 16 |
+| "they stole your cons" | what changed hands: captured, raised, held of the other side's make | 0 captured alive, 113 of our make held by them |
+| two Commanders in one blast (v1a163) | every Commander's death, its killer, who stood within 900 | 3 of 4 named |
+
+- **Fights are no longer fused.** One "fight" of v1a165 ran from 28:11 to 48:02. A death now joins the nearest open fight and two
+  are never merged: 458 fights, none much longer than 4 minutes. v1a163's last fight in our base still reads as one, 10:40-15:42.
+- **The recorder** also writes units given or captured (`G`), raised (`R`), a killer known only by its weapon (`~kind`, from the
+  blow of that same frame), damage by kind in team games (shared evenly between the foes' teams), and the last seconds.
+  **None of it has run in a game**: real games are paused and there is no Lua here to check it with, so only a test of its text holds it.
+- 7 of the 12 `Watch` tests fail on the old code. Run on v1a163, v1a164 and v1a165; whole `tool_tests.py` not run.
+- **Limits.** "The other side's make" goes by faction, so it says nothing where both sides play the same one, and holding is
+  not proof of how it was got. v1a164's plant corner itself is not among the buildings told: it was guarded. The flank
+  finding for v1a164 first fires at 2:45, on raiders and scouts, so it needs its size read beside it.
+- Still unseen: buildings have no rows in the track, which units belong to a body, post or hunt, one unit's damage, missed shots.
+
 ## 2026-12-26: an attack counts what our allies hold; joint hunts last (not yet judged in a game)
 
 Owner, of v1a165: "yeah you tend to stand passively the whole game", "the 4 barbs are visibly more coordinated", "something broke
@@ -28,14 +53,26 @@ horribly at 40 mins, repeatedly as in the past games", "barb is executing cauldr
 - **Attacks: `t_hold`.** The time our survivors hold the field set one team's body against the whole army of all four of theirs: 0 in
   830 of 834 forecasts, so nothing was razed. `unheld` takes off what our allies' armies hold (square law). Alone it had been
   tried and taken out (0 -> 1 of 318, v1a125): the guard then still counted their whole army (4c6b3d3 ended that).
-  Replay of v1a165 to 39:00, attack decisions recorded -> now: T0 6 -> 51, T1 4 -> 43, T2 0 -> 7, T3 0 -> 29.
+  Replays of v1a165 to 39:00, attack decisions, old code -> new code: T0 5 -> 51, T1 4 -> 43, T2 0 -> 7, T3 0 -> 29: 9 -> 130.
+  (First written here as 10 -> 130, which set a replay against the recorded game: no fair comparison.) The new code has both
+  changes in it, so this is not `unheld` alone.
   It counts each ally as standing and fighting, and more than one team can count the same ally: too hopeful where they don't.
   Some replayed attacks have a least guard above their own strength (T3 24-30:00: 4,018 against 23,561): not looked into.
 - **Joint hunts.** 338 of 899 ended "raider home" 3 s (median) after the call, 281 of the 293 raiders placed still on our half; 160 of
   493 let go so were hunted again within 10 s. A raider's turn on our half now waits for the hunt's 10 s (`turn_waits`).
 - **Their southern arm** beside us (v1a165; fighters' metal in the southern third, ours/theirs): 27:00 16,303/2,500; 33:00
   27,401/7,937; 39:00 26,707/7,902; 42:00 13,047/24,290. Not fixed by this: one raider's worth is still weighed against its whole pack.
-- **Next:** the attacking bodies are 2-14 units: most of the army is at posts and on hunts.
+- **Next:** the attacking bodies are small: most of the army is at posts and on hunts. Finished armed movers of a team, and in
+  brackets how many of them the main body has (medians of 6 minutes):
+
+| game | min | T0 | T1 | T2 | T3 |
+|---|---|---|---|---|---|
+| v1a165 | 24:00 | 86 (5) | 43 (6) | 24 (3) | 39 (5) |
+| v1a165 | 30:00 | 122 (10) | 48 (4) | 14 (2) | 63 (6) |
+| v1a165 | 36:00 | 171 (8) | 52 (2) | 19 (1) | 74 (6) |
+| v1a164 | 30:00 | 158 (10) | 121 (27) | 111 (14) | 127 (37) |
+| v1a164 | 36:00 | 108 (5) | 235 (2) | 93 (4) | 161 (27) |
+
 - Both tests fail without their fix. Not run: the whole test set, `gate.py`, `perf_check`.
 
 ## 2026-12-26: the live page draws the real map
