@@ -430,8 +430,8 @@ pub fn raids(ally: i32) -> Vec<f64> {
 const WAY_ROW: usize = 1 + 2 * BANDS;
 
 /// How deadly the way is for our side's builders this game (`read_walks`): by where it leads, at the pace of the later half
-/// of the deaths. One rate for the whole map and game told the walks to jobs beyond .4 of the way 109 deaths where 228
-/// came; over 13 real 4v4s (v1a115 to v1a127, 1,758 walks to 15:00) this one is nearer in every game, log likelihood -1,515
+/// of the deaths. One rate for the whole map and game told the walks to jobs beyond .4 of the way 95 deaths where 239
+/// came; over 13 real 4v4s (v1a115 to v1a127, 1,958 walks to 15:00) this one is nearer in every game, log likelihood -1,515
 /// to -1,423, 268 deaths told for 424 that came (`told=` had 232)
 #[derive(Clone, Copy, Default)]
 pub struct WayDeaths {

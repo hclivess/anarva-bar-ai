@@ -11573,8 +11573,12 @@ impl Brain {
                 // Platform first at f=361 (owner, 2026-12-11: "I GAVE YOU CLEAR RULES ON HOW TO PICK THE MOTHERFUCKING
                 // LAB... VEHICLES COST A LOT OF METAL PER UNIT AND ARE MORE MOBILE BUT LESS MANEUREAVABLE"). Once a kind a
                 // search, at the site the plan has it
-                // - what its worth rises by over the metal this plan puts into fighters, above what its constructors took
-                // (`cons`): their jobs are the plan's own (`builders`, `x`). The slope of the curve's second half, read
+                // - over the metal this plan puts into fighters, from the first one on (`fighters_worth`). Read from
+                // above what its constructors took until 2026-12-26: a constructor is no fighter and leaves the next
+                // fighter worth as much, but each metal of fighters was priced lower in a plan whose lab made
+                // constructors, so the lab was put behind a far extractor, late enough to make none before their raid
+                // (v1a127 T0: planned for 71 s, 40 s without; T3 74 s and 34 s; the 4v4 winners' labs stand at 27-68 s).
+                // The constructors' jobs are the plan's own (`builders`, `x`). The slope of the curve's second half, read
                 // before, paid a lab least whose fighters are worth most early: at f=1 the Vehicle Plant, worth more than the
                 // Bot Lab at nearly every metal (80,346 against 44,406 at ~2,300, 189,902 against 139,002 at ~5,800), got
                 // 6.77 a metal against 11.75, and sims tw27-29 opened with the Bot Lab: 2 Ticks at 3:00 where the 3 same-map
@@ -11582,7 +11586,7 @@ impl Brain {
                 // worth without any constructor's jobs is no measure: `split_value` is the share of those jobs they hold
                 // The curve at even steps of the full draw, the metal between two read on their line
                 let lab_w_memo: std::cell::RefCell<BTreeMap<i32, (f32, Vec<f32>)>> = Default::default();
-                let lab_w = |ld: i32, at: Vec3, cons: f32, made: f32| -> f32 {
+                let lab_w = |ld: i32, at: Vec3, made: f32| -> f32 {
                     let mut memo = lab_w_memo.borrow_mut();
                     let (step, curve) = memo.entry(ld).or_insert_with(|| {
                         let Some(d) = self.def(ld) else { return (1.0, vec![0.0, 0.0]) };
@@ -11595,12 +11599,7 @@ impl Brain {
                         let c: Vec<f32> = (0..=n).map(|k| if k == 0 { 0.0 } else { worth(k as f32 / n as f32) }).collect();
                         ((dm * h / n as f32).max(f32::EPSILON), c)
                     });
-                    let worth = |m: f32| -> f32 {
-                        let x = (m / *step).clamp(0.0, (curve.len() - 1) as f32);
-                        let k = (x as usize).min(curve.len() - 2);
-                        curve[k] + (curve[k + 1] - curve[k]) * (x - k as f32)
-                    };
-                    if made > 0.0 { ((worth(cons + made) - worth(cons)) / made).max(0.0) } else { 0.0 }
+                    fighters_worth(curve, *step, made)
                 };
                 let lab_m = best
                     .iter()
@@ -11944,7 +11943,7 @@ impl Brain {
                         .iter()
                         .enumerate()
                         .filter(|(_, &m)| self.def(def_of(m)).is_some_and(|d| d.factory))
-                        .map(|(step, &m)| out.stood[k0 + step] * lab_w(def_of(m), jobs[live[m]].pos, out.builders as f32 * crew.unit_m, out.made[k0 + step]))
+                        .map(|(step, &m)| out.stood[k0 + step] * lab_w(def_of(m), jobs[live[m]].pos, out.made[k0 + step]))
                         .sum::<f32>()
                         + mine;
                     // what their raid leaves standing: from `raid_at` on, a building keeps our share (the square law,
@@ -12007,7 +12006,7 @@ impl Brain {
                             if self.def(def_of(m)).is_some_and(|d| d.factory) {
                                 // each metal of fighters for the share of the horizon it stands, as every job (sim
                                 // Out::stood), at what that kind's units make of a metal (`lab_w`)
-                                out.stood[i] * lab_w(def_of(m), jobs[live[m]].pos, out.builders as f32 * crew.unit_m, out.made[i])
+                                out.stood[i] * lab_w(def_of(m), jobs[live[m]].pos, out.made[i])
                             } else if order[..step].contains(&m) {
                                 // a second of the same, built beside the first: worth what it lets the rest do, which
                                 // the times of the others show
@@ -17390,6 +17389,43 @@ mod stand_tests {
         assert!(!back_pays(137.0 - 112.0, 29158.0, 18.0, 1641.0));
         assert!(!back_pays(0.0, 0.0, 18.0, 1086.0));
         assert!(!back_pays(305.0, 3372.0, f32::INFINITY, 1086.0));
+    }
+}
+
+/// What a metal of a lab's fighters is worth when `made` metal goes into them: the worth of that many, off `curve` (what
+/// the lab's fighters are worth at even steps of `step` metal, the metal between two read on their line), over the metal.
+/// Read from the first fighter on: what the lab puts into constructors is no fighter and takes nothing from this price
+/// (v1a127, `lab_w`)
+fn fighters_worth(curve: &[f32], step: f32, made: f32) -> f32 {
+    if made <= 0.0 || curve.len() < 2 {
+        return 0.0;
+    }
+    let x = (made / step).clamp(0.0, (curve.len() - 1) as f32);
+    let k = (x as usize).min(curve.len() - 2);
+    ((curve[k] + (curve[k + 1] - curve[k]) * (x - k as f32)) / made).max(0.0)
+}
+
+#[cfg(test)]
+mod fighters_worth_tests {
+    use super::fighters_worth;
+
+    /// A lab's fighters by the 100 metal: worth 10 a metal at first, less with each one more
+    const CURVE: [f32; 4] = [0.0, 1000.0, 1600.0, 1900.0];
+
+    /// The first fighter is priced as the first, whatever the lab's constructors took before it (v1a127: priced from
+    /// above two constructors, the lab was planned for 71 s in place of 40)
+    #[test]
+    fn the_first_fighter_is_worth_the_first_s_price() {
+        assert_eq!(fighters_worth(&CURVE, 100.0, 100.0), 10.0);
+        assert_eq!(fighters_worth(&CURVE, 100.0, 50.0), 10.0);
+    }
+
+    /// The opposite case: more fighters are worth less each, and none are worth nothing
+    #[test]
+    fn more_fighters_are_worth_less_each() {
+        assert_eq!(fighters_worth(&CURVE, 100.0, 200.0), 8.0);
+        assert!(fighters_worth(&CURVE, 100.0, 900.0) < fighters_worth(&CURVE, 100.0, 300.0));
+        assert_eq!(fighters_worth(&CURVE, 100.0, 0.0), 0.0);
     }
 }
 

@@ -7,7 +7,63 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
-## 2026-12-26: a walk is as deadly as the ground it crosses (not yet judged in a real game)
+## 2026-12-26: the first lab is no longer put off by its own constructors (not yet judged in a real game)
+
+- **Fault.** Our first lab comes a minute late. First lab done in five 4v4 openings of the winners (a812016b
+  Downs_of_Destruction, afb0036b Red Rock Desert): 0:27, 0:39, 0:49, 0:54, 1:08, after 1-2 extractors and 2-4 energy
+  buildings, the first constructor at 0:58-1:39. Ours in v1a127 (Angel Crossing): T0 2:34, T1 1:01, T2 1:24, T3 2:04; T1's
+  first constructor at 2:44, behind a Rover. Other maps than ours: the 4v4s in the library have none of our three.
+- **Why.** The order search prices a metal of a lab's fighters off a curve that flattens with every fighter more, and read
+  it from above what the plan's constructors had cost. A plan whose lab made constructors got less for each fighter; the
+  search escaped that by putting the lab behind a far extractor, too late to make any before their raid.
+- **Tried in one build with switches, on the recorded openings.** The second the lab is planned for, second plan of the game:
+
+  | opening | before | fighters priced from the first | their raid 60 s later | 150 s later |
+  |---|---|---|---|---|
+  | v1a127 T0 | 71 | **40** | 71 | 20 |
+  | v1a127 T1 | 32 | 32 | 18 | 24 |
+  | v1a127 T3 | 74 | **34** | 35 | 83 |
+
+  A later raid clock moves it both ways, so it is not the fix. The new price over 15 openings (v1a125-v1a128, v1a127 without
+  T2): sooner in 5 (also v1a126 T0 77 -> 54, T1 77 -> 49; T3 of v1a125 and v1a128 87 -> 33), the same in 10, later in none;
+  always an extractor or energy first (gate11's lab at 0:31 before any extractor doesn't come back).
+- **Fix.** `fighters_worth` (econ.rs): read from the first fighter on. 2 tests, both seen failing with the old rule.
+- **Not checked:** a whole-game replay, the full tests, gate.py, perf_check. The switches ran in a probe build, not in the
+  committed one.
+- **Open.** `stood` counts the constructors' metal among the fighters' while `expand` credits their jobs as well.
+- **Their raid is forecast far too early.** Told at our home at a median of 122 s in the opening plans of v1a124-v1a128 (20
+  teams); the first enemy of any kind came within 1,200 at 240 s (median, +-60 s), the first real fighter at 420 s
+  (earliest 120-185 s, on Pinewood Derby). The clock is taken from our own planned lab. Not fixed.
+
+### Our openings beside the 4v4 winners'
+
+Mean per team, built by 2:00 / 4:00 / 6:00 / 8:00. The players' maps are not ours.
+
+| | extractors | constructors | labs | energy | other |
+|---|---|---|---|---|---|
+| a812016b | 2.5 / 5.8 / 8.5 / 9.2 | 2.0 / 2.5 / 3.5 / 4.2 | 1 / 1 / 1 / 1.2 | 4.5 / 7 / 11.8 / 17 | 1.8 / 7 / 13.8 / 22 |
+| afb0036b | 3.0 / 7.2 / 9.5 / 11.2 | 1.8 / 2.8 / 3.8 / 4.0 | 1 / 1.2 / 1.2 / 1.8 | 5.2 / 8 / 11.5 / 16.2 | 2.5 / 10 / 24 / 43.2 |
+| d2eea46a | 2.0 / 4.5 / 6.8 / 7.5 | 1.2 / 2.5 / 3.5 / 3.8 | .8 / 1 / 1 / 1 | 6.5 / 10 / 15 / 23.8 | 1.5 / 10.2 / 24.2 / 36.2 |
+| v1a125 (Salt Reef) | 2.2 / 6.5 / 9.8 / 12.0 | 1 / 3.8 / 6 / 7.5 | 1 / 1 / 1.5 / 1.5 | 3.5 / 6 / 10.8 / 15 | 1.2 / 4.8 / 11.8 / 24 |
+| v1a126 (Pinewood) | 1.2 / 1.8 / 2.0 / 2.5 | .8 / 1.5 / 3.5 / 4.8 | .5 / 1 / 1 / 1 | 3.5 / 5.5 / 7.5 / 8 | 2.2 / 6.8 / 12.5 / 17.5 |
+| v1a127 (Angel) | 1.8 / 3.2 / 6.2 / 8.5 | .8 / 3.5 / 5.8 / 7.8 | .5 / 1 / 1.2 / 1.5 | 3.5 / 6 / 7.5 / 9.2 | 1.8 / 5.2 / 8.5 / 17.5 |
+
+They have the lab and first constructors sooner, then fewer constructors than we do, and more energy and fighters.
+
+## 2026-12-26: v1a128 (Salt Reef, 4 Cortex against 4 Armada, 19a6430): lost at 37:35, the 33rd 4v4 of 33
+
+- Lost 224,106 metal (1,342 units), killed 97,099 (581). Basic extractors ours/theirs: 4:00 18/21, 8:00 43/32, 10:00 45/38,
+  12:00 43/51, 16:00 28/58, 20:00 23/56, 24:00 10/44, 30:00 1/34; advanced 1/1 at 14:00, 10/15 at 20:00, 18/50 at 30:00. First
+  upgrade 13:33 (v1a125 16:04). `ask.walk` 579,609 at its worst minute (limit 390), all questions 1,439,624 (35,000).
+- **The walk's danger (19a6430) judged:** beyond .3 of the way out the deaths told match (45.2 told, 49 came; v1a125 21.4 and
+  37); near home still half (48.5 and 97). It did not make builders go less far: far extractor orders 72 of 351 (v1a125 67 of
+  382), and (6544,7616) was ordered 10 times for 5 dead builders and no extractor.
+- **Largest faults:** 113 of 123 extractors lost; fighters spent from scattered guard posts (104,181 lost for 62,159 killed; at
+  f=59167 T0 had 2 units in its body and 109 at posts); bases falling one by one beside allies' armies (66,410 of buildings);
+  234 builders and Commanders lost (42,715), 161 of 238 within a second of a `stay`; about 36,000 metal never spent; three
+  advanced labs, none shared. Report: docs/spectator/v1a128.md.
+
+## 2026-12-26: a walk is as deadly as the ground it crosses (judged in v1a128, above)
 
 - **Fault.** v1a127: 34 of the 45 builders lost by 15:00 died within 1,000 of a place where another had died in the five
   minutes before; the extractor spot (4064,4064) was ordered 15 times by 11 builders of all four teams. v1a119-v1a126 the
@@ -32,7 +88,7 @@ and [TACTICS.md](TACTICS.md).
 - **Decision.** `WayDeaths` (team.rs) replaces the one rate: each twentieth of the way has its own record, begun with one
   death in the side's mean time to one, all of it at the pace of the later half of the deaths. Readers, all three: a building
   job's price (`jobs_of`), a wreck's (`job_reclaim`), the chance told in `[ANV-WAY]`.
-- **Against the chance the games themselves told** (`told=`, 1,758 walks): nearer in all 13 games, log likelihood -1,515 ->
+- **Against the chance the games themselves told** (`told=`, 1,958 walks): nearer in all 13 games, log likelihood -1,515 ->
   -1,423; deaths told 232 -> 268, came 424. **Still too hopeful**, most in the nearest and the farthest bands. The form was
   chosen on these same 13 games, so v1a128 is its first game of new data.
 - **Opposites kept:** a side with no death prices nothing; ground nobody walked reads as the side's mean, neither safe nor
@@ -52,7 +108,8 @@ and [TACTICS.md](TACTICS.md).
 - **Largest faults (amounts overlap):** undefended buildings 15,534 (never over 340 metal of defences); fighters a few at a
   time 12,679, of which 6,790 on hunts that killed 2,040; four Commanders 10,800; builders 9,685 (67); the advanced lab's
   chain 3,700 (it stood 2:29, ten upgrade orders built nothing, both constructors went to (4064,4064) first).
-- T3 had no lab after 8:47; T1 reclaimed its only Vehicle Plant (590 metal, f=22562) and built none again.
+- T3 had no lab after 8:47; T1 reclaimed its Vehicle Plant (590 metal, f=22562), but kept
+  a Bot Lab until 17:01 and went on making fighters (an earlier version of this line said it had no lab left).
 - **`hunters_sent` can't be judged from one game:** hunts 290 (v1a124 448), 3.45 hunters each (4.45), median ratio 1.23 (1.14),
   raider metal killed per hunter metal lost 0.30 (0.56).
 - **Refused hunts did not decide it:** "not worth it" 110 times (v1a125 34,701, v1a124 5,411, v1a126 71).
