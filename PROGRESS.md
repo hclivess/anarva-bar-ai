@@ -7,6 +7,26 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-26: an ally's lab was forgotten as soon as its frame stood
+
+**Fault (v1a117, Pinewood Derby, 4 Legion):** T1 ordered an advanced lab at 4:49 (f=8672). T3 ordered its own at 5:43,
+credited with 12,453 of allies' orders, and T0 at 6:45 with 9,132, though that credit is 0 while an ally's lab is coming.
+**Cause:** `labs_coming` read the claims, and `on_created` ends a claim as its frame is placed. An order placed with a lab
+still coming was dropped with it (`stands`).
+**Change:** `labs_ordered` (lab.rs) reads the builders' jobs instead. New log line `[ANV-TEAM] coming`.
+**Shown by replay of T1's own game:** the old rule told of the lab at f=8685 and no longer at f=8955; the new one tells it from
+f=8685 on to 9:43 and after. Unit test `a_lab_is_coming_while_it_is_a_builders_job` passes; the old rule was shown wrong by the
+replay, not by that test. **Not checked:** the effect on the side in a game, the full tests, the gate, perf_check.
+**Known missing:** the wait told is at full pace. T1's frame was 13% done after two minutes and 27% at 10:00, so allies may
+wait long for a lab that crawls.
+
+### v1a118, Angel Crossing 1.5.1, 4 Armada against 4 Cortex (4c93504): lost at 18:39
+
+- Shorter than v1a115 (21:20) and v1a112 (24:18) on the same map. 23 of 23 4v4s lost. One game: no verdict on 4c93504.
+- Extractors ours/theirs: 2:00 6/9; 4:00 11/19; 6:00 17/26; 8:00 24/32; 10:00 26/37; 12:00 19/42; 14:00 14+1/56; 16:00 14/64;
+  18:00 3/69+3.
+- `[ANV-PACED]` fired 10 times in the game. The rest is in the spectator's report, `docs/spectator/v1a118.md`.
+
 ## 2026-12-26: a finished advanced lab that built nothing for ten minutes
 
 Found in v1a117: T0's Advanced Bot Lab stood from 13:53 to 23:51 and no unit of it is logged. Its Advanced Construction

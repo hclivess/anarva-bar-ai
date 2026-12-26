@@ -376,6 +376,11 @@ lab stands (`team::still_wished`): ended when the lab was only ordered, it took 
 on the way, and v1a115's lab was dropped at 7:44. A lab short of energy is weighed
 with the energy buildings it needs and not struck out beforehand (`tier_options`).
 
+A lab is **coming** while it is a builder's job, on the way to it or at its frame (`labs_ordered`). Until 2026-12-26 it was
+read from the claims, which end as the frame is placed: v1a117's T1 told of its lab for nine seconds, then never again, and
+two allies ordered their own. A frame that is nobody's job is not told. The seconds told are at full pace, too few for a
+frame short of metal or energy.
+
 ## A lab's rank for metal, and what a fighter's fire is worth
 
 - **Rank** (`lab_cost`, `lab_face`, jobs/lab.rs): the job's `face` is its value with metal at 1. Output, output kept from

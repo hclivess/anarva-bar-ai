@@ -5,6 +5,7 @@ use crate::brain::econ::{Eco, Pick, TimeOnDrop};
 use crate::brain::jobs::{JobCtx, Then};
 use crate::defs::Def;
 use crate::game::{Game, Vec3};
+use crate::world::Job;
 
 /// The labs that can spend the metal a new lab of kind `opt` would take, one of each kind: (kind, place, the second it
 /// works from). A finished lab works from `from`, the second the new one would stand; a lab another builder is ordered to
@@ -23,15 +24,27 @@ pub(crate) fn labs_sharing(done: &[(i32, Vec3)], coming: &[(i32, Vec3, f32)], op
     all
 }
 
+/// The labs that builders other than `bid` have as their job, on the way to it or at its frame: (kind, place, builder).
+/// Read from the claims, which end as the frame is placed, a lab was coming only while its builder walked: v1a117 (4v4,
+/// Pinewood Derby) T1's frame stood from 5:00, T3 weighed an advanced lab of its own at 5:43 as if none came
+/// (`asked=12453`) and T0 at 6:45, and the side paid for four. A frame that is nobody's job is not coming
+fn labs_ordered<'a>(jobs: impl Iterator<Item = (i32, &'a Job)>, is_lab: impl Fn(i32) -> bool, bid: i32) -> Vec<(i32, Vec3, i32)> {
+    jobs.filter(|j| j.0 != bid)
+        .filter_map(|(u, job)| match job {
+            Job::Build { def, pos } if is_lab(*def) => Some((*def, *pos, u)),
+            _ => None,
+        })
+        .collect()
+}
+
 impl Brain {
-    /// The labs other builders are ordered to build, one of each kind: (kind, place, seconds until it is done). Its
-    /// builders' work together with the turrets that reach it, from the soonest of them to arrive, less what its frame has.
+    /// The labs other builders are ordered to build (`labs_ordered`), one of each kind: (kind, place, seconds until it is
+    /// done). Its builders' work together with the turrets that reach it, from the soonest of them to arrive, less what
+    /// its frame has. That is the time at full pace: a frame short of metal or energy takes longer
     pub(crate) fn labs_coming(&self, bid: i32) -> Vec<(i32, Vec3, f32)> {
         let mut by: std::collections::BTreeMap<i32, (Vec3, i32, f32, f32)> = Default::default();
-        for &(kind, at, u) in self.claims.iter().filter(|c| c.2 != bid) {
-            if !self.def(kind).is_some_and(|d| d.factory) {
-                continue;
-            }
+        let jobs = self.world.own.values().map(|o| (o.id, &o.job));
+        for (kind, at, u) in labs_ordered(jobs, |k| self.def(k).is_some_and(|d| d.factory), bid) {
             let Some((o, b)) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|b| (o, b))) else { continue };
             let walk = self.walk_own(b, at, o.pos, 0.0);
             let e = by.entry(kind).or_insert((at, u, f32::INFINITY, 0.0));
@@ -741,8 +754,9 @@ impl Brain {
 
 #[cfg(test)]
 mod sharing_tests {
-    use super::labs_sharing;
+    use super::{labs_ordered, labs_sharing};
     use crate::game::Vec3;
+    use crate::world::Job;
 
     const BOT_LAB: i32 = 1;
     const ADV_VEHICLE: i32 = 2;
@@ -759,6 +773,17 @@ mod sharing_tests {
     fn a_lab_just_ordered_spends_the_metal_of_the_next_one() {
         let labs = labs_sharing(&[(BOT_LAB, at(0.0))], &[(ADV_VEHICLE, at(5.0), 90.0)], ADV_BOT, 63.0, 400.0);
         assert_eq!(labs.iter().map(|l| (l.0, l.2)).collect::<Vec<_>>(), vec![(BOT_LAB, 63.0), (ADV_VEHICLE, 90.0)]);
+    }
+
+    /// v1a117 T1, f=9000: the lab's frame stands and its claim is gone, but it is still the builder's job, so it is coming.
+    /// The opposite: the asker's own job, a building that is no lab, and a frame nobody works on are not
+    #[test]
+    fn a_lab_is_coming_while_it_is_a_builders_job() {
+        let build = |def| Job::Build { def, pos: at(5.0) };
+        let jobs = [(10, build(ADV_BOT)), (11, build(99)), (12, Job::Reclaim(at(5.0))), (13, build(BOT_LAB))];
+        let of = |bid| labs_ordered(jobs.iter().map(|(u, j)| (*u, j)), |k| k <= ADV_BOT, bid);
+        assert_eq!(of(13), vec![(ADV_BOT, at(5.0), 10)]);
+        assert_eq!(of(10), vec![(BOT_LAB, at(5.0), 13)]);
     }
 
     /// The opposite: nothing on order leaves the finished labs alone, and one done only after the new lab's time is over,

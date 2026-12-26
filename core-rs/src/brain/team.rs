@@ -485,9 +485,9 @@ fn still_wished(above: impl IntoIterator<Item = i32>) -> bool {
 }
 
 impl Brain {
-    /// Tells our allies our labs: the finished ones with the seconds until each can begin one more unit, and those a
-    /// builder of ours is sent to
-    fn tell_labs(&self, g: &Game, eco: &econ::Eco) {
+    /// Tells our allies our labs: the finished ones with the seconds until each can begin one more unit, and those that
+    /// are a builder's job, on the way or at the frame. Logged as that list changes (`[ANV-TEAM] coming`)
+    fn tell_labs(&mut self, g: &Game, eco: &econ::Eco) {
         let (ally, team, frame) = (g.ally, g.team, g.frame);
         let room = [(eco.m_sto - eco.m_cur).max(0.0), (eco.e_sto - eco.e_cur).max(0.0)];
         let one = |lab, def, at, wait, making| AllyLab { ally, team, frame, lab, def, at, wait, making, room };
@@ -503,7 +503,17 @@ impl Brain {
                 one(o.id, o.def, o.pos, wait, self.for_ally.get(&o.id).map_or(-1, |x| x.0))
             })
             .collect();
-        told.extend(self.labs_coming(-1).into_iter().map(|(def, at, wait)| one(0, def, at, wait, -1)));
+        let coming = self.labs_coming(-1);
+        let kinds: Vec<i32> = coming.iter().map(|c| c.0).collect();
+        if kinds != self.told_coming {
+            let list: Vec<String> = coming
+                .iter()
+                .map(|c| format!("{}@{:.0},{:.0}:{:.0}s", self.def(c.0).map_or("?", |d| d.name.as_str()), c.1.x, c.1.z, c.2))
+                .collect();
+            g.log(&format!("[ANV-TEAM] f={frame} coming [{}]", list.join(" ")));
+            self.told_coming = kinds;
+        }
+        told.extend(coming.into_iter().map(|(def, at, wait)| one(0, def, at, wait, -1)));
         labs_are(ally, team, frame, told);
     }
 

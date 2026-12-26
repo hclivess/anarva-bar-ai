@@ -1128,6 +1128,8 @@ pub struct Brain {
     pub shared_at: Option<i32>,
     /// Our allies' labs and what they ask of ours, as last read (`Brain::read_labs`)
     pub ally_labs: Vec<team::AllyLab>,
+    /// The kinds of our own labs under way as last told to our allies, to log each change once (`Brain::tell_labs`)
+    pub told_coming: Vec<i32>,
     pub ally_orders: Vec<team::Order>,
     /// what each ally would order of a lab of the tier above, had one of us one: worth, metal (`asked_of`)
     pub ally_wishes: Vec<(f32, f32)>,
@@ -2204,6 +2206,7 @@ impl Brain {
             high: Vec::new(),
             shared_at: None,
             ally_labs: Vec::new(),
+            told_coming: Vec::new(),
             ally_orders: Vec::new(),
             ally_wishes: Vec::new(),
             for_ally: BTreeMap::new(),
