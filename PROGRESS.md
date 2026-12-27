@@ -7,6 +7,25 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: five more faults of the review fixed: the Commander's price in a 4v4 first
+
+Owner: "fix the bugs my friend and lets beat barb in 4v4". Each confirmed in the code, each with a test that fails without it.
+
+1. **A Commander's death was priced as the whole game, always** (`econ11`, `army23`). Under BAR's `com` rule a side falls with its
+   last Commander. Ours is now the game only when no ally's Commander is alive (`com_last`), or under `own_com`; theirs only as
+   the last of its side, and in an FFA it takes that side's share alone (`their_com_takes`, `side_share`). 1v1 is unchanged.
+2. **A hurt unit joined a fight at full health on paper** (`mod3`): now with the health it has.
+3. **A unit already firing at the target and joining the fight was counted twice** (`mod2`): once now (`fire_beside`).
+4. **An extractor upgrade was forecast with the new one's whole yield**, on top of the old one's still counted (`econ13`): now the
+   difference (`extracts_more`), as `jobs/mex.rs` had it.
+5. **A converter to be built never converted anything in the forecast** (`econ14`): `Flow::conv_e`.
+
+Measured on v1a192's tapes to 14:00, four teams, before and after: the largest `com_risk` 120,772-228,508 to 4,298-9,195; the four
+Commanders' build orders 127 to 168; their farthest order from the start 1,025-2,050 to 2,111-4,370; extractor picks 120 to 132, on
+97 sites instead of 88. **To watch in the next game: whether Commanders that walk further die sooner** (v1a192 lost all four).
+A replay's enemy doesn't answer, so it can't tell. Lines: about 190 added, 35 removed. Not run: the full tests, `gate.py`,
+`perf_check`.
+
 ## 2026-12-27: the whole code reviewed afresh, first eight faults fixed
 
 Owner: "before continuing can you review the whole codebase without assumptions set by the previous model? some changes might be

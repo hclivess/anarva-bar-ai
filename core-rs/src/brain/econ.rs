@@ -165,6 +165,24 @@ fn shared_secs(t: f32, cost: [f32; 2], inc: [f32; 2], cur: [f32; 2], dem: [f32; 
     t / pace(0).min(pace(1))
 }
 
+/// What an extractor of yield `new` adds on a spot where those of `standing` yields extract already (they go with it, or
+/// share the metal): the difference
+fn extracts_more(new: f32, standing: impl Iterator<Item = f32>) -> f32 {
+    (new - standing.fold(0.0, f32::max)).max(0.0)
+}
+
+#[cfg(test)]
+mod upgrade_yield_tests {
+    /// An upgrade brings the difference; on an empty spot, or beside what extracts nothing, the whole yield
+    #[test]
+    fn an_upgrade_brings_only_the_difference() {
+        assert_eq!(super::extracts_more(0.004, [0.001, 0.0].into_iter()), 0.003);
+        assert_eq!(super::extracts_more(0.004, std::iter::empty()), 0.004);
+        assert_eq!(super::extracts_more(0.004, [0.0].into_iter()), 0.004);
+        assert_eq!(super::extracts_more(0.001, [0.004].into_iter()), 0.0);
+    }
+}
+
 #[cfg(test)]
 mod first_secs_tests {
     use super::{first_over, runs_first, shared_secs};
@@ -3867,7 +3885,10 @@ impl Brain {
         let gives_m = if b.extracts > 0.0 && self.allys_extractor(&pos) {
             0.0
         } else if b.extracts > 0.0 {
-            b.extracts
+            // (what it adds: built over one of ours, the old one's yield goes with it, as `jobs/mex.rs` counts. The
+            // standing one is in the measured income already, so an upgrade read 1.25 times what it brings)
+            let near = self.world.own.values().filter(|q| q.done && q.pos.d2(&pos) <= reach);
+            extracts_more(b.extracts, near.filter_map(|q| self.def(q.def)).map(|q| q.extracts))
                 * self
                     .spots
                     .iter()
@@ -3926,6 +3947,9 @@ impl Brain {
             low: false,
             back_m: 0.0,
             makes_m: 0.0,
+            // (what stands converts in `sim_state`'s sum; one to be built joined it never, and every plan with a converter
+            // in it forecast no metal of it)
+            conv_e: b.param("energyconv_capacity").and_then(|v| v.parse().ok()).unwrap_or(0.0),
             who: 0,
         }
     }
@@ -4308,12 +4332,8 @@ impl Brain {
     /// 1700 out for an extractor on `risk=0` priced at its 2500 metal, and its death lost the game at 17:21)
     pub(crate) fn at_stake(&self, g: &Game, eco: &Eco, b: &Def) -> f32 {
         let v = self.priced(b, eco);
-        if !b.commander
-            || self
-                .setup
-                .modoption("deathmode")
-                .is_some_and(|m| m != "com")
-        {
+        // (the game only with our side's last Commander: `com_last`)
+        if !b.commander || !self.com_last() {
             return v;
         }
         // the game: all we own and all we make over the horizon, at the prices the jobs it is set against are valued
@@ -8685,12 +8705,14 @@ impl Brain {
         let mut threatened: Vec<i32> = Vec::new();
         let mut aimed: Vec<(i32, i32)> = Vec::new();
         let eco = self.eco(g);
-        let ends = self.setup.modoption("deathmode").is_none_or(|m| m == "com");
+        let ends = self.com_ends();
+        // what our Commander's death takes beside itself: all that stands where it is our side's last (`com_last`)
+        let last = self.com_last();
         let everything: f32 = self
             .world
             .own
             .values()
-            .filter(|o| o.done)
+            .filter(|o| last && o.done)
             .filter_map(|o| self.def(o.def))
             .map(|d| d.value(self.defs.e_per_m))
             .sum();
@@ -9398,12 +9420,13 @@ impl Brain {
                 .or(near)
                 .unwrap_or(o.pos);
             // the kill that ends the game: their only commander, in sight, dead by our weapons before we are (`finishes`)
-            let finish = if d.commander && ends && self.their_n == 1 {
+            let finish = if d.commander && ends {
                 self.world
                     .enemies
                     .values()
                     .filter(|e| e.los)
                     .filter_map(|e| self.def(e.def).filter(|ed| ed.commander).map(|ed| (e, ed)))
+                    .filter(|(e, _)| self.their_com_takes(g, e.team).1)
                     .find(|(e, ed)| {
                         let dist = e.pos.d2(&o.pos);
                         // where we stand once it is in our reach, and all of theirs that reach us there
@@ -9900,7 +9923,7 @@ impl Brain {
                     let need = d.cloak_cost * t_die;
                     let seen_by = foes.iter().any(|e| e.pos.d2(&o.pos) <= d.decloak_dist);
                     let came = if fire_at > 0.0 { self.threat_came(fire_at) } else { 1.0 };
-                    let worth = came * if ends && d.commander { everything } else { d.value(self.defs.e_per_m) };
+                    let worth = came * if ends && d.commander { everything.max(d.value(self.defs.e_per_m)) } else { d.value(self.defs.e_per_m) };
                     if !seen_by && eco.e_cur >= need && worth > need * eco.p_e {
                         hide.push(id);
                     }
@@ -9948,7 +9971,7 @@ impl Brain {
                 let need = d.cloak_cost_moving * t_go;
                 let seen_by = foes.iter().any(|e| e.pos.d2(&o.pos) <= d.decloak_dist);
                 let worth = if ends && d.commander {
-                    everything
+                    everything.max(d.value(self.defs.e_per_m))
                 } else {
                     d.value(self.defs.e_per_m)
                 } * (dps_in * t_go / hp.max(f32::EPSILON)).min(1.0);
@@ -10482,7 +10505,9 @@ impl Brain {
                 .filter_map(|u| self.def(u.def))
                 .map(|ud| ud.value(ev))
                 .sum();
-            let stake = d.value(ev).max(owned + (eco.m_inc + eco.e_inc / ev.max(f32::EPSILON)) * self.horizon(g));
+            // (all we own only with our side's last Commander: `com_last`)
+            let all = if self.com_last() { owned + (eco.m_inc + eco.e_inc / ev.max(f32::EPSILON)) * self.horizon(g) } else { 0.0 };
+            let stake = d.value(ev).max(all);
             (stake, self.com_hold(), raider, ready)
         });
         let mut best: Option<(f32, Vec3, String, Vec<i32>, f32, f32)> = None;

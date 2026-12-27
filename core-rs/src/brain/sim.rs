@@ -56,6 +56,8 @@ pub struct Flow {
     /// reclaimers (~90 m/s against an income of 34) as starved of metal, so drawing a quarter of their energy, and held the
     /// energy store at 3,739 where the truth ran it to 539 in 30 s (sim shot2 18:15, the stall stop at 18:47)
     pub makes_m: f32,
+    /// energy/s a converter converts once up, above the store's level (`State::conv_e`)
+    pub conv_e: f32,
     /// whose draw it is (`WHO_*`): the energy-by-origin log (`[ANV-EUSE]`), and which jobs a walking builder carries on
     /// from in the metal-short forecast (`State::carry_on`, `next_done`). The run itself reads nothing of it
     pub who: u8,
@@ -818,6 +820,7 @@ impl State {
                     // done inside the step: at the part of it the remaining work took
                     out.done[i] = t + dt * (before / (dt * paces[i]).max(f32::EPSILON)).min(1.0);
                     s.m_make += f.gives_m;
+                    s.conv_e += f.conv_e;
                     m += f.back_m;
                     // a negative yield is upkeep (`energy_rate`: make less upkeep), asked beside the builders and cut with
                     // them, and the metal of a building that pays it is made only while it is paid (`CUnit::SlowUpdate`), as
@@ -1104,13 +1107,15 @@ impl State {
             .map(|(i, f)| {
                 let a = self.after.get(i).copied().flatten();
                 format!(
-                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}:{}{}{}{}",
+                    "{:.1}:{:.2}:{:.2}:{:.1}:{:.2}:{:.2}:{:.2}:{:.2}:{:.0}:{:.0}:{}{}{}{}{}",
                     a.map_or(f.start, |x| x.1), f.m, f.e, f.left, f.gives_m, f.gives_e, f.then_m, f.then_e, f.sto_m, f.sto_e,
                     if f.rank == NEW { "new".to_string() } else { format!("{:.0}{}", f.rank, if f.low { "-" } else { "" }) },
                     // a reclaim's metal back: a twelfth field, only when there is one
-                    if f.back_m > 0.0 || f.makes_m > 0.0 { format!(":{:.0}", f.back_m) } else { String::new() },
+                    if f.back_m > 0.0 || f.makes_m > 0.0 || f.conv_e > 0.0 { format!(":{:.0}", f.back_m) } else { String::new() },
                     // a reclaim's metal a second: a thirteenth field, only when there is one
-                    if f.makes_m > 0.0 { format!(":{:.2}", f.makes_m) } else { String::new() },
+                    if f.makes_m > 0.0 || f.conv_e > 0.0 { format!(":{:.2}", f.makes_m) } else { String::new() },
+                    // a converter to be: the energy a second it will convert, a fourteenth field, only when there is one
+                    if f.conv_e > 0.0 { format!(":{:.1}", f.conv_e) } else { String::new() },
                     // a planned job: `>j`, after flow j, its first field the walk
                     a.map_or(String::new(), |x| format!(":>{}", x.0))
                 )
@@ -1175,8 +1180,8 @@ impl State {
                     // builder's age (2026-12-04: those read as one age, the jobs in the order logged)
                     after.push(a.map(|j| (j, v.first().copied().unwrap_or(0.0))));
                     // twelve with a reclaim's metal back (2026-12-06), thirteen with a wreck reclaim's metal a second
-                    // (2026-12-16)
-                    (v.len() == 6 || v.len() == 8 || v.len() == 10 || v.len() == 11 || v.len() == 12 || v.len() == 13).then(|| Flow {
+                    // (2026-12-16), fourteen with a converter's energy a second (2026-12-27)
+                    (v.len() == 6 || v.len() == 8 || v.len() == 10 || v.len() == 11 || v.len() == 12 || v.len() == 13 || v.len() == 14).then(|| Flow {
                         start: v[0],
                         m: v[1],
                         e: v[2],
@@ -1192,6 +1197,7 @@ impl State {
                         low: f.split(':').nth(10).is_some_and(|r| r.ends_with('-')),
                         back_m: *v.get(11).unwrap_or(&0.0),
                         makes_m: *v.get(12).unwrap_or(&0.0),
+                        conv_e: *v.get(13).unwrap_or(&0.0),
                         who: 0,
                     })
                 })
@@ -1430,6 +1436,22 @@ mod tests {
         let o = s.run(20.0);
         assert!((o.done[0] - 7.0).abs() < 0.01, "{:?}", o.done);
         assert!(o.e > 100.0 + 25.0 * 20.0 + 80.0 * 12.0, "{}", o.e);
+    }
+
+    /// A converter being built converts once it stands: energy above the store's level turns to metal, and with none
+    /// spare it brings nothing. Its line reads back the same
+    #[test]
+    fn a_converter_to_be_makes_metal_only_of_spare_energy() {
+        let run = |conv_e: f32, e_make: f32| {
+            let mut s = State { m: 0.0, m_sto: 1e6, m_make: 0.0, e: 1000.0, e_sto: 1000.0, e_make, e_upkeep: 0.0, conv_e: 0.0, conv_m_per_e: 0.02, conv_level: 0.75, ..base() };
+            s.flows.push(Flow { left: 5.0, conv_e, ..Default::default() });
+            let back = State::parse(&s.line()).unwrap();
+            assert_eq!(back.flows[0].conv_e, conv_e);
+            s.run(30.0).m
+        };
+        assert!(run(70.0, 100.0) > run(0.0, 100.0) + 20.0, "{} {}", run(70.0, 100.0), run(0.0, 100.0));
+        // the store's top quarter is all there is to convert without an income: 250 energy, 5 metal
+        assert!(run(70.0, 0.0) <= 5.1, "{}", run(70.0, 0.0));
     }
 
     /// A finished lab's production (`made`) is bounded by the energy banked and made, not by its full draw

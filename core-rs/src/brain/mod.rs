@@ -1016,7 +1016,7 @@ pub struct Brain {
     /// the enemy force's frame-invariant part and the time it was taken at (army.rs `enemy_ctx`)
     pub met_cache: std::cell::Cell<Option<(f32, army::Force)>>,
     /// When our own best order puts our first lab up, in seconds of the game: the mirror of when theirs can be (econ.rs
-    /// `their_first`); the last such plan once ours stands
+    /// `their_first`); the last plan made before our first lab was begun
     pub plan_lab: std::cell::Cell<Option<f32>>,
     /// The seconds our best order walks before its lab is up, set with `plan_lab`: the mirror of how far their commander
     /// walks from its start before it lays theirs (`their_lab_walk`)
@@ -1085,6 +1085,8 @@ pub struct Brain {
     /// how many players the other side has (the start script), at least one: each walks from their own start
     /// (`their_homes`)
     pub their_n: usize,
+    /// the enemy players whose Commander we saw die: the last one's death ends their side (`their_com_takes`)
+    pub coms_dead: BTreeSet<i32>,
     /// how far from its spot an extractor still mines it (`Game::extractor_radius`, a map fact read once)
     pub mine_r: f32,
     /// how many claims were logged last (`[ANV-CLAIM]`, told when that changes)
@@ -2274,6 +2276,7 @@ impl Brain {
             their_eager: std::cell::Cell::new((1.0, [usize::MAX; 5])),
             their_claims: std::cell::RefCell::new(Vec::new()),
             their_n: 1,
+            coms_dead: Default::default(),
             mine_r: reach_m,
             claims_told: 0,
             their_income_total: 0.0,
@@ -7420,6 +7423,8 @@ impl Brain {
             .map(|e| (e.id, e.pos))
             .collect();
         let mut given: BTreeMap<i32, f32> = BTreeMap::new();
+        // who gives it: each unit's target and its fire on it, so one that also joins a fight is not counted twice
+        let mut given_by: BTreeMap<i32, (i32, f32)> = BTreeMap::new();
         let mut hp_of: BTreeMap<i32, f32> = BTreeMap::new();
         let mut aims: Vec<(i32, i32, String)> = Vec::new();
         for &u in &self.army.members {
@@ -7569,6 +7574,7 @@ impl Brain {
             let in_reach = best.is_some();
             if let Some(&(w, v, rate, left, e, ed)) = best {
                 *given.entry(e.id).or_insert(0.0) += rate;
+                given_by.insert(u, (e.id, rate));
                 if self.aim.get(&u) != Some(&e.id) {
                     aims.push((
                         u,
@@ -8091,7 +8097,7 @@ impl Brain {
                     fire: self.defs.dps(ud, ed),
                     aims: Vec::new(),
                     guns,
-                    health: ud.health.max(1.0),
+                    health: health_now(o.hp, ud.health),
                     worth: ud.value(ev),
                     until: f32::INFINITY,
                     dealt: 0.0,
@@ -8154,7 +8160,10 @@ impl Brain {
                     continue;
                 }
                 let Some(ud) = self.def(o.def).filter(|d| d.mobile && d.is_armed()) else { continue };
-                let Some((_, xd)) = foes.iter().find(|(x, xd)| self.defs.dps(ud, xd) > 0.0 && x.pos.d2(&o.pos) <= self.defs.range_vs(ud, xd)) else {
+                // (what it already shoots at first, as it goes on doing; else the first in its reach)
+                let on = given_by.get(&o.id).map(|x| x.0);
+                let reached = |(x, xd): &&(&crate::world::Enemy, &Def)| self.defs.dps(ud, xd) > 0.0 && x.pos.d2(&o.pos) <= self.defs.range_vs(ud, xd);
+                let Some((_, xd)) = foes.iter().filter(reached).min_by_key(|(x, _)| Some(x.id) != on) else {
                     continue;
                 };
                 let guns: Vec<Gun> = foes
@@ -8162,12 +8171,18 @@ impl Brain {
                     .filter(|(x, xd)| x.pos.d2(&o.pos) <= self.defs.range_vs(xd, ud))
                     .map(|(x, xd)| Gun { id: x.id, dps: self.defs.dps(xd, ud), from: 0.0, to: f32::INFINITY })
                     .collect();
-                let aims = aims_from(ud, o.pos, None);
-                comers.push(Comer { id: o.id, fires: 0.0, enters: 0.0, fire: self.defs.dps(ud, xd), aims, guns, health: ud.health.max(1.0), worth: ud.value(ev), until: f32::INFINITY, dealt: 0.0 });
+                let aims = aims_from(ud, o.pos, on);
+                comers.push(Comer { id: o.id, fires: 0.0, enters: 0.0, fire: self.defs.dps(ud, xd), aims, guns, health: health_now(o.hp, ud.health), worth: ud.value(ev), until: f32::INFINITY, dealt: 0.0 });
                 fire += self.defs.dps(ud, xd);
                 all += ud.value(ev);
             }
-            let (t, spent) = come_as_they_walk(&mut comers, &mhp, given.get(eid).copied().unwrap_or(0.0));
+            // the fire on it of those that are no part of this fight: a member's own is played as the member's. Counted as
+            // both, two Pawns at a foe and a third joining read as five, and the foe fell on paper before it could fire
+            // back (the review of 2026-12-27)
+            let twice = given.get(eid).copied().unwrap_or(0.0);
+            let beside = fire_beside(twice, &given_by, *eid, comers.iter().map(|c| c.id));
+            fire -= twice - beside;
+            let (t, spent) = come_as_they_walk(&mut comers, &mhp, beside);
             // - and takes only those that fire before it falls: one that comes after adds nothing to the fight and leaves
             //   its own place for the walk. Taken in when it could come by the time the closers alone would take, Fleas,
             //   Fatboys and Hammers 2,000-4,400 away joined a Goliath forecast to fall in 13 s; not one of the 35 fired
@@ -8179,9 +8194,9 @@ impl Brain {
             } else {
                 joined.retain(|u| !late.contains(u));
                 comers.retain(|c| !late.contains(&c.id));
-                let (t, spent) = come_as_they_walk(&mut comers, &mhp, given.get(eid).copied().unwrap_or(0.0));
+                let (t, spent) = come_as_they_walk(&mut comers, &mhp, beside);
                 let all = comers.iter().map(|c| c.worth).sum::<f32>();
-                (t, spent, all, given.get(eid).copied().unwrap_or(0.0) + comers.iter().map(|c| c.fire).sum::<f32>())
+                (t, spent, all, beside + comers.iter().map(|c| c.fire).sum::<f32>())
             };
             let loss = spent.min(all);
             // (those it took in go with it: each an attack order on the foe, as the step gives)
@@ -8749,6 +8764,10 @@ impl Brain {
             }
         }
         self.kill_said(g, e);
+        // (one that only turned into its next form stands again as that: known, it is no dead one, `their_com_takes`)
+        if let Some(x) = self.world.enemies.get(&e).filter(|x| x.team >= 0 && self.def(x.def).is_some_and(|d| d.commander)) {
+            self.coms_dead.insert(x.team);
+        }
         // its metal destroyed, shared among our kinds by the damage each landed on it (`did`)
         if let Some(on) = self.landed.remove(&e) {
             let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
@@ -8915,6 +8934,43 @@ pub fn fire_on_chase(to: Vec3, led: (f32, f32), w: f32, enters: f32, gun: Vec3, 
     let root = (b * b - a * (off * off - reach * reach)).max(0.0).sqrt();
     let (first, last) = ((-b - root) / a, (-b + root) / a);
     (root > 0.0 && last > w).then_some((if first <= w { enters } else { first }, last))
+}
+
+/// Whether our own Commander's death is our game's end: under `own_com` always, under `com` (BAR's default) where no
+/// ally's Commander lives, else never
+pub(crate) fn com_is_all(deathmode: Option<&str>, allys_alive: bool) -> bool {
+    match deathmode {
+        Some("own_com") => true,
+        None | Some("com") => !allys_alive,
+        _ => false,
+    }
+}
+
+/// What falls with the Commander of `team`, in a game where a side falls with its last one: (its side, the game), from
+/// the sides (`team_ally`), ours (`ally`) and who is `out`. Of an unknown player (-1): their one side's while there is one
+pub(crate) fn com_takes(
+    team: i32,
+    ally: i32,
+    team_ally: &std::collections::HashMap<i32, i32, impl std::hash::BuildHasher>,
+    out: impl Fn(i32) -> bool,
+) -> (bool, bool) {
+    let left: Vec<(i32, i32)> = team_ally.iter().map(|(&t, &a)| (t, a)).filter(|&(t, a)| a != ally && t != team && !out(t)).collect();
+    // (an unknown one is itself among those left)
+    let others = if team_ally.contains_key(&team) { left.len() } else { left.len().saturating_sub(1) };
+    let side = team_ally.get(&team).copied();
+    let mates = left.iter().filter(|x| side.is_none_or(|s| x.1 == s)).count();
+    (others == 0 || side.is_some() && mates == 0, others == 0)
+}
+
+/// The fire already on foe `eid` (`given` a second) of units that are not `members` of the fight worked out
+fn fire_beside(given: f32, by: &BTreeMap<i32, (i32, f32)>, eid: i32, members: impl Iterator<Item = i32>) -> f32 {
+    let own: f32 = members.filter_map(|u| by.get(&u)).filter(|x| x.0 == eid).map(|x| x.1).sum();
+    (given - own).max(0.0)
+}
+
+/// The health one of ours has: as read, or its kind's where it was never read
+fn health_now(hp: f32, full: f32) -> f32 {
+    if hp > 0.0 { hp } else { full.max(1.0) }
 }
 
 /// One of ours coming into a fight, for `come_as_they_walk`: seconds from now to its first shot and to its entry into
@@ -9365,7 +9421,7 @@ mod open_hit_tests {
 
 #[cfg(test)]
 mod chase_tests {
-    use super::{come_as_they_walk, fire_on_chase, Comer, Gun, Vec3};
+    use super::{com_is_all, com_takes, come_as_they_walk, fire_beside, health_now, fire_on_chase, Comer, Gun, Vec3};
 
     /// A place on flat ground
     fn at(x: f32, z: f32) -> Vec3 {
@@ -9383,6 +9439,44 @@ mod chase_tests {
         assert_eq!(fire_on_chase(to, (0.0, 0.0), 1.0, 0.5, guard, 435.0), None);
         assert_eq!(fire_on_chase(to, (-40.0, -14.0), 1.0, 0.5, guard, 435.0), None);
         assert_eq!(fire_on_chase(to, (0.0, 0.0), 1.0, 0.5, guard, 500.0), Some((0.5, f32::INFINITY)));
+    }
+
+    /// A unit shooting at the foe that is also a member of the fight counts once; one outside it, or shooting at another
+    /// foe, changes nothing
+    #[test]
+    fn a_member_already_shooting_counts_once() {
+        let by = std::collections::BTreeMap::from([(1, (9, 10.0)), (2, (9, 5.0)), (3, (8, 7.0))]);
+        assert_eq!(fire_beside(15.0, &by, 9, [1, 3].into_iter()), 5.0);
+        assert_eq!(fire_beside(15.0, &by, 9, [3, 4].into_iter()), 15.0);
+        assert_eq!(fire_beside(15.0, &by, 9, [1, 2].into_iter()), 0.0);
+    }
+
+    /// A hurt unit joins with the health it has; one whose health was never read joins with its kind's
+    #[test]
+    fn a_hurt_unit_joins_with_the_health_it_has() {
+        assert_eq!(health_now(80.0, 370.0), 80.0);
+        assert_eq!(health_now(0.0, 370.0), 370.0);
+    }
+
+    /// A Commander's death is the game only where it is its side's last. 4v4: nothing falls with the first, everything with
+    /// the fourth. 1v1: everything. Three single players: that player, and the game once the others are out
+    #[test]
+    fn a_commander_is_the_game_only_as_the_last_of_its_side() {
+        let teams = |a: &[i32]| -> std::collections::HashMap<i32, i32> { a.iter().enumerate().map(|(t, &s)| (t as i32, s)).collect() };
+        let four = teams(&[0, 0, 0, 0, 1, 1, 1, 1]);
+        assert_eq!(com_takes(5, 0, &four, |_| false), (false, false));
+        assert_eq!(com_takes(5, 0, &four, |t| t != 5), (true, true));
+        // unseen, whose it is unknown: the same by the players left
+        assert_eq!(com_takes(-1, 0, &four, |_| false), (false, false));
+        assert_eq!(com_takes(-1, 0, &four, |t| t > 4), (true, true));
+        assert_eq!(com_takes(1, 0, &teams(&[0, 1]), |_| false), (true, true));
+        assert_eq!(com_takes(-1, 0, &teams(&[0, 1]), |_| false), (true, true));
+        let ffa = teams(&[0, 1, 2, 3]);
+        assert_eq!(com_takes(2, 0, &ffa, |_| false), (true, false));
+        assert_eq!(com_takes(2, 0, &ffa, |t| t != 2), (true, true));
+        // ours: with an ally's Commander alive not the game, unless each player falls with their own
+        assert!(com_is_all(None, false) && com_is_all(Some("com"), false) && !com_is_all(Some("com"), true));
+        assert!(com_is_all(Some("own_com"), true) && !com_is_all(Some("killall"), false));
     }
 
     /// One of ours that needs 8 s to kill its foe under a gun that kills it in 4: lost when the gun has it from the first

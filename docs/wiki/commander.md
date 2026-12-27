@@ -62,8 +62,9 @@ the order takes to reach the commander (30-35 frames in v1a88: the line is judge
 ## What its life is worth (`at_stake`, econ.rs:1178)
 
 Every unit is priced at the jobs' prices (`priced`, econ.rs:1171: `cost_m x pM + cost_e x pE`; rs247: at its bare metal
-a Construction Bot's rest read 90 against a stake of 1406126 at pM=86.8). Under deathmode `com` (the default) the
-commander's death ends the game, so its stake is
+a Construction Bot's rest read 90 against a stake of 1406126 at pM=86.8). Under deathmode `com` (the default) a
+side falls with its last Commander. Ours is the game while no ally's Commander is alive (`com_last`: 1v1, FFA, the last of a
+team; always under `own_com`), and then its stake is
 
 ```
 stake = max(priced(commander), priced(everything we own) + (m_inc x pM + e_inc x pE) x H)
@@ -71,7 +72,8 @@ stake = max(priced(commander), priced(everything we own) + (m_inc x pM + e_inc x
 
 (rs073: it went 1700 out for an extractor on `risk=0`, priced at its own 2500 metal, and its death lost the game at
 17:21; rs244: with its energy left out the stake read 7800 while the middle's Tidal read 32465). Under any other
-deathmode it is its own priced value.
+deathmode, and while an ally's Commander stands, it is its own priced value. Until 2026-12-27 each of four Commanders was priced
+as the game: `com_risk` to 228,508 in v1a192, 9,195 since.
 
 ### Its hold (`com_hold`, econ.rs:1209)
 

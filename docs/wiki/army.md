@@ -728,7 +728,8 @@ One place decides which building is bombed, by which kind, by how many, and what
 ## Their commander and ours in the army
 
 - Their commander is in every guard (it builds, but it is armed; rs117) and is an attack target worth all they own under
-  deathmode com, once our survivors can kill it (rs142, rs255). Unseen, it is searched for among their buildings (rs210,
+  deathmode com, once our survivors can kill it (rs142, rs255), at the game's worth only as the last Commander of the last
+  side, else at its own and its side's (`their_com_takes`). Unseen, it is searched for among their buildings (rs210,
   rs216).
 - **The commander hunt** (`com_hunting`, `com_hunt`, `look_at`, army.rs): once they have no building left and the
   commander was never or no longer seen, the army's members' sight is kept as looks `(place, sight, frame)`. A look rules

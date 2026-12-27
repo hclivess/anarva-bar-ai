@@ -6251,6 +6251,43 @@ impl Brain {
         self.setup.modoption("deathmode").is_none_or(|m| m == "com")
     }
 
+    /// Whether losing our Commander loses the game: no ally's Commander is left alive to keep the side in (deathmode com,
+    /// BAR `game_team_com_ends.lua`: a side falls with its last one), or each player falls with their own (`own_com`).
+    /// Every Commander's death was priced as the whole game before, so in a 4v4 each of the four stayed home for a loss
+    /// three others stood against (the review of 2026-12-27)
+    pub(crate) fn com_last(&self) -> bool {
+        super::com_is_all(
+            self.setup.modoption("deathmode"),
+            self.world.ally_mob.values().any(|&k| self.def(k).is_some_and(|d| d.commander)),
+        )
+    }
+
+    /// What falls with the Commander of `team` of theirs: (its side, the game). A player whose Commander we saw die
+    /// (`coms_dead`) counts as out unless one of theirs is known again: a decoy looks like a Commander until it dies
+    pub(crate) fn their_com_takes(&self, g: &Game, team: i32) -> (bool, bool) {
+        if !self.com_ends() {
+            return (false, false);
+        }
+        let known = |t: i32| self.world.enemies.values().any(|e| e.team == t && self.def(e.def).is_some_and(|d| d.commander));
+        super::com_takes(team, g.ally, &self.setup.team_ally, |t| self.coms_dead.contains(&t) && !known(t))
+    }
+
+    /// The share of what we know of the enemies' that stands with the side of `team`: all of it where they are one side.
+    /// With three sides against us, one Commander's death takes that side's alone
+    pub(crate) fn side_share(&self, g: &Game, team: i32) -> f32 {
+        let side = |t: i32| self.setup.team_ally.get(&t).copied();
+        if self.setup.team_ally.values().filter(|&&a| a != g.ally).collect::<BTreeSet<_>>().len() <= 1 {
+            return 1.0;
+        }
+        let (mut its, mut all) = (0.0f32, 0.0f32);
+        for (e, d) in self.world.enemies.values().filter_map(|e| self.def(e.def).map(|d| (e, d))) {
+            let v = d.value(self.defs.e_per_m);
+            all += v;
+            its += if side(e.team).is_some() && side(e.team) == side(team) { v } else { 0.0 };
+        }
+        its / all.max(f32::EPSILON)
+    }
+
     /// Their commander is all we have left to find: the game ends with it (deathmode com), it is not in sight or
     /// memory, and nothing of theirs that stands still is known. A player then searches the map for it (m1v1n 30:00-40:00:
     /// their last building dead, a 600-unit army stood on its spot to the end while their commander lived at (8138,5816))
@@ -8843,12 +8880,17 @@ impl Brain {
                 .filter_map(|o| self.def(o.def))
                 .map(|d| d.los)
                 .fold(f32::MAX, f32::min);
-            let com_seen = self
+            let com_one = self
                 .world
                 .enemies
                 .values()
-                .find(|e| e.def == self.their_com && e.uncertainty(&self.defs, g.frame, 0.0) <= body_los)
-                .map(|e| e.pos);
+                .find(|e| e.def == self.their_com && e.uncertainty(&self.defs, g.frame, 0.0) <= body_los);
+            let com_seen = com_one.map(|e| e.pos);
+            // what falls with it: its side only where it is that side's last Commander, the game only where no other side
+            // stands either (`their_com_takes`)
+            let com_side = com_one.map_or(-1, |e| e.team);
+            let (com_side_falls, com_game) = self.their_com_takes(g, com_side);
+            let com_share = if com_side_falls { self.side_share(g, com_side) } else { 0.0 };
             let mut cands: Vec<(Vec3, i32, bool, i32)> = self
                 .world
                 .enemies
@@ -9477,9 +9519,11 @@ impl Brain {
                         // at home on `defend`; the game ended only at 25:24
                         let taken = if is_com {
                             if razed >= 1.0 {
-                                all_theirs
-                                    + d.value(self.defs.e_per_m)
-                                    + if ends { standing_m + army_m } else { 0.0 }
+                                // (one of four Commanders dead takes itself alone: the other three keep their side in,
+                                // and the attack on it was priced as the game, the review of 2026-12-27)
+                                d.value(self.defs.e_per_m)
+                                    + all_theirs * com_share
+                                    + if com_game { standing_m + army_m } else { 0.0 }
                             } else {
                                 0.0
                             }
@@ -9510,7 +9554,7 @@ impl Brain {
                         // cancelled the whole kill (rs213 f=29940-30480: `com=1 case=out taken=4885 home_lost=4363 keep=0.77` with
                         // ours=3774 against enemy=1015, attack value 1.6 against -1.7 defending; the army turned about every second
                         // as a stuck Centurion came and went, and never reached the commander it would have killed)
-                        let away = if is_com && ends { t + t_fight } else { 2.0 * t };
+                        let away = if is_com && com_game { t + t_fight } else { 2.0 * t };
                         // their raiders destroy our base only while they live: what stays home fights them by the square law
                         // (`Force::raided`), their fire fading as they die, and after the home falls the rest of them raze on
                         let (raid_t, raid_dead) = home_force.raided(&rest, away - meet);
@@ -9713,6 +9757,9 @@ impl Brain {
             // raider kind's dps against each kind of ours: the walk over our units and the weapons was made again for every
             // raider (rs266 31:00: `army.raiders=35853/1190` ms a game minute)
             let all_ours = standing + army_m;
+            // what goes with our Commander beside itself: all of it where it is our side's last, nothing where an ally's
+            // still stands (`com_last`)
+            let with_com = if self.com_last() { all_ours } else { 0.0 };
             let mut rd_best: Vec<(f32, f32, Rd)> = Vec::new();
             if !same {
                 // (our walk to each asked at its first raider that could make it a meeting, not before one is there: every
@@ -9810,7 +9857,7 @@ impl Brain {
                             return f32::INFINITY;
                         }
                         // the commander's loss is at most the game (below)
-                        let lost = if p.ours_com { all_ours + p.od.value(self.defs.e_per_m) } else { worth_of(p) };
+                        let lost = if p.ours_com { with_com + p.od.value(self.defs.e_per_m) } else { worth_of(p) };
                         let soonest = self.line_own(d, e.pos, p.o.pos, d.range_ground) + falls;
                         -(lost + catch) / soonest.max(1.0 / FPS)
                     };
@@ -9874,7 +9921,7 @@ impl Brain {
                             // posted to 1 in the body at 17:55; seven posts at (2400,2864), `save` 16-22k each, f=23077)
                             let one = force_us(&[(d.id, 1.0)]);
                             let ts_wo = ((them.dps - one.dps).max(0.0) * (them.hp - one.hp).max(0.0)).sqrt();
-                            let game = all_ours + od.value(self.defs.e_per_m);
+                            let game = with_com + od.value(self.defs.e_per_m);
                             if mine > ts {
                                 od.value(self.defs.e_per_m)
                                     * (1.0 - (1.0 - (ts / mine).powi(2)).sqrt())
