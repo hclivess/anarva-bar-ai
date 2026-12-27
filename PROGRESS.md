@@ -7,6 +7,40 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: radar and jammers on the page's map; joins priced by splash disproved; v1a187 lost at 41:15
+
+**The page.** Owner: "on the site radar coverage and jammer coverage are not displayed". Only two folded charts had them.
+The Battlefield map now has the layers *Radar* and *Jammers*, and *At m:ss* both shares ([live-page.md](docs/wiki/live-page.md)).
+Test: `RadarOnTheMap`. Not drawn: the shadow a hill throws on a radar, and a radar switched off.
+
+**v1a187** (Hooked, Cortex against Armada, 6bfd8ca, lost at 41:15; [spectator](docs/spectator/v1a187.md)). A won game was not
+finished: at 14:00 our army was 2,517 metal against 361, and it was called home. It then lost most of itself to their
+Commander (16:14, 2,774 metal for 710), and the second lead went at 28:18-31:22 (5,273 for 561). Constructors cost 5,515
+metal by 40:00, theirs 945. The page told 10,715 for the whole game: it counted our two lost vehicle plants as constructors.
+The right figure is 7,545 (24 lost); fixed in `loss_group`, test `LossGroups`. Every earlier page with a lost plant was wrong the same way.
+
+**Tried and disproved: a join priced with each foe's shot hitting all it splashes.** The 16:14 fight suggested their
+Commander's D-gun was counted at one of our units only. `[ANV-JOIN]` now ends with `guns=id:units of ours it reaches:damage a
+second on one:from`, which showed that. Closed against the true deaths over 123 joins called "worth" in ten Hooked games
+(v1a173-187), in converted worth, not metal:
+
+| | forecast loss | happened | within half to twice |
+|---|---|---|---|
+| as it is | 42,145 | 29,301 | 0.52 |
+| with splash | 51,569 | 29,301 | 0.49 |
+
+Joins are too fearful on average already, also with their Commander among the guns (15 joins: 8,545, with splash 11,291,
+happened 3,843). One lost fight must not raise the price of all, so the change was taken out and only the log stays.
+
+**Measured, not coded: foes that walk into the fight.** Foes out of reach when a join is priced came into reach in 0.37 of
+the cases where they could be there in the first quarter of its time (n=49), 0.26 in the second (39), 0.11 in the third
+(36), none in the last (30), and 0.01 where they would be later (167). A join doesn't count them yet.
+
+**Open:** why the army goes home while far ahead. At 13:30 and 14:10 the cheapest target "needed" over 3,300 strength while
+their army was 141 to 271, because their Commander is counted at every target, also those he may be too far from.
+
+**Not checked:** the full tests, the gate and `perf_check` since 6f19a6e.
+
 ## 2026-12-27: a wreck reclaimed is no longer read as income to plan on
 
 **Found in v1a186** (Hooked, Cortex v Armada, lost 12:29). The plan's look-ahead is what we own over our metal income

@@ -494,7 +494,7 @@ function renderFigs(){
  $('#nowt').textContent=`At ${mm(t)}`;if(!p||p.t>t+10){put($('#figs'),'<p class=mut>No figures recorded at this time.</p>');return}
  const W=winners().filter(w=>w.seconds>=t),mex=s=>{const q=last(extractors(s),t);return q?q[1]:null};
  const rng=k=>{const v=W.map(w=>last(w.rows,t)).filter(Boolean).map(r=>r[k]).filter(v=>v!=null);return v.length?[Math.min(...v),Math.max(...v)]:null};
- const rows=[['Metal income',p.us.minc,p.them.minc,1],['Energy income',p.us.einc,p.them.einc,2],['Army',p.us.army,p.them.army,3],['Buildings',p.us.static,p.them.static],['Extractors',mex('us'),mex('them'),5],['Map control, %',p.us.cov,p.them.cov],['Army on the other half, %',p.us.fwd,p.them.fwd],['Metal killed',p.us.killed,p.them.killed]].filter(r=>r[1]!=null||r[2]!=null);
+ const rows=[['Metal income',p.us.minc,p.them.minc,1],['Energy income',p.us.einc,p.them.einc,2],['Army',p.us.army,p.them.army,3],['Buildings',p.us.static,p.them.static],['Extractors',mex('us'),mex('them'),5],['Map control, %',p.us.cov,p.them.cov],['In radar range, %',p.us.cov_radar,p.them.cov_radar],['Hidden by jammers, %',p.us.cov_jam,p.them.cov_jam],['Army on the other half, %',p.us.fwd,p.them.fwd],['Metal killed',p.us.killed,p.them.killed]].filter(r=>r[1]!=null||r[2]!=null);
  const any=winners().length;
  put($('#nowwho'),any?W.length?`against ${W.length===any?'the '+plural(any,'winner'):`${W.length} of ${any} winners`} on this map`+(W.length<any?'; the others had won':''):`every winner on this map had won by ${mm(Math.max(...winners().map(w=>w.seconds)))}`:esc((D.winners||{}).which||''));
  put($('#figs'),`<table class=fig><thead><tr><th></th><th><i class="sw us"></i>${esc(NM.us)}</th><th class=bar></th><th><i class="sw them"></i>${esc(NM.them)}</th>${W.length?'<th>Players who won here</th>':''}</tr></thead><tbody>`+rows.map(([n,a,b,k])=>{
@@ -550,7 +550,7 @@ function ground(){const k=run+isDark();if(!MAP||GROUND.key===k)return;GROUND.key
 function plain(){const xs=[1024],zs=[1024];const add=(x,z)=>{if(x!=null){xs.push(x);zs.push(z)}};for(const u of D.units||[])add(u[3],u[4]);for(const a of D.armyd||[])add(a[2],a[3]);for(const s of D.scouts||[])add(s[1],s[2]);
  const up=v=>Math.ceil(Math.max(...v)/1024)*1024;return {x:up(xs),z:up(zs),step:1}}
 const field=$('#field');let VIEW={k:1,x:.5,z:.5},HITS=[];
-const LAY=[['loss','Losses',1,'what both sides lost in the last two minutes: the wider the circle, the more metal'],['orders','Movement',1,'where both sides are walking, how much of each army stands, and what each of our teams set out to do'],['start','Starts',0,'both start boxes, where each team began and how far from its nearest teammate']];
+const LAY=[['radar','Radar',1,'the ground inside each side\'s radar range, and its water inside sonar range (dashed); hills that shadow a radar are not taken off'],['jam','Jammers',1,'the ground each side hides from enemy radar, by jammers on units and buildings alike; sonar jammers dashed'],['loss','Losses',1,'what both sides lost in the last two minutes: the wider the circle, the more metal'],['orders','Movement',1,'where both sides are walking, how much of each army stands, and what each of our teams set out to do'],['start','Starts',0,'both start boxes, where each team began and how far from its nearest teammate']];
 // Where units were really going at the time shown, asked for only while its layer is on, one question at a time
 let WALK={},walkBusy=0;
 function walking(t){const k=run+':'+t;if(WALK.k!==k&&!walkBusy){walkBusy=1;fetch(`walks.json?run=${encodeURIComponent(run)}&t=${t}`).then(r=>r.json()).then(w=>{WALK={k,w}},()=>{WALK={k,w:null}}).then(()=>{walkBusy=0;drawMap()})}
@@ -571,6 +571,16 @@ function drawMap(){if(!D||!MAP)return;ground();if(MAP.h)picture();const I=ink(),
  const tag=(x,z,text,sd)=>{c.font='600 11px system-ui,sans-serif';c.textAlign='center';c.textBaseline='middle';const w=c.measureText(text).width/2+6;c.globalAlpha=.94;c.fillStyle=I.card;c.strokeStyle=I[sd];c.lineWidth=2;c.beginPath();c.roundRect(x-w,z-9,2*w,18,5);c.fill();c.stroke();c.globalAlpha=1;c.fillStyle=I.fg;c.fillText(text,x,z+.5)};
  const cross=(x,z,k)=>{c.beginPath();c.moveTo(x-k,z-k);c.lineTo(x+k,z+k);c.moveTo(x-k,z+k);c.lineTo(x+k,z-k);c.stroke()};
  const SAY=[];
+ // radar and jammer cover: each side's circles are drawn solid on a spare canvas and laid down once, so ground covered twice is no darker
+ for(const [lay,at_,name,none,key,alpha] of [['radar',0,'In radar range','no radar','cov_radar',.13],['jam',2,'Hidden by jammers','no jammer','cov_jam',.3]]){if(!layerOn(lay))continue;const n={us:{},them:{}},C={us:[],them:[]};
+  for(const u of units()[0]){const r=(D.reach||{})[u[1]],sd=sideOf(u[0]);if(!r||u[6]<100||!C[sd]||!(r[at_]||r[at_+1]))continue;n[sd][u[2]]=(n[sd][u[2]]||0)+1;C[sd].push([X(u[3]),Z(u[4]),r[at_]*s,r[at_+1]*s])}
+  for(const sd of ['them','us'])if(C[sd].length){const v=document.createElement('canvas');v.width=field.width;v.height=field.height;const g=v.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);
+   // the outline of the whole: every circle a little wider, less every circle
+   g.fillStyle=I[sd];const rim=w=>{for(const a of C[sd])if(a[2]>0){g.beginPath();g.arc(a[0],a[1],Math.max(0,a[2]+w),0,7);g.fill()}};
+   rim(0);c.globalAlpha=alpha;c.drawImage(v,0,0,bw,bh);g.globalCompositeOperation='destination-out';rim(-1.8);c.globalAlpha=.9;c.drawImage(v,0,0,bw,bh);c.globalAlpha=.7;
+   c.strokeStyle=I[sd];c.lineWidth=1;c.setLineDash([3,4]);for(const a of C[sd])if(a[3]>0){c.beginPath();c.arc(a[0],a[1],a[3],0,7);c.stroke()}c.setLineDash([]);c.globalAlpha=1}
+  const p=last((D.pts||[]).map(p=>[p.t,p]),t);
+  SAY.push(both(name,sd=>{const e=Object.entries(n[sd]).sort((a,b)=>b[1]-a[1]),v=p&&p[1][sd]&&p[1][sd][key];return e.length?`${v!=null?`${v<1&&v>0?'under 1':Math.round(v)}% of the map, `:''}${e.slice(0,3).map(([k,m])=>`${m} ${esc(k)}`).join(', ')}${e.length>3?` and ${plural(e.length-3,'other kind')}`:''}`:Object.keys(D.reach||{}).length?none:'reach not recorded'}))}
  if(layerOn('start')){const S=Object.entries(D.starts||{}),far=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
   for(const sd of ['us','them']){const b=(D.boxes||{})[sd];if(!b)continue;const x=X(b[0]*MAP.x),z=Z(b[1]*MAP.z),w=(b[2]-b[0])*MAP.x*s,h=(b[3]-b[1])*MAP.z*s;c.globalAlpha=.13;c.fillStyle=I[sd];c.fillRect(x,z,w,h);c.globalAlpha=.85;c.lineWidth=1.5;c.setLineDash([6,4]);c.strokeStyle=I[sd];c.strokeRect(x,z,w,h);c.setLineDash([])}
   c.globalAlpha=1;const near={us:[],them:[]};

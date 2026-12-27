@@ -612,6 +612,42 @@ class SyncCheck(unittest.TestCase):
         self.assertEqual(sync_check.judge(sync_check.checksums(self.demo([(0, 60, 7), (1, 60, 7)]))[0])[1], [])
 
 
+class RadarOnTheMap(unittest.TestCase):
+    """The page draws radar and jammer cover (owner, 2026-12-27: "on the site radar coverage and jammer coverage are not
+    displayed"): the map gets each kind's reach, and has a layer for both"""
+
+    SENS = {"armrad": {"radar": 2100.0, "sonar": 0.0, "jam": 0.0, "sjam": 0.0}, "armjamt": {"radar": 0.0, "jam": 500.0},
+            "armpw": {"radar": 0.0, "sonar": 0.0, "jam": 0.0, "sjam": 0.0}, "corrad": {"radar": None, "sight": 800.0}}
+
+    def test_reach(self):
+        import live
+        self.addCleanup(setattr, live, "sensors", live.sensors)
+        live.sensors = lambda run: (self.SENS, "")
+        # a radar and a jammer are told; a kind with neither, or not known, is left out
+        self.assertEqual(live.reach_of("x", self.SENS), {"armrad": [2100, 0, 0, 0], "armjamt": [0, 0, 500, 0]})
+
+    def test_layers(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "live.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        lay = page[page.index("const LAY="):].split("\n", 1)[0]
+        for k in ("['radar','Radar',1", "['jam','Jammers',1"):
+            self.assertIn(k, lay)
+
+
+class LossGroups(unittest.TestCase):
+    """*Largest problems* counts a lost plant as a building, not as a constructor (v1a187: 10,715 metal told for 7,545)"""
+
+    def test_groups(self):
+        import live
+        self.addCleanup(setattr, live, "deffacts", live.deffacts)
+        fact = lambda **k: dict(dict(static=False, fac=False, builder=False, armed=False), **k)
+        got = {"": fact(), "corvp": fact(fac=True, builder=True), "corcv": fact(builder=True), "corllt": fact(static=True, armed=True),
+               "armnanotc": fact(static=True, builder=True), "corraid": fact(armed=True), "corcom": fact(builder=True, armed=True)}
+        live.deffacts = lambda: got
+        self.assertEqual([live.loss_group(n) for n in ("corvp", "corcv", "corllt", "armnanotc", "corraid", "corcom", "cormex")],
+                         ["building", "constructor", "building", "building", "fighter", "commander", "extractor"])
+
+
 class LiveStamp(unittest.TestCase):
     """`live.stamp`: a stored page belongs to the code that made it"""
 

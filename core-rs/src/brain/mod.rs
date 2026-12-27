@@ -8237,14 +8237,24 @@ impl Brain {
                     .collect::<Vec<_>>()
                     .join(",")
             };
+            // (each foe whose fire was counted: how many of ours it reaches, its fire on one, from when)
+            let shot_by = || -> String {
+                let mut by: BTreeMap<i32, (usize, f32, f32)> = BTreeMap::new();
+                for x in comers.iter().flat_map(|c| &c.guns).filter(|x| x.dps > 0.0) {
+                    let b = by.entry(x.id).or_insert((0, 0.0, f32::INFINITY));
+                    *b = (b.0 + 1, b.1.max(x.dps), b.2.min(x.from));
+                }
+                by.iter().map(|(id, (n, dps, from))| format!("{id}:{n}:{dps:.0}:{from:.1}")).collect::<Vec<_>>().join(",")
+            };
             let tell = |why: &str| {
                 let ids = |v: &mut dyn Iterator<Item = i32>| v.map(|x| x.to_string()).collect::<Vec<_>>().join(",");
                 g.log(&format!(
-                    "[ANV-JOIN] f={} #{eid} {why} t={t:.1} hp={hp:.0} worth={worth:.0} loss={loss:.0} all={all:.0} clump={} ours={} mem={}",
+                    "[ANV-JOIN] f={} #{eid} {why} t={t:.1} hp={hp:.0} worth={worth:.0} loss={loss:.0} all={all:.0} clump={} ours={} mem={} guns={}",
                     g.frame,
                     ids(&mut clump.iter().copied()),
                     comers.iter().map(|c| format!("{}:{:.0}:{:.1}:{:.1}:{:.0}", c.id, c.fire, c.fires, c.until.min(t), c.dealt)).collect::<Vec<_>>().join(","),
-                    mem()
+                    mem(),
+                    shot_by()
                 ));
             };
             if fire > 0.0 && spent < all && worth > loss {

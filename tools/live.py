@@ -733,6 +733,15 @@ def sensors(run):
     return _SENS[run][1:]
 
 
+def reach_of(run, codes):
+    """{unit code: [radar, sonar, jammer, sonar jammer]} of the kinds in `codes` that have any of them, in elmos (0 where the
+    kind has none or it is unknown): what the page's map layers *Radar* and *Jammers* are drawn from (owner, 2026-12-27: "on
+    the site radar coverage and jammer coverage are not displayed")"""
+    s = sensors(run)[0]
+    got = {c: [round((s.get(c) or {}).get(k) or 0) for k in ("radar", "sonar", "jam", "sjam")] for c in codes}
+    return {c: v for c, v in got.items() if any(v)}
+
+
 def has_water(run):
     try:
         return any(h < 0 for row in ground(run)["h"] for h in row)
@@ -982,7 +991,7 @@ def version(run):
 _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and the API answers from
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
-FORM = "v4"          # the form of the kept copies: an older one is worked out again
+FORM = "v6"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):
@@ -1337,6 +1346,7 @@ def _data(run):
              wtiers=winner_tiers(mapname(run)), topics=topics(run, sd), stances=stances(run, text, dec["names"]), tape=tape(run),
              issues=issue_view(run, text, rows, result, sd), map=mapname(run), version=None, winners=winners(run), **dec)
     D["own"] = owns(run, text, teams, dec["names"]) if n_anv > 1 else {}
+    D["reach"] = reach_of(run, sensors(run)[0])
     D["deaths"] = deaths(run, sd, rows)
     D["story"] = story(run, D, D["deaths"])
     text.settle()
@@ -1938,16 +1948,10 @@ def problems(D, dead, F, opp):
         t = next((p["t"] for p in P if (p["us"].get("m_excess") or 0) >= 1), end)
         out.append({"what": "Metal thrown away with full stores", "metal": round(ex), "t": t, "why": f"first at {mmss(t)}",
                     "them": round(P[-1]["them"].get("m_excess") or 0), "them_why": ""})
-    T = deffacts()
-
-    def group(n):
-        f = T.get(n, T[""])
-        return "commander" if re.match(r"(arm|cor|leg)com", n) else "extractor" if _is_mex(n) else "building" if f["static"] else \
-            "constructor" if f["builder"] else "fighter" if f["armed"] else "other unit"
     lost = {}
     for d in dead:
         if d[0] <= end:
-            lost.setdefault(group(d[2]), {}).setdefault(d[1], []).append(d)
+            lost.setdefault(loss_group(d[2]), {}).setdefault(d[1], []).append(d)
     named = {"commander": "Commander", "building": "other building", "other unit": "unarmed unit"}
     for g, by in lost.items():
         ds, foes, what = by.get("us", []), by.get("them", []), named.get(g, g)
@@ -2121,6 +2125,14 @@ def deffacts():
                                 range=0, cost=0, speed=0, move=""))
         _DF.update(got)   # all at once: another thread asking meanwhile never sees half of them
     return _DF
+
+
+def loss_group(n):
+    """Which row of *Largest problems* a lost unit counts in. The unit list marks labs and plants as factories and not as
+    static, so both are asked: v1a187 told 26 constructors lost for 10,715 metal, two of them our vehicle plants (3,170)."""
+    f = deffacts().get(n, deffacts()[""])
+    return "commander" if re.match(r"(arm|cor|leg)com", n) else "extractor" if _is_mex(n) else \
+        "building" if f["static"] or f["fac"] else "constructor" if f["builder"] else "fighter" if f["armed"] else "other unit"
 
 
 def _is_mex(n):

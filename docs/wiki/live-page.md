@@ -48,6 +48,12 @@ time, and behind that every decision, gate, note and log. See [Watching a game l
 - **A live game** is asked for every 5 s and followed at its end; a reader who went back stays at their moment, scroll
   place and open sections until they press *Live*. While another game is on show, a button names the one being played.
 - **The map's layers** (owner, 2026-12-26: "this is lackluster as fuck: Losses / Our orders / Starts"):
+  - *Radar* and *Jammers* (owner, 2026-12-27: "on the site radar coverage and jammer coverage are not displayed"; the shares
+    were only in the folded chart group *Sight and sensors*): the ground inside each side's radar range, and the ground its
+    jammers hide, each side's circles as one area with its edge, sonar and sonar jammers dashed; under the map the share of
+    the map and the kinds that give it. Both shares also stand in *At m:ss*. From finished units at the moment shown and
+    `reach` in `data.json` and `/api/view/reach` ({unit code: [radar, sonar, jammer, sonar jammer]}). Not taken off: ground
+    a hill shadows from the radar, and a radar switched off or without energy.
   - *Losses*: what both sides lost in the two minutes before the moment shown, a circle by its metal, a cross for the last
     20 s, the killer under the pointer; under the map each side's units and metal lost and the three kinds that took most.
     A death whose killer the recorder didn't know (10-15% before v1a166) says only that it died.
