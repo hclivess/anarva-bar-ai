@@ -853,18 +853,14 @@ opens the databases read-only.
 
 ### `make_live_gif.py`: the live page as a GIF
 Screenshots the live page in a throwaway headless browser and pans through its sections (`docs/live_page.gif`).
-
-### `make_replay_gif.py`: one replay as a GIF
-Every unit of both teams second by second from the deep capture, with clock, income and army (`docs/replay_analyzer.gif`).
-
-`python -P tools/make_replay_gif.py --run <run> --out docs/our_game.gif --step 4 --fps 6 --dpi 62` draws one of our games, 4v4s
-too, from its own recording and over its map's picture, without playing it back. It doesn't show what each side saw, nor
-deaths before v1a163.
+`--film N` photographs its battlefield, legend and figures every N game seconds instead, a whole game in the page's own marks
+(`docs/our_game.gif`; the page's `?film` leaves the other sections out). It replaced `make_replay_gif.py`, a second drawing
+with marks and a legend of its own (owner, 2026-12-27: "the legend on the page is already proper").
 
 ### `map_picture.py`: a map as the game draws it
 
 The live page calls it for its battlefield. `python -P tools/map_picture.py "<map name>" <out.png>`: the small picture inside the installed map file, 1024 pixels a side,
-its water tinted. Read by `make_replay_gif.py --run`.
+its water tinted.
 
 ### `make_sim_gif.py`: the simulator as a GIF
 Each 30 s forecast against the measured stores, from `sim_check --paths` (`docs/simulator.gif`). `--every N` draws every

@@ -1903,6 +1903,15 @@ class PublishedPictures(unittest.TestCase):
         for name in (*self.LINKED, *shown):
             self.assertTrue(os.path.exists(os.path.join(root, "docs", name)), name)
 
+    def test_the_film_keeps_the_legend(self):
+        """docs/our_game.gif had marks nobody explained (owner, 2026-12-27): the page's ?film view hides sections, never the map's key"""
+        import re
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "live.html"), encoding="utf-8") as fh:
+            hidden = re.search(r"\.film :is\(([^)]*)\)\{display:none\}", fh.read())
+        self.assertTrue(hidden)
+        for shown in ("#mapkey", "#field", "#mapsec", "#now", "#player"):
+            self.assertNotIn(shown, hidden.group(1).split(","))
+
 
 class Watch(unittest.TestCase):
     """`watch`: what a person looking at the map would notice, and a report that opens with it"""

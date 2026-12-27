@@ -41,7 +41,8 @@ A read-only web page of the game being played, or of any finished run: who is ah
 time, and behind that every decision, gate, note and log. See [Watching a game live](#watching-a-game-live).
 `python tools/live.py`, then <http://localhost:8790>. The page is `tools/live.html`; it loads nothing from outside.
 
-- **Address**: `?run=<run>`, `?t=m:ss` opens at a moment, `?replay` plays from the start, `?theme=dark|light`.
+- **Address**: `?run=<run>`, `?t=m:ss` opens at a moment, `?replay` plays from the start, `?theme=dark|light`,
+  `?film` leaves only the battlefield, its legend, the figures and the time bar (`make_live_gif.py --film`).
 - **Keys**: space plays and stops, left and right go 10 s, N and P the next and previous moment, G the list of games.
 - **Options**: `python tools/live.py 8791` serves a second page beside the running one; `--runs DIR` reads the games of
   another folder, `--cache DIR` keeps the worked-out views there instead of in each run's `overview/`.

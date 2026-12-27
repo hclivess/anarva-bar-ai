@@ -96,6 +96,7 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
 .counts .k:hover,.counts .k.on{background:var(--grid)}
 .counts .k svg,.counts .k img{width:20px;height:20px;flex:none}.counts .k b{min-width:1.6em;text-align:right;font-family:var(--disp)}
 
+.film :is(.zoom,.layers,.mapsay,#moms,#probs,#unitsec,#mainc,#folds,#lead,button,select){display:none}
 .legend{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--mut);font-size:13px}
 .charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));gap:14px}
 .charts.small{grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr))}
@@ -910,6 +911,7 @@ async function poll(first){clearTimeout(TIMER);const me=++ASK,r=run;let wait=200
   if(D&&D.run===run&&wait>1000)wait=D.status==='live'?5000:20000}
  catch(e){if(me!==ASK)return;console.error(e);say(`The page can't reach the server (${e.message}). Trying again.`);wait=5000}
  if(me===ASK)TIMER=setTimeout(poll,wait)}
+if(Q.has('film'))document.body.classList.add('film');
 theme(Q.get('theme')||stored());layers();poll(true);loadIcons();
 </script>
 </html>

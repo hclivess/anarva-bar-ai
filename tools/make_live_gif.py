@@ -6,7 +6,12 @@ page and rests on each section: who is ahead, the battlefield, the largest probl
 over time, then the titles of the sections behind it.
 
     python tools/live.py &                       # the page must be served
+    python tools/make_live_gif.py --run v1a174 --film 20 --out docs/our_game.gif
     python tools/make_live_gif.py [--run rs107] [--out docs/live_page.gif] [--theme dark] [--width 1400] [--gif-width 960]
+
+--film N photographs the page's battlefield, legend and figures every N game seconds instead: a whole game from above, in
+the page's own marks. Owner, 2026-12-27: "did you have a separate system for the gif? the legend on the page is already
+proper".
 
 Plays nothing: it only reads the page.
 """
@@ -15,7 +20,9 @@ import os
 import shutil
 import subprocess
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -53,6 +60,36 @@ def crop_tail(img):
     return img
 
 
+def film(a, url):
+    """The game from its first second to its last, one picture of the page every a.film game seconds"""
+    with open(os.path.join(ROOT, "runs", a.run, "g00", "LuaUI", "Config", "live_series.txt"), encoding="utf-8") as fh:
+        end = int(fh.read().split("\n")[-2].split()[0]) // 30
+    times = [*range(0, end, a.film), end]
+    with tempfile.TemporaryDirectory() as tmp:
+        def one(t):
+            out = os.path.join(tmp, f"{t}.png")
+            shoot(f"{url}&film&t={t // 60}:{t % 60:02d}", a.width, a.height, out)
+            with Image.open(out) as im:
+                return im.convert("RGB").resize((a.gif_width, round(a.height * a.gif_width / a.width)), Image.LANCZOS)
+        with ThreadPoolExecutor(5) as pool:
+            frames = list(pool.map(one, times))
+    slim(a.out, frames, [170] * (len(frames) - 1) + [3000])
+    print(f"{a.out}: {len(frames)} frames to {end // 60}:{end % 60:02d}, {os.path.getsize(a.out) // 1024} KB")
+
+
+def slim(path, frames, durations):
+    """The GIF with one palette and only the pixels that changed in each frame: the map's picture is stored once"""
+    pal = frames[len(frames) * 3 // 4].quantize(colors=200, dither=Image.Dither.NONE)
+    idx = [np.array(f.quantize(palette=pal, dither=Image.Dither.NONE)) for f in frames]
+    out = []
+    for i, now in enumerate(idx):
+        p = Image.fromarray(now if i == 0 else np.where(now == idx[i - 1], 255, now).astype(np.uint8), "P")
+        p.putpalette((pal.getpalette() + [0] * 768)[:768])
+        out.append(p)
+    out[0].save(path, save_all=True, append_images=out[1:], duration=durations, loop=0, transparency=255, disposal=1,
+                optimize=False)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run", default="")
@@ -62,10 +99,13 @@ def main():
     ap.add_argument("--width", type=int, default=1400)
     ap.add_argument("--height", type=int, default=2560, help="the page with its sections closed; the time bar stands at its end")
     ap.add_argument("--view", type=int, default=860, help="viewport height of the camera, page pixels")
+    ap.add_argument("--film", type=int, default=0, help="game seconds between two pictures of the whole game")
     ap.add_argument("--gif-width", type=int, default=960)
     a = ap.parse_args()
 
     url = f"http://localhost:{a.port}/?theme={a.theme}" + (f"&run={a.run}" if a.run else "")
+    if a.film:
+        return film(a, url)
     tmp = os.path.join(tempfile.gettempdir(), "live_page_full.png")
     shoot(url, a.width, a.height, tmp)
     page = crop_tail(Image.open(tmp).convert("RGB"))

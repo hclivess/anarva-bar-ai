@@ -7,6 +7,15 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: the README's film of a game is the live page itself
+
+Owner: "why does this shit not have proper legend but nameless dots", "did you have a separate system for the gif?", "the legend
+on the page is already proper", "delete your old script". `docs/our_game.gif` was drawn by `tools/make_replay_gif.py`, with its own
+marks and a legend of three words. That script is deleted (all of it, the library replays' half too, so `docs/replay_analyzer.gif`
+stays as last drawn and can't be redrawn). `make_live_gif.py --film N` photographs the live page every N game seconds instead. The new
+film is v1a174 (Hooked, Legion against Cortex, won at 19:17), 78 pictures, 2.4 MB (1.2 before). Test:
+`PublishedPictures.test_the_film_keeps_the_legend`.
+
 ## 2026-12-27: a hunt is priced by what hunts really killed (v1a193's lead stayed at home)
 
 **v1a193: LOST at 51:36** (4v4, Angel Crossing 1.5.1, Armada x4 against Cortex, BARb hard_aggressive, code 8f00a8e; spectator's
