@@ -7,6 +7,49 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: a chased foe leads us under its towers, and a standing radar dot doesn't walk (Hooked, v1a167 lost)
+
+v1a167 (Hooked 1v1, Armada against Cortex, BARb hard_aggressive) was lost at 12:45. Owner: "this was horrid" / "you built
+second lab and the enemy built eco+units and you had no chance". Metal put in, ours/theirs (of it lost), `spent.py`:
+
+| time | whole | fighters | towers | extractors | energy | labs | constructors |
+|---|---|---|---|---|---|---|---|
+| 4:00 | 2,106/2,351 | 293/345 (85/86) | 0/180 | 100/150 | 583/786 | 670/470 | 400/360 |
+| 8:00 | 4,517/5,035 | 1,949/949 (1,590/387) | 0/577 | 224/200 (124/50) | 970/1,785 | 711/470 | 600/762 |
+| 12:00 | 7,010/8,862 | 3,842/1,358 (3,650/1,003) | 0/894 | 275/250 (225/50) | 1,020/3,498 (90/368) | 1,211/470 | 600/1,336 (200/240) |
+
+The owner's remark holds in part: a second lab was ordered at 8:28 (Bot Lab, 500) with economy behind theirs from the start; but the
+larger loss was 3,650 of 3,842 metal of fighters, sent in one to four at a time. Ten Crocodiles were built and all died, mostly
+under their Guards. They were sent by the army's intercept, by joined fights and by "short of its place, sent on", not by hunts.
+
+**Fault 1, the chase.** #23530 at f=13395 joined a fight with an Aggravator that was driving away toward its own Guard. The firing
+place was 465 from the Guard (range 435), so the Guard was left out and the forecast loss was 32. It died at f=13539, under the
+next Guard. Now every enemy gun has the time it holds us in reach, reckoned along the way the foe leads us; a known tower counts
+also when nobody sees it at the moment. Remembered foes that can move are still left out (sim kh). A foe standing or coming at
+us changes nothing. *Not covered:* moving foes seen are counted at the firing place only, and the intercept's meeting place
+beside a tower (f=13507, 13807: two units sent to (1905,816), 65 from the Guard) is still open.
+
+**Fault 2, the dot that walks.** A radar dot's error drifts by up to 15.9 a second in the engine, so a standing building seemed to
+move; 14 Solar Collectors, 5 extractors and 2 Guards of v1a167 were named Construction Bots by that speed. Of the dots measured,
+46 standing things all read under 12 a second and moving ones from 28. Motion no larger than the drift is now none, at the world
+read. *Not covered:* a moving dot's speed is still off by the drift, and can read as a faster kind.
+
+**Checked:** 3 new tests, all failing without the fixes; 420 tests of the same filter pass; v1a167's own tape decided again to 12:44:
+the same f=13395 now reads `loss=225 worth=130` and #23530 steps out; joins 3 to 2, step-outs 12 to 13, namings by speed 80 to 46.
+**Not checked:** the full test set, the gate, `perf_check`, and any real game yet.
+
+**Disproved: sending men posted elsewhere to hunt raiders in a base** ("manned hunts", patch in `runs/kept/manned/`, taken out again).
+Raiders average 4,343 metal in 30 cases of v1a165 with 5,784 of ours within 1,200 and 27,295 within 2,500 (v1a164, 71 cases:
+4,682, 7,316, 25,998), so the fighters are near. But priced with what their posts say they save, the hunts were almost never
+sent: v1a165 to 36:00, 1 sent and 4,922 refused for T0, 4 and 4,963 for T2. Of the 90,155 metal those raiders killed in the 30 s
+after, posts within 1,200 could have won against 8,137 and within 2,500 against 26,964 more; for 15,936 nobody could.
+
+**v1a166** (Pinewood Derby, 4v4, Legion against Cortex) was lost at 20:56; see `docs/spectator/v1a166.md`. At 12:00 ours/theirs: fighters
+8,153/11,357, labs 4,573/2,240; at 20:00 constructors lost 4,709 against 380. The spectator counts 65 orders carried out though
+valued below nothing: next to be looked into.
+
+**Maps and formats:** Hooked is on the list, and 1v1, 4v4 and FFA take turns (issue 156, *Map roster*). FFA needs the runner first.
+
 ## 2026-12-27: the danger of a repair is charged whatever is repaired, not only for fighters
 
 Not judged in a real game yet (paused by the owner). Not run: the full tests, `gate.py`, `perf_check`.

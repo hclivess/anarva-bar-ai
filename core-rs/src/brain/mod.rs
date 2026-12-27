@@ -7953,14 +7953,30 @@ impl Brain {
                 let w = if joined.contains(&u) { w } else { chase(o.pos, ud.speed, w) };
                 // (the target's own fire always, seen now or not: a Punisher out of sight and radar was left out with
                 // the unseen, and 90 sent at it were priced at no loss; they lost 10,255 and it stood, sim jf_2 #3850)
-                let guns: Vec<(i32, f32)> = self
+                // (nor a tower we know of, seen now or not: it stands where it was)
+                // (when it enters the foe's reach: its own walk over the ground to that reach's edge, chased as its walk is)
+                let enters = chase(o.pos, ud.speed, self.walk_own(ud, o.pos, e.pos, self.defs.range_vs(ed, ud))).min(w);
+                // - and after a foe that walks away, their towers along the ground it is led over, each from when it comes
+                //   into that one's reach until it is out of it (`fire_on_chase`). Counted at the first firing place alone,
+                //   Crocodile #23530 was priced at a loss of 32 against an Aggravator leaving at 42 a second, and followed
+                //   it under the two Guards known for five minutes, 456 from that place: dead 5 s later (v1a167 f=13395)
+                let (dx, dz) = (e.pos.x - o.pos.x, e.pos.z - o.pos.z);
+                let led = if evx * dx + evz * dz > 0.0 { (evx, evz) } else { (0.0, 0.0) };
+                let guns: Vec<Gun> = self
                     .world
                     .enemies
                     .values()
-                    .filter(|x| x.id == *eid || x.los || x.radar)
                     .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
-                    .filter(|(x, xd)| x.id == *eid || x.pos.d2(&to) <= self.defs.range_vs(xd, ud))
-                    .map(|(x, xd)| (x.id, self.defs.dps(xd, ud)))
+                    .filter(|(x, xd)| x.id == *eid || x.los || x.radar || xd.is_armed() && !xd.mobile)
+                    .filter_map(|(x, xd)| {
+                        let (from, to) = if x.id == *eid {
+                            (enters, f32::INFINITY)
+                        } else {
+                            let led = if xd.mobile { (0.0, 0.0) } else { led };
+                            fire_on_chase(to, led, w, enters, x.pos, self.defs.range_vs(xd, ud))?
+                        };
+                        Some(Gun { id: x.id, dps: self.defs.dps(xd, ud), from, to })
+                    })
                     .collect();
                 clump.extend(
                     self.world
@@ -7971,8 +7987,6 @@ impl Brain {
                         .filter(|(x, xd)| self.defs.dps(ud, xd) > 0.0 && x.pos.d2(&to) <= self.defs.range_vs(ud, xd))
                         .map(|(x, _)| x.id),
                 );
-                // (when it enters the foe's reach: its own walk over the ground to that reach's edge, chased as its walk is)
-                let enters = chase(o.pos, ud.speed, self.walk_own(ud, o.pos, e.pos, self.defs.range_vs(ed, ud))).min(w);
                 comers.push(Comer {
                     id: u,
                     fires: w,
@@ -8046,10 +8060,10 @@ impl Brain {
                 let Some((_, xd)) = foes.iter().find(|(x, xd)| self.defs.dps(ud, xd) > 0.0 && x.pos.d2(&o.pos) <= self.defs.range_vs(ud, xd)) else {
                     continue;
                 };
-                let guns: Vec<(i32, f32)> = foes
+                let guns: Vec<Gun> = foes
                     .iter()
                     .filter(|(x, xd)| x.pos.d2(&o.pos) <= self.defs.range_vs(xd, ud))
-                    .map(|(x, xd)| (x.id, self.defs.dps(xd, ud)))
+                    .map(|(x, xd)| Gun { id: x.id, dps: self.defs.dps(xd, ud), from: 0.0, to: f32::INFINITY })
                     .collect();
                 let aims = aims_from(ud, o.pos, None);
                 comers.push(Comer { id: o.id, fires: 0.0, enters: 0.0, fire: self.defs.dps(ud, xd), aims, guns, health: ud.health.max(1.0), worth: ud.value(ev), until: f32::INFINITY, dealt: 0.0 });
@@ -8767,6 +8781,33 @@ pub fn branch_name(b: Branch) -> &'static str {
     }
 }
 
+/// A gun of theirs on one of ours in a fight: its fire on it, and the seconds from now it has it in reach
+#[derive(Clone, Copy)]
+pub struct Gun {
+    pub id: i32,
+    pub dps: f32,
+    pub from: f32,
+    pub to: f32,
+}
+
+/// The seconds a gun at `gun` with `reach` has one of ours in reach that chases a foe walking at `led` a second: ours fires
+/// from `to` were it there now, comes to its firing place after `w`, and goes on with the foe. One in reach on arrival has
+/// it from `enters`, as in a fight that stands (`led` nothing: from then on, or never); one it is led to, from there on; one
+/// it is led past, until then. None for a gun it never comes under
+pub fn fire_on_chase(to: Vec3, led: (f32, f32), w: f32, enters: f32, gun: Vec3, reach: f32) -> Option<(f32, f32)> {
+    let off = gun.d2(&to);
+    let a = led.0 * led.0 + led.1 * led.1;
+    if a <= 0.0 {
+        return (off <= reach).then_some((enters, f32::INFINITY));
+    }
+    // (one that never comes to its firing place is still led from where it enters the foe's reach)
+    let w = if w.is_finite() { w } else { enters };
+    let b = (to.x - gun.x) * led.0 + (to.z - gun.z) * led.1;
+    let root = (b * b - a * (off * off - reach * reach)).max(0.0).sqrt();
+    let (first, last) = ((-b - root) / a, (-b + root) / a);
+    (root > 0.0 && last > w).then_some((if first <= w { enters } else { first }, last))
+}
+
 /// One of ours coming into a fight, for `come_as_they_walk`: seconds from now to its first shot and to its entry into
 /// the foe's reach, its fire on the target, the members of the clump its guns reach from its firing place with its fire
 /// on each, in the order it shoots them, the fire of the guns that reach where it stands on it, its health and its worth;
@@ -8779,7 +8820,7 @@ pub struct Comer {
     pub enters: f32,
     pub fire: f32,
     pub aims: Vec<(usize, f32)>,
-    pub guns: Vec<(i32, f32)>,
+    pub guns: Vec<Gun>,
     pub health: f32,
     pub worth: f32,
     pub until: f32,
@@ -8807,20 +8848,22 @@ pub fn come_as_they_walk(c: &mut [Comer], members: &[f32], given: f32) -> (f32, 
     });
     let mut by_fire: Vec<usize> = (0..n).collect();
     by_fire.sort_by(|&a, &b| c[a].fires.total_cmp(&c[b].fires));
-    let mut entries: Vec<f32> = c.iter().map(|x| x.enters).collect();
-    entries.sort_by(f32::total_cmp);
     // each gun with the ones of ours it reaches, in the order they enter, and its fire on each; it shoots the first of
     // them alive and in, apart from the others (`aim` below)
-    let mut by_gun: BTreeMap<i32, Vec<(usize, f32)>> = BTreeMap::new();
+    let mut by_gun: BTreeMap<i32, Vec<(usize, Gun)>> = BTreeMap::new();
     for (i, x) in c.iter().enumerate() {
-        for &(g, d) in x.guns.iter().filter(|(_, d)| *d > 0.0) {
-            by_gun.entry(g).or_default().push((i, d));
+        for &g in x.guns.iter().filter(|g| g.dps > 0.0) {
+            by_gun.entry(g.id).or_default().push((i, g));
         }
     }
-    let mut guns: Vec<(Vec<(usize, f32)>, usize)> = by_gun
+    // (every second one of ours comes into a gun's reach or leaves it)
+    let mut entries: Vec<f32> = by_gun.values().flatten().flat_map(|(_, g)| [g.from, g.to]).filter(|t| t.is_finite()).collect();
+    entries.sort_by(f32::total_cmp);
+    entries.dedup();
+    let mut guns: Vec<(Vec<(usize, Gun)>, usize)> = by_gun
         .into_values()
         .map(|mut v| {
-            v.sort_by(|a, b| c[a.0].enters.total_cmp(&c[b.0].enters));
+            v.sort_by(|a, b| a.1.from.total_cmp(&b.1.from));
             (v, 0)
         })
         .collect();
@@ -8846,7 +8889,8 @@ pub fn come_as_they_walk(c: &mut [Comer], members: &[f32], given: f32) -> (f32, 
             while *p < v.len() && dead[v[*p].0] {
                 *p += 1;
             }
-            if let Some(&(i, d)) = v.get(*p).filter(|(i, _)| c[*i].enters <= now) {
+            let first = v[*p..].iter().take_while(|(_, g)| g.from <= now).find(|(i, g)| !dead[*i] && now < g.to);
+            if let Some((i, d)) = first.map(|&(i, g)| (i, g.dps)) {
                 match aimed.iter_mut().find(|(j, _)| *j == i) {
                     Some(a) => a.1 += d,
                     None => aimed.push((i, d)),
@@ -8869,7 +8913,7 @@ pub fn come_as_they_walk(c: &mut [Comer], members: &[f32], given: f32) -> (f32, 
             }
         }
         let t_fire = if nf < n { c[by_fire[nf]].fires } else { f32::INFINITY };
-        let t_enter = if ne < n { entries[ne] } else { f32::INFINITY };
+        let t_enter = if ne < entries.len() { entries[ne] } else { f32::INFINITY };
         let (t_death, who) = aimed.iter().map(|&(i, d)| (now + health[i] / d, i)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap_or((f32::INFINITY, n));
         let (t_fall, which) = (0..m)
             .filter(|&k| !fallen[k] && on[k] > 0.0)
@@ -9142,5 +9186,45 @@ mod open_hit_tests {
         let mut m = Default::default();
         let got: Vec<f32> = [(0, 100.0), (30, 50.0), (60, 50.0), (60 + 30 * 10, 50.0)].iter().map(|&(f, d)| open_hit(&mut m, 7, &s, f, d)).collect();
         assert_eq!(got, [100.0, 100.0, 100.0, 50.0]);
+    }
+}
+
+#[cfg(test)]
+mod chase_tests {
+    use super::{come_as_they_walk, fire_on_chase, Comer, Gun, Vec3};
+
+    /// A place on flat ground
+    fn at(x: f32, z: f32) -> Vec3 {
+        Vec3 { x, y: 0.0, z }
+    }
+
+    /// Crocodile #23530 after an Aggravator that leaves toward its Guard, 465 from the firing place and reaching 435
+    /// (v1a167 f=13395): the Guard has it soon after. The opposites: the same foe standing, or leaving the other way, never
+    /// brings it under that Guard, and a gun reaching the firing place has it from its entry on
+    #[test]
+    fn a_foe_that_leads_us_under_its_tower_brings_the_tower() {
+        let (to, guard) = (at(1487.0, 513.0), at(1840.0, 816.0));
+        let (from, until) = fire_on_chase(to, (40.0, 14.0), 1.0, 0.5, guard, 435.0).expect("led under the Guard");
+        assert!(from >= 0.5 && from < 3.0 && until > 8.0, "{from} {until}");
+        assert_eq!(fire_on_chase(to, (0.0, 0.0), 1.0, 0.5, guard, 435.0), None);
+        assert_eq!(fire_on_chase(to, (-40.0, -14.0), 1.0, 0.5, guard, 435.0), None);
+        assert_eq!(fire_on_chase(to, (0.0, 0.0), 1.0, 0.5, guard, 500.0), Some((0.5, f32::INFINITY)));
+    }
+
+    /// One of ours that needs 8 s to kill its foe under a gun that kills it in 4: lost when the gun has it from the first
+    /// second, alive and winning when it is led past in 2 s, or led there only after the foe is down
+    #[test]
+    fn a_gun_fires_only_while_it_has_us_in_reach() {
+        let fight = |from: f32, to: f32| {
+            let guns = vec![Gun { id: 9, dps: 25.0, from, to }];
+            let mut c = [Comer { id: 1, fires: 0.0, enters: 0.0, fire: 10.0, aims: vec![(0, 10.0)], guns, health: 100.0, worth: 100.0, until: 0.0, dealt: 0.0 }];
+            come_as_they_walk(&mut c, &[80.0], 0.0)
+        };
+        let (t, lost) = fight(1.0, f32::INFINITY);
+        assert!(t.is_infinite() && (lost - 100.0).abs() < 0.1, "{t} {lost}");
+        let (t, lost) = fight(1.0, 3.0);
+        assert!((t - 8.0).abs() < 0.01 && (lost - 50.0).abs() < 0.1, "{t} {lost}");
+        let (t, lost) = fight(20.0, 30.0);
+        assert!((t - 8.0).abs() < 0.01 && lost == 0.0, "{t} {lost}");
     }
 }

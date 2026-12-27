@@ -122,6 +122,23 @@ impl Branch {
 /// (engine fact; `CUnit::GetErrorVector`)
 pub const RADAR_ERROR: f32 = 96.0;
 
+/// The fastest a radar blip drifts while its unit stands (elmos/s): every frame its error goes 1/256 of the way to a new
+/// one drawn within a unit ball on the old one's side, so at most the root of 2 apart (Recoil `UpdatePosErrorParams`)
+pub const RADAR_DRIFT: f32 = std::f32::consts::SQRT_2 * RADAR_ERROR / 256.0 * 30.0;
+
+/// The motion read between two looks, as far as it says anything: on radar, one no faster than the blip's own drift is
+/// none. Taken for a walk, all 46 still things whose speed was read in v1a163, 166 and 167 (0 to 12 a second) became
+/// Construction Bots, the two Guards at Hooked's middle among them, and no dot on a metal spot was ever still enough to
+/// be read as the extractor it was (`unseen_mexes`, the raids' list)
+fn true_motion(vel: Vec3, radar: bool) -> Vec3 {
+    // along: a speed, from the motion itself
+    if radar && (vel.x * vel.x + vel.z * vel.z).sqrt() * 30.0 <= RADAR_DRIFT {
+        Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    } else {
+        vel
+    }
+}
+
 /// An ally's building still going up, as we see it
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AllyFrame {
@@ -778,6 +795,7 @@ impl World {
                 }
                 _ => (g.unit_pos(id), g.unit_vel(id)),
             };
+            let vel = true_motion(vel, !in_los);
             let was = self.known.get(&id).copied().unwrap_or(-1);
             if !self.enemies.contains_key(&id) {
                 self.enemy_gen += 1;
@@ -1239,5 +1257,20 @@ mod healing_tests {
     fn a_hurt_unit_heals_without_a_question() {
         assert_eq!(own_healing(&commander(), 1000.0, 0, 3000, 3300), Some(1100.0));
         assert_eq!(own_healing(&commander(), 3650.0, 0, 3000, 3300), None);
+    }
+}
+
+#[cfg(test)]
+mod drift_tests {
+    use super::{true_motion, Vec3};
+
+    /// A Solar's blip read at 12 a second (v1a167) stands. The opposites: a walker's 28 on radar is a walk, and the same
+    /// 12 seen by our own eyes is one too
+    #[test]
+    fn a_standing_blip_does_not_walk() {
+        let v = |s: f32| Vec3 { x: s / 30.0, y: 0.0, z: 0.0 };
+        assert_eq!(true_motion(v(12.0), true).x, 0.0);
+        assert_eq!(true_motion(v(28.0), true).x, v(28.0).x);
+        assert_eq!(true_motion(v(12.0), false).x, v(12.0).x);
     }
 }

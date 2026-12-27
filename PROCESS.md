@@ -16,6 +16,9 @@ Status table: [FEATURES.md](FEATURES.md).
 
 A comparison only holds under the same conditions. Tests run:
 - **Maps:** on the maps top players play 1v1 (the most frequent in `runs/replays.db`).
+  **Hooked 1.1.1 is on the regular list for 1v1s** (owner, 2026-12-27: "add hooked to your map roster, this was horrid", v1a167).
+  **Formats:** 1v1, 4v4 and FFA in turn (owner, 2026-12-27: "you will play 1v1 4v4 and FFA"); the roster by format is in issue 156
+  (*Map roster*). FFA has no map and no runner yet: `tools/run_match.py` writes two sides only.
 - **Start boxes:** with the start boxes those games had (`tools/run_match.py` reads them from the replays).
 - **Starts:** choosing starts in game, as every 1v1 replay does.
 - **Factions:** compared against games of the same faction matchup. An AI's faction comes from the lobby.

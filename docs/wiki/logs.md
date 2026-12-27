@@ -109,7 +109,7 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-HEARD]` | mod.rs:2081 | `their commander #id not where last seen: at their start until seen` | [sight.md](sight.md) |
-| `[ANV-HEARD] blip` | mod.rs:3574, 2333 | `blip #id at (x,z) read as <name>`, by its weapon or by its speed | [sight.md](sight.md) |
+| `[ANV-HEARD] blip` | mod.rs:3574, 2333 | `blip #id at (x,z) read as <name>`, by its weapon or by its speed (a motion no larger than a radar dot's own drift, 15.9 a second, is none: `world.rs` `true_motion`) | [sight.md](sight.md) |
 | `[ANV-HEARD] unseen weapon` | mod.rs:4202 | `unseen weapon W on #ours: carriers ...` (`none: a death blast` when no unit fires it) | [sight.md](sight.md) |
 | `[ANV-HEARD]` ghost | mod.rs:4291 | `<name> at (x,z) cells= from a hit at (x,z) reach=` | [sight.md](sight.md) |
 | `[ANV-HEARD] gone` | mod.rs:4319 | a ghost removed | [sight.md](sight.md) |
