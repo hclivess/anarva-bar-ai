@@ -25,7 +25,7 @@ Not judged in a real game yet (real games are paused by the owner). Not run: the
    (#8917 at 24:17: a foe 4 s away, 14 s of reclaim, `kept=132/132 deny=265 risk=153 v=244`, dead 11 frames later). The rule
    that counted the yield only for the share it lives stood in the code from about 2026-12-17 and was lost on 2026-12-19, when
    the core was set back to a9abba0 (eb31df2). The wiki went on describing it. No result against it is on record: in
-   memory it did better when it went in (od48 against od46, seeds 0-4: mean trade 0.46 against 0.37, one seed worse).
+   memory it did better when it went in (od48 against od46, seeds 0-4: mean trade 0.46 against 0.37, three seeds better, two worse).
 2. A raider that could come was read as coming. Told against what happened, by the chance told:
 
 | told | v1a165 died | jobs | v1a164 died | jobs |
