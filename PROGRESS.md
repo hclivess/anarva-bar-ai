@@ -7,6 +7,58 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: a builder sent to a wreck is told its real chance of dying, and a dead one brings nothing in
+
+Not judged in a real game yet (real games are paused by the owner). Not run: the full tests, `gate.py`, `perf_check`.
+
+**The fault looked for:** we lose far more constructors than BARb (v1a165: 251 with the resurrection bots, 55,195 metal, theirs
+191, 25,580). Their last orders in v1a165: building 87, reclaim 84, none 36, repair 26, moving 8, guarding 7, raising 2.
+
+- **Not for want of army near:** 153 of the 251 fell with ours at least as strong within 900 (v1a164: 253 of 372).
+- **Not surprised:** 155 of the 251 got their last order after the foe was already within 900 (v1a164: 240 of 372).
+- **Deaths per 100 minutes of work** (v1a165, ours): with no foe within 900: building 1, reclaim 4. With one, ours as strong:
+  building 28, reclaim 79, repair 60. Outgunned: building 153, reclaim 200. We spend 29% of our reclaiming beside a foe, they 11%.
+
+**Two faults in the wreck's price** (`reclaim_best`), which hid each other:
+
+1. The whole wreck, and all of what taking it denies them, was credited to a builder counted as dead before it was done
+   (#8917 at 24:17: a foe 4 s away, 14 s of reclaim, `kept=132/132 deny=265 risk=153 v=244`, dead 11 frames later). The rule
+   that counted the yield only for the share it lives stood in the code from about 2026-12-17 and was lost on 2026-12-19, when
+   the core was set back to a9abba0 (eb31df2). The wiki went on describing it. It was never disproved.
+2. A raider that could come was read as coming. Told against what happened, by the chance told:
+
+| told | v1a165 died | jobs | v1a164 died | jobs |
+|---|---|---|---|---|
+| .03-.05 | .02 | 57 | .04 | 133 |
+| .30 | .05 | 37 | .09 | 54 |
+| .51 | .15 | 39 | .19 | 70 |
+| .70 | .19 | 74 | .24 | 109 |
+| .95 | .42 | 238 | .30 | 510 |
+
+**Tried and not kept: only the first fixed.** v1a165 replayed to 28:00, team 0: 139 reclaims picked became 27, 23,925 metal of
+wrecks became 2,397. With deaths told at twice what comes, nearly all reclaiming beside a foe stopped.
+
+**Now both.** A raider we see comes as often as such did this game, one we don't see at this game's rate, as for buildings since
+v1a137 (`killed_there`, `stands_if_met`). The yield counts for the chance the builder lives, plus what it brought in before the
+foe came (`wreck_worth`). Replayed the same way:
+
+| teams 0 and 3 to 28:00 | before | after |
+|---|---|---|
+| reclaims, one for each job's time | 101 | 81 |
+| wrecks' metal | 17,681 | 13,737 |
+| brought in, with the deaths of the real game | 13,816 | 11,814 |
+| builders lost, metal | 2,810 | 1,860 |
+| builder's seconds | 3,234 | 2,368 |
+| metal after losses, a builder's second | 3.4 | 4.2 |
+
+- Told now .05, .29, .49, .70; died .04, .16, .24, .50 (87 jobs): in the right order, still up to twice too high.
+- **What it does not show:** the reclaims dropped were no deadlier than those kept (11 of 53 died, 9 of 48). The gain comes from
+  the wrecks picked instead. A replay does not move the builders to the new orders, so the deaths are those of the old ones.
+- **Judge in the next real game:** `tools/reclaim_close.py` (new, in `overview.py`), told against died, from the new log fields
+  `dies= at= way= fire= unseen=`.
+- **Building jobs** do not have the first fault: a frame's loss already takes its value (`frame_risk`). Repair is not looked into.
+- Tests: `gap_tests` 11 pass. On the old yield rule and on the old "could come is coming" the new ones fail.
+
 ## 2026-12-27: energy thrown away is turned into metal also when energy runs short later
 
 **Found** with `tools/spent.py` and the recorded series of v1a165 (Salt Reef, 4 Cortex v 4 Armada, lost 48:12). From 12:00

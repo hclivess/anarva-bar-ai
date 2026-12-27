@@ -429,6 +429,30 @@ fn weighs_converter(both: bool, gap_m: f32, thrown_e: f32) -> bool {
     (both || gap_m > 0.0) && thrown_e > 0.0
 }
 
+/// The chance that a builder dies where a raider can be `first` seconds from now, on a job of `busy` seconds: the fight there
+/// lost (`fight` is the share we win), as often as a raider seen did come (`came`), and else as often as raids not seen have
+/// come this game (`else_stands`), the rule buildings are held to (`stands_if_met`).
+///
+/// A raider that could come was read as coming: over v1a165 and v1a164 (two real 4v4s) 748 reclaims were told a death at
+/// .95 and .96, and 42% and 30% of those builders died before the job's time was over; told .70, 19% and 24%.
+fn killed_there(fight: f32, came: f32, else_stands: f32, first: f32, busy: f32) -> f32 {
+    let met = 1.0 - (1.0 - fight).clamp(0.0, 1.0) * exposure(first, busy);
+    (1.0 - stands_if_met(met, came, else_stands)).clamp(0.0, 1.0)
+}
+
+/// What a wreck is worth to a builder that may die at it: all of it (`gain`) for the chance it lives, for the chance it
+/// dies only what it had brought in (`own`) by the time the foe comes (`got`, the share of the reclaim done by then), less
+/// the risk. `risk` is that chance times what its death costs (`stake`).
+///
+/// The whole wreck was credited to a builder counted as dead before it was done: a Construction Aircraft with a foe 4 s
+/// away took a wreck of 14 s, `kept=132/132 deny=265 risk=153 v=244`, and was dead 11 frames later (v1a165 u=8917
+/// f=43741). 84 of our 251 constructors that fell in that game had reclaim as their last order, 77 of them with a foe
+/// within 900.
+fn wreck_worth(gain: f32, own: f32, got: f32, risk: f32, stake: f32) -> f32 {
+    let dies = if stake > 0.0 { (risk / stake).clamp(0.0, 1.0) } else { 0.0 };
+    gain * (1.0 - dies) + own * got.clamp(0.0, 1.0) * dies - risk
+}
+
 /// Whether the next tier is due whatever its lab's price: theirs stands at it, or metal is thrown that our tier can't spend. Not
 /// while an ally has or is building such a lab (`ally`): its constructors are ordered there, and one of our own is built only
 /// where its price pays. Read for each team alone, three teams decided on an Advanced Vehicle Plant each at -4,075 to -16,170
@@ -446,6 +470,39 @@ mod gap_tests {
     fn energy_thrown_away_now_is_converted_though_energy_runs_short_later() {
         assert!(weighs_converter(true, 13899.0, 4659.0));
         assert!(weighs_converter(true, 0.0, 4659.0));
+    }
+
+    // a raider we see that has come one time in four, while buildings stand .9 of the time: told .95 dead, 30-42% died
+    // (v1a164, v1a165)
+    #[test]
+    fn a_raider_that_could_come_is_not_one_that_comes() {
+        let told = super::killed_there(0.0, 0.25, 0.9, 1.0, 300.0);
+        assert!(told > 0.25 && told < 0.45, "{told}");
+    }
+
+    // the opposite: one that is there, or that has always come, is met in full, and ground we hold is safe
+    #[test]
+    fn a_raider_that_is_there_is_met_in_full() {
+        assert!(super::killed_there(0.0, 1.0, 1.0, 0.0, 300.0) > 0.95);
+        assert_eq!(super::killed_there(1.0, 1.0, 1.0, 0.0, 300.0), 0.0);
+    }
+
+    // v1a165 u=8917 f=43741: a foe 4 s away, 2 s of walk, 14 s of reclaim, worth 132 to us and 265 denied. The risk of 153
+    // is three quarters of what the builder is worth: it was read as paying 244
+    #[test]
+    fn a_wreck_is_not_credited_whole_to_a_builder_that_dies_at_it() {
+        assert!(super::wreck_worth(397.0, 132.0, (4.0 - 2.0) / 14.0, 153.0, 204.0) <= 0.0);
+        // certain to die before it begins: only the loss
+        assert_eq!(super::wreck_worth(397.0, 132.0, -1.0, 204.0, 204.0), -204.0);
+    }
+
+    // the opposite: with nothing near, the wreck is worth all of itself, and one nearly done when the foe comes, or worth
+    // far more than the builder, is still taken
+    #[test]
+    fn a_wreck_worth_its_danger_is_still_taken() {
+        assert_eq!(super::wreck_worth(397.0, 132.0, f32::INFINITY, 0.0, 204.0), 397.0);
+        assert!(super::wreck_worth(397.0, 132.0, 0.9, 20.0, 204.0) > 300.0);
+        assert!(super::wreck_worth(3000.0, 3000.0, 0.2, 153.0, 204.0) > 0.0);
     }
 
     /// The opposite: with no energy thrown away none is weighed (sim self80, a converter at 1:14 drained the store), nor
@@ -14527,7 +14584,9 @@ impl Brain {
         let stand = (b.build_distance * std::f32::consts::SQRT_2).max(1.0);
         // (the risk, how far our army is, the stay it was priced for, whether the way was priced in: without it the risk is at
         // least this)
-        let mut risks: BTreeMap<(i32, i32), (f32, f32, f32, bool)> = BTreeMap::new();
+        // - and when the first foe is there, for what is reclaimed by then (`wreck_worth`)
+        // - with the parts of that risk, for the log: at the wreck, on the way, their towers, foes nobody saw
+        let mut risks: BTreeMap<(i32, i32), (f32, f32, f32, bool, f32, [f32; 4])> = BTreeMap::new();
         // what the commander's risk at each stand was read from, for the pick's line
         let mut read: BTreeMap<(i32, i32), (f32, f32, usize, f32, f32, f32)> = BTreeMap::new();
         // when the first foe is at each stand's square a way of this pick goes through
@@ -14629,6 +14688,7 @@ impl Brain {
             // wreck again)
             drop(_tt);
             let v0 = (keep_m + deny_m) * eco.p_m + keep_e * eco.e_worth();
+            let own = keep_m * eco.p_m + keep_e * eco.e_worth();
             // raised, the wreck is the unit (less the raise's energy) and denied to them all the same; taken where it pays
             // more a second than its reclaim, and only where no foe reaches it before the raise ends
             let rez = g
@@ -14647,8 +14707,10 @@ impl Brain {
             // replayed, f=8762, `reclaim.risk`). A risk priced for a longer stay is kept for a shorter one (never less
             // than the stay's own: the risk only grows with the time out); a longer one is priced again
             let cell = ((p.x / stand).floor() as i32, (p.z / stand).floor() as i32);
-            let (risk, army_d, whole) = match risks.get(&cell) {
-                Some(&(r, a, long, whole)) if busy <= long && (whole || (v0 - r) / busy.max(f32::EPSILON) <= best_rate) => (r, a, whole),
+            let (risk, army_d, whole, come, parts) = match risks.get(&cell) {
+                Some(&(r, a, long, whole, come, parts)) if busy <= long && (whole || (v0 - r) / busy.max(f32::EPSILON) <= best_rate) => {
+                    (r, a, whole, come, parts)
+                }
                 _ => {
                     let army_d = self
                         .army
@@ -14658,6 +14720,8 @@ impl Brain {
                         .map(|q| q.pos.d2(&p))
                         .fold(f32::INFINITY, f32::min);
                     let mut whole = true;
+                    let mut first = f32::INFINITY;
+                    let mut parts = [0.0; 4];
                     let r = if b.commander {
                         // looked into till what is left of the wreck pays no more than the best found: how much more it
                         // costs than that no one reads
@@ -14682,13 +14746,27 @@ impl Brain {
                         let come = self
                             .raid_come(g, p, (ready, raider), spent + tt, Some(at))
                             .min(if fought { foe.max(spent) } else { f32::INFINITY });
-                        let site = (1.0 - there).max(0.0) * exposure(come - spent, busy);
+                        first = come - spent;
+                        // one of theirs that reaches it now is there; one we see on its way comes as often as such did this
+                        // game; one we don't see, at this game's rate
+                        let comes = |t: f32, held: f32| {
+                            let came = if t <= 0.0 {
+                                1.0
+                            } else if t < busy {
+                                self.threat_came(t)
+                            } else {
+                                0.0
+                            };
+                            killed_there(held, came, self.raids.stands(g.frame, held, (busy - first).max(0.0)), t.min(first), busy)
+                        };
+                        let site = comes(foe - spent, there);
                         // their towers along it, as a building job's way is priced (`jobs_of`)
                         let (_, dmg, _, over, _) = self.route_fire(g, b, at, p);
                         let fire = ((dmg + over * (busy - tt)) / b.health.max(f32::EPSILON)).min(1.0);
                         // it dies once, of whichever of them
                         // - the foes nobody saw among them, as on the way to a building job (`WayDeaths`)
                         let unseen = if b.commander { 0.0 } else { self.way_deaths[b.flies as usize].dies(set_out, self.out_of(&p), tt) };
+                        parts = [site, 0.0, fire, unseen];
                         let dies = |way: f32| stake * (1.0 - (1.0 - site.max(way)) * (1.0 - fire) * (1.0 - unseen));
                         // a wreck that the place alone makes worth less than the best found is out, whatever meets it on the
                         // way: the way is the dear part, and is looked at only for one that could still be the pick
@@ -14725,25 +14803,32 @@ impl Brain {
                             });
                             let way = met.map_or(0.0, |(_, (k, x))| {
                                 let turn = self.raid_turn(g, x, spent + tt * k, Some(at));
-                                let out = exposure(turn - spent, busy);
-                                if out <= 0.0 {
+                                if exposure(turn - spent, busy) <= 0.0 {
                                     return 0.0;
                                 }
                                 let (raid, en, _) = self.raid_first_memo(g, x, ready, raider);
-                                (1.0 - self.spot_held_memo(x, b, &raid, en, 1.0, None)).max(0.0) * out
+                                comes(turn - spent, self.spot_held_memo(x, b, &raid, en, 1.0, None))
                             });
+                            parts[1] = way;
                             dies(way)
                         }
                     };
-                    risks.insert(cell, (r, army_d, busy, whole));
-                    (r, army_d, whole)
+                    risks.insert(cell, (r, army_d, busy, whole, first, parts));
+                    (r, army_d, whole, first, parts)
                 }
             };
             // (a risk not looked into to its end is already more than the wreck may cost)
             if !whole {
                 continue;
             }
-            let v = v0 - risk;
+            // the commander's risk is the game's, less that of staying where it is: no chance of its own death is read from
+            // it, so its wreck is weighed whole. A raise not finished brings nothing
+            let v = if b.commander {
+                v0 - risk
+            } else {
+                let got = if rez.is_some() { 0.0 } else { (come - tt) / tr.max(f32::EPSILON) };
+                wreck_worth(v0, own, got, risk, stake)
+            };
             let rate = v / busy.max(f32::EPSILON);
             if rate > best_rate {
                 best_rate = rate;
@@ -14752,7 +14837,7 @@ impl Brain {
                     p,
                     v,
                     busy,
-                    format!("[walk={tt:.0} reclaim={tr:.0} foe={foe:.0} ours={guard:.0} kept={keep_m:.0}/{m:.0} deny={deny_m:.0} t_them={t_them:.0} t_rez={t_rez:.0} t_ours={t_ours:.0} feats={n} risk={risk:.0} army_d={army_d:.0} raise={}]", rez.map_or("-".to_string(), |(rv, rb)| format!("{rv:.0}/{rb:.0}s"))),
+                    format!("[walk={tt:.0} reclaim={tr:.0} foe={foe:.0} ours={guard:.0} kept={keep_m:.0}/{m:.0} deny={deny_m:.0} t_them={t_them:.0} t_rez={t_rez:.0} t_ours={t_ours:.0} feats={n} risk={risk:.0} dies={:.2} at={:.2} way={:.2} fire={:.2} unseen={:.2} army_d={army_d:.0} raise={}]", risk / stake.max(f32::EPSILON), parts[0], parts[1], parts[2], parts[3], rez.map_or("-".to_string(), |(rv, rb)| format!("{rv:.0}/{rb:.0}s"))),
                     rez.is_some(),
                 ));
             }

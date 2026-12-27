@@ -1714,6 +1714,30 @@ class WayClose(unittest.TestCase):
         self.assertAlmostEqual(whole, 0.6931, places=3)
 
 
+class ReclaimClose(unittest.TestCase):
+    """`reclaim_close`: the death told of a builder at a wreck against the builders that died there"""
+
+    @staticmethod
+    def line(f, u, dies):
+        return (f"x [ANV-RECLAIM] f={f} u={u} feature 7 at (1,2) v=9 t=10 rate=1 over energy rate=1 [walk=2 reclaim=8 foe=5 "
+                f"ours=1 kept=132/140 deny=0 risk=5 dies={dies} at=0.1 way=0.0 fire=0.0 unseen=0.0 army_d=0 raise=-] @t0")
+
+    def test_told_and_died_are_set_side_by_side(self):
+        """One that died at its wreck, one that lived; a death after the job's time is not this job's"""
+        import reclaim_close as rc
+        dead = rc.deaths(["F 1", "D 120 5 0 corck 1 2 100 - - -", "D 900 6 0 corck 1 2 100 - - -"])
+        js = rc.jobs([self.line(0, 5, "0.80"), self.line(0, 6, "0.05")], dead)
+        self.assertEqual(js, [(0.8, 10, 4.0, 1, 132), (0.05, 10, 10.0, 0, 132)])
+        self.assertEqual([(r[0], r[4]) for r in rc.rows(js)], [("told 0.00-0.10", 0), ("told 0.75-1.00", 1)])
+
+    def test_a_job_changed_is_charged_what_it_lasted(self):
+        """A builder given other work after 5 of 10 s, killed at that work: half the danger told, and no death here"""
+        import reclaim_close as rc
+        js = rc.jobs([self.line(0, 5, "0.50"), "x [ANV-PICK] f=150 u=5 armck -> tower @t0"], {5: 240})
+        self.assertEqual(js[0][2:4], (5.0, 0))
+        self.assertAlmostEqual(rc.charged(js[0]), 0.3466, places=3)
+
+
 class PublishedPictures(unittest.TestCase):
     """A picture other pages link to keeps its name: ca52d8c removed four on 2026-12-25 and broke the owner's profile page"""
 
