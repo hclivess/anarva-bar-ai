@@ -1350,7 +1350,8 @@ pub struct Brain {
     /// raise's seconds) that the economy and its forecast count. Kept and let go with `reclaim_queue`
     pub raising: BTreeMap<i32, Vec<(Vec3, i32)>>,
     /// where a threatened unit was sent out of reach (`[ANV-SAFE] leave`): kept while it is still out of every foe's reach
-    pub leave_to: BTreeMap<i32, (Vec3, i32)>,
+    /// - and whether it is only a step out of reach, no cover (`out_of_reach`)
+    pub leave_to: BTreeMap<i32, (Vec3, i32, bool)>,
     /// the foes a unit of ours last walked out of, each with its hp then: the rescue does not send the unit back at
     /// one of them while all still live unhurt (`rescue_target`); ended by a fight or a stay of safety's, or the unit gone
     pub left_foes: BTreeMap<i32, Vec<(i32, f32)>>,
@@ -6185,7 +6186,7 @@ impl Brain {
         // (`Own::heard`, `FrameDark`). Read as decayed, its ground stayed free: the Construction Vehicle #1105 raised one
         // extractor at (5776,2416) four times under a Wolverine 650 off (sim wf5 f=13067-13697, the unfinished stop)
         let dark = self.world.own.get(&u).filter(|o| !o.done && !self.world.enemies.contains_key(&attacker)).and_then(|o| {
-            let &(_, src, reach, _, _) = o.heard.iter().rev().find(|h| h.0 == g.frame)?;
+            let &(_, src, reach, ..) = o.heard.iter().rev().find(|h| h.0 == g.frame)?;
             Some(FrameDark::new(o.pos, src, reach))
         });
         let left_frame = attacker < 0 && dark.is_none() && self.world.own.get(&u).is_some_and(|o| !o.done);
@@ -6963,14 +6964,13 @@ impl Brain {
             self.hear_shot(g, u, weapon, dir);
             // where it came from: along the shot's direction, as near as it can stand unseen (our unit's sight) and no
             // farther than its weapon reaches (World::Own::heard, the line `FrameDark` walks out to the reach)
-            let reach = self
+            let (reach, reload) = self
                 .defs
                 .all
                 .iter()
                 .flat_map(|d| d.weapons.iter())
                 .filter(|w| w.id == weapon)
-                .map(|w| w.range)
-                .fold(0.0, f32::max);
+                .fold((0.0f32, 0.0f32), |m, w| (m.0.max(w.range), m.1.max(w.reload)));
             let n = dir.map_or(0.0, |v| (v.x * v.x + v.z * v.z).sqrt());
             if let (Some(v), Some(o)) = (dir.filter(|_| reach > 0.0 && n > 0.0), self.world.own.get(&u)) {
                 let at = self.def(o.def).map_or(reach, |d| d.los.min(reach));
@@ -6984,7 +6984,7 @@ impl Brain {
                 let fires_from = Vec3::new(o.pos.x + v.x / n * reach, o.pos.y, o.pos.z + v.z / n * reach);
                 let f = g.frame;
                 if let Some(o) = self.world.own.get_mut(&u) {
-                    o.heard.push((f, src, reach, dmg, fires_from));
+                    o.heard.push((f, src, reach, dmg, fires_from, (reload * FPS).ceil() as i32));
                 }
                 // and a unit of theirs we know by its id is placed there, as a player placed it from the alert that our
                 // building is under fire: its last place is where it shoots from now. Kept where it was last seen, the

@@ -17,6 +17,12 @@ never run anywhere). The commander keeps its own rule; its cover is our fighters
 reach alive (`in_time`, 2026-12-26). The leave line carries `to_cover=1 t_go=`, and the `flee` gate
 passes only those.
 
+The commander has one more way out (2026-12-27): when every gun on it outranges it from beyond its own reach, the nearest
+place out of all their reaches (`out_of_reach`), a few steps and not a run. Its line carries `step_out=1`, never
+`to_cover=1`, also while that walk is kept (the third field of `leave_to`), so the `flee` gate counts it. A foe within the
+commander's reach, or one that doesn't outrange it, gives no step. A gun only heard fires at its weapon's own rate and is
+remembered for its reload (`Own::heard`, `heard_gap`). v1a175: shot dead by one Wolverine, 7 inside its reach of 710.
+
 Why: rs065 (the commander stood 18 s on a lab while one Grunt took it from 3724 hp to 0); rs061 (a Leveler killed it at
 base on a build, and nothing read that it was hit).
 

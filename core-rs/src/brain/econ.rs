@@ -1050,17 +1050,110 @@ fn foes_left(foes: &[(i32, f32)], known: impl Fn(&i32) -> bool) -> bool {
     foes.iter().any(|(f, _)| known(f))
 }
 
+/// The frames between two shots of the gun behind the hit `h`, from the shot heard that same frame for the same damage
+/// (`Own::heard`): the engine names a hit's weapon also where it doesn't show the shooter. None for a hit not heard
+fn heard_gap(heard: &[(i32, Vec3, f32, f32, Vec3, i32)], h: &(i32, f32, i32)) -> Option<i32> {
+    heard.iter().find(|s| s.0 == h.0 && s.3 == h.1).map(|s| s.5).filter(|r| *r > 0)
+}
+
+/// The places just outside the reach of every shooter (`guns`: place, reach), nearest to `from` first: straight out from
+/// one of them, where two reaches cross, or where one meets the edge of the ground (`lo` to `hi`). The nearest place
+/// outside a set of circles is always one of these, so none is missed and no angle or distance is chosen. The commander
+/// stood 7 inside the 710 of a Wolverine it couldn't reach till it was dead, the only way off weighed a walk of 400 to 500
+/// into the open (v1a175 f=21420-23200)
+fn out_of_reach(from: Vec3, guns: &[(Vec3, f32)], lo: f32, hi: (f32, f32)) -> Vec<Vec3> {
+    let mut at: Vec<Vec3> = Vec::new();
+    // out of all of them already: no step
+    if guns.iter().all(|(c, r)| c.d2(&from) >= *r) {
+        return at;
+    }
+    for (i, &(c, r)) in guns.iter().enumerate() {
+        let n = c.d2(&from);
+        if n > 0.0 {
+            at.push(Vec3::new(c.x + (from.x - c.x) / n * r, from.y, c.z + (from.z - c.z) / n * r));
+        }
+        for &(k, q) in &guns[i + 1..] {
+            let s = c.d2(&k);
+            if s > 0.0 && s < r + q && s > (r - q).abs() {
+                let a = (r * r - q * q + s * s) / (2.0 * s);
+                let h = (r * r - a * a).max(0.0).sqrt();
+                let (ux, uz) = ((k.x - c.x) / s, (k.z - c.z) / s);
+                for h in [h, -h] {
+                    at.push(Vec3::new(c.x + ux * a - uz * h, from.y, c.z + uz * a + ux * h));
+                }
+            }
+        }
+        for x in [lo, hi.0] {
+            let h = (r * r - (x - c.x) * (x - c.x)).max(0.0).sqrt();
+            at.extend([h, -h].map(|h| Vec3::new(x, from.y, c.z + h)));
+        }
+        for z in [lo, hi.1] {
+            let h = (r * r - (z - c.z) * (z - c.z)).max(0.0).sqrt();
+            at.extend([h, -h].map(|h| Vec3::new(c.x + h, from.y, z)));
+        }
+    }
+    // a place on a circle is computed to a rounding: half an elmo in still counts as on it
+    at.retain(|p| {
+        p.x >= lo && p.z >= lo && p.x <= hi.0 && p.z <= hi.1 && guns.iter().all(|(c, r)| c.d2(p) >= r - 0.5)
+    });
+    at.sort_by(|a, b| a.d2(&from).total_cmp(&b.d2(&from)));
+    at
+}
+
+#[cfg(test)]
+mod out_of_reach_tests {
+    use super::{Vec3, fire_rate, heard_gap, out_of_reach};
+
+    /// v1a175 f=21420: the commander at (743,468), the Wolverine at (1103,1072) reaching 710: a few steps, not a run
+    #[test]
+    fn a_few_steps_leave_the_edge_of_a_reach() {
+        let (me, gun) = (Vec3::new(743.0, 0.0, 468.0), Vec3::new(1103.0, 0.0, 1072.0));
+        let p = out_of_reach(me, &[(gun, 747.0)], 16.0, (4000.0, 4000.0))[0];
+        assert!(p.d2(&me) < 50.0 && p.d2(&gun) >= 746.0, "{p:?}");
+    }
+
+    /// The opposite: straight out from one gun into another's reach, or off the ground, is no way out
+    #[test]
+    fn never_into_another_reach_nor_off_the_ground() {
+        let me = Vec3::new(100.0, 0.0, 500.0);
+        let guns = [(Vec3::new(400.0, 0.0, 500.0), 390.0), (Vec3::new(100.0, 0.0, 900.0), 420.0)];
+        let ways = out_of_reach(me, &guns, 16.0, (4000.0, 4000.0));
+        assert!(!ways.is_empty());
+        for p in ways {
+            assert!(p.x >= 16.0 && p.z >= 16.0 && guns.iter().all(|(c, r)| c.d2(&p) >= r - 0.5), "{p:?}");
+        }
+        assert!(out_of_reach(me, &[(me, 900.0)], 16.0, (200.0, 600.0)).is_empty());
+        // and one out of reach already stays where it is
+        assert!(out_of_reach(me, &[(Vec3::new(900.0, 0.0, 500.0), 710.0)], 16.0, (4000.0, 4000.0)).is_empty());
+    }
+
+    /// A shell of 236 from a gun heard with 213 frames between shots is 33 a second till its next; the opposite, a hit no
+    /// shot was heard for, stays its last second's rate
+    #[test]
+    fn a_heard_gun_fires_at_its_own_rate() {
+        let z = Vec3::new(0.0, 0.0, 0.0);
+        let heard = [(1000, z, 710.0, 236.0, z, 213)];
+        for now in [1001, 1100, 1210] {
+            let dps = fire_rate(&[(1000, 236.0, -1)], now, |h| heard_gap(&heard, h)).0;
+            assert!((32.0..35.0).contains(&dps), "{dps} at {now}");
+        }
+        assert_eq!(fire_rate(&[(1000, 300.0, -1)], 1010, |h| heard_gap(&heard, h)).0, 300.0);
+    }
+}
+
 /// The fire in `hits` (frame, damage, shooter) at frame `now`, as damage a second, and its shooters. A shooter fires
 /// at the damage it landed within its own reload (`gap`, in frames) over that reload, and is on us till the reload has
 /// passed: read over one second whatever the gun, a rocket bot's 251 every 3.4 s was 251 a second in the look after its
 /// shot and no fire in the looks between. The commander stood under that reading (`dps_in=276 t_die=12.7` for a cover
 /// 12.6 s off) and died there (sim cor_n39_4 f=26385-26721); over 405 looks of 90 memory games, 331 said more than twice
-/// the fire that came in the next 3 s. One we don't know has no reload to go by: its hits of the last second are its rate
-pub(crate) fn fire_rate(hits: &[(i32, f32, i32)], now: i32, gap: impl Fn(i32) -> Option<i32>) -> (f32, Vec<i32>) {
+/// the fire that came in the next 3 s. One neither known nor heard has no reload to go by: its hits of the last second are
+/// its rate. A gun only heard has its weapon's (`Own::heard`): a Wolverine's shell every 7.1 s read 135-312 a second just
+/// after each and nothing between, about 33 in truth, on the commander it killed (v1a175 f=21195-23085)
+pub(crate) fn fire_rate(hits: &[(i32, f32, i32)], now: i32, gap: impl Fn(&(i32, f32, i32)) -> Option<i32>) -> (f32, Vec<i32>) {
     let mut who: Vec<i32> = Vec::new();
     let mut dps = 0.0;
-    for &(at, dmg, by) in hits {
-        let known = gap(by);
+    for hit @ &(at, dmg, by) in hits {
+        let known = gap(hit);
         let span = known.map_or(2 * SLOW, |w| w.max(2 * SLOW));
         let on = if span > 2 * SLOW { now - at < span } else { now - at <= span };
         if !on {
@@ -8073,7 +8166,7 @@ impl Brain {
     /// The fire a unit of ours is under now, as damage a second, and from whom (the attackers we know of): each shooter's
     /// hits over its own reload (`fire_rate`).
     fn fire_on(&self, g: &Game, o: &crate::world::Own) -> (f32, Vec<i32>) {
-        let (dps, mut who) = fire_rate(&o.hits, g.frame, |a| self.shot_gap(a));
+        let (dps, mut who) = fire_rate(&o.hits, g.frame, |h| self.shot_gap(h.2).or_else(|| heard_gap(&o.heard, h)));
         who.retain(|a| self.world.enemies.contains_key(a));
         (dps, who)
     }
@@ -8338,7 +8431,7 @@ impl Brain {
         self.threat_settle(g);
         // cloak: who leaves under it this tick; the rest that wear it stop paying for it
         let mut hide: Vec<i32> = Vec::new();
-        let mut left: Vec<(i32, Option<(Vec3, i32)>)> = Vec::new();
+        let mut left: Vec<(i32, Option<(Vec3, i32, bool)>)> = Vec::new();
         // a walk out another order has replaced is over: kept until the unit's next idle, it outlived its walk, and the
         // commander was held to a walk of 57 s before, one never even sent: it left a lab's frame, and one Grunt
         // it beat (`taken=720` of 3700 hp), for cover 42 s off, and the frame rotted away (v1a171 f=30915, f=32625, the
@@ -8977,6 +9070,8 @@ impl Brain {
             // (`chosen`: needed when any of theirs, fought or not, is at ours)
             // its verdict is logged (`chose=kill/hp-share`): rs247's spectator could not tell a refusal from no fight
             let mut cover_why = String::new();
+            // whether the way out it takes is a step out of reach and no cover (`out_of_reach`)
+            let mut steps = false;
             let mut stay_why = String::new();
             // - and the walk to it: from where it stands to where its weapon reaches the foe it walks at, then the fight
             // there, against what can come there (`help_risk`, as a build at that place is charged). The fight was priced
@@ -9132,12 +9227,12 @@ impl Brain {
                 // than its hp (`cover=[home:shot ...:6531 ...:10007]`, hp 3305), and it stood at (1944,2884) till dead:
                 // all 4 memory games on the v1a68 tape lost so, to Catapults, a Tremor and a Poison Arrow at 28:59-31:05
                 // (sims tg_0..3)
-                let span = (2 * SLOW) as f32 / FPS;
+                // - each shot at its gun's own rate, till that gun can fire again (`fire_rate`)
                 let heard: Vec<(Vec3, f32, f32)> = o
                     .heard
                     .iter()
-                    .filter(|h| g.frame - h.0 <= 2 * SLOW)
-                    .map(|h| (h.4, h.2, h.3 / span))
+                    .filter(|h| g.frame - h.0 <= h.5.max(2 * SLOW))
+                    .map(|h| (h.4, h.2, h.3 * FPS / h.5.max(2 * SLOW) as f32))
                     .collect();
                 let (fx, fz, fw) = foes
                     .iter()
@@ -9371,6 +9466,28 @@ impl Brain {
                 // half (rs246 f=20430 `cover=[home:shot (1173,778):11212]`)
                 let home_shot = (com.is_some() && shot(&self.home))
                     .then(|| (self.home, price(&self.home, false)));
+                // - and the commander, shot only by guns that outrange it from beyond its own reach, weighs the few steps
+                // out of theirs too (`out_of_reach`): it can't answer them and standing there loses the game, while a
+                // raider beside it is fought or stood against as before. Past the edge by what a gun as fast as we are
+                // walks in the second a look and its order take. v1a175: 76% of its health to nothing in 97 s, 7 inside
+                // the reach of one Wolverine
+                let step = com.is_some().then(|| {
+                    let mut guns: Vec<(Vec3, f32)> = heard.iter().map(|h| (h.0, h.1)).collect();
+                    for e in &foes {
+                        let r = self.def(e.def).map_or(0.0, |ed| self.world.reach(e.id, ed));
+                        if r <= d.range_ground || e.pos.d2(&o.pos) <= d.range_ground {
+                            return None;
+                        }
+                        guns.push((e.pos, r));
+                    }
+                    let more = d.speed * (2 * SLOW) as f32 / FPS;
+                    guns.iter_mut().for_each(|x| x.1 += more);
+                    let (w, h) = g.map_size();
+                    let half = (d.xsize.max(d.zsize) * 4) as f32;
+                    out_of_reach(o.pos, &guns, half, (w - half, h - half))
+                        .into_iter()
+                        .find(|p| !shot(p) && in_time(self.walk_own(d, o.pos, *p, 0.0) * d.speed, d.speed, t_die))
+                }).flatten();
                 let mut cands: Vec<(Vec3, (f32, f32))> = army
                     .iter()
                     .chain(mates.iter().map(|m| &m.0))
@@ -9378,6 +9495,7 @@ impl Brain {
                     .filter(|p| !shot(p))
                     .map(|p| (*p, price(p, true)))
                     .chain(std::iter::once((off_at, price(&off_at, false))))
+                    .chain(step.map(|p| (p, price(&p, false))))
                     .chain(home_shot)
                     .collect();
                 let rank = |a: &(f32, f32), b: &(f32, f32)| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1));
@@ -9414,14 +9532,15 @@ impl Brain {
                 // worse (the vs103 turns above)
                 let last = g.last_sent_at(id);
                 let going = |at: i32| going_of(last, at);
-                let kept = self.leave_to.get(&id).copied().filter(|(k, at)| {
+                let kept = self.leave_to.get(&id).copied().filter(|(k, at, _)| {
                     (!shot(k) || best.is_some_and(|b| rank(&price(k, false), &b.1).is_le()))
                         && (going(*at)
                             || g.unit_orders(id).first().is_some_and(|q| {
                                 q.0 == crate::game::CMD_MOVE && q.1.len() >= 3 && Vec3 { x: q.1[0], y: q.1[1], z: q.1[2] }.d2(k) == 0.0
                             }))
-                }).map(|x| x.0);
-                let to = kept.unwrap_or(to);
+                });
+                let to = kept.map_or(to, |x| x.0);
+                steps = kept.map_or_else(|| step.is_some_and(|p| p.d2(&to) == 0.0), |x| x.2);
                 // a builder walking builds nothing (owner, 2026-12-08: "a walking builder is a dead investment" / "it
                 // doesnt produce anything while moving" / "they will just die running from a raid"): it leaves only when
                 // the walk saves it and saving it is worth the work the walk there and back gives up. One that dies on the
@@ -9502,7 +9621,9 @@ impl Brain {
                     // `1.2`, and died (owner's game 2026-12-19 on Comet Catcher, runs/owner1219: "you got your commander
                     // killed by a starlight just standing there"). Only what stays produces nothing or loses more than
                     // its work (above) is here, so a builder at work it pays to hold still holds it
-                    cover_why += &format!(" to_cover=1 t_go={t_go:.1}");
+                    // (a step out of reach is told as what it is, never as cover, also while the same walk is kept)
+                    let how = if steps { "step_out" } else { "to_cover" };
+                    cover_why += &format!(" {how}=1 t_go={t_go:.1}");
                     // - and the commander leaves a fight it wins only where the leave is the cheaper of the two: the
                     // fight's walk was refused against doing nothing, and the leave taken instead cost more by its own
                     // price. One Grunt #1127 it would kill in 2.2 s for 92 of its 2,180 hp was left at `walk=1393/147`
@@ -9721,7 +9842,7 @@ impl Brain {
             if what != "leave" {
                 left.push((id, None));
             } else if let Some(at) = at {
-                left.push((id, Some((to, at))));
+                left.push((id, Some((to, at, steps))));
             }
             if what == "fight" {
                 let best = foes
@@ -9983,8 +10104,11 @@ impl Brain {
             .filter_map(|h| Some((h.2, self.shot_gap(h.2)?)))
             .collect();
         for o in self.world.own.values_mut() {
-            o.hits.retain(|h| f - h.0 <= 2 * SLOW || gaps.get(&h.2).is_some_and(|w| f - h.0 < *w));
-            o.heard.retain(|h| f - h.0 <= 2 * SLOW);
+            let heard = &o.heard;
+            o.hits.retain(|h| {
+                f - h.0 <= 2 * SLOW || gaps.get(&h.2).copied().or_else(|| heard_gap(heard, h)).is_some_and(|w| f - h.0 < w)
+            });
+            o.heard.retain(|h| f - h.0 <= h.5.max(2 * SLOW));
         }
     }
 

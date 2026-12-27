@@ -7,6 +7,59 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a175 lost at 12:59; the commander steps out of the reach of a gun it can't answer
+
+**v1a175** (Hooked 1.1.1, 1v1, our Armada against Cortex, code 987b985): lost at 12:59. Killed 1,787 metal, lost 4,192, the
+Commander 2,700 of it. Page: [v1a175](docs/spectator/v1a175.md).
+
+Metal put in, ours / theirs: 3:00 1,677 / 1,701; 5:00 2,600 / 2,494; 8:00 4,150 / 4,086; 12:00 4,900 / 6,906. By 12:00 we
+had put 2,253 into fighters and lost all of it, 0 into towers (they 860), 100 into extractors (they 300). Extractors at 9:00:
+1, against 4.0 for the same-map winners (3 games).
+
+Causes, costliest first:
+
+1. **The Commander stood still while one Wolverine shot it from 76% to nothing** (f=21420-23200), 703 from it with its reach
+   710. The way straight off was found and was cheap (f=21825: price 892, no fire), but the branch that lets it leave takes
+   cover only, and that point was not cover. Beside it: a shell heard was read over one second, not over the gun's 7.1 s
+   reload (135-312 a second read, about 33 true), and forgotten after that second; and the point off was a walk of 400-500
+   elmos where 10 would have done. **Fixed in this step**, below.
+2. No lab after 9:32: every lab priced below nothing while the store filled from 19 to full. Open.
+3. All 13 fighters died one at a time, 2,115 metal; several at Guards we knew. Open.
+4. Three Construction Hovercraft (600 metal) died to one known Guard. Their walk was priced along a course to the south that
+   goes round it, and they drove straight east past it. Over four Hooked games 22 of 58 walks left their priced course by
+   more than 200 elmos (an upper limit: a later order counts too). Open.
+5. No tower all game; the base fell 9:03-9:33. Open.
+
+**The fix** (`out_of_reach`, `heard_gap`, `Own::heard` in econ.rs, mod.rs, world.rs):
+
+- A shot heard keeps its weapon's reload, stands for the gun's fire at that rate and is remembered that long.
+- The commander, when every gun on it outranges it from beyond its own reach, also weighs the nearest place out of all their
+  reaches. The spot passes the same tests as cover: reached alive, under less fire than its health.
+- A foe within its own reach, or one that doesn't outrange it, gives no step: raiders at the base are stood against as before.
+
+Replayed over the recorded games (`decide`, the commander's looks, new / as played):
+
+| game | step out | to cover | stay |
+|---|---|---|---|
+| v1a175 | 35 / 0 | 2 / 2 | 53 / 56 |
+| v1a171 | 12 / 0 | 64 / 78 | 98 / 140 |
+| v1a170 | 10 / 0 | 2 / 13 | 36 / 48 |
+| v1a168 | 3 / 0 | 14 / 18 | 65 / 64 |
+
+In v1a175 the first step comes at f=21480, to (724,433), 38 elmos, 1.0 s. A replay shows the order, not its outcome: the
+recorded Commander does not move. The step also meets the rule that none runs from foes except to cover. It is logged as
+`step_out=1`, never as cover, and **the `flee` gate counts it as a failure**; the gate is unchanged until the owner decides.
+Tests: `out_of_reach_tests` (3 passed) and `fire_rate_tests` (2 passed). They ask new functions, so they could not be seen
+failing on the old code. Not run: the full tests, `gate.py`, `perf_check`. Not covered: a gun as fast as the commander can
+follow it, and builders other than the commander don't step.
+
+**The estimate of their unseen army** (987b985, first real game): 40 of 41 estimates within half to twice the truth, median
+0.82 of it, a little lower than the old way's 0.84. No harm seen, no gain shown.
+
+**Joins, bystanders: measured, not changed.** Which foes beside a target join its fight, over v1a163-166 and v1a169 (right /
+false / missed): now 12,326 / 1,981 / 5,071; moved on by their speed 14,358 / 6,759 / 3,039; those near the target 11,712 /
+4,493 / 5,685. Neither is clearly better, and neither catches the case that asked for it (v1a174 f=18810).
+
 ## 2026-12-27: v1a174 won at 19:23; what we met of their army is no longer forgotten
 
 **v1a174 (Hooked 1.1.1, 1v1, Legion v Cortex, code d1b2d9d): won at 19:23**, killed/lost 6,635/5,150 metal: the third win

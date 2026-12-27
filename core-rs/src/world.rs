@@ -74,7 +74,8 @@ pub struct Own {
     /// it stood until dead (owner's games 2026-12-06: armcom #22185, legcom #30774, corcom #26370, `foes=0 dps_in=300-573`).
     /// The last is the shooter itself, at its weapon's reach along the shot (a unit sent at a target stops once it is in
     /// range, `CMobileCAI`): the walk off it is read from there (`Brain::safety`)
-    pub heard: Vec<(i32, Vec3, f32, f32, Vec3)>,
+    /// - and last the frames between two shots of that weapon: how long the shot stands for the gun's fire (`fire_rate`)
+    pub heard: Vec<(i32, Vec3, f32, f32, Vec3, i32)>,
     /// cloaked by our order (BAR's personal cloak), paid in energy each second it stays on
     pub cloaked: bool,
     /// the share of it captured by the enemy when last read
