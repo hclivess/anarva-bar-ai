@@ -19,15 +19,20 @@ Measured only, no code changed. Angel Crossing 4v4, v1a194 to v1a197 (v1a198 whe
   until nothing comes 21.8%, held while it pays 20.6%.
 - **Plain reactions stand beside more:** where most was razed in the last 20 s 44.8%, where enemy fighters stand near our
   standing buildings 52.9%, the most any rule could reach 73.8%.
-- **What a team's army did 5 to 30 s before a building fell** (by metal, v1a194 to v1a197): own building: no look 23%, other
-  stance 29%, stood there 14%, stand priced as lost 15%, another place paid more 16%. An ally's: **no look 56%**, stood there 6%,
+- **What a team's army did 5 to 30 s before a building fell** (by metal, v1a194 to v1a197): own building: no army line 23%, other
+  stance 29%, stood there 14%, stand priced as lost 15%, another place paid more 16%. An ally's: **no army line 56%**, stood there 6%,
   another paid more 13%.
 - **Could it have been answered?** v1a194 to v1a198, at razings with enemy ground fighters there: we outweighed them there 26% of
   the time, the owner's army alone within 60 s 40%, **all four armies together 77%** (v1a196 34%, the others 75 to 98%).
 - **Limits:** the foes' places are the true ones, not what we saw; "beside" is not "saved"; a recorded enemy doesn't answer; 60 s of
-  walk is straight distance over 1.3; metal stands for strength. "No look" also counts armies with no fighters left (v1a196 T2 from
-  9:30, T0 from 22:46), so it is not all a fault of deciding.
-- **Next:** find why armies with fighters make no look (v1a198 T2: 26 fighters, 310 s from 22:52), then one answer by all four.
+  walk is straight distance over 1.3; metal stands for strength. "No army line" also counts armies with no fighters left (v1a196 T2 from
+  9:30, T0 from 22:46).
+- **"No army line" is not "no decision"** (first written here as "no look", which was wrong). The run starts (`[ANV-WHOLE]`), then
+  posts take the fighters one enemy at a time until none is left, and the loop ends at `alive.is_empty()` before `[ANV-ARMY]` is
+  written. Starts without that line: v1a198 T2 110 of 201, T0 79 of 154, T1 60 of 152, T3 5 of 150. By metal in `[ANV-SENT]`, posts
+  hold 64 to 71%, hunts 16 to 19%, intercepts 4 to 17% (v1a194, 195, 197, 198).
+- **Next:** one answer by all four to a group at our side's buildings, in place of posts handed out one enemy at a time. And
+  `[ANV-ARMY]` or a line in its place is written when the posts took everybody, so the gap is seen.
 
 ## 2026-12-27: a site on a ledge in a cliff is walked to round the cliff
 
