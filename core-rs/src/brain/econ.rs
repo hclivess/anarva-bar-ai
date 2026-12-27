@@ -4516,26 +4516,27 @@ impl Brain {
         trips_in(gains, left)
     }
 
-    /// What a constructor risks by going to `pos` to mend a fighter for `secs` seconds, `walk` seconds away, for a repair
-    /// worth `value`: as a job's way is charged (`jobs_of`): their army on the road, the ground our builders died on, and
-    /// their guns' fire on the way and there. A fighter is hurt where they shoot, so this is what keeps a constructor
-    /// home; `help_risk` charges only the commander
-    fn mend_risk(&self, g: &Game, eco: &Eco, bid: i32, pos: Vec3, (walk, secs): (f32, f32), value: f32) -> f32 {
+    /// What a constructor risks by going to `pos` to mend a unit of ours for `secs` seconds, `walk` seconds away, for a
+    /// repair worth `value`, and its chance to die: as a job's way is charged (`jobs_of`): their army on the road, the ground
+    /// our builders died on, and their guns' fire on the way and there. What is hurt was shot where it stands, a building
+    /// as much as a fighter, so this is what keeps a constructor home; `help_risk` charges only the commander
+    fn mend_risk(&self, g: &Game, eco: &Eco, bid: i32, pos: Vec3, (walk, secs): (f32, f32), value: f32) -> (f32, f32) {
         let Some((o, b)) = self.world.own.get(&bid).and_then(|o| self.def(o.def).map(|b| (o, b))) else {
-            return 0.0;
+            return (0.0, 0.0);
         };
         if b.commander || !b.mobile {
-            return 0.0;
+            return (0.0, 0.0);
         }
         let stake = self.at_stake(g, eco, b);
         let mut movers = self.way_foes(b);
         if b.flies {
             movers.retain(|f| f.4 > 0.0);
         }
-        let met = way_loss(self.way_met(g, b, o.hp, (o.pos, pos), secs, &movers), stake, value);
+        let met = self.way_met(g, b, o.hp, (o.pos, pos), secs, &movers);
         let died = self.way_deaths[b.flies as usize].dies(self.out_of(&o.pos), self.out_of(&pos), walk);
         let w = self.route_fire(g, b, o.pos, pos);
-        met + way_loss(died, stake, value) + fire_loss(w.1 + secs * w.3, o.hp, stake, value)
+        let risk = way_loss(met + died, stake, value) + fire_loss(w.1 + secs * w.3, o.hp, stake, value);
+        (risk, (risk / way_loss(1.0, stake, value).max(f32::EPSILON)).min(1.0))
     }
 
     /// What sending the builder `bid` to help at `pos` for `busy` seconds risks: 0 for all but the commander, whose death
@@ -17049,7 +17050,7 @@ impl Brain {
         }
         cands.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
         // the engine's path asked only while a bound can still beat the best rate found
-        let mut best: Option<(f32, i32, f32, f32, f32)> = None;
+        let mut best: Option<(f32, i32, f32, f32, f32, f32)> = None;
         for (bound, h, worth, secs, hpos, reach) in cands {
             if best.is_some_and(|b| bound <= b.0) {
                 break;
@@ -17064,7 +17065,6 @@ impl Brain {
                 continue;
             }
             // - and the seconds the longer walk leaves of a fighter under way
-            let fighter = self.army.has(h);
             let hv = self.world.own.get(&h).map_or(0.0, |q| q.vel.x.hypot(q.vel.z) * FPS);
             let Some((worth, secs)) = mend_there(worth, secs, walk, reach / hv.max(f32::EPSILON)) else { continue };
             // what the others of ours on it give back is not this one's: what they mend before it is there, and their share
@@ -17084,21 +17084,23 @@ impl Brain {
             // the commander's walk there is charged as its builds are (`help_risk`): a repair of #5053 by their base was
             // taken for its health alone on the way to the death at 28:23 (sim vw4)
             let worth = worth - self.help_risk(g, eco, bid, hpos, secs) / eco.p_m.max(f32::EPSILON);
-            // - and any builder's walk to a fighter, which stands where they shoot
-            let worth = if fighter && worth > 0.0 {
-                worth - self.mend_risk(g, eco, bid, hpos, (walk, secs), worth * eco.p_m) / eco.p_m.max(f32::EPSILON)
-            } else {
-                worth
-            };
+            if worth <= 0.0 {
+                continue;
+            }
+            // - and any builder's walk to what they shot at, a building as much as a fighter. Charged for fighters only, 1
+            // builder died in 168 repairs of fighters and 52 in 394 of anything else, 12,555 metal (v1a164, v1a165): a
+            // Construction Vehicle walked 54 s for 45 metal's worth of an extractor's health
+            let (risk, dies) = self.mend_risk(g, eco, bid, hpos, (walk, secs), worth * eco.p_m);
+            let worth = worth - risk / eco.p_m.max(f32::EPSILON);
             if worth <= 0.0 {
                 continue;
             }
             let rate = worth / (walk + secs).max(f32::EPSILON);
             if best.is_none_or(|b| rate > b.0) {
-                best = Some((rate, h, worth, secs, walk));
+                best = Some((rate, h, worth, secs, walk, dies));
             }
         }
-        let Some((rate, h, worth, secs, walk)) = best else {
+        let Some((rate, h, worth, secs, walk, dies)) = best else {
             return false;
         };
         // the health given back against a task another part holds the builder for (`take`)
@@ -17134,7 +17136,7 @@ impl Brain {
             o.spend = 0.0;
         }
         g.log(&format!(
-            "[ANV-REPAIR] f={} u={bid} {} {} #{h} {} worth={worth:.0} in {secs:.0} s + walk {walk:.0} s rate={rate:.2} hurt={}",
+            "[ANV-REPAIR] f={} u={bid} {} {} #{h} {} worth={worth:.0} in {secs:.0} s + walk {walk:.0} s dies={dies:.2} rate={rate:.2} hurt={}",
             g.frame,
             d.name,
             if under_fire { "guards" } else { "repairs" },

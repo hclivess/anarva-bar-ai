@@ -593,12 +593,13 @@ moved 16 or more, was hurt or got another order, and every death with its place 
 marks a killer known only by its weapon. What it can't see: what each side saw of the other, damage by one unit, shots that missed,
 orders queued behind the first, and which body, post or hunt a unit belongs to. "Near" is a straight distance: a fighter across a cliff counts as near.
 
-### `reclaim_close.py`: how many builders were told to die at a wreck, and how many did
+### `reclaim_close.py`: how many builders were told to die at a wreck or a repair, and how many did
 
 `python -I tools/reclaim_close.py runs/<run>`: every reclaim picked (`[ANV-RECLAIM]`, `dies=`), by the chance told that its
 builder dies before it is done, against the deaths in the harness's own record (`live_track.txt`). A job is over by the
 builder's next pick, its death or its time, and is charged only the danger of the seconds it lasted. Only games from v1a166 on
-log `dies=`, and only those from v1a163 on have the record. In `overview.py`.
+log `dies=`, and only those from v1a163 on have the record. Repairs (`[ANV-REPAIR]`) are closed the same way, and those sent
+with no danger told are counted. In `overview.py`.
 
 ### `way_close.py`: how many builders were told to die on their way, and how many did
 

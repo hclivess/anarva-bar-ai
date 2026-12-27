@@ -128,7 +128,7 @@ def steps(run):
          "game needs its capture)", PY + [t("gone_close.py"), os.path.join("runs", run)], ROOT, None),
         ("watch", "what a person watching the map would notice: crowds, empty sides, starts, buildings lost with nobody near",
          PY + [t("watch.py"), run, "--no-pics"], ROOT, None),
-        ("reclaim_close", "how many builders were told to die at a wreck, and how many did",
+        ("reclaim_close", "how many builders were told to die at a wreck or a repair, and how many did",
          PY + [t("reclaim_close.py"), os.path.join("runs", run)], ROOT, None),
         ("way_close", "how many builders were told to die on their way, and how many did",
          PY + [t("way_close.py"), os.path.join("runs", run)], ROOT, None),

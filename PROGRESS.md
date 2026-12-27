@@ -7,6 +7,35 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: the danger of a repair is charged whatever is repaired, not only for fighters
+
+Not judged in a real game yet (paused by the owner). Not run: the full tests, `gate.py`, `perf_check`.
+
+- **The fault:** `repair_pick` charged a constructor's danger (`mend_risk`) only when it went to a fighter. A repair of a
+  building, or of another builder, was taken for the health alone. v1a164 and v1a165 together, constructors only:
+
+| repaired | jobs | builders died | their metal |
+|---|---|---|---|
+| fighters (charged) | 168 | 1 | 115 |
+| all else (not charged) | 394 | 52 | 12,555 |
+
+- **The fix:** the condition is gone, every repair is charged. The Commander was charged already (`help_risk`).
+- **Replayed, v1a165 to 36:00, teams 0 and 2,** with the deaths of the real game, against the version before:
+
+| repairs | jobs | builders died | their metal | health's worth |
+|---|---|---|---|---|
+| before | 55 | 15 | 3,590 | 7,564 |
+| of these kept | 23 | 1 | 145 | 2,968 |
+| of these dropped | 32 | 14 | 3,445 | 4,596 |
+
+- Told against died is too thin to judge: under .05 2 of 22, .05-.25 1 of 6, over .25 2 of 4.
+- **Limits:** a replay doesn't move the builders to the new orders. What a tower or an extractor would have been worth had
+  it stood through the repair is not in the repair's worth, before or now. More repairs weighed are more questions asked of the
+  engine, not counted yet.
+- **Still open:** most who died under a repair order (52 of 79) had been given a build, not a repair, as their last logged
+  pick. Which part sends them to repair is not looked into.
+- `tools/reclaim_close.py` closes repairs too and counts those sent with no danger told. Its new test fails on the old log form.
+
 ## 2026-12-27: a builder sent to a wreck is told its real chance of dying, and a dead one brings nothing in
 
 Not judged in a real game yet (real games are paused by the owner). Not run: the full tests, `gate.py`, `perf_check`.

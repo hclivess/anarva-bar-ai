@@ -1737,6 +1737,15 @@ class ReclaimClose(unittest.TestCase):
         self.assertEqual(js[0][2:4], (5.0, 0))
         self.assertAlmostEqual(rc.charged(js[0]), 0.3466, places=3)
 
+    def test_a_repair_sent_with_no_danger_told_is_counted(self):
+        """v1a165 #16570 walked 54 s to an extractor with no danger told, as 394 repairs in two games. The opposite: one
+        with its danger told is closed, and a guarded one lasts until its builder's death"""
+        import reclaim_close as rc
+        old = "x [ANV-REPAIR] f=13637 u=1 corcv repairs #28463 cormex worth=45 in 15 s + walk 54 s rate=0.65 hurt=2 @t2"
+        new = "x [ANV-REPAIR] f=0 u=2 corck guards #9 cormex worth=45 in 5 s + walk 5 s dies=0.20 rate=0.65 hurt=2 @t2"
+        self.assertEqual(rc.untold([old, new]), 1)
+        self.assertEqual(rc.jobs([old, new], {2: 900}, mends=True), [(0.2, 10, 30.0, 1, 45)])
+
 
 class PublishedPictures(unittest.TestCase):
     """A picture other pages link to keeps its name: ca52d8c removed four on 2026-12-25 and broke the owner's profile page"""
