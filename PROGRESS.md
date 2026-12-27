@@ -7,6 +7,29 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a171, held to a walk that was never sent
+
+**v1a171 (Hooked 1.1.1, 1v1, Legion v Cortex): lost at 19:49**, killed/lost 2,255/10,167 metal, the longest of the four Hooked
+games. Page: [v1a171](docs/spectator/v1a171.md). By cost:
+1. Eight Decurions (2,400 metal) died to their Commander, most sent one at a time: the army's defend post near (1352,1009) lies on
+   its road, and `[ANV-AIM]` turns a tank on it with `threat=0`. The hunts refused that fight. **Open.**
+2. The join at f=29985 forecast a loss of 163; that minute cost 1,910 with both labs. **Open.**
+3. Our Commander left our only lab's frame (71%) because of one Grunt it beat, f=32625 (`taken=720` of 3,700 hp). **Fixed below.**
+4. Income 2-4 until 6:00 against the winners' 7-11; 1-2 extractors all game; 3:02-7:52 on one Radar Tower. **Open.** No tower. **Open.**
+
+**The leave from a won fight.** Not the prices, as first supposed: every term said fight. The vote against it was `walking_out`, a
+walk to cover of f=30915. That walk was refused by the 10-second hold (`army_move` returned false, unread) and still recorded in
+`leave_to`, which only the unit's idle clears; 57 s later it still forbade turning back. Now a refused walk is not recorded
+(`unsent` in the log), and a walk ends with the next order sent to the unit (`walk_stands`). Replayed on v1a171's tape: `fight` at
+f=32625; the Commander's `leave` lines over the game 58, `stay` 95 (77a5406's D-gun build without its risk fix: 73 and 138).
+
+**Their only Commander is finished** (`finishes`): in v1a167 at 12:34-12:44 theirs fell from 95% to 7% health within 250 of ours,
+which stood without an order and died. Replayed, ours goes for it at f=22590 and f=22635-22710. A replay can't show that the kill
+lands.
+
+Checked: both new tests (the functions are new, so not seen failing on the old code), the comment gate, replays of v1a167, 168, 170
+and 171. Not run: the full tests, `gate.py`, `perf_check`.
+
 ## 2026-12-27: v1a170, the commander shot its own lab and then stood idle for eight minutes
 
 **v1a170 (Hooked 1.1.1, 1v1, Cortex v Armada): lost at 14:37**, killed/lost 2,116/3,497 metal. Page: [v1a170](docs/spectator/v1a170.md).

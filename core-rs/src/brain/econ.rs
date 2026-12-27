@@ -8339,6 +8339,11 @@ impl Brain {
         // cloak: who leaves under it this tick; the rest that wear it stop paying for it
         let mut hide: Vec<i32> = Vec::new();
         let mut left: Vec<(i32, Option<(Vec3, i32)>)> = Vec::new();
+        // a walk out another order has replaced is over: kept until the unit's next idle, it outlived its walk, and the
+        // commander was held to a walk of 57 s before, one never even sent: it left a lab's frame, and one Grunt
+        // it beat (`taken=720` of 3700 hp), for cover 42 s off, and the frame rotted away (v1a171 f=30915, f=32625, the
+        // game lost at 19:49)
+        self.leave_to.retain(|u, l| walk_stands(g.last_sent_at(*u), l.1));
         // a leave sent at `at` is on its way while it is the last order sent to the unit and younger than the slowest
         // arrival measured (none measured: not known to be on its way)
         let (delay, frame) = (self.order_delay, g.frame);
@@ -9073,6 +9078,43 @@ impl Brain {
                 .map(|e| e.pos)
                 .or(near)
                 .unwrap_or(o.pos);
+            // the kill that ends the game: their only commander, in sight, dead by our weapons before we are (`finishes`)
+            let finish = if d.commander && ends && self.their_n == 1 {
+                self.world
+                    .enemies
+                    .values()
+                    .filter(|e| e.los)
+                    .filter_map(|e| self.def(e.def).filter(|ed| ed.commander).map(|ed| (e, ed)))
+                    .find(|(e, ed)| {
+                        let dist = e.pos.d2(&o.pos);
+                        // where we stand once it is in our reach, and all of theirs that reach us there
+                        let k = ((dist - d.range_ground) / dist.max(f32::EPSILON)).max(0.0);
+                        let meet = Vec3::new(
+                            o.pos.x + (e.pos.x - o.pos.x) * k,
+                            o.pos.y,
+                            o.pos.z + (e.pos.z - o.pos.z) * k,
+                        );
+                        let there: f32 = self
+                            .world
+                            .enemies
+                            .values()
+                            .filter(|q| q.los || q.radar || q.pos.d2(&o.pos) <= d.los)
+                            .filter_map(|q| self.def(q.def).map(|qd| (q, qd)))
+                            .filter(|(q, qd)| q.pos.d2(&meet) <= self.world.reach(q.id, qd))
+                            .map(|(_, qd)| self.defs.dps(qd, d))
+                            .sum();
+                        // its speed away from us, elmos a second (the engine's velocity is a frame's)
+                        let away = ((e.pos.x - o.pos.x) * e.vel.x + (e.pos.z - o.pos.z) * e.vel.z)
+                            / dist.max(f32::EPSILON)
+                            * FPS;
+                        let ours = self.defs.dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0);
+                        let secs = self.world.enemy_hp(e, ed) / ours.max(f32::EPSILON);
+                        finishes(dist - d.range_ground, away, d.speed, secs, hp / dps_in.max(there).max(f32::EPSILON))
+                    })
+                    .map(|(e, _)| (e.id, e.pos))
+            } else {
+                None
+            };
             let (what, to) = if can_fight && pays {
                 ("fight", target)
             } else {
@@ -9483,6 +9525,12 @@ impl Brain {
                     ("stay", o.pos)
                 }
             };
+            // - and a stand it does not win is no reason to let their commander go: its death ends the game, whatever else
+            // still fires on us. Ours stood without an order from f=22380 to its death at f=22935 while theirs, 41 to 256
+            // off, went from 58% to 7% of its health and walked away (v1a167, lost at 12:45). Only a stay turns to it: a
+            // walk to cover it survives is kept
+            let finish = finish.filter(|_| what == "stay" && !can_fight);
+            let (what, to) = finish.map_or((what, to), |(_, p)| ("fight", p));
             if what == "stay" {
                 if g.frame - o.job_frame >= SLOW {
                     g.log(&format!(
@@ -9624,6 +9672,7 @@ impl Brain {
             // walk to it sent at 11460 (sim idle23, the idle stop at 6:23)
             if what == "fight"
                 && (!matches!(o.job, Job::Fight(_)) || self.rescue.contains_key(&id))
+                && finish.is_none()
                 && !g.order_room(id, crate::game::ORDER_PACE)
             {
                 continue;
@@ -9638,6 +9687,9 @@ impl Brain {
                 (d.value(self.defs.e_per_m) + o.task_v, f32::INFINITY)
             } else if o.by == "safe" {
                 (o.task_v, f32::INFINITY)
+            } else if finish.is_some() {
+                // the game is won by it and lost without it: it beats what the task carries as a walk out does
+                (d.value(self.defs.e_per_m) + o.task_v, f32::INFINITY)
             } else {
                 let secs = rescue_secs(self.walk_own(d, o.pos, to, d.range_ground), t_kill);
                 let stake = if outranging.is_empty() { 0.0 } else { self.at_stake(g, &eco, d) };
@@ -9656,11 +9708,21 @@ impl Brain {
             if let Some(p) = mex {
                 self.leave_claim.insert(id, p);
             }
-            let at = if on { was.unwrap_or(g.frame) } else {
-                self.army_move(g, id, to, "safe");
-                g.frame
+            // the frame its walk was sent; none where the order it has stands its 10 s and the walk was refused (`army_go`):
+            // that is no walk, and one it was on before stands. Kept as if sent, a walk refused at f=30915 (its last order
+            // of f=30452 still standing) held the commander to it 57 s later (v1a171, `leave_to` above)
+            let at = if on {
+                Some(was.or(g.last_sent_at(id)).unwrap_or(g.frame))
+            } else if self.army_move(g, id, to, "safe") {
+                Some(g.last_sent_at(id).unwrap_or(g.frame))
+            } else {
+                None
             };
-            left.push((id, (what == "leave").then_some((to, at))));
+            if what != "leave" {
+                left.push((id, None));
+            } else if let Some(at) = at {
+                left.push((id, Some((to, at))));
+            }
             if what == "fight" {
                 let best = foes
                     .iter()
@@ -9669,6 +9731,7 @@ impl Brain {
                     .map(|(e, ed)| (e.id, self.defs.dps(ed, d) * self.defs.dps(d, ed) / ed.health.max(f32::EPSILON)))
                     .max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0)))
                     .map(|x| x.0);
+                let best = finish.map(|x| x.0).or(best);
                 // the foe already in reach of where it stands asks for no walk (`army_move`: the same ground), and the fight
                 // was taken with no order given: it attacks the foe itself. The commander stood so with a Gator #2366 296
                 // off, inside its own 300 (sim vf12 f=19380-19410, the idle stop at 10:48)
@@ -9696,8 +9759,9 @@ impl Brain {
                 .and_then(|o| self.frame_left(o, d))
                 .map_or("-".to_string(), |f| format!("{f:.1}"));
             g.log(&format!(
-                "[ANV-SAFE] f={} {} #{} {} at ({:.0},{:.0}) to ({:.0},{:.0}) hp={hp:.0} dps_in={dps_in:.0} t_die={t_die:.1} fire_at={fire_at:.1} t_kill={t_kill:.1} taken={taken:.0} fin={fin} e_free={:.0} dps={my_dps:.0} foes={} [{}] line=[{line_why} ]{cover_why}",
-                g.frame, d.name, id, what, pos.x, pos.z, to.x, to.z, self.defs.e_ours, foes.len(), names.join(" ")
+                "[ANV-SAFE] f={} {} #{} {} at ({:.0},{:.0}) to ({:.0},{:.0}) hp={hp:.0} dps_in={dps_in:.0} t_die={t_die:.1} fire_at={fire_at:.1} t_kill={t_kill:.1} taken={taken:.0} fin={fin} e_free={:.0} dps={my_dps:.0} foes={} [{}] line=[{line_why} ]{cover_why}{}",
+                g.frame, d.name, id, what, pos.x, pos.z, to.x, to.z, self.defs.e_ours, foes.len(), names.join(" "),
+                finish.map_or(String::new(), |(q, _)| format!(" finish=#{q}")) + if at.is_none() { " unsent" } else { "" }
             ));
             if what == "fight" {
                 self.engaged.insert(id, took);
@@ -17820,6 +17884,54 @@ fn lab_first(under_way: Option<f32>, secs: f32, gap: f32, since: f32) -> (f32, f
             let wait = (gap - since).max(0.0);
             (wait, wait + secs)
         }
+    }
+}
+
+/// Whether a foe is dead before we are: the walk till it is in our reach (`gap` elmos off, it moving `away` from us at that
+/// speed, we at `speed`), then `secs` of our fire, within the `t_die` we have left. One in reach that outruns us must die
+/// before it is out again. v1a167 f=22605: their commander at 19% of its health, 185 off, 4.4 s left to ours
+fn finishes(gap: f32, away: f32, speed: f32, secs: f32, t_die: f32) -> bool {
+    let closing = speed - away;
+    let walk = if gap <= 0.0 { 0.0 } else if closing > 0.0 { gap / closing } else { return false };
+    let held = if closing < 0.0 { gap / closing } else { f32::INFINITY };
+    secs <= held && walk + secs < t_die
+}
+
+#[cfg(test)]
+mod finish_tests {
+    use super::finishes;
+
+    /// v1a167: theirs in our reach with 1.4 s to live is finished though the fight as a whole is lost, and so one just out
+    /// of reach we close on. The opposite: one at full health, one as fast as we are and out of reach, one that is out of
+    /// reach before it is dead, one we'd reach dead
+    #[test]
+    fn their_commander_is_finished_where_it_dies_first() {
+        assert!(finishes(185.0 - 300.0, 20.0, 37.0, 3.7, 4.4));
+        assert!(finishes(30.0, 7.0, 37.0, 1.4, 2.6));
+        assert!(!finishes(185.0 - 300.0, 0.0, 37.0, 19.8, 4.4));
+        assert!(!finishes(31.0, 37.0, 37.0, 1.4, 2.6));
+        assert!(!finishes(-10.0, 60.0, 37.0, 1.4, 2.6));
+        assert!(!finishes(90.0, 0.0, 37.0, 1.4, 2.6));
+    }
+}
+
+/// Whether a walk to cover sent at `at` is still the unit's walk: nothing was sent to it since (`last`, the frame of the
+/// last order sent to it)
+fn walk_stands(last: Option<i32>, at: i32) -> bool {
+    last.is_none_or(|l| l <= at)
+}
+
+#[cfg(test)]
+mod walk_stands_tests {
+    use super::walk_stands;
+
+    /// A walk sent at f=30915 is over once the commander is sent elsewhere. The opposite: a walk nothing has
+    /// replaced stands however long it takes (the gate tape in memory, f=52605: twelve turns in a minute without it)
+    #[test]
+    fn a_walk_ends_with_the_next_order() {
+        assert!(!walk_stands(Some(31000), 30915));
+        assert!(walk_stands(Some(30915), 30915));
+        assert!(walk_stands(None, 30915));
     }
 }
 

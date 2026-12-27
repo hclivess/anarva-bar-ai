@@ -169,11 +169,14 @@ An extractor job carries its own terms ([builders.md](builders.md)); for the com
 
 ## In a fight (safety)
 
-Safety ([safety-retreat.md](safety-retreat.md)) has two terms for the commander alone:
+Safety ([safety-retreat.md](safety-retreat.md)) has three terms for the commander alone:
 
 - **A fight nothing needs must pay its hp** (econ.rs:3677-3690). With nothing of ours under fire, the fight is the
   commander's own choice: taken only if what it kills, at pM, is worth more than `min(taken / hp, 1) x stake` (rs246
   f=21060-22399: `taken=1630` of 2931 for one tower in their half read as won, and it walked on at 1410 hp to die).
+- **It finishes their only commander.** Where a stand would give no order in a fight it loses, it goes for their only
+  commander if that one is in sight and dies by our weapons before ours does, the walk into reach included (`finishes`;
+  v1a167: theirs walked off at 7% health while ours stood without an order until dead). **Log:** `finish=#id`.
 - **It leaves home-ward** (econ.rs:3875-3932). Every cover (each army member, home, the point straight off the foes, and
   home under fire as no cover) is priced `min(fire on the walk / hp, 1) x stake + com_risk along the path`, and the
   cheapest is taken (rs246 f=20430: with raiders at our base the only leave left was straight off them, into their half;
