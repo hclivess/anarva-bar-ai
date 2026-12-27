@@ -775,6 +775,17 @@ It is sent only when one of ours is in it and it saves more than it loses. The c
 the ally decides whether its unit answers (`answers`). A refused one isn't asked again within a round (`post_no`). Shown by v1a160:
 652 of 1,352 refused posts were ones all four teams together would have won. `[ANV-TEAM] joint post`.
 
+## A raider is answered by one force
+
+`Brain::hunt` chooses a raider's hunters from one list, nearest first: our free fighters, ours at posts, and our allies' that are
+free, on this raider already or posted against its group (`team::answers_to`). The fewest that win are found on that list, and the
+set has one of ours in it (`with_ours`); one that is all allies' is led by the ally nearest to the raider. Where theirs come first,
+we answer with ours alone when those win.
+- A fighter at a post against the same group costs the hunt nothing: that raider is what it was posted for. One at another post
+  costs what that post was sent to save, once a post (`posts_left`), so a lone scout empties none.
+- Until 2026-12-27 posted fighters were left out and allies asked only after no set of ours won, then not again for 10 s. In v1a195
+  that left 45 of 63 raiders for want of a free fighter, 49 of 75 in v1a194 (2:00 to 10:00); their price refused 0 and 2.
+
 ## What a hunt costs the army at home
 
 `Brain::hunt` refuses a raider when what stopping it saves is less than the hunt's fight and the hunters' time away (`away=`).

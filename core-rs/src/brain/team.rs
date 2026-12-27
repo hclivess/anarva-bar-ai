@@ -593,14 +593,21 @@ pub fn calls_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
 }
 
 /// What a fighter told to our allies is bound to, the last value of its row: nothing, a post of its own team, or (from 0)
-/// the raider of a joint hunt. A hunt may call one at a post as before; the line counts on none that is bound (`comes_free`)
+/// the raider of a joint hunt. A hunt may call one at a post against its own group (`answers_to`); the line counts on none that is bound (`comes_free`)
 const FREE_OF_ALL: i32 = -1;
 /// See `FREE_OF_ALL`
 const AT_A_POST: i32 = -2;
 
-/// The last value of a fighter's row (`FREE_OF_ALL`): the raider of the joint hunt it is on, else whether it holds a post
-fn bound_to(raider: Option<i32>, posted: bool) -> i32 {
-    raider.unwrap_or(if posted { AT_A_POST } else { FREE_OF_ALL })
+/// The last value of a fighter's row (`FREE_OF_ALL`): the raider of the joint hunt it is on, else the raider its post is
+/// against, counted down from `AT_A_POST`
+fn bound_to(raider: Option<i32>, post: Option<i32>) -> i32 {
+    raider.unwrap_or(post.map_or(FREE_OF_ALL, |e| AT_A_POST - e))
+}
+
+/// Whether an ally's fighter so bound answers a group that holds the raiders `group` says: one free, on a hunt of it or
+/// posted against it. One at another post is its own team's to weigh, who knows what that post saves
+pub fn answers_to(on: i32, group: impl Fn(i32) -> bool) -> bool {
+    on == FREE_OF_ALL || group(if on <= AT_A_POST { AT_A_POST - on } else { on })
 }
 
 /// Whether an ally's fighter so bound can be counted on to come to a stretch of the line: only one in its team's body is
@@ -1464,7 +1471,7 @@ impl Brain {
         let a = &self.army;
         let free = a.members.iter().filter(|u| !a.away(u) || a.joined.contains_key(u)).filter_map(|u| self.world.own.get(u));
         let free = free.flat_map(|o| {
-            let on = bound_to(a.joined.get(&o.id).copied(), a.post_rid.contains_key(&o.id));
+            let on = bound_to(a.joined.get(&o.id).copied(), a.post_rid.get(&o.id).map(|p| p.0));
             [o.id as f64, o.def as f64, o.pos.x as f64, o.pos.z as f64, on as f64]
         });
         FREE.with(|r| tell_rows(r, ally, team, frame, free.collect()));
@@ -1739,12 +1746,17 @@ mod team_tests {
     }
 
     /// v1a147: a fighter at a post or on a joint hunt is not counted on to come to the line, one in the body is. A hunt may
-    /// still call the one at its post: it takes any row under 0, or its own raider's
+    /// still call the one posted against the group it answers (`answers_to`)
     #[test]
     fn the_line_counts_only_on_free_allies() {
-        assert!(comes_free(bound_to(None, false)));
-        assert!(!comes_free(bound_to(None, true)) && bound_to(None, true) < 0);
-        assert!(!comes_free(bound_to(Some(7), false)) && bound_to(Some(7), true) == 7);
+        assert!(comes_free(bound_to(None, None)));
+        assert!(!comes_free(bound_to(None, Some(0))) && !comes_free(bound_to(None, Some(7))));
+        assert!(!comes_free(bound_to(Some(7), None)) && bound_to(Some(7), Some(9)) == 7);
+        // the group's raiders are 7 and 9: who is free, hunts it or is posted against it answers, no other does
+        let group = |e: i32| e == 7 || e == 9;
+        assert!(answers_to(bound_to(None, None), group) && answers_to(bound_to(Some(7), None), group));
+        assert!(answers_to(bound_to(None, Some(9)), group) && !answers_to(bound_to(None, Some(0)), group));
+        assert!(!answers_to(bound_to(Some(3), None), group));
     }
 
     /// v1a109's advanced lab: three allies wish for constructors, and an idle lab counts all of them

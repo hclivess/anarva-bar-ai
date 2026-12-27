@@ -7,6 +7,38 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: a raider is answered by our fighters and our allies' as one force; v1a195 lost at 25:44
+
+Owner: "you completely miss the concept of taking action all your behavior is probabilistic just like barb.. no planning no
+reactions no nothing. BAD", then "focus on 4v4 on angels crossing for now" and "you will probably need to amend some parts of your
+system" / "or rework them".
+
+**v1a195** (905596e, Angel Crossing 4v4, Armada v Cortex): LOST at 25:44; 61.0k metal lost, 22.0k killed; 25 constructors dead by
+10:00 (v1a194 20, v1a193 8). From the spectator's report (`docs/spectator/v1a195.md`), its faults by size, not checked again: bases
+razed one at a time beside allies' idle armies (~17.6k), four Commanders (10.8k), raids by one to three units (8.9k), Blitzes fed in
+small lots (8.9k lost, 2.1k killed), 50 constructors (8.9k).
+
+**Why raiders stay on our side** (2:00 to 10:00):
+- Of 56 enemy groups on our side in v1a192 to v1a195, 44 had more than 1.5x their metal of ours within 25 s; more than their metal
+  came within 800 of 26. Of the four of 150-500 metal in v1a195 one was met, and none of their units died.
+- The log's own reasons, by raider: `no free` 45 of 63 in v1a195 and 49 of 75 in v1a194, `no win` with the few that were free 13 and
+  16, the price 0 and 2. Our fighters stood at posts or on other small hunts.
+- Of 143 hunts to 8:00 (v1a194, v1a195), 39 met over twice their own metal and lost 38 of 63 hunters, though told to win by 1.15 at
+  the median. No other way of counting the pack predicts it better (chains and rings of 1,000 to 2,000: within half to twice in 0.34
+  to 0.46 of hunts, now 0.39): disproved as the cure.
+
+**Changed:** hunters are chosen from one list of our free, our posted and our allies' fighters (`army.md`, *A raider is answered by
+one force*). Deleted: the joint hunt as a second try, its 10 s wait (`joint_no`), `joint_fewest`.
+
+**Replayed to 10:00**, the four teams of each game, before and after: allied fighters called 126 to 384 (v1a194) and 103 to 127
+(v1a195); told strength over theirs at the median 1.21 to 1.35 and 1.52 to 1.75; `no free` lines 2,334 to 2,109 and 3,447 to 2,173;
+refused by price 592 to 1,079 and 462 to 1,690. A replay can't show who then wins: the old tapes don't tell whom an ally's post is
+against, and nothing moves by the new orders. v1a196 is the judge: constructors alive at 10:00, and groups on our side killed.
+
+Not yet done of what was promised: the group held until it is dead or our force is beaten is still ended by the old events
+(`hunt_stands`), and an ally's razed base is still worth less than our own empty front. Not run: the full tests, the gate,
+`perf_check`. Not compared: the questions asked.
+
 ## 2026-12-27: an old hunting rule deleted; a more fearful walk danger tried and dropped
 
 - **Deleted:** the check that the fighters left at home still beat their whole army before a hunt takes more (`holds` in
