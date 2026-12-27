@@ -7,6 +7,46 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: a hunt is held for the time it was told to take; a constructor's life is read where it is lived
+
+v1a197 (e628648; Angel Crossing 4v4, our four Legion v four Armada BARb hard_aggressive): **LOST at 22:49**. Our Commanders fell at
+11:55 T2, 13:04 T3, 14:58 T0, 22:41 T1. To 10:00 we made 39 constructors and lost 18 (theirs 28, none lost), and had 6,018 metal of
+fighters alive to their 10,288. The same sides in v1a192: 28:33. The defence chose an ally's front in 48 of 146 looks (v1a196's code:
+0 of 203), so the change of e628648 acts. One game.
+
+**Hunts were dropped before they arrived.** Any foe crossing our line anywhere opened every hunt older than ten seconds. In v1a194,
+v1a195 and v1a196 that opened 189 hunts, 169 of them before the time they were themselves told to take (median 21 to 47 s); most of
+their hunters then got nothing. Now news from elsewhere waits for that time (`hunt_stands`, `hunt_saw`). News in the hunt's own fight, a
+dead hunter, a raider gone home and the defence taking hunters for its posts end it as before. Replays of v1a196 and v1a197 to 10:00:
+76 hunts ended so before, 27 now. Test: `a_far_newcomer_waits_for_the_hunts_own_time`, seen failing on the old rule; the opposite
+cases (a raid in its fight, one far off once the time is over, a dead hunter) are held by the tests beside it.
+
+**A constructor's life was told far too long.** `Fates::life` took all the seconds ever worked no farther out over the deaths there,
+so every safe second at home made the front look safer. Against the true tracks of v1a189, 190 and 192 to 196 (deaths in the next 90 s,
+summed over a look every 30 s; the second figure is the log likelihood, higher is better):
+
+| minutes | true | told before | latest half of the deaths | rising danger (now) |
+|---|---|---|---|---|
+| ground 0-5 | 45 | 3 (-117) | 2 (-118) | 35 (-112) |
+| ground 5-10 | 244 | 30 (-262) | 52 (-238) | 188 (-36) |
+| ground 10-15 | 266 | 54 (-189) | 79 (-129) | 238 (17) |
+| ground 15-20 | 199 | 52 (-69) | 81 (0) | 148 (52) |
+| air 0-5 | 9 | 0 (-28) | 0 (-28) | 0 (-28) |
+| air 5-10 | 84 | 12 (-186) | 34 (-174) | 17 (-164) |
+| air 10-15 | 81 | 28 (-160) | 132 (-241) | 31 (-147) |
+| air 15-20 | 33 | 27 (-35) | 42 (-46) | 56 (-42) |
+
+Now each band of the way out has its own seconds and deaths, and danger never falls with the way out (`rising`). The walk's seconds are
+booked where it went, no longer at the job. Only the later deaths counted (tried): worse than this on the ground, overshoots in the air.
+**Still wrong:** aircraft are told 17 deaths where 84 came, and nothing before the first death; the cause (their fighters and
+anti-air near the way) is not in it. The table was made with straight ways home, not the jobs' own seconds. In the replays our labs
+chose fewer constructors between 5:00 and 10:00, fighters in most of their place; v1a196 T2's aircraft did not change there, but a
+replay reads the seconds as the old code booked them. Test: `a_home_job_is_not_priced_by_deaths_at_the_front`, failing on the old rule (136 s
+for 80 at the front).
+
+**v1a196's verdict on the reaction (f3e2027): it did not do what it was for.** Called allies came within 800 of the raider 3 times
+to 10:00 (spectator); the hunts dropped above are one shown cause. Not run: the full tests, gate.py, perf_check.
+
 ## 2026-12-27: an ally's razed base is worth what falls there next; v1a196 lost at 27:57
 
 **v1a196** (f3e2027, Angel Crossing 4v4, Cortex v Armada): LOST at 27:57. The joint reaction (the entry below) did not do what it was

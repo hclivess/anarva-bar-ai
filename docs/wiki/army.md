@@ -612,6 +612,8 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
   army frame (`army_parts`), not at the round 10 s on (sim seed_od54c_8: hunters walked past a dead Banisher into two
   Goliaths for 9 s, four Lunkheads lost; od62 over seeds 0-9: trade 0.73 against 0.65, Goliath kills of ours 360
   against 474).
+- **Held for its own time:** a foe that crosses our line elsewhere opens a hunt only when the time the hunt was told to take is
+  over, never under ten seconds (`hunt_stands`; v1a194-196: 169 of the 189 hunts opened so were still on their way).
 - **Weighed again** (news in its fight, `hunt_stands`): it has the first claim on its own hunters (`claimed`). Another
   raider takes them only if what came to its pack on our side since that hunt was weighed (`came_since`) is worth more
   than the pack they hunt, or if both stand in one fight (`one_fight`). Before, raiders went by the armed worth around

@@ -191,8 +191,9 @@ pub struct Army {
     /// when this changes, a hunter dies or its raider hits ours away from the meeting
     pub hunt_seen: BTreeSet<i32>,
     /// each hunted raider: when its hunt was last weighed, and the units of theirs that are no news to it: those then in
-    /// sight on our side, and those it was weighed against in full, seen or remembered (`counted`, `hunt_stands`)
-    pub hunt_saw: BTreeMap<i32, (i32, BTreeSet<i32>)>,
+    /// sight on our side, and those it was weighed against in full, seen or remembered (`counted`, `hunt_stands`), and the
+    /// seconds it was told to take
+    pub hunt_saw: BTreeMap<i32, (i32, BTreeSet<i32>, f32)>,
     /// the building of ours each hunter on a meeting guards there (unit -> building), until it is moved or the hunt ends
     pub hunt_guard: BTreeMap<i32, i32>,
     /// the raider each hunter's attack order names (`chase_unit`), until the hunter is moved or lost
@@ -3946,7 +3947,7 @@ impl Brain {
                 self.army.hunt.iter().filter(|(u, _)| !self.world.own.contains_key(u)).map(|(_, &e)| e).collect();
             on.into_iter()
                 .filter_map(|e| {
-                    let (Some((at, saw)), Some(x)) = (self.army.hunt_saw.get(&e), self.world.enemies.get(&e)) else {
+                    let (Some((at, saw, secs)), Some(x)) = (self.army.hunt_saw.get(&e), self.world.enemies.get(&e)) else {
                         return Some((e, "its raider is gone".to_string()));
                     };
                     // where its fight is: at the meeting, or where the raider is now
@@ -3967,7 +3968,7 @@ impl Brain {
                         })
                         .collect();
                     let gaps: Vec<(f32, f32)> = news.iter().map(|n| (n.0, n.1)).collect();
-                    if hunt_stands(f - at, &gaps, lost.contains(&e)) {
+                    if hunt_stands(f - at, *secs, &gaps, lost.contains(&e)) {
                         return None;
                     }
                     let met: Vec<bool> = news.iter().filter(|n| in_pack(n.0, n.1, 0.0) > 0.0).map(|n| n.2).collect();
@@ -4983,7 +4984,8 @@ impl Brain {
         }
         for (_, e) in &new {
             let met = against.get(e).into_iter().flatten();
-            self.army.hunt_saw.insert(*e, (f, seen_now.iter().chain(met).copied().collect()));
+            let secs = told.get(e).map_or(0.0, |t| t.secs);
+            self.army.hunt_saw.insert(*e, (f, seen_now.iter().chain(met).copied().collect(), secs));
         }
         // what goes to an ally's help, told once a raider: whom, with how many (`tools/help_close.py` closes it)
         for e in new.iter().map(|x| x.1).filter(|e| at_ally.contains(e) && !was.values().any(|w| w == e)).collect::<BTreeSet<i32>>() {
@@ -12465,12 +12467,15 @@ fn waits_for(us: &[Hunter], stand: f32) -> Option<(i32, Vec<i32>)> {
     Some((last, us.iter().filter(|x| x.id != last && x.left > 0.0 && x.secs <= stand).map(|x| x.id).collect()))
 }
 
-/// Whether a hunt under way stands as it was weighed. With nothing new to it, it does. News waits until the hunt is
-/// `REDECIDE_FRAMES` old (owner, 2026-12-11: "you are allowed to redecide every 10 seconds max"), unless it changes the
-/// hunt's own fight: one of its hunters died (`lost`), or a foe it was not weighed with is in the fight by the test it was weighed by (`in_pack`).
+/// Whether a hunt under way stands as it was weighed. With nothing new to it, it does. News waits until the time the
+/// hunt itself was told to take (`secs`) is over (`age`: frames since it was weighed; never sooner than `REDECIDE_FRAMES`, owner, 2026-12-11: "you are allowed to redecide every 10 seconds max"), unless it changes the hunt's own fight: one of
+/// its hunters died (`lost`), or a foe it was not weighed with is in the fight by the test it was weighed by (`in_pack`).
+/// Until 2026-12-27 any foe crossing our line anywhere opened every hunt older than ten seconds: of the 189 opened so in
+/// v1a194 to v1a196, 169 had not had the time they were told to need, and most hunters got nothing in their place. A
+/// larger raid elsewhere still gets its hunters: the defence takes them for its posts (`called off for the defence`)
 /// `news`: each such foe's distance to the fight, and how near it is in it
-fn hunt_stands(age: i32, news: &[(f32, f32)], lost: bool) -> bool {
-    !lost && (news.is_empty() || age < REDECIDE_FRAMES && news.iter().all(|&(d, near)| in_pack(d, near, 0.0) == 0.0))
+fn hunt_stands(age: i32, secs: f32, news: &[(f32, f32)], lost: bool) -> bool {
+    !lost && (news.is_empty() || age < REDECIDE_FRAMES.max((secs * FPS) as i32) && news.iter().all(|&(d, near)| in_pack(d, near, 0.0) == 0.0))
 }
 
 /// Whether one of theirs is hunted wherever it stands: a constructor out in the open, and their Commander while a hunt of
@@ -13271,7 +13276,7 @@ mod hunt_tests {
         // the opposite cases: too far off to be counted then, or counted in part, its place unsure
         assert!(!saw.contains(&2));
         assert!(!saw.contains(&3));
-        assert!(!hunt_stands(90, &[(300.0, 600.0)], false), "one not counted, now in the fight, is news");
+        assert!(!hunt_stands(90, 47.0, &[(300.0, 600.0)], false), "one not counted, now in the fight, is news");
     }
 
     /// v1a123 f=40657: only lent units are left on the raider, so our call for it is over; with one of our own on it, it stands
@@ -13472,23 +13477,25 @@ mod hunt_tests {
 
     use super::*;
 
-    // A raider seen far from the hunt is no reason to weigh it again before the ten seconds are over
+    // A raider seen far from the hunt is no reason to weigh it again before the time the hunt was told to take is over
+    // (v1a196: 46 of the 58 hunts so opened were still on their way)
     #[test]
-    fn a_far_newcomer_waits_for_the_ten_seconds() {
-        assert!(hunt_stands(90, &[(4000.0, 900.0)], false));
+    fn a_far_newcomer_waits_for_the_hunts_own_time() {
+        assert!(hunt_stands(2 * REDECIDE_FRAMES, 47.0, &[(4000.0, 900.0)], false));
+        assert!(hunt_stands(90, 0.0, &[(4000.0, 900.0)], false), "and never sooner than ten seconds");
     }
 
     // Time alone is no news: nothing changed, so nothing is decided again, however old the hunt is
     #[test]
     fn a_hunt_with_no_news_stands() {
-        assert!(hunt_stands(5 * REDECIDE_FRAMES, &[], false));
+        assert!(hunt_stands(5 * REDECIDE_FRAMES, 10.0, &[], false));
     }
 
     // the opposite case (sim jh3: 30 raiders in our base unmet, 48 of our 56 fighters held on hunts)
     #[test]
-    fn a_larger_raid_is_weighed_at_once_near_and_in_ten_seconds_far() {
-        assert!(!hunt_stands(90, &[(700.0, 900.0)], false));
-        assert!(!hunt_stands(REDECIDE_FRAMES, &[(4000.0, 900.0)], false));
+    fn a_larger_raid_is_weighed_at_once_near_and_when_the_hunt_is_over_far() {
+        assert!(!hunt_stands(90, 47.0, &[(700.0, 900.0)], false));
+        assert!(!hunt_stands(5 * REDECIDE_FRAMES, 47.0, &[(4000.0, 900.0)], false));
     }
 
     /// v1a165: their army is held in part by our allies'. The opposite cases: alone (a 1v1, allies fallen) all of it is
@@ -13543,7 +13550,7 @@ mod hunt_tests {
     // The opposite case: a hunter lost changes what the hunt can win, so it is weighed at once
     #[test]
     fn a_dead_hunter_is_news() {
-        assert!(!hunt_stands(90, &[], true));
+        assert!(!hunt_stands(90, 47.0, &[], true));
     }
 }
 

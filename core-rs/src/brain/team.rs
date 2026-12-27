@@ -414,15 +414,20 @@ pub fn walks(ally: i32) -> Vec<f64> {
     })
 }
 
-/// A builder of the side was `secs` on a job `job` of the way out, and died at `fell` of it when it did
-fn lived(ally: i32, air: bool, job: f32, secs: f32, fell: Option<f32>) {
+/// A builder of the side walked `walk` seconds from one place to another of the way out, worked `work` seconds at a third,
+/// and died at `fell` when it did. Each second is booked where it was spent, as the death is: booked where the job lay, a
+/// builder shot on its way far out left its seconds at the job and its death on the way
+fn lived(ally: i32, air: bool, walk: (f32, f32, f32), work: (f32, f32), fell: Option<f32>) {
     FATES.with(|f| {
         let mut f = f.borrow_mut();
         let i = f.iter().position(|x| x.0 == ally).unwrap_or_else(|| {
             f.push((ally, Fates::default()));
             f.len() - 1
         });
-        f[i].1.worked(air, job, secs);
+        for out in along(walk.1, walk.2) {
+            f[i].1.worked(air, out, walk.0 / BANDS as f32);
+        }
+        f[i].1.worked(air, work.1, work.0);
         if let Some(out) = fell {
             f[i].1.fell(air, out);
         }
@@ -772,12 +777,35 @@ impl Fates {
         f
     }
 
-    /// How long a builder lives on jobs `out` of the way, in seconds: the time spent no farther out than that over the
-    /// deaths there. Without end while none has died there
+    /// How long a builder lives on jobs `out` of the way, in seconds: the seconds over the deaths of the bands about it,
+    /// danger never falling with the way out (`rising`). Without end while none has died there. Until 2026-12-27 it was all
+    /// the time spent no farther out than that over the deaths there, so every safe second at home made the front look
+    /// safer: over v1a189 to v1a196, minutes 5 to 10, it told 30 deaths of ground builders where 244 came; this tells 188
     pub fn life(&self, air: bool, out: f32) -> f32 {
-        let (i, to) = (air as usize, band(out));
-        let died: f32 = self.died[i][..=to].iter().sum();
-        if died > 0.0 { (self.secs[i][..=to].iter().sum::<f32>() / died).max(f32::EPSILON) } else { f32::INFINITY }
+        let i = air as usize;
+        rising(&self.secs[i], &self.died[i], band(out))
+    }
+}
+
+/// The life in band `at`, seconds over deaths, of the bands' rising danger: a band where fewer died a second than nearer
+/// home, or where nobody has been, is one with the bands before it (pooled neighbours, the likeliest rates that never fall)
+fn rising(secs: &[f32; BANDS], died: &[f32; BANDS], at: usize) -> f32 {
+    // (seconds, deaths, the last band of the group)
+    let mut groups: Vec<(f32, f32, usize)> = Vec::with_capacity(BANDS);
+    for (i, (&s, &d)) in secs.iter().zip(died).enumerate() {
+        let mut new = (s, d, i);
+        while let Some(&(s0, d0, _)) = groups.last() {
+            if s0 > 0.0 && new.0 > 0.0 && d0 * new.0 < new.1 * s0 {
+                break;
+            }
+            new = (s0 + new.0, d0 + new.1, i);
+            groups.pop();
+        }
+        groups.push(new);
+    }
+    match groups.iter().find(|x| at <= x.2) {
+        Some(&(s, d, _)) if d > 0.0 => (s / d).max(f32::EPSILON),
+        _ => f32::INFINITY,
     }
 }
 
@@ -1531,14 +1559,14 @@ impl Brain {
         let Some((at, def)) = self.world.own.get(&u).map(|o| (o.pos, o.def)) else { return };
         let Some((reach, air)) = self.def(def).map(|b| (b.build_distance, b.flies)) else { return };
         let gone = (g.frame - from) as f32 / FPS;
-        // the whole job, walk and work, for how long a new constructor would live on one like it (`builder_life`)
         let (job_out, fell_out) = (self.out_of(&to), self.out_of(&at));
-        lived(g.ally, air, job_out, gone, dead.then_some(fell_out));
         let died = dead && at.d2(&to) > reach;
         let took = if died { gone } else { gone.min(secs) };
         // as far as it came by its walk's own time
         let came = set_out + (job_out - set_out) * (took / secs).min(1.0);
         walked(g.ally, air, took, (set_out, came), died.then_some(fell_out));
+        // the walk where it went and the rest at the job, for how long a new constructor would live there (`builder_life`)
+        lived(g.ally, air, (took, set_out, came), (gone - took, job_out), dead.then_some(fell_out));
         g.log(&format!(
             "[ANV-WAY] f={} u={u} from={from} secs={secs:.0} walked={took:.0} told={told:.3} died={}",
             g.frame, died as i32
@@ -1693,13 +1721,17 @@ mod team_tests {
             f.fell(false, 0.6);
         }
         assert_eq!(f.life(false, 0.1), 700.0);
-        assert!(f.life(false, 0.6) < 150.0, "far jobs stay deadly: {}", f.life(false, 0.6));
+        // the front's own dead over the front's own seconds: with the 700 safe ones at home counted in, it read 136
+        assert_eq!(f.life(false, 0.6), 80.0);
+        // a place nobody has been to is as deadly as the way before it, and the bands between as safe as home
+        assert_eq!((f.life(false, 0.9), f.life(false, 0.4)), (80.0, 700.0));
         assert_eq!(f.life(true, 0.6), f32::INFINITY, "no aircraft has died");
         // shot down over our base on the way to a far job: the home jobs are deadly for aircraft now
         f.worked(true, 0.1, 100.0);
         f.worked(true, 0.6, 30.0);
         f.fell(true, 0.1);
-        assert_eq!(f.life(true, 0.1), 100.0);
+        // (farther out is never told safer than nearer home, so its 30 seconds count with them)
+        assert_eq!((f.life(true, 0.1), f.life(true, 0.6)), (130.0, 130.0));
         // and more deaths at home shorten life there again
         f.fell(false, 0.1);
         assert_eq!(f.life(false, 0.1), 350.0);
@@ -1713,11 +1745,11 @@ mod team_tests {
         forget();
         let life = |ally, air| Fates::read(&lives_told(ally)).life(air, 0.3);
         assert_eq!(life(0, true), f32::INFINITY, "nothing told yet");
-        lived(0, true, 0.2, 300.0, None);
+        lived(0, true, (0.0, 0.2, 0.2), (300.0, 0.2), None);
         assert_eq!(life(0, true), f32::INFINITY, "none has died");
-        lived(0, true, 0.2, 100.0, Some(0.2));
+        lived(0, true, (0.0, 0.2, 0.2), (100.0, 0.2), Some(0.2));
         assert_eq!(life(0, true), 400.0);
-        lived(0, true, 0.2, 200.0, None);
+        lived(0, true, (0.0, 0.2, 0.2), (200.0, 0.2), None);
         assert_eq!(life(0, true), 600.0, "an ally's safe seconds count too");
         assert_eq!(life(0, false), f32::INFINITY, "none died on the ground");
         assert_eq!(life(1, true), f32::INFINITY, "the other side's");
