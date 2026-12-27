@@ -1533,6 +1533,25 @@ fn tree(b: &Brain, root: i32) -> Vec<i32> {
     seen
 }
 
+/// The walks from `home` to each of `ends` that come within `cover` of none of the places `held` (`Coarse::way_round`), as
+/// (which end, the course): what a line of those places leaves open. One search from `home` serves every end
+pub fn ways_round(b: &Brain, g: &Game, pt: i32, home: Vec3, ends: &[Vec3], held: &[Vec3], cover: f32) -> Vec<(usize, Vec<Vec3>)> {
+    let Some((co, _)) = walk_field(b, g, pt, home) else {
+        return Vec::new();
+    };
+    let (w, h) = (ground_of(b, g).w, ground_of(b, g).h);
+    let t = std::time::Instant::now();
+    // only whether a place is crossed is read, so each counts the same
+    let shut: Vec<(Vec3, f32, f32)> = held.iter().map(|&p| (p, cover, 1.0)).collect();
+    let f = co.clear_field(w, h, home, &co.fire(&shut));
+    spent(b, "ways_round", t);
+    b.asked("ways_round", t.elapsed().as_secs_f64() * 1000.0);
+    let Some(f) = f else {
+        return Vec::new();
+    };
+    ends.iter().enumerate().filter_map(|(i, &e)| co.way_round(w, h, &f, home, e).map(|r| (i, r))).collect()
+}
+
 /// The walk from `from` to `to` that takes the least fire of their towers (place, reach, dps; `key` names the set), and
 /// of those the shortest (`Coarse::clear_field`): the way round a defence, where the shortest walk goes through it. The
 /// fire by piece is made once a set of towers, the field once a target and set; both are read again until a tower is

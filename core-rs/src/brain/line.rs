@@ -17,15 +17,16 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A square of the grid the line is worked out on
 type Cell = (i32, i32);
 
-/// One way of theirs to one group of ours: what the group cost (the same number on every team, it says where the line
+/// One way of theirs to one group of ours: which group, what it cost (the same number on every team, it says where the line
 /// goes), what it is worth to this team (what the stretch is held for), and the course, their end first
 pub struct Way {
+    pub group: usize,
     pub cost: f32,
     pub worth: f32,
     pub pts: Vec<Vec3>,
 }
 
-/// A stretch of the line: where its fighters stand, where the foe comes from there, what lies behind it (each way once),
+/// A stretch of the line: where its fighters stand, where the foe comes from there, what lies behind it (each group once),
 /// and how many ways come through
 #[derive(Clone, Debug)]
 pub struct Stretch {
@@ -57,7 +58,9 @@ fn steps(pts: &[Vec3], step: f32) -> Vec<Vec3> {
 /// A way counts from where it first comes beside a square of ours, on to its end: the line stands in front of the outermost
 /// thing, not on the open map ahead. A way that never comes to our side is no stretch: what stands on their half isn't
 /// covered by a line. The square holding the ways to the most cost goes first, the most forward of equals, then the most
-/// of what is left, until none is. So one gap gives one stretch and an open map several; nothing says which map has passages.
+/// of what is left, until none is. A group with several ways through one square counts there once, and in full at every
+/// stretch that shuts a way to it: it is lost by any one left open. Shared between its ways, the ground beside each building,
+/// where all of them meet, weighed more than the passage in front. So one gap gives one stretch and an open map several; nothing says which map has passages.
 pub fn stretches(ways: &[Way], owned: &[Vec3], cover: f32, ours: &dyn Fn(Vec3) -> bool) -> Vec<Stretch> {
     // two squares side by side are as wide as the body in their middle covers, corner to corner
     let side = cover / std::f32::consts::SQRT_2;
@@ -93,8 +96,11 @@ pub fn stretches(ways: &[Way], owned: &[Vec3], cover: f32, ours: &dyn Fn(Vec3) -
         let mut best: Option<(f32, f32, &BTreeMap<usize, usize>)> = None;
         for b in blocks.values() {
             let (mut cost, mut along, mut n) = (0.0f32, 0.0f32, 0.0f32);
+            let mut seen: BTreeSet<usize> = BTreeSet::new();
             for (i, k) in b.iter().filter(|(i, _)| left.contains(i)) {
-                cost += ways[*i].cost;
+                if seen.insert(ways[*i].group) {
+                    cost += ways[*i].cost;
+                }
                 along += *k as f32;
                 n += 1.0;
             }
@@ -119,12 +125,13 @@ pub fn stretches(ways: &[Way], owned: &[Vec3], cover: f32, ours: &dyn Fn(Vec3) -
         else {
             break;
         };
+        let behind: BTreeMap<usize, f32> = through.iter().map(|x| (ways[x.0].group, ways[x.0].worth)).collect();
         // the foe comes from the point of that way a body's width before it
         let back = (cover / step).ceil() as usize;
         out.push(Stretch {
             at: courses[i][k],
             from: courses[i][k.saturating_sub(back)],
-            worth: through.iter().map(|x| ways[x.0].worth).sum(),
+            worth: behind.values().sum(),
             ways: through.len(),
         });
         for (i, _) in through {
@@ -187,6 +194,43 @@ pub struct LineKey {
     cover: u32,
     theirs: Vec<(i32, i32)>,
     groups: Vec<(Cell, i32)>,
+}
+
+/// The line with no way left round it: the stretches on the shortest ways (`first`, as (group, course)), then those on the
+/// ways that go round all of these (`round`), until none does that comes to our side. What stands already isn't moved by a
+/// way round: worked out anew with it, the front fell back to where both ways meet, in the base (1128,1904) (v1a189 replayed,
+/// 5:37). `groups` are each one's cost and
+/// worth. Returns the line and how many ways it was worked out from.
+///
+/// The shortest ways alone left the way round open: on Angel Crossing (v1a189) 338 of their fighters came round by the left
+/// corner (820,3324) and killed 65,960 metal, most of it in the base behind, while that stretch held 1-8 of 132-208 ways
+/// and 1-2% of the line's worth. 279 went round when 6,179 metal of our fighters stood on the straight way, and 155
+/// straight when 2,127 did: a way held is a reason to take the next one.
+fn closed(
+    groups: &[(f32, f32)],
+    first: Vec<(usize, Vec<Vec3>)>,
+    owned: &[Vec3],
+    cover: f32,
+    ours: &dyn Fn(Vec3) -> bool,
+    round: &dyn Fn(&[Stretch]) -> Vec<(usize, Vec<Vec3>)>,
+) -> (Vec<Stretch>, usize) {
+    let on = |ways: Vec<(usize, Vec<Vec3>)>| -> Vec<Stretch> {
+        let ways: Vec<Way> =
+            ways.into_iter().map(|(i, pts)| Way { group: i, cost: groups[i].0, worth: groups[i].1, pts }).collect();
+        stretches(&ways, owned, cover, ours)
+    };
+    let mut n = first.len();
+    let mut line = on(first);
+    loop {
+        let more = round(&line);
+        n += more.len();
+        // each stretch added lies on a way out of reach of all before it, and only so many fit on our side
+        let add = on(more);
+        if add.is_empty() {
+            return (line, n);
+        }
+        line.extend(add);
+    }
 }
 
 impl Brain {
@@ -262,30 +306,33 @@ impl Brain {
         if key == self.army.line_key {
             return;
         }
-        let mut ways: Vec<Way> = Vec::new();
-        for &(_, p, cost, worth) in groups.values() {
-            // a group is worth itself once, over the ways that lead to it
+        let mut first: Vec<(usize, Vec<Vec3>)> = Vec::new();
+        for (i, &(_, p, _, _)) in groups.values().enumerate() {
             let routes: Vec<Vec<Vec3>> = theirs.iter().map(|&h| self.walk_route(g, path, h, p, 0.0)).collect();
             // no way known is either one not walked yet (nothing is kept then) or no way at all (kept as such)
             let asked = |h: &Vec3| self.kept(&self.walk_routes, &(path, h.x as i32, h.z as i32, p.x as i32, p.z as i32, 0)).is_some();
             if routes.iter().zip(&theirs).any(|(r, h)| r.is_empty() && !asked(h)) {
                 return;
             }
-            let n = routes.iter().filter(|r| r.len() > 1).count() as f32;
-            for pts in routes.into_iter().filter(|r| r.len() > 1) {
-                ways.push(Way { cost: cost / n, worth: worth / n, pts });
-            }
+            first.extend(routes.into_iter().filter(|r| r.len() > 1).map(|r| (i, r)));
         }
         let owned: Vec<Vec3> = groups.values().map(|x| x.1).collect();
         let homes: Vec<Vec3> = std::iter::once(self.home).chain(self.world.ally_home.values().copied()).collect();
         let nearest = |to: &[Vec3], p: Vec3| to.iter().map(|q| q.d2(&p)).fold(f32::INFINITY, f32::min);
-        let line = stretches(&ways, &owned, cover, &|p| nearest(&homes, p) < nearest(&theirs, p));
+        let round = |line: &[Stretch]| {
+            let held: Vec<Vec3> = line.iter().map(|s| s.at).collect();
+            theirs.iter().flat_map(|&h| super::start::ways_round(self, g, path, h, &owned, &held, cover)).collect()
+        };
+        let worths: Vec<(f32, f32)> = groups.values().map(|x| (x.2, x.3)).collect();
+        let short = first.len();
+        let (line, ways) = closed(&worths, first, &owned, cover, &|p| nearest(&homes, p) < nearest(&theirs, p), &round);
         g.log(&format!(
-            "[ANV-LINE] f={} t={:.0}s cover={cover:.0} groups={} ways={} | {}",
+            "[ANV-LINE] f={} t={:.0}s cover={cover:.0} groups={} ways={} round={} | {}",
             g.frame,
             g.frame as f32 / FPS,
             groups.len(),
-            ways.len(),
+            ways,
+            ways - short,
             line.iter()
                 .map(|s| format!("{:.0},{:.0}:w={:.0}/n={}", s.at.x, s.at.z, s.worth, s.ways))
                 .collect::<Vec<_>>()
@@ -328,9 +375,9 @@ mod line_tests {
         Vec3 { x, y: 0.0, z }
     }
 
-    /// A way worth `w` over these points
-    fn way(w: f32, pts: &[(f32, f32)]) -> Way {
-        Way { cost: w, worth: w, pts: pts.iter().map(|p| at(p.0, p.1)).collect() }
+    /// The way to group `group`, worth `w`, over these points
+    fn way(group: usize, w: f32, pts: &[(f32, f32)]) -> Way {
+        Way { group, cost: w, worth: w, pts: pts.iter().map(|p| at(p.0, p.1)).collect() }
     }
 
     /// Our side is x under 3000
@@ -373,7 +420,7 @@ mod line_tests {
     #[test]
     fn one_gap_is_one_stretch_worth_all_behind_it() {
         let ends = [(400.0, 400.0), (400.0, 2600.0), (1800.0, 1100.0)];
-        let ways: Vec<Way> = ends.iter().map(|&e| way(100.0, &[(6000.0, 1100.0), (2200.0, 1100.0), e])).collect();
+        let ways: Vec<Way> = ends.iter().enumerate().map(|(i, &e)| way(i, 100.0, &[(6000.0, 1100.0), (2200.0, 1100.0), e])).collect();
         let owned: Vec<Vec3> = ends.iter().map(|e| at(e.0, e.1)).collect();
         let l = stretches(&ways, &owned, 400.0, &west);
         assert_eq!(l.len(), 1, "{l:?}");
@@ -385,7 +432,7 @@ mod line_tests {
     /// Salt Reef and Comet: ways far apart are met on several stretches, every way on one of them and none counted twice
     #[test]
     fn open_ground_is_several_stretches() {
-        let ways: Vec<Way> = (0..5).map(|k| k as f32 * 1500.0).map(|z| way(100.0, &[(6000.0, z), (400.0, z)])).collect();
+        let ways: Vec<Way> = (0..5).map(|k| (k, k as f32 * 1500.0)).map(|(k, z)| way(k, 100.0, &[(6000.0, z), (400.0, z)])).collect();
         let owned: Vec<Vec3> = ways.iter().map(|w| w.pts[1]).collect();
         let l = stretches(&ways, &owned, 400.0, &west);
         assert_eq!(l.len(), 5, "{l:?}");
@@ -396,19 +443,57 @@ mod line_tests {
     /// Ways that meet only on the enemy's half are no reason to stand there, and a building there is covered by nothing
     #[test]
     fn no_stretch_on_their_half() {
-        let ways = [way(100.0, &[(6000.0, 1000.0), (5000.0, 1000.0), (400.0, 0.0)]), way(900.0, &[(6000.0, 1000.0), (5000.0, 1000.0)])];
+        let ways = [way(0, 100.0, &[(6000.0, 1000.0), (5000.0, 1000.0), (400.0, 0.0)]), way(1, 900.0, &[(6000.0, 1000.0), (5000.0, 1000.0)])];
         let l = stretches(&ways, &[at(400.0, 0.0), at(5000.0, 1000.0)], 400.0, &west);
         assert_eq!(l.len(), 1, "{l:?}");
         assert_eq!(l[0].worth, 100.0);
         assert!(l[0].at.x < 3000.0);
     }
 
+    /// Angel Crossing (v1a189): with the straight way on the line, the way round by the corner is a stretch too, and carries
+    /// all that lies behind; the straight way stays on it, in front of the building both ways end at
+    #[test]
+    fn a_way_round_the_line_is_closed_too() {
+        let owned = [at(400.0, 1000.0)];
+        let straight = vec![at(6000.0, 1000.0), at(400.0, 1000.0)];
+        let corner = vec![at(6000.0, 1000.0), at(3500.0, 4000.0), at(400.0, 2800.0), at(400.0, 1000.0)];
+        // the way round is open until something stands within reach of it
+        let round = |l: &[Stretch]| {
+            let met = l.iter().any(|s| steps(&corner, 100.0).iter().any(|p| p.d2(&s.at) <= 400.0));
+            if met { Vec::new() } else { vec![(0, corner.clone())] }
+        };
+        let (l, n) = closed(&[(100.0, 100.0)], vec![(0, straight)], &owned, 400.0, &west, &round);
+        assert_eq!((l.len(), n), (2, 2), "{l:?}");
+        assert_eq!(l.iter().map(|s| s.worth).collect::<Vec<_>>(), vec![100.0, 100.0], "{l:?}");
+        assert!(l.iter().any(|s| s.at.z > 1200.0) && l.iter().any(|s| s.at.z < 1100.0), "{l:?}");
+    }
+
+    /// The opposite case, Pinewood's one gap: nothing leads round it, so it stays one stretch worth all; and ways round that
+    /// never come to our side add no stretch and end the search
+    #[test]
+    fn a_closed_gap_stays_one_stretch() {
+        let first = vec![(0, vec![at(6000.0, 1100.0), at(2200.0, 1100.0), at(400.0, 400.0)])];
+        let (l, _) = closed(&[(100.0, 100.0)], first.clone(), &[at(400.0, 400.0)], 400.0, &west, &|_| Vec::new());
+        assert_eq!((l.len(), l[0].worth), (1, 100.0), "{l:?}");
+        let theirs = |_: &[Stretch]| vec![(0, vec![at(6000.0, 1100.0), at(5000.0, 1100.0)])];
+        let (l, _) = closed(&[(100.0, 100.0)], first, &[at(400.0, 400.0)], 400.0, &west, &theirs);
+        assert_eq!((l.len(), l[0].worth), (1, 100.0), "{l:?}");
+    }
+
+    /// Two of their starts send a way each through the same gap to one group: it is worth the group once
+    #[test]
+    fn a_group_counts_once_at_a_stretch() {
+        let ways = [way(0, 100.0, &[(6000.0, 1100.0), (400.0, 1100.0)]), way(0, 100.0, &[(6000.0, 1000.0), (400.0, 1100.0)])];
+        let l = stretches(&ways, &[at(400.0, 1100.0)], 400.0, &west);
+        assert_eq!((l.len(), l[0].worth, l[0].ways), (1, 100.0, 2), "{l:?}");
+    }
+
     /// A building behind the stretch adds to it, one beside it (its own way in) doesn't
     #[test]
     fn worth_is_what_lies_behind() {
-        let one = way(100.0, &[(6000.0, 1000.0), (1500.0, 1000.0)]);
-        let behind = way(50.0, &[(6000.0, 1000.0), (1500.0, 1000.0), (300.0, 1000.0)]);
-        let beside = way(50.0, &[(6000.0, 4000.0), (1500.0, 4000.0)]);
+        let one = way(0, 100.0, &[(6000.0, 1000.0), (1500.0, 1000.0)]);
+        let behind = way(1, 50.0, &[(6000.0, 1000.0), (1500.0, 1000.0), (300.0, 1000.0)]);
+        let beside = way(2, 50.0, &[(6000.0, 4000.0), (1500.0, 4000.0)]);
         let l = stretches(&[one, behind, beside], &[at(1500.0, 1000.0), at(300.0, 1000.0), at(1500.0, 4000.0)], 400.0, &west);
         assert_eq!(l.iter().map(|s| s.worth).collect::<Vec<_>>(), vec![150.0, 50.0], "{l:?}");
         assert!(l[0].at.x > 1500.0, "in front of the outermost: {l:?}");

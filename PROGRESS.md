@@ -7,6 +7,55 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: the line closes the ways round it too (the corner on Angel Crossing)
+
+Owner: "you are still getting leaked from that corner on angels crossing, unable to secure it,,, disappointing".
+
+**Measured** on the units' true places, three lost 4v4s on Angel Crossing (8192x8192, our side the north). First entry of
+their ground fighters into our third (z < 2992) by x, as units / metal of ours those units killed in their whole life:
+
+| Entered at x | v1a188 | v1a189 | v1a190 |
+|---|---|---|---|
+| 0-1024 (the corner) | 10 / 4,045 | 252 / 58,669 | 19 / 7,277 |
+| 2048-3072 | 38 / 7,543 | 53 / 11,260 | 58 / 20,003 |
+| 3072-4096 | 111 / 30,712 | 143 / 131,970 | 45 / 11,612 |
+| 4096-5120 | 71 / 12,193 | 72 / 36,622 | 22 / 5,995 |
+| 5120-6144 | 59 / 43,475 | 36 / 18,220 | 41 / 19,255 |
+| 6144 and on | 19 / 10,661 | 24 / 7,227 | 28 / 2,624 |
+
+- Of our fighters, mean metal within 1,000 at those entries: 110 at the corner and 163 at x 3072-4096 in v1a189, 5,251-7,309
+  at x > 5120.
+- The corner is the road into team 0's base (1794,2465): 338 fighters went through x < 1500, z 2700-4600 in v1a189 (they
+  killed 65,960 metal afterwards), 67 in v1a190, 62 in v1a188. It stood empty until about 4:00-8:00, then held a few hundred
+  metal of theirs; we never stood there.
+- They went round what we held in v1a189: 279 came by the corner while 6,179 metal of ours stood on the direct way, 155 came
+  straight while 2,127 did. v1a188 and v1a190 don't show that link, so both ways have to count.
+
+**Cause:** the line knew only the shortest walk from each of their starts. It put 1-8 of 132-208 ways through the corner and gave
+it 786-3,924 of a line worth 55,698-932,442 (converted worth, not metal). That forecast is invalid: 338 came through there.
+
+**Fix** (`line::closed`, `start::ways_round`, `Coarse::way_round`): with the stretches on the shortest ways placed, their ways
+that stay out of reach of all of them are searched, and stretches are added on those until no way is left. A square's buildings
+now count in full at every stretch that shuts a way to them, once at each: they are lost by any one way left open. Before, their
+worth was split over the ways.
+
+**Tried on the way:**
+- Splitting the worth over all ways, round ones too, pulled the stretch back onto the base, where all ways meet.
+- Working the whole line out anew with the ways round moved the front back into the base (1128,1904) (v1a189, 5:37). So what
+  stands stays, and the ways round only add to it.
+
+**Replayed** to 20:00 (decisions only, the game does not answer):
+- v1a189 team 0: the left side chosen over every other front at 11:37 and 11:47, never in the old replay's sampled looks. Team
+  1: at 15:03.
+- Opposite case, Pinewood Derby (v1a166 team 0, to 15:00): one stretch as before, `round=0` at the median, the same army choices.
+- Salt Reef (v1a165 team 0): 9 stretches for 5 at the median, 15 attacks for 17. Whether that spreads us thin is open.
+- `ways_round`: at most 124 searches and 23 ms in a game minute.
+
+**Not solved:** where nothing of theirs has been seen a stretch is still worth 0 (`k=0`), so the empty corner is not taken
+early; an army picks one front only. **Tests:** `a_way_round_the_line_is_closed_too` (fails without the ways round: 1 stretch
+for 2), `a_closed_gap_stays_one_stretch`, `a_group_counts_once_at_a_stretch`. The full tests, the gate and `perf_check` were
+not run.
+
 ## 2026-12-27: a bomber no longer bars the ground it bombs
 
 v1a189 (4 Armada v 4 Cortex on Angel Crossing, still played as this is written) had the new anti-air pricing, and team 0

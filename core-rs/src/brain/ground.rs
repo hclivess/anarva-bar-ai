@@ -1728,6 +1728,18 @@ impl Coarse {
         Some(out)
     }
 
+    /// The walk to `from` from where the clear field ends (`clear_field(home)`), turned round to begin at `home`, if it takes
+    /// no fire at all: with the held places as the fire, a way round every one of them. `None`: each way there is crosses one
+    pub fn way_round(&self, w: usize, h: usize, f: &Clear, home: Vec3, from: Vec3) -> Option<Vec<Vec3>> {
+        let (p, _) = self.entry(w, h, &f.base, from)?;
+        if f.hit[p as usize] > 0.0 {
+            return None;
+        }
+        let mut r = self.clear_route(w, h, f, from, home)?;
+        r.reverse();
+        Some(r)
+    }
+
     /// The parts of the ground with a square within `reach` of `p`: where a unit that works from `reach` away can stand
     /// to work there. The square is measured to its nearest point, as a unit stands anywhere in it
     fn parts_by(&self, w: usize, h: usize, p: Vec3, reach: f32) -> Vec<u32> {

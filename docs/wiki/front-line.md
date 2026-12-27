@@ -14,14 +14,18 @@ Before it each army defended a place of its own: one of its team's extractors or
 met no fighter of ours within 600. A team's main body is mostly 1-6 units, so no team can hold such a gap alone, and none
 counted the allies who could have stood there with it.
 
-## How the line is worked out (`Brain::line_up`, `stretches`)
+## How the line is worked out (`Brain::line_up`, `stretches`, `closed`)
 
 1. **What is protected:** every building of ours and of our allies, in squares as wide as a fighter covers.
 2. **Their ways:** the walk from each of their starts to each such square, for the ground kind they field most of.
 3. **Where a way counts:** from where it first comes beside something of ours, on to its end, and only on our side (nearer a
    start of ours than of theirs). The line stands in front of the outermost building, not out on the open map.
 4. **The stretches:** the place that the ways to the most metal go through is taken first (the most forward of equals), then
-   the most of what is left, until every way is met. Each way belongs to one stretch and is counted once.
+   the most of what is left, until every way is met. Each way belongs to one stretch. The buildings behind a stretch count in
+   full, once: they are lost by any one way left open.
+5. **The ways round** (`start::ways_round`): from each start of theirs, the walks that stay out of reach of every stretch so far.
+   Stretches are added on those, on our side only, until no such way is left. What stands already isn't moved. In v1a189 (Angel
+   Crossing) 338 of their fighters came round by the left corner, where the shortest walks had put 1-8 of 132-208 ways.
 
 A gap gives one stretch and an open map several. Nothing in the code says which map has passages.
 
@@ -61,7 +65,7 @@ a 2023 edition replaces it. In our own words:
 | FLOT, forward line of own troops | where our foremost fighters are | where the armies on the stretches stand |
 | FEBA, forward edge of the battle area (8-13) | how far forward most of the force is placed in defence; covering forces go beyond it | the line itself |
 | Security area | ground ahead of the line, with a small force to warn and delay | scouts, and escorts ahead of constructors |
-| Avenue of approach (8-12) | a way the enemy can come. Borders between units shouldn't split one | each way belongs to one stretch |
+| Avenue of approach (8-12) | a way the enemy can come. Borders between units shouldn't split one | each way belongs to one stretch, and the ways round it get their own |
 | Battle position (8-14) | a place to defend, turned to the way the enemy comes | a stretch, with `from` |
 | Mutual support (8-11) | positions that can help each other | allies who can come as soon as we |
 | Economy of force (5-74) | few where little comes, to have many where it matters | what we add, over what stands there |
@@ -72,6 +76,8 @@ a 2023 edition replaces it. In our own words:
 - Allies' constructors on the way to a site aren't behind the line until the building's frame stands.
 - An ally's fighter on a hunt is counted as one who could come.
 - Only a main body on `defend` stands on the line. Posts and hunts are apart, and there is no reserve.
+- A stretch where nothing of theirs has been seen is worth nothing to an army yet (`k=0`), so an empty corner isn't taken early.
+- An open map gets many stretches (Salt Reef 9 for 5 at the median, v1a165 replayed), and an army picks one.
 - Towers aren't placed on the stretches yet, and escorts still pick their own place.
 - Ways of what flies, floats or hovers aren't in it: one move type at a time.
 - The enemy's ways are the shortest walks, not the ways they were seen to take.
