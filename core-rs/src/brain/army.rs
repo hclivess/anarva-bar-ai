@@ -7734,6 +7734,7 @@ impl Brain {
                 match join {
                     Some((gr, _, _, members)) => {
                         gr.n += 1.0;
+                        gr.lacks += d.health - self.world.enemy_hp(e, d);
                         gr.vel.x += e.vel.x;
                         gr.vel.z += e.vel.z;
                         members.push((e.pos, u));
@@ -7744,6 +7745,7 @@ impl Brain {
                             pos: e.pos,
                             u,
                             n: 1.0,
+                            lacks: d.health - self.world.enemy_hp(e, d),
                             vel: e.vel,
                         },
                         e.pos,
@@ -7782,6 +7784,7 @@ impl Brain {
                     pos: self.enemy_home,
                     u: 0.0,
                     n: 1.0,
+                    lacks: 0.0,
                     vel: Vec3::default(),
                 });
             }
@@ -7930,7 +7933,14 @@ impl Brain {
                 .map(super::econ::footprint_half)
                 .fold(0.0, f32::max);
             // the main body: the members not out on a chase
-            let ours = self.force_of(&us, &self.enemy_mix());
+            // - at the health they have, as theirs are (`Group::lacks`): a hurt one fires whole and dies sooner (v1a183's
+            // Decurion #7888 fought its last five minutes at 14-24%)
+            let mut ours = self.force_of(&us, &self.enemy_mix());
+            ours.hp -= body
+                .iter()
+                .filter_map(|u| self.world.own.get(u))
+                .filter_map(|o| self.def(o.def).map(|d| crate::world::lacks(o.hp, d.health)))
+                .sum::<f32>();
             // how long each kind of their army stays in our fire once the fight turns against it: a kind faster than the
             // body leaves our reach (its members' mean) at the gap of the two speeds, one no faster can't leave and dies
             // where it fights. Each as (its share of their army's hp, those seconds). Counted as standing to the last,
@@ -8051,9 +8061,11 @@ impl Brain {
             };
             // what of theirs fires on a place `p` and from where: the kinds, and the sum of the directions their fire comes from
             // (each its dps on us over the way from p to it, `dps_us`) with the sum of that dps, read by `flank_of`
-            // `share`: how much of a group counts there
-            let kinds_by = |p: Vec3, army: bool, mine: &dyn Fn(Vec3) -> bool, share: &dyn Fn(&Group, &Def) -> f32| -> (Vec<(i32, f32)>, [f32; 3]) {
+            // `share`: how much of a group counts there. Last, the health those counted lack: what guards a place falls that
+            // much sooner and fires whole until then (v1a183 6:49-9:00, their Commander at 54-80%)
+            let kinds_by = |p: Vec3, army: bool, mine: &dyn Fn(Vec3) -> bool, share: &dyn Fn(&Group, &Def) -> f32| -> (Vec<(i32, f32)>, [f32; 3], f32) {
                 let mut m: Vec<(i32, f32)> = Vec::new();
+                let mut lacks = 0.0f32;
                 let mut dir = [0.0f32; 3];
                 for e in &groups {
                     if !mine(e.pos) {
@@ -8078,6 +8090,7 @@ impl Brain {
                         // with here=4215 against a real army of ~1400) - the area the two share, not the disc's size
                         // against the reach: a disc 1828 off grazing a reach of 1532 counted whole (rs258 f=4080)
                         m.push((e.def, w));
+                        lacks += e.lacks * w / e.n;
                         let v = w * *dps_us.borrow_mut().entry(e.def).or_insert_with(|| self.dps_vs(d, &us));
                         let (dx, dz) = (e.pos.x - p.x, e.pos.z - p.z);
                         let len = (dx * dx + dz * dz).sqrt();
@@ -8088,7 +8101,7 @@ impl Brain {
                         dir[2] += v;
                     }
                 }
-                (m, dir)
+                (m, dir, lacks)
             };
             let guard_kinds = |p: Vec3, t_arrive: f32, react: f32, army: bool, mine: &dyn Fn(Vec3) -> bool, body: f32| {
                 kinds_by(p, army, mine, &|e, d| {
@@ -8132,8 +8145,9 @@ impl Brain {
                             unseen_here: bool,
                             body: f32|
              -> (Force, Vec<(i32, f32)>) {
-                let (kinds, mut dir) = guard_kinds(p, t_arrive, react, army, mine, body);
+                let (kinds, mut dir, lacks) = guard_kinds(p, t_arrive, react, army, mine, body);
                 let mut fg = force_us(&kinds);
+                fg.hp = (fg.hp - lacks).max(0.0);
                 // what of their army we have not seen stands where it comes from, their base, and defends what it reaches
                 // before we do (rs033: every raid read here=0 from seen units alone; the army went in 1-14 at a time and
                 // lost 2103 metal for 89)
@@ -8196,8 +8210,9 @@ impl Brain {
             // what a post at `p` fights besides its raider within `t` seconds: the same for the rule that sends a post, the
             // ones that keep and trim it, and the raider's worth at a building
             let guard_post = |p: Vec3, t: f32, react: f32| -> Force {
-                let (kinds, dir) = post_kinds(p, t, react);
+                let (kinds, dir, lacks) = post_kinds(p, t, react);
                 let mut fg = force_us(&kinds);
+                fg.hp = (fg.hp - lacks).max(0.0);
                 fg.dps *= flank_of(dir);
                 fg
             };
@@ -11948,6 +11963,8 @@ struct Group {
     pos: Vec3,
     u: f32,
     n: f32,
+    /// the health its members lack, all together (`World::enemy_hp`): they fire whole until they die, but fall sooner
+    lacks: f32,
     /// the mean motion of its members when last seen, a frame
     vel: Vec3,
 }

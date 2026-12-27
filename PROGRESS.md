@@ -7,6 +7,48 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a183 won at 9:10 on Hooked; a foe that limped off is remembered hurt
+
+**v1a183** (Hooked, our Legion v BARb hard_aggressive Cortex, fdf5c75): WON at 9:10
+([page](docs/spectator/v1a183.md)). Four of the 16 Hooked games are won (172, 173, 174, 183).
+
+- Their Commander walked into our base at 3:44, lost the duel there and went home on 15% health. That this decided the
+  game is likely, not shown.
+- **Our army stood on `defend` while far ahead**: 1,223 metal of fighters against 240 at 7:00, 1,500 against 120 at 8:00.
+  No plan ordered the attack that won: a Decurion escorting a constructor had Solar Collectors in reach, and a call for
+  help drew others in.
+- Other faults, by metal: two Decurions lost as lone scouts (600); the near extractor's spot empty 3:37-8:00 (about 520
+  not earned, an estimate); two constructors kept at work with death seconds away (250); nine Wheelies without a kill (207).
+- `repaid_first` (fdf5c75) held no Tidal back; none can be credited to it either.
+
+**Fixed: remembered health.** A foe out of sight was read as whole again, and our own hurt units counted as whole.
+Now a foe keeps the health last read, healed forward by what its kind heals (`foe_hp`), and the missing health is taken
+off the force expected at a place and off our own body's. Damage output is not lowered on either side: a hurt unit fires
+in full until it dies (owner, 2026-12-27).
+
+- Test `a_foe_that_limped_off_is_remembered_hurt` fails without the fix and passes with it; the opposite case
+  `a_foe_not_known_to_be_hurt_is_whole` passes. `_tests::` 451 passed, comment gate PASS. NOT run: the full test set,
+  `gate.py`, `perf_check`.
+- **It does not cure the idle army.** Replayed on v1a183, the strength expected at their base falls 5-20% (f=14677:
+  2,917 to 2,643, ours 2,148) and the attack is still refused.
+- Replays to 20:00, team 0, stance changed / lines: v1a174 2 of 92, v1a178 0 of 39, v1a179 0 of 1, v1a164 11 of 78
+  (attack lines 16 to 10: our hurt units no longer count as whole), v1a165 3 of 93.
+
+**Measured, not coded: what keeps the army home is their Commander's D-gun.** It is priced at 750-1,350 damage a second,
+118 without the D-gun (f=12277-15907). The price is their store read as FULL (1,650 energy, 3.3 shots) spread over the ~8 s
+their Commander would live, each shot a whole unit.
+
+- The store is not full: on 16 Hooked games they held 3.8 shots on average against 5.5 by a full store (median share
+  0.76 before 10:00, a tenth of the samples under 0.15). In v1a183 it held 455, 242 and 390 energy at 7:00, 8:00 and 9:00:
+  under one shot, though our army was held off by three.
+- The kills are not far from the price at their most: in 15 meetings with three or more of ours (260 s) their Commander
+  killed 42 units, 21 of them above 60% health, at most 4 of those in one meeting.
+- No in-game sign of how full their store is has been found yet, and the average is not to be written in as a constant.
+
+**Disproved: re-ranking begun work.** An extractor's face without its tower still ranks last (v1a182 f=2475), and a
+begun Solar Collector re-priced at present prices goes UP and swings (5.58 to 69.05 in 120 frames). Taken out. Idea not
+tried: run the forecast once per order of the begun work.
+
 ## 2026-12-27: v1a182 lost at 17:07; a Tidal that repays at once is no longer held for energy
 
 **v1a182** (Hooked, our Cortex v BARb hard_aggressive Armada, 4cc5d97): LOST at about 17:07

@@ -7075,6 +7075,7 @@ impl Brain {
                                 radar: false,
                                 building: false,
                                 hp,
+                                hp_at: f,
                                 top: 0.0,
                                 by_speed: false,
                                 team: -1,
@@ -7139,6 +7140,7 @@ impl Brain {
                     }
                     e.def = def;
                     e.hp = hp;
+                    e.hp_at = g.frame;
                     // (its weapon now names it: no later speed reading replaces that)
                     e.by_speed = false;
                     g.log(&format!(
@@ -8412,6 +8414,7 @@ impl Brain {
                 }
                 e.def = def;
                 e.hp = hp;
+                e.hp_at = g.frame;
                 e.by_speed = true;
                 g.log(&format!(
                     "[ANV-HEARD] f={} blip #{id} at ({:.0},{:.0}) read as {} by its speed {top:.0}",
@@ -8585,6 +8588,7 @@ impl Brain {
                 radar: false,
                 building: false,
                 hp,
+                hp_at: f,
                 top: 0.0,
                 by_speed: false,
                 team: -1,

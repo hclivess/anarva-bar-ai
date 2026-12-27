@@ -778,3 +778,10 @@ Its hunters are only fighters that can hurt the raider (`that_hurt`). A hunter's
 walk back, never longer than the walk out (`way_back`). A second of it costs the hunter's share of what the body at home holds
 off (`body_share`, over the larger of the two armies), nothing where there is no body. Before (v1a110) the emptier the base,
 the dearer each hunter, and 2,796 hunts were priced over 100,000.
+
+## Hurt units in a fight's price
+
+A foe out of sight keeps the health last read of it, healed forward by what its kind heals (`foe_hp` in `world.rs`); one
+never read, or last seen unfinished, counts whole. The missing health (`Group.lacks`) comes off the force expected at a
+place, and our own body's off ours. Damage output stays whole on both sides: a hurt unit fires in full until it dies.
+Not covered yet: a raider's price at our buildings, foes met on the way, and the length of a D-gun fight.

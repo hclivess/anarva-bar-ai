@@ -173,6 +173,8 @@ pub struct Enemy {
     pub radar: bool,
     pub building: bool,
     pub hp: f32,
+    /// the frame `hp` was read: healed on from there (`foe_hp`)
+    pub hp_at: i32,
     /// the fastest it was ever measured moving (elmos/s): the engine gives a radar blip's true velocity (AICallback.cpp
     /// GetUnitVelocity: `unit->speed` for a unit in radar, only its position carries the radar error)
     pub top: f32,
@@ -819,6 +821,7 @@ impl World {
                 radar: false,
                 building: false,
                 hp: 0.0,
+                hp_at: f,
                 top: 0.0,
                 by_speed: false,
                 team: -1,
@@ -875,6 +878,7 @@ impl World {
                 // hit the engine told (`Game::forget_hp`), and while it is being built
                 if held.is_none_or(|k| k.building) || hits.contains(&id) {
                     e.hp = g.unit_health(id);
+                    e.hp_at = f;
                 }
                 // a finished unit is never under construction again
                 if held.is_none_or(|k| k.building) {
@@ -954,18 +958,13 @@ impl World {
         }
     }
 
-    /// An enemy's health as the world read it, while it is in sight (a player reads the bar of a unit they see); out of
-    /// sight, its def's. Read when it comes into sight and after each hit of ours (`refresh`), never by the decision: read
+    /// An enemy's health as the world read it (a player reads the bar of a unit they see, and remembers that it limped
+    /// off), healed on since by its own healing (`foe_hp`). Read when it comes into sight and after each hit of ours (`refresh`), never by the decision: read
     /// of every enemy in sight at every read, it was 3,358 of 5,496 the same answer at 19:00 (rs275 replayed,
     /// `Unit_getHealth@w.refresh`). Two changes come with no event, so the number is off by them until the next hit or
-    /// sight: what it heals, and what an ally's units deal it (`CEngineOutHandler::UnitDamaged` tells only ours)
+    /// sight: what their builders repair, and what an ally's units deal it (`CEngineOutHandler::UnitDamaged` tells only ours)
     pub fn enemy_hp(&self, e: &Enemy, d: &crate::defs::Def) -> f32 {
-        let hp = if e.los { e.hp } else { 0.0 };
-        if hp > 0.0 {
-            hp
-        } else {
-            d.health
-        }
+        foe_hp(d, e.hp, e.hp_at, e.building && !e.los, self.read_at)
     }
 
     /// A unit's ground reach now: the engine's where its range grows in play (`range_now`), else its def's
@@ -1239,9 +1238,25 @@ fn own_healing(d: &crate::defs::Def, hp: f32, hit: i32, since: i32, f: i32) -> O
     Some(hp + d.auto_heal * secs + d.idle_heal * idle).filter(|&hp| hp < d.health)
 }
 
+/// A foe's health at frame `f`, last read as `hp` at frame `at`: that, and what it healed by itself since. Whole where it
+/// was never read, and where it was last seen `unfinished` (it may stand finished by now). Out of sight it was whole at
+/// once: their Commander limped home at 15% at 4:04 of v1a183 (Hooked), was at 54% by 6:54, and every attack on their
+/// base until 9:10 was priced against a whole one (`gs_min` 2,387-3,415 with `enemy=` 489-851), so our army of 1,642 stood
+fn foe_hp(d: &crate::defs::Def, hp: f32, at: i32, unfinished: bool, f: i32) -> f32 {
+    if unfinished {
+        return d.health;
+    }
+    own_healing(d, hp, at, at, f).unwrap_or(d.health)
+}
+
+/// The health a unit of `health` lacks at `hp` (0: never read, whole)
+pub fn lacks(hp: f32, health: f32) -> f32 {
+    if hp > 0.0 { (health - hp).max(0.0) } else { 0.0 }
+}
+
 #[cfg(test)]
 mod healing_tests {
-    use super::own_healing;
+    use super::{foe_hp, lacks, own_healing};
 
     fn commander() -> crate::defs::Def {
         crate::defs::Def { health: 3700.0, auto_heal: 0.0, idle_heal: 10.0, idle_time: 900, ..Default::default() }
@@ -1258,6 +1273,23 @@ mod healing_tests {
     fn a_hurt_unit_heals_without_a_question() {
         assert_eq!(own_healing(&commander(), 1000.0, 0, 3000, 3300), Some(1100.0));
         assert_eq!(own_healing(&commander(), 3650.0, 0, 3000, 3300), None);
+    }
+
+    /// v1a183: seen at 15% at 4:04, their Commander is about half whole at 6:49 (54% true at 6:54), not whole
+    #[test]
+    fn a_foe_that_limped_off_is_remembered_hurt() {
+        let hp = foe_hp(&commander(), 555.0, 7320, false, 12277);
+        assert!(hp > 0.45 * 3700.0 && hp < 0.6 * 3700.0, "{hp}");
+    }
+
+    /// The opposite cases: healed by now, never read, or last seen half built, a foe counts whole
+    #[test]
+    fn a_foe_not_known_to_be_hurt_is_whole() {
+        assert_eq!(foe_hp(&commander(), 555.0, 7320, false, 40000), 3700.0);
+        assert_eq!(foe_hp(&commander(), 0.0, 7320, false, 7400), 3700.0);
+        assert_eq!(foe_hp(&commander(), 555.0, 7320, true, 7400), 3700.0);
+        assert_eq!(lacks(0.0, 3700.0), 0.0);
+        assert_eq!(lacks(555.0, 3700.0), 3145.0);
     }
 }
 
