@@ -7,6 +7,19 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: an old hunting rule deleted; a more fearful walk danger tried and dropped
+
+- **Deleted:** the check that the fighters left at home still beat their whole army before a hunt takes more (`holds` in
+  `hunters_sent`, `their_army`). The front's price does that now. Replayed: v1a194 to 10:00 the same to the last hunter, v1a193
+  to 22:00 420 hunters for 416. army.rs +14/-61. 103 army, escort and front tests pass; the full set, the gate and perf_check
+  were not run.
+- **Disproved: starting the walk danger at half a death.** Over 56 4v4s its total fit was better, but minute by minute it told 42
+  deaths in minutes 1-3 where 4 came, and called 188 of 278 walks over 10% deadly (now: 1 told, 3 walks): extractor builders
+  would have been scared at home. The fault it was meant for is real and open: the danger reads 0 until one of ours has died
+  (minutes 3-6: 94 told, 152 came).
+- **v1a195 while still playing** (Angel Crossing 4v4, Armada v Cortex): 23 constructors dead by 10:00 (v1a193: 9), 17 builders
+  to their 142 at 18:00, army 10,238 metal to 24,095.
+
 ## 2026-12-27: the README's film of a game is the live page itself
 
 Owner: "why does this shit not have proper legend but nameless dots", "did you have a separate system for the gif?", "the legend

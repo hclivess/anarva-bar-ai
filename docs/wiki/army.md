@@ -618,9 +618,9 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
   them, and hunters changed raider every 4-10 s, 600-1,050 short of the old one, for one worth the same (v1a144, v1a145).
 - **Targets:** every armed or builder mobile ground enemy in sight or on radar on our side, not already hunted (rs090: a
   Rezzer raising our dead).
-- **How many** (`hunters_sent`): the count worth most, of those that leave the rest at home, our allies' fighters with it,
-  beating their army. Where it doesn't beat it with every unit home either, any count may go (v1a126: the fewest that win
-  by a hair went and died).
+- **How many** (`hunters_sent`): the count worth most, what the front loses with each gone in it (v1a126: the fewest that win by a
+  hair went and died). The older check, that the rest at home still beat their whole army, is deleted: with the front's
+  price in, it changed 4 of 416 hunters of v1a193 replayed to 22:00, and none of v1a194 to 10:00.
 - **Hunters:** free members (not away) faster than the raider, nearest first; the fewest that pass the time test and
   beat what can reach the raider are found by halving over the counts (the force model asked log2(n) times, not once per
   count: v1a12 at 17:00 asked `hunt.force` 14,239 times a minute with 38 members at home; replayed with halving, 1,316),
@@ -787,7 +787,7 @@ the dearer each hunter, and 2,796 hunts were priced over 100,000.
 
 A new post, a hunt and an escort all pay the same for each fighter they take (`Brain::front_less`, `front_lost`): what the front
 is worth, times the part of its chance to hold that goes with the fighter, for the time it is away. Each had its own copy, and
-hunts paid nothing. Standing posts, raids and the hunts' check against their whole army (`hunters_sent`) are not on it yet. The
+hunts paid nothing. Standing posts and raids are not on it yet. The
 log shows it as `front=` in a hunt's `loss_parts` and `held=` for an escort.
 
 A post saves the first building whole and the rest at the part of their told razing raiders have carried out this game
