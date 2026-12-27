@@ -7,6 +7,23 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: an ally's base broken into is a place to go
+
+From v1a192's report: armies stayed at quiet extractor posts while an ally's base burned. A foe through the line now counts
+at the ally's front it is at (`breached`, `army.rs`; [front-line.md](docs/wiki/front-line.md)).
+
+- **Test:** `a_foe_in_an_allys_base_is_met_there`, with the opposite cases; it fails with `breached` always none.
+- **Replayed** (v1a192 to 27:00, before and after): an ally's front listed in 135 looks, chosen in 21; stances nearly the
+  same (T0 defend 36 to 40, intercept 12 to 10). **A small effect**: most such fronts are too strong for one army alone.
+- **Not run:** the full tests, `gate.py`, `perf_check`; question counts weren't compared.
+
+### Found in v1a193 while it plays: strikes are taken apart by chases
+
+To 31:00 our armies held about 67,700 metal against 39,800, yet we had destroyed about 39,500 and lost 89,700. By the squads' own
+member lists, 25 strikes set out with 487 units and 295 of them were gone within 15 s (254 to hunts, 41 to posts); 15
+strikes lost half or more. v1a192: 62 of 152 units; v1a189: 83 of 155. About 7% of v1a193's hunts ended with the raider
+dead. Cause in the code: `in_body` charges a leaver its average share of the strike's rate, never that the strike fails.
+
 ## 2026-12-27: five more faults of the review fixed: the Commander's price in a 4v4 first
 
 Owner: "fix the bugs my friend and lets beat barb in 4v4". Each confirmed in the code, each with a test that fails without it.

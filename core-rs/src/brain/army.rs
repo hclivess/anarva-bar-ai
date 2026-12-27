@@ -10456,6 +10456,37 @@ impl Brain {
                             .filter_map(|m| self.def(m.def))
                             .any(|md| self.tower_covers(p, md))
                     };
+                    let line = &self.army.line;
+                    // the stretch a foe comes to, if it is not through it already: worked out once a foe
+                    let to_line: std::cell::RefCell<crate::det::HashMap<(u32, u32), Option<usize>>> = Default::default();
+                    let comes_to = |q: Vec3| -> Option<usize> {
+                        *to_line.borrow_mut().entry((q.x.to_bits(), q.z.to_bits())).or_insert_with(|| {
+                            (0..line.len())
+                                .min_by(|&a, &b| line[a].at.d2(&q).total_cmp(&line[b].at.d2(&q)))
+                                .filter(|&k| !crate::brain::line::past(&line[k], q))
+                        })
+                    };
+                    // the allies' fronts, as ours are ours: their extractors and homes, each with the worth of what stands
+                    // nearest it. A foe through the line whose nearest building is an ally's is met there (`breached`). It was
+                    // booked to our own building nearest it: an ally's burning base was no place to go, and made our quiet
+                    // extractor read as the one attacked (v1a192 22:03-26:30: T1's base fell with T3's army 1,800 away)
+                    let ally_b: Vec<(Vec3, f32, bool)> = self
+                        .world
+                        .ally_bld
+                        .values()
+                        .filter_map(|&(d, p)| self.def(d).filter(|d| !d.mobile).map(|d| (p, self.building_worth(d, &p), d.is_mex())))
+                        .collect();
+                    let ally_fronts: Vec<Vec3> =
+                        ally_b.iter().filter(|b| b.2).map(|b| b.0).chain(self.world.ally_home.values().copied()).collect();
+                    let ally_at: Vec<(Vec3, usize)> =
+                        ally_b.iter().filter_map(|b| nearest_of(&ally_fronts, b.0).map(|k| (b.0, k))).collect();
+                    let in_ally: std::cell::RefCell<crate::det::HashMap<(u32, u32), Option<usize>>> = Default::default();
+                    let breaks_at = |q: Vec3| -> Option<usize> {
+                        if comes_to(q).is_some() {
+                            return None;
+                        }
+                        *in_ally.borrow_mut().entry((q.x.to_bits(), q.z.to_bits())).or_insert_with(|| breached(q, &statics, &ally_at))
+                    };
                     let mut front = cand
                         .into_iter()
                         // the front our army can stand at: not inside an enemy tower's reach, where it is shot and can't answer
@@ -10513,6 +10544,9 @@ impl Brain {
                             };
                             let nearest_front = |q: Vec3| !fronts.iter().any(|r| r.d2(&q) < p.d2(&q));
                             let nearest = |q: Vec3| {
+                                if breaks_at(q).is_some() {
+                                    return false;
+                                }
                                 let key = (q.x.to_bits(), q.z.to_bits());
                                 let known = hit_front.borrow().get(&key).copied();
                                 let hit = known.unwrap_or_else(|| {
@@ -10624,18 +10658,14 @@ impl Brain {
                     // our part of what we and those who can come win together over what stands there (`line::part`), so a
                     // stretch held already draws nobody, and one that none can hold alone is held where the four can. v1a141: 63 of 151 foes through the one gap of
                     // Pinewood met nobody, the four armies each at its own extractors
-                    let line = &self.army.line;
-                    // the stretch a foe comes to, if it is not through it already: worked out once a foe
-                    let to_line: std::cell::RefCell<crate::det::HashMap<(u32, u32), Option<usize>>> = Default::default();
-                    let comes_to = |q: Vec3| -> Option<usize> {
-                        *to_line.borrow_mut().entry((q.x.to_bits(), q.z.to_bits())).or_insert_with(|| {
-                            (0..line.len())
-                                .min_by(|&a, &b| line[a].at.d2(&q).total_cmp(&line[b].at.d2(&q)))
-                                .filter(|&k| !crate::brain::line::past(&line[k], q))
-                        })
-                    };
+                    // the allies' fronts foes are at now, each once
+                    let broke: std::collections::BTreeSet<usize> = groups
+                        .iter()
+                        .filter(|e| self.def(e.def).is_some_and(|d| d.is_armed() && d.mobile && !d.flies && !d.commander))
+                        .filter_map(|e| breaks_at(e.pos))
+                        .collect();
                     // where a foe may be going, and the foes: their Commander builds and doesn't walk to our line
-                    let places: Vec<Vec3> = fronts.iter().copied().chain(line.iter().map(|s| s.at)).collect();
+                    let places: Vec<Vec3> = fronts.iter().copied().chain(line.iter().map(|s| s.at)).chain(broke.iter().map(|&k| ally_fronts[k])).collect();
                     let (foe_kinds, foes): (Vec<(i32, f32)>, Vec<crate::brain::line::Foe>) = groups
                         .iter()
                         .filter_map(|e| self.def(e.def).map(|d| (e, d)))
@@ -10651,10 +10681,22 @@ impl Brain {
                         let free = super::team::free_of_allies(g).0;
                         super::clumps(&free.iter().filter(|m| super::team::comes_free(m.3)).map(|m| (m.2, m.1)).collect::<Vec<_>>())
                     };
-                    for (i, s) in line.iter().enumerate().filter(|(_, s)| clear(s.at)) {
-                        let p = s.at;
+                    // the line's stretches, then those allies' fronts: (place, worth, stretch or front)
+                    let worth_at = |k: usize| ally_b.iter().zip(&ally_at).filter(|x| x.1.1 == k).map(|x| x.0.1).sum::<f32>();
+                    let stands: Vec<(Vec3, f32, Result<usize, usize>)> = line
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| (s.at, s.worth, Ok(i)))
+                        .chain(broke.iter().map(|&k| (ally_fronts[k], worth_at(k), Err(k))))
+                        .filter(|s| clear(s.0))
+                        .collect();
+                    for &(p, stands_for, which) in &stands {
+                        let here = |q: Vec3| match which {
+                            Ok(i) => comes_to(q) == Some(i),
+                            Err(k) => breaks_at(q) == Some(k),
+                        };
                         let t = self.walk_group(body_defs.iter().copied(), c, p, 0.0, speed);
-                        let threat = guard_in(p, span.max(t), 0.0, None, false, &|q| comes_to(q) == Some(i), comes_to(self.enemy_home) == Some(i), 0.0);
+                        let threat = guard_in(p, span.max(t), 0.0, None, false, &here, here(self.enemy_home), 0.0);
                         // the allies there now, whatever they are bound to (in `st`), and the free ones who can be there as soon as we
                         let standing = self.force_of(&self.allies_by(p, 0.0), &mix);
                         let coming = self.force_of(&self.come_by(&mates, p, t), &mix);
@@ -10679,8 +10721,8 @@ impl Brain {
                         let cost = army_m * (1.0 - keep.sqrt());
                         // no more than what comes can shoot down in the time we would take to come back (as `killable` above)
                         let killable = threat.dps * span.max(t) * built.1 / built.0.max(f32::EPSILON);
-                        let worth = s.worth.min(killable);
-                        held_log.push(format!("{:.0},{:.0}:w={worth:.0}(line={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/k={killable:.0}/t={:.0}/a={:.0}", p.x, p.z, s.worth, threat.strength(), allies.strength()));
+                        let worth = stands_for.min(killable);
+                        held_log.push(format!("{:.0},{:.0}:w={worth:.0}(line={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/k={killable:.0}/t={:.0}/a={:.0}{}", p.x, p.z, stands_for, threat.strength(), allies.strength(), if which.is_err() { "/ally" } else { "" }));
                         let most = if met >= with.strength() { 0.0 } else { worth * gain - cost };
                         front.push((p, most, (worth, killable, gain, cost), Vec::new(), threat.strength(), st.dps, st.hp, met));
                     }
@@ -12554,6 +12596,19 @@ fn best_first<T>(most: &[f32], mut weigh: impl FnMut(usize) -> (f32, T)) -> Opti
     best.map(|b| b.2)
 }
 
+/// The place of `to` nearest `p`, by its index
+fn nearest_of(to: &[Vec3], p: Vec3) -> Option<usize> {
+    (0..to.len()).min_by(|&a, &b| to[a].d2(&p).total_cmp(&to[b].d2(&p)))
+}
+
+/// The ally's front a foe at `q` is at once it is through the line: that of the building nearest it (`ally`, each with its
+/// front), none when a building of ours is nearer, whose own front then counts it
+fn breached(q: Vec3, own: &[Vec3], ally: &[(Vec3, usize)]) -> Option<usize> {
+    let near = ally.iter().min_by(|a, b| a.0.d2(&q).total_cmp(&b.0.d2(&q)))?;
+    let ours = own.iter().map(|p| p.d2(&q)).fold(f32::INFINITY, f32::min);
+    (near.0.d2(&q) < ours).then_some(near.1)
+}
+
 /// The front a body at `at` goes on to, of `fronts` (each its place and what is met there), `best` the one worth the most
 /// now: the one it was sent to (`to`, or the front that a stand there covers, within `reach`) until it is there, while that
 /// still pays, unless more of theirs is met at the best. A walk turned round has defended nothing: the best changed with
@@ -13069,6 +13124,19 @@ mod hunt_tests {
         // the opposite cases: one of our own still hunts it, and a hunt with nothing lent
         assert!(hunted_by_own(&hunt, &BTreeMap::from([(1, 22920)])).contains(&22920));
         assert!(hunted_by_own(&hunt, &BTreeMap::new()).contains(&500));
+    }
+
+    // The failure it holds off (v1a192 22:03-26:30): foes in an ally's base counted at our own quiet extractor
+    #[test]
+    fn a_foe_in_an_allys_base_is_met_there() {
+        let at = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
+        let own = [at(6670.0, 400.0), at(6300.0, 1400.0)];
+        let ally = [(at(7900.0, 2250.0), 0), (at(7600.0, 2500.0), 0), (at(5200.0, 2650.0), 1)];
+        assert_eq!(breached(at(7700.0, 2700.0), &own, &ally), Some(0));
+        assert_eq!(breached(at(5300.0, 2900.0), &own, &ally), Some(1));
+        // the opposite cases: nearer a building of ours, and no ally at all
+        assert_eq!(breached(at(6350.0, 1500.0), &own, &ally), None);
+        assert_eq!(breached(at(7700.0, 2700.0), &own, &[]), None);
     }
 
     // The failure it holds off (v1a162): T3's body sent to the bottom base at 15:33 was turned to the far north at 15:43

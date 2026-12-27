@@ -57,6 +57,14 @@ worth x what we add x what is left of the horizon after the walk, less what we w
   the allies near is refused. Until 2026-12-26 every foe that could get there counted at every stretch: 511 of 748 were
   refused though what came was weaker (v1a144, v1a145). It errs low, so some are held that a stronger foe comes to.
 
+## An ally's base already broken into
+
+A foe that is past the line and nearest to a building of an ally's (`breached`: an extractor or the start) counts at that
+ally's front, not at our own nearest extractor, and that front is weighed beside ours and the stretches (`/ally` in the
+`[ANV-ARMY]` line's `held` list). Where a building of ours is nearer, it stays ours. In v1a192 T0's army walked past the attackers of its
+allies' side to a quiet extractor (19:13). Replayed to 27:00 the effect is small: an ally's front was listed in 135 of the
+army's looks and chosen in 21. A front too strong for one army alone is still refused, though two together would win it.
+
 ## The military terms, and what they are here
 
 Read in FM 3-90 *Tactics*, the 2001 edition ([archive.org](https://archive.org/download/MManuals/Fm3-90Tactics.pdf));
