@@ -7,6 +7,41 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a180 lost at 10:33; a begun extractor keeps its worth when metal is dear
+
+**Game:** Hooked 1v1, our Cortex against BARb hard_aggressive Armada, code 014d729. LOST at 10:33 (f=18980). Report:
+[docs/spectator/v1a180.md](docs/spectator/v1a180.md) (its figures are the spectator's; checked by me: the extractor's low rank).
+
+- **No extractor was ever finished.** Metal income 2.0 a second at 10:00 against 14.2 for them. The one begun at (80,1936) stood
+  33-44 metal short from 5:39 to the end, its constructor beside it.
+- **Cause, in the code and the log.** A job's rank for metal comes from its worth with metal at 1 (`Pick::face`), but every loss
+  taken off it (the frame, the builder, the way there) was priced at the day's metal. At pM=14.23 (f=5282) `way_met=108186` came off a
+  face of some 10,500, so the extractor ranked 1.00 to 1.67 per metal, behind a Rascal at 18.83 and Solar Collectors at 2.11.
+- **Fix.** The same share is lost of both: `Pick::lose` and `Pick::way_off`, with the face's own prices (`Eco::at_face`), at every
+  place a loss is taken off. A tower's face is no longer multiplied by the price either.
+- **Test.** `face_tests`: the corner extractor keeps a face above zero when its value is; seen failing without the fix. Opposite
+  case: a way that kills the builder for sure leaves no face.
+- **Replayed** against 014d729: that extractor ranks 18.71 to 27.44 in v1a180. Extractor lines on low priority against all of them: v1a180
+  18 of 23 to 8 of 14, v1a173 8 of 14 to 0 of 4, v1a174 (won) 15 of 33 to 5 of 16, v1a166 (Pinewood 4v4) 3 of 3 both. Picks change in
+  all seven games replayed (v1a172 and v1a174, both won, among them; in v1a166 one of 36 to 10:00). A replay can't say whether they are better.
+  In v1a180 f=2387 the constructor now takes the far corner extractor in place of a radar.
+- **Not run:** the full test set, gate.py, perf_check (445 unit tests of the `_tests` modules pass).
+
+**Forecast invalidated: the first extractor.** The opening plan said 63 s; it took 352 s in v1a179, 223 s in v1a176 and never came in
+v1a180. The 63 s is the plan's own fourth job in its run, not the constructors' averaged pace, as I first said. From 0:36 (v1a179 f=1096)
+the energy check holds the extractor (`[ANV-EWAIT] cormex@0s:81:walk`), as the plant and its first constructor have emptied the store. Whether
+the plan's run starts a job the game's check refuses is not verified yet.
+
+**The near extractor is priced at a loss** (v1a180 f=2386: `cormex@1024,672 v=-5077 kept=78/1922 tb=217 arr=24`): 217 s to build
+with the metal shared, and a raid expected after 24 s. Not fixed yet.
+
+**Tried and dropped: the price of energy capped by the metal the forecast leaves unspent.** Solar Collectors' values became plausible
+(v1a179 f=1112: 113,022 to 531) but the opening's picks stayed the same in v1a179, 176, 173 and 174, as the energy check refuses the near
+extractor before any price is compared. The price's error remains.
+
+**Correction to v1a179:** a D-gun shot does no damage to a Commander, so it could not have saved ours. The D-gun's release (014d729) was
+not exercised in v1a180: no shot was fired.
+
 ## 2026-12-27: v1a179 lost at 12:32; the Commander gets work again after its D-gun
 
 Hooked 1.1.1, 1v1, our Cortex against BARb hard_aggressive Armada, on cde8578. At 12:00: 1 extractor against 4, metal income 7.2

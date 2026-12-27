@@ -186,7 +186,8 @@ its job list (`pick_jobs`) and the plans already played (`plan_seen`) kept; othe
    pos, facing)` (facing from `facing_for`, [labs.md](labs.md)); a non-zero return is logged `[ANV-ORDER] f= u= build
    <name> at (x,y,z) ret=` (econ.rs:6587). The builder's older watch and late entries are dropped, the new order goes on
    the [order watch](orders.md), the site is claimed, and the builder records `spend = cost / busy` and
-   `vpm = (face + worth) / worth` (face value, so a job priced by pM or pE does not feed its own price).
+   `vpm = (face + worth) / worth` (face value, so a job priced by pM or pE does not feed its own price). What a job may lose is
+   taken off the face at the face's own prices (`Pick::lose`, `Eco::at_face`): v1a180's extractor ranked last at pM=14.
 
 **Tie-break:** sort order; among equal values, the order `jobs()` produced them (the builder's option order).
 

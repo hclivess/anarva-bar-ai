@@ -1401,10 +1401,10 @@ fn way_loss(met: f32, stake: f32, value: f32) -> f32 {
     met * (stake + value.max(0.0))
 }
 
-/// What `dmg` of fire on the way and at the site takes off a job worth `value`, for a builder of `health` worth `stake`: the
-/// share of its health is the share lost of both
-fn fire_loss(dmg: f32, health: f32, stake: f32, value: f32) -> f32 {
-    way_loss((dmg / health.max(f32::EPSILON)).min(1.0), stake, value)
+/// The share of a builder of `health` that `dmg` of fire on the way and at the site takes: that share of it is lost, and of
+/// its job (`way_loss`)
+fn fire_share(dmg: f32, health: f32) -> f32 {
+    (dmg / health.max(f32::EPSILON)).min(1.0)
 }
 
 #[cfg(test)]
@@ -1414,13 +1414,13 @@ mod way_tests {
     /// takes nothing
     #[test]
     fn a_job_past_certain_death_is_worth_nothing() {
-        let after = |dmg: f32, value: f32| value - fire_loss(dmg, 700.0, 583.0, value);
+        let after = |dmg: f32, value: f32| value - way_loss(fire_share(dmg, 700.0), 583.0, value);
         assert!(after(2415.0, 4255.0 + 583.0) < 0.0);
         assert!((after(70.0, 4000.0) - (3600.0 - 58.3)).abs() < 1.0);
         assert_eq!(after(0.0, 4000.0), 4000.0);
     }
 
-    use super::{Vec3, fire_loss, met_by_flyer, met_on, share_met, way_loss};
+    use super::{Vec3, fire_share, met_by_flyer, met_on, share_met, way_loss};
     use crate::brain::put_off;
 
     /// v1a137: 17 of 50 Construction Aircraft were shot down by Falcons, none of them counted on the way. One 3,000 off
@@ -2186,6 +2186,24 @@ impl Eco {
         (v, worth(&Eco { p_m: 1.0, ..self.clone() }))
     }
 
+    /// The prices a face is told in: metal at 1, energy at the converter's rate. What a job may lose is taken off its face
+    /// at these, never at the price of the day: metal at 14.23 took 108,186 off a corner extractor whose face was some
+    /// 10,000, so it was put on low as a job worth its bare cost (1.00 per metal) behind a Rover at 18.83 and a Wolverine
+    /// at 5.68, and stood 33 metal short from 5:39 to the end at 10:26 with no extractor up all game (v1a180 f=5282,
+    /// f=7984-16395). Only what `cost` and `at_stake` read, no path is copied
+    pub(super) fn at_face(&self) -> Eco {
+        Eco {
+            p_m: 1.0,
+            p_e: self.e_floor,
+            e_floor: self.e_floor,
+            e_make: self.e_make,
+            spill_m: self.spill_m,
+            m_inc: self.m_inc,
+            e_inc: self.e_inc,
+            ..Default::default()
+        }
+    }
+
     /// The energy a second left over `h` seconds once every job has what it wants, or what the forecast throws away when
     /// that is more: one term for what a lab makes (`lab_picks`) and whether it is eaten (`factories`)
     pub fn e_left(&self, h: f32) -> f32 {
@@ -2455,6 +2473,56 @@ pub struct Pick {
     /// the share of a raid on the finished building that we win (`lab_held`), kept to learn how often raids come (`Raids`).
     /// None for a tower and an extractor: they are priced by their own raids, and their losses teach nothing here
     pub fight: Option<f32>,
+}
+
+impl Pick {
+    /// Takes a loss off the job: `lost` at the prices its value is told in, `face` the same loss at those of its face
+    /// (`Eco::at_face`)
+    fn lose(&mut self, lost: f32, face: f32) {
+        self.value -= lost;
+        self.risk += lost;
+        self.face -= face;
+    }
+
+    /// Takes off what the way there loses, the share `met` of the builder and of the job (`way_loss`): `stake` is the
+    /// builder at the day's prices and at face. Gives the loss at the day's prices
+    fn way_off(&mut self, met: f32, stake: (f32, f32)) -> f32 {
+        let lost = way_loss(met, stake.0, self.value);
+        self.lose(lost, way_loss(met, stake.1, self.face));
+        lost
+    }
+}
+
+#[cfg(test)]
+mod face_tests {
+    use super::*;
+
+    // The far corner's extractor as the day's metal and the face price it
+    fn corner(value: f32, face: f32) -> Pick {
+        Pick {
+            def: 1, pos: Vec3 { x: 80.0, y: 0.0, z: 1936.0 }, value, face, busy: 60.0, what: "mex",
+            note: String::new(), from: 0.0, pair: None, risk: 0.0, fight: None,
+        }
+    }
+
+    // v1a180 f=5282, metal at 14.23: the corner extractor kept 41,174 of its worth past a way that lost .71 of it, and
+    // was told to the shortage as worth nothing. What is left of its face is the share the way leaves
+    #[test]
+    fn a_dear_metal_does_not_sink_the_face_of_a_job_still_worth_doing() {
+        let mut p = corner(149_360.0, 149_360.0 / 14.23);
+        let lost = p.way_off(0.71, (145.0 * 14.23, 145.0));
+        assert!(lost > 100_000.0 && p.value > 0.0);
+        assert!((p.face - p.value / 14.23).abs() < 1.0, "face {} of value {}", p.face, p.value);
+        assert_eq!(p.risk, lost);
+    }
+
+    // the opposite case: a way that kills the builder for sure leaves nothing of the job at any price
+    #[test]
+    fn a_sure_death_leaves_no_face() {
+        let mut p = corner(149_360.0, 149_360.0 / 14.23);
+        p.way_off(1.0, (145.0 * 14.23, 145.0));
+        assert!(p.value <= 0.0 && p.face <= 0.0);
+    }
 }
 
 /// A draw set against the forecast's energy (`Brain::e_decide`): it begins `from` seconds ahead in the place of one of
@@ -4738,7 +4806,7 @@ impl Brain {
         let met = self.way_met(g, b, o.hp, (o.pos, pos), secs, &movers);
         let died = self.way_deaths[b.flies as usize].dies(self.out_of(&o.pos), self.out_of(&pos), walk);
         let w = self.route_fire(g, b, o.pos, pos);
-        let risk = way_loss(met + died, stake, value) + fire_loss(w.1 + secs * w.3, o.hp, stake, value);
+        let risk = way_loss(met + died, stake, value) + way_loss(fire_share(w.1 + secs * w.3, o.hp), stake, value);
         (risk, (risk / way_loss(1.0, stake, value).max(f32::EPSILON)).min(1.0))
     }
 
@@ -7239,6 +7307,8 @@ impl Brain {
         // the lab once the extractors bring what it can turn into units, not a tenth extractor)
         self.job_time("options", &mut tj);
         let price = eco.p_m.max(lab_rate);
+        // the same at face: metal at 1 and energy at what turning it into metal gives (`Pick::face`)
+        let plain = eco.at_face();
         let want = (eco.dem_m + planned - eco.m_inc).max(0.0);
         let room = (eco.m_sto - eco.m_cur).max(0.0);
         // what it costs is metal too, worth the same price: priced at 1 while its yield was priced at pM, a spot's risk
@@ -7254,9 +7324,9 @@ impl Brain {
         // a tower keeps that metal (the extractors' income behind it) and costs metal: at the same price, or an extractor
         // priced at pM always outranks the tower that would keep it (rs138 f=3465, pM=65: `tower:armllt v=1063 covers=6`
         // under `mex:armmex@1096,1272 v=67270`; the Grunts then killed 4 extractors and the lab 2:28-5:03)
+        // (its face stays in metal at 1, as every other's: at the price it told the price back to itself, `Eco::valued`)
         for i in towers {
             out[i].value *= price;
-            out[i].face *= price;
         }
         // energy is short of the lab we are about to build too: a player puts up the energy a lab will draw with the lab,
         // as one move - its draw joins the shortage, each energy of it worth the metal it lets the lab spend (rs120 at
@@ -7389,21 +7459,24 @@ impl Brain {
             let met = won;
             let won = stands_if_met(won, came, self.raids.stands(g.frame, won, open));
             let won_place = stands_if_met(won_place, came, self.raids.stands(g.frame, won_place, open));
-            let lost = if turn < p.busy && !towered {
-                eco.cost(pd) * done * (1.0 - won) + p.value.max(0.0) * (1.0 - won)
-            } else if reach < p.busy {
-                let delay = ((back + p.busy) / h.max(f32::EPSILON)).min(1.0);
-                // the frame's metal and energy at their price now (`Eco::cost`): what a full store would throw away is no
-                // loss when the frame is (sim self93 team 1, every frame charged in full beside a full store)
-                eco.cost(pd) * done * (1.0 - won)
-                    + p.value.max(0.0) * (gone * (1.0 - won_place) + delay * (won_place - won).max(0.0))
-            } else {
-                0.0
-            }
-            .max(0.0);
-            p.value -= lost;
-            p.risk += lost;
-            p.face -= lost;
+            let delay = ((back + p.busy) / h.max(f32::EPSILON)).min(1.0);
+            // (the same shares of what the frame cost and of what the job brings, priced and at face)
+            let off = |cost: f32, brings: f32| {
+                if turn < p.busy && !towered {
+                    cost * done * (1.0 - won) + brings.max(0.0) * (1.0 - won)
+                } else if reach < p.busy {
+                    // the frame's metal and energy at their price now (`Eco::cost`): what a full store would throw away is no
+                    // loss when the frame is (sim self93 team 1, every frame charged in full beside a full store)
+                    cost * done * (1.0 - won)
+                        + brings.max(0.0) * (gone * (1.0 - won_place) + delay * (won_place - won).max(0.0))
+                } else {
+                    0.0
+                }
+                .max(0.0)
+            };
+            let lost = off(eco.cost(pd), p.value);
+            let lost_face = off(plain.cost(pd), p.face);
+            p.lose(lost, lost_face);
             p.note.push_str(&format!(
                 "[frame_risk={lost:.0} met={met:.2} came={came:.2} won={won:.2} place={won_place:.2} done={done:.2} back={back:.0} again={again:.2} tw={}]",
                 towered as u8
@@ -7441,10 +7514,10 @@ impl Brain {
                 // building made of it dies. At its face value, with the store full and no lab standing, every lab
                 // read below nothing and none was built for ten minutes, 20,834 metal thrown away (v1a35 f=23701:
                 // `armvp v=-672 made=409 [up_risk=495 up=0.20]`, thrown away 2,611)
-                let lost_up = (eco.cost(pd) + p.value.max(0.0) * gone).max(0.0) * (1.0 - up);
-                p.value -= lost_up;
-                p.risk += lost_up;
-                p.face -= lost_up;
+                let off = |cost: f32, brings: f32| (cost + brings.max(0.0) * gone).max(0.0) * (1.0 - up);
+                let lost_up = off(eco.cost(pd), p.value);
+                let lost_face = off(plain.cost(pd), p.face);
+                p.lose(lost_up, lost_face);
                 p.note
                     .push_str(&format!("[up_risk={lost_up:.0} up={up:.2} fight={fight:.2}]"));
             }
@@ -7465,10 +7538,9 @@ impl Brain {
                 // only the risk the job adds: a builder that declines it stands where it is, at that place's risk.
                 // Charged whole, a job at home beside the builder cost it `b_risk=168` it bore either way (v1a35
                 // f=23701, every option), and doing nothing read as the safe choice while the metal was thrown away
-                let risk = self.at_stake(g, eco, b) * (self.spot_held_memo(o.pos, b, &raid, en_raid, whole, None) - own).max(0.0) * exposure(reach, p.busy);
-                p.value -= risk;
-                p.risk += risk;
-                p.face -= risk;
+                let share = (self.spot_held_memo(o.pos, b, &raid, en_raid, whole, None) - own).max(0.0) * exposure(reach, p.busy);
+                let risk = self.at_stake(g, eco, b) * share;
+                p.lose(risk, self.at_stake(g, &plain, b) * share);
                 p.note
                     .push_str(&format!("[b_risk={risk:.0} b_won={own:.2}]"));
             }
@@ -7476,6 +7548,8 @@ impl Brain {
         let mut com_risks: Vec<f32> = Vec::new();
         if b.commander {
             let stake = self.at_stake(g, eco, b);
+            // (its risk is a share of the stake, so the same share is lost of what it is worth at face)
+            let at_face = self.at_stake(g, &plain, b) / stake.max(f32::EPSILON);
             let hold = self.com_hold();
             // every job, the extractors too (mex.rs keeps only the spot's record for the commander)
             com_risks.reserve(out.len());
@@ -7494,9 +7568,7 @@ impl Brain {
                     &stand,
                 );
                 com_risks.push(risk);
-                p.value -= risk;
-                p.risk += risk;
-                p.face -= risk;
+                p.lose(risk, risk * at_face);
                 p.note
                     .push_str(&format!("[com_risk={risk:.0} stay={stay:.0} way={on_way:.2} pts={pts} stake={stake:.0} hold={hold:.2} reach={reach:.0} caught={caught:.2}]"));
             }
@@ -7506,7 +7578,7 @@ impl Brain {
         // Guard #3259, seen since f=7350; the site itself was out of the Guard's reach, `energy:armtide@1560,1032 held=0.98`,
         // and it died there at 5:01 with our army 770 against 454)
         if b.speed > 0.0 {
-            let stake = self.at_stake(g, eco, b);
+            let stake = (self.at_stake(g, eco, b), self.at_stake(g, &plain, b));
             // the way to a site is weighed once for all the jobs there (a spot's extractor, its energy kinds, its towers share
             // one route): only the seconds built there differ. And a job already worth nothing is never taken, so its way
             // is not weighed (bb10 31:00: `route_fire` 44,898 times a game minute, one route per job)
@@ -7538,10 +7610,7 @@ impl Brain {
                     }
                 };
                 if met > 0.0 {
-                    let risk = way_loss(met, stake, p.value);
-                    p.value -= risk;
-                    p.risk += risk;
-                    p.face -= risk;
+                    let risk = p.way_off(met, stake);
                     p.note.push_str(&format!("[way_met={risk:.0} share={met:.2}]"));
                 }
                 let tt = self.travel_secs(g, b, o.pos, p.pos);
@@ -7554,10 +7623,7 @@ impl Brain {
                     self.way_deaths[b.flies as usize].dies(set_out, self.out_of(&p.pos), tt)
                 };
                 if unseen > 0.0 {
-                    let risk = way_loss(unseen, stake, p.value);
-                    p.value -= risk;
-                    p.risk += risk;
-                    p.face -= risk;
+                    let risk = p.way_off(unseen, stake);
                     p.note.push_str(&format!("[way_unseen={risk:.0} share={unseen:.2}]"));
                 }
                 let tb = (p.busy - tt).max(0.0);
@@ -7569,10 +7635,7 @@ impl Brain {
                 // takes. Only the builder was taken off before, so the richer the spot the surer a builder was sent to die
                 // for it: v1a114 T1 7:35, 700 health through 2,415 damage to `legmex@4400,960 v=4255`; over v1a110 to
                 // v1a114 84 extractor trips read as sure death ended with the builder dead and 13 with an extractor
-                let risk = fire_loss(dmg, b.health, stake, p.value);
-                p.value -= risk;
-                p.risk += risk;
-                p.face -= risk;
+                let risk = p.way_off(fire_share(dmg, b.health), stake);
                 p.note.push_str(&format!(
                     "[route_fire={risk:.0} secs={secs:.1} dmg={dmg:.0} pts={n}]"
                 ));
@@ -7603,7 +7666,8 @@ impl Brain {
                 let radars = self.radars_up(p.def, o.id);
                 let trips = self.eye_trips(g, eco, p.pos, d.radar, (h - p.busy).max(0.0), &radars);
                 p.value += trips;
-                p.face += trips;
+                // (what the trips risk is priced, `Trip`: back to metal, as mex.rs has its builder's risk)
+                p.face += trips / eco.p_m.max(f32::EPSILON);
                 p.note.push_str(&format!("[trips={trips:.0} of={}]", self.com_trips.borrow().len()));
             }
         }
