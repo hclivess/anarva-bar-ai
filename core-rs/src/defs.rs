@@ -959,14 +959,17 @@ impl Defs {
     /// walked off, no shot of ours landed and no `[ANV-DGUN]` was fired all game). One slower than us, or a building,
     /// is closed on and every weapon counts.
     pub fn dps_ours(&self, a: &Def, t: &Def) -> f32 {
-        self.dps_ours_n(a, t, 1.0)
+        self.dps_ours_at(a, t, 1.0, f32::INFINITY)
     }
 
-    /// `dps_ours` in a fight against `n` of them: a manual weapon's store is spread over that whole fight, not paid
-    /// again for each one killed in turn
-    pub fn dps_ours_n(&self, a: &Def, t: &Def, n: f32) -> f32 {
+    /// `dps_ours` on one now `dist` off, in a fight against `n` of them. A faster foe chooses its distance, but a weapon
+    /// that reaches it where it stands lands now: read at the foe's own reach alone, a Leveler 293 off and inside the
+    /// commander's 300 laser read `dps=0 t_kill=inf`, and the commander took its fire from 1887 hp to death without a
+    /// shot (rs263 f=12330-12570). A manual weapon's store is spread over the whole fight, not paid again for each one
+    /// killed in turn
+    pub fn dps_ours_at(&self, a: &Def, t: &Def, n: f32, dist: f32) -> f32 {
         let reach = if t.mobile && t.speed >= a.speed {
-            self.range_vs(t, a)
+            self.range_vs(t, a).min(dist)
         } else {
             0.0
         };
@@ -1465,6 +1468,10 @@ mod tests {
             weapon: Default::default(),
         };
         assert!(defs.dps_ours(&com, &thud).abs() < 1e-6);
+        // it stands inside our reach: the laser is hitting it now (v1a177 f=11385, a Pounder). The opposite: just past it,
+        // nothing of ours lands
+        assert!((defs.dps_ours_at(&com, &thud, 1.0, 290.0) - 100.0).abs() < 1e-3);
+        assert!(defs.dps_ours_at(&com, &thud, 1.0, 358.0).abs() < 1e-6);
         thud.speed = 30.0;
         assert!((defs.dps_ours(&com, &thud) - 100.0).abs() < 1e-3);
     }

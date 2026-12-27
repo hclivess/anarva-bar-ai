@@ -7,6 +7,38 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a177 lost at 8:30; the Commander no longer reads a fight it is winning as lost
+
+v1a177: Hooked 1v1, ours Legion against Cortex (BARb hard_aggressive), version be71b1b. **Lost at 8:30.** Full report:
+[docs/spectator/v1a177.md](docs/spectator/v1a177.md).
+
+Metal put in, ours / theirs: 2:00 1,438 / 1,400; 4:00 2,229 / 2,250; 6:00 3,169 / 3,267; 8:00 4,014 / 4,322. The money was
+level. Lost about 6,060 metal (the Commander 2,700 of it), killed 240. The largest faults:
+
+1. **The Commander stood under fire till dead**, home 4.5 s away. Two causes in its own forecast (fixed, below) and one
+   open: leaving to a home with no fighters is always refused, as the chaser is counted to fire until we are dead.
+2. **Nine fighters and scouts died one at a time**, 1,392 metal; their Commander killed a Decurion, a Cetus and two
+   builders. A raid's running check counts only foes whose reach already covers it, and raiders never step back. Open.
+3. **No tower all game** (theirs 360 metal), one extractor for most of it (the winners on Hooked: 3 by 6:00). Open.
+4. **The last two fighters held a far corner** at (80,1936) while 475 metal of theirs was in our base (f=13477). Open.
+
+**The fix.** At f=11385 the Commander read `t_kill=10.8 t_die=25.0` and yet `wins=false`, and stood without a fight order.
+- The seconds to kill measured our damage where the foe stands; the damage taken till they are dead measured it by the
+  foe's own reach, so a Pounder, Brute or Commander inside our laser's reach was never killed. Both now read one measure
+  (`dps_ours_at`).
+- Every tower within both reaches of the attacker was fought to the end too: two Guards 9 and 15 s of walk off made
+  `taken=4247` of 2,366 health. A tower now counts when it covers where we stand or where we would shoot from
+  (`fights_from`). With both: `taken=164` at f=11610.
+- Base rate before the fix: about 42 looks 10 s apart or more, in 7 of 10 Hooked games, said "can't win" while the kill
+  came before the death; in 4 of them the Commander was dead within 20 s.
+
+Replayed on the recorded games against be71b1b (the orders after a changed look are the recording's, so this shows
+decisions and not results): v1a177 14 of 68 `stay` looks gone and one leave turned to a fight; v1a168 6 leaves turned to
+fights forecast won in 3-4 s with 67 s to live; v1a171 no fight or stay changed; v1a172 and v1a175 a few.
+Not changed: from f=14550 on (1,334 health against a Brute and a Pounder) it still reads lost and stands.
+Tests: `ours_only_from_weapons_that_land` (extended), `a_tower_counts_only_where_we_would_stand`; both call functions the old
+code didn't have, so they were not seen failing on it. The full tests, gate.py and perf_check were not run.
+
 ## 2026-12-27: v1a176 lost at 6:08; a walk out of fire is never refused by the order limit
 
 **v1a176** (Hooked 1.1.1, 1v1, our Cortex against Armada, code d0979ff): lost at 6:08, our shortest game on this map. Killed
@@ -25,8 +57,8 @@ Causes:
    shown that this health would have saved the game.
 3. **No home extractor all game; the only one, in a far corner, stood from 3:43 to 3:59.** At f=2 the lab first beat the extractor first by 2% (40,687
    against 39,942-39,975); all three Cortex games here (v1a170, 173, 176) opened so. At f=2371 the spot at home was priced
-   -26,170: its 50 metal was forecast to take 217 s, sharing the income with the Commander's Solar, and the long frame lowered
-   what it would keep. Open: why it was not ranked before that Solar.
+   -26,170: its 50 metal was forecast to take 217 s, the lab's constructor (62 per metal against its 3) taking the income first, and the long frame lowered
+   what it would keep. Open: whether the constructor's worth is right. (Corrected: the Solar was not the cause.)
 4. The first constructor took a Radar Tower at 1:22, priced 174,112. Open, see below.
 5. No tower all game, both fighters sent out alone. Open.
 

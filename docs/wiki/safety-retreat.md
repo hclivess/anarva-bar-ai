@@ -82,8 +82,8 @@ land(e) = our dps on it; for a mobile foe at least as fast as us, read at the di
 run     = the walk into our reach of the farthest attacker (from where its reach begins, or nearer) / speed  (rs071, rs171)
 t_kill  = run + their hp / our mean dps on them
 joiners = every armed ground enemy in sight or on radar not among the attackers that joins before t_kill:
-          a mobile one when its walk into reach <= t_kill; a tower when it covers the builder, or the nearest
-          attacker within the tower's reach plus ours                              (rs073, rs119)
+          a mobile one when its walk into reach <= t_kill; a tower when it covers the builder, or the place it
+          would shoot the nearest attacker from (`fights_from`, v1a177 f=11385)                              (rs073, rs119)
           (their hp, their dps x fire share on us and our dps on them are added; t_kill is recomputed)
           a mobile one out of sight counts too, where we last saw it (one proven gone is dropped from memory):
           vs103 f=38550, the commander fought a Mauser 900 off with a Goliath and a Banisher 400-600 away out of
@@ -91,7 +91,8 @@ joiners = every armed ground enemy in sight or on radar not among the attackers 
 t_die   = hp / dps_in
 taken   = the damage it takes killing them in turn: sorted by (their dps on us x seconds to kill), each one fires
           until it dies, starting after `run`; one it cannot hurt fires until the last killable one is dead;
-          none killable: infinite. The D-gun's store is shared over all foes (`dps_ours_n`)   (rs083, rs217, rs243)
+          none killable: infinite. Our damage is the same measure as in t_kill, where the foe stands
+          (`dps_ours_at`, v1a177 f=11385); the D-gun's store is shared over all foes   (rs083, rs217, rs243)
 wins    = taken < hp
 ```
 

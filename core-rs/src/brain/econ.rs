@@ -1056,6 +1056,33 @@ fn heard_gap(heard: &[(i32, Vec3, f32, f32, Vec3, i32)], h: &(i32, f32, i32)) ->
     heard.iter().find(|s| s.0 == h.0 && s.3 == h.1).map(|s| s.5).filter(|r| *r > 0)
 }
 
+/// Where it stands to shoot a foe at `foe` with a reach of `reach`: where it is when that is near enough, else straight
+/// toward it until it is. What fires on it in that fight is what covers this place, not what stands near the foe
+fn fights_from(at: Vec3, foe: Vec3, reach: f32) -> Vec3 {
+    let k = ((at.d2(&foe) - reach) / at.d2(&foe).max(f32::EPSILON)).max(0.0);
+    Vec3::new(at.x + (foe.x - at.x) * k, at.y, at.z + (foe.z - at.z) * k)
+}
+
+#[cfg(test)]
+mod fights_from_tests {
+    use super::{fights_from, Vec3};
+
+    /// v1a177 f=11385: a Pounder 290 off, inside our 300, and a Guard (reach 435) 480 past it: we shoot from where we
+    /// stand and the Guard never fires. The opposite, rs119: a Grunt 700 off with the Guard beside it is shot from 300
+    /// short of it, inside the Guard's reach
+    #[test]
+    fn a_tower_counts_only_where_we_would_stand() {
+        let us = Vec3::new(0.0, 0.0, 0.0);
+        let from = fights_from(us, Vec3::new(290.0, 0.0, 0.0), 300.0);
+        assert_eq!((from.x, from.z), (0.0, 0.0));
+        assert!(from.d2(&Vec3::new(770.0, 0.0, 0.0)) > 435.0);
+        let grunt = Vec3::new(700.0, 0.0, 0.0);
+        let from = fights_from(us, grunt, 300.0);
+        assert!((from.x - 400.0).abs() < 1e-3);
+        assert!(from.d2(&grunt) <= 435.0);
+    }
+}
+
 /// The places just outside the reach of every shooter (`guns`: place, reach), nearest to `from` first: straight out from
 /// one of them, where two reaches cross, or where one meets the edge of the ground (`lo` to `hi`). The nearest place
 /// outside a set of circles is always one of these, so none is missed and no angle or distance is chosen. The commander
@@ -8669,18 +8696,19 @@ impl Brain {
                 .iter()
                 .filter_map(|a| self.world.enemies.get(a))
                 .collect();
-            // a faster foe chooses its distance, but where it stands now is measured: a weapon of ours that reaches it there
-            // lands now. Read at the foe's own reach alone, a Leveler with 213 hp left, 293 off and inside the commander's
-            // 300 laser, read `dps=0 t_kill=inf`, and the commander took its fire from 1887 hp to death without a shot
-            // (rs263 f=12330-12570)
-            let land = |e: &crate::world::Enemy, ed: &Def| -> f32 {
-                let reach = if ed.mobile && ed.speed >= d.speed {
-                    self.defs.range_vs(ed, d).min(e.pos.d2(&o.pos))
+            // what of ours lands on a foe in a fight against `n`, for the seconds to kill it and for whether we win alike:
+            // measured where it stands (`dps_ours_at`). One standing at a building or constructor of ours is closed on and
+            // every weapon lands, the D-gun too: read as choosing its distance, BARb's commander in our base was fought by
+            // our lasers alone (rs205 f=10470 `t_kill=172.3 dps=47` against `corcom#11289`, measured 92-154; it left at
+            // 0.34 hp). `wins` had a measure of its own, by the foe's reach alone: no Pounder, Brute or Commander was ever
+            // beaten by it, and ours stood unordered at `t_kill=10.8 t_die=25.0 wins=false` while its laser took a Pounder
+            // from 75% to 20% (v1a177 f=11385-11610)
+            let land = |e: &crate::world::Enemy, ed: &Def, n: f32| -> f32 {
+                if self.at_ours(e, id, o.pos, d) {
+                    self.defs.dps_reach(d, ed, n, self.defs.e_ours, self.defs.e_sto_ours, 0.0)
                 } else {
-                    0.0
-                };
-                self.defs
-                    .dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, reach)
+                    self.defs.dps_ours_at(d, ed, n, e.pos.d2(&o.pos))
+                }
             };
             let (mut their_hp, mut my_dps) = (0.0f32, 0.0f32);
             // and before it fires it walks into its reach of the nearest, under fire all the way (rs071: the commander
@@ -8689,15 +8717,7 @@ impl Brain {
             for e in &foes {
                 if let Some(ed) = self.def(e.def) {
                     their_hp += self.world.enemy_hp(e, ed);
-                    // one standing at a building or constructor of ours is closed on and every weapon lands, the D-gun too:
-                    // read as choosing its distance, BARb's commander in our base was fought by our lasers alone
-                    // (rs205 f=10470 `t_kill=172.3 dps=47` against `corcom#11289`, measured 92-154; it left at 0.34 hp)
-                    my_dps += if self.at_ours(e, id, o.pos, d) {
-                        self.defs
-                            .dps_reach(d, ed, 1.0, self.defs.e_ours, self.defs.e_sto_ours, 0.0)
-                    } else {
-                        land(e, ed)
-                    } / foes.len() as f32;
+                    my_dps += land(e, ed, 1.0) / foes.len() as f32;
                     // under fire only inside its reach: from where its reach begins (or where it stands, nearer) to
                     // ours. Walked from where it stood, the whole gap was paid: one Grunt still 50 s off on radar read
                     // `t_kill=53.3 taken=3946` against hp 3700 and the commander left its lab-side job at 1:42 (rs171
@@ -8722,13 +8742,16 @@ impl Brain {
             // each with the seconds before its fire is on us (`turn_to`)
             let mut joined: Vec<(i32, f32)> = Vec::new();
             if t_kill.is_finite() {
-                // - a tower too, when its reach covers where we stand or where we would fight from, within our reach of
-                // the nearest attacker (rs119: the commander fought toward a Grunt at (1307,929) with BARb's LLT
-                // (corllt) by it, `foes=1`, then left at t_die=1.9 with 4 on it and died at 8:13)
-                let nearest = foes
+                // - a tower too, when its reach covers where we stand or where we would shoot the nearest attacker from
+                // (rs119: the commander fought toward a Grunt at (1307,929) with BARb's LLT (corllt) by it, `foes=1`,
+                // then left at t_die=1.9 with 4 on it and died at 8:13). Counted wherever it stood within both reaches of
+                // that attacker, two Guards 9 and 15 s of walk off were fought to the end after a Pounder already in our
+                // laser's reach, dead in 2.3 s: `taken=4247` of 2,366 hp for 220, and the commander stood under it for 9 s
+                // (v1a177 f=11385-11640)
+                let from = foes
                     .iter()
                     .min_by(|a, b| a.pos.d2(&o.pos).total_cmp(&b.pos.d2(&o.pos)))
-                    .map(|e| e.pos);
+                    .map(|e| fights_from(o.pos, e.pos, d.range_ground));
                 // and one out of sight now that we remember, where we last saw it: a player keeps the Goliath seen by
                 // the base half a minute ago in mind. Weighed by sight alone, the commander walked out after a Mauser
                 // 900 off while the Goliath and a Banisher our posts had hunted 400-600 away were out of sight; 3,737 hp
@@ -8758,7 +8781,7 @@ impl Brain {
                         let walk = || self.walk_own(ed, e.pos, o.pos, er).max(self.turn_to(e, ed, id, o.pos, d));
                         on_us_within(hit > 0.0, t_kill, || self.line_own(ed, e.pos, o.pos, er), walk)
                     } else {
-                        let covers = e.pos.d2(&o.pos) <= er || nearest.is_some_and(|p| e.pos.d2(&p) <= er + d.range_ground);
+                        let covers = e.pos.d2(&o.pos) <= er || from.is_some_and(|p| e.pos.d2(&p) <= er);
                         (hit > 0.0 && covers).then(|| self.walk_own(d, o.pos, e.pos, er).max(self.turn_to(e, ed, id, o.pos, d)))
                     };
                     if let Some(turn) = turn {
@@ -8768,18 +8791,7 @@ impl Brain {
                             fire_at = 0.0;
                         }
                         their_hp += self.world.enemy_hp(e, ed);
-                        my_sum += if self.at_ours(e, id, o.pos, d) {
-                            self.defs.dps_reach(
-                                d,
-                                ed,
-                                1.0,
-                                self.defs.e_ours,
-                                self.defs.e_sto_ours,
-                                0.0,
-                            )
-                        } else {
-                            land(e, ed)
-                        };
+                        my_sum += land(e, ed, 1.0);
                         n += 1.0;
                         joined.push((e.id, turn));
                     }
@@ -8815,18 +8827,7 @@ impl Brain {
                         // closed on at a building of ours as in the first sum: read by `dps_ours` alone a Thud razing our
                         // lab outranged and outpaced the commander, `taken=inf`, and it left 25 times while the lab fell
                         // (rs217 f=13935-14850, `t_kill=37.7 taken=inf` 70-150 from Bot Lab #25101)
-                        let mine = if self.at_ours(e, id, o.pos, d) {
-                            self.defs.dps_reach(
-                                d,
-                                ed,
-                                n_all,
-                                self.defs.e_ours,
-                                self.defs.e_sto_ours,
-                                0.0,
-                            )
-                        } else {
-                            self.defs.dps_ours_n(d, ed, n_all)
-                        };
+                        let mine = land(e, ed, n_all);
                         let ehp = self.world.enemy_hp(e, ed);
                         // one joining is walked to first, under fire, unless it comes into our reach itself: priced at
                         // our closed-on dps where it stood, two Banishers 500 off read 1.0 s each (gate03 f=44940)
@@ -9655,8 +9656,8 @@ impl Brain {
             if what == "stay" {
                 if g.frame - o.job_frame >= SLOW {
                     g.log(&format!(
-                        "[ANV-SAFE] f={} {} #{} stay at ({:.0},{:.0}) dps_in={dps_in:.0} t_die={t_die:.1} fire_at={fire_at:.1} t_kill={t_kill:.1} hp={hp:.0} wins={wins} kited={kited} chased={chased} pays={pays} foes={}{stay_why}{cover_why}",
-                        g.frame, d.name, id, o.pos.x, o.pos.z, foes.len()
+                        "[ANV-SAFE] f={} {} #{} stay at ({:.0},{:.0}) dps_in={dps_in:.0} t_die={t_die:.1} fire_at={fire_at:.1} t_kill={t_kill:.1} hp={hp:.0} wins={wins} taken={taken:.0} run={run:.1} line=[{}] kited={kited} chased={chased} pays={pays} foes={}{stay_why}{cover_why}",
+                        g.frame, d.name, id, o.pos.x, o.pos.z, line_why.trim_start(), foes.len()
                     ));
                 }
                 // a walk out it was on ends here: the pick gives it its work again instead of the move it carried. Only
