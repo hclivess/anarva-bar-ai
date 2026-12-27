@@ -7,6 +7,27 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: Construction Aircraft: 71 of 86 dead by 15:00; three ways to tell it sooner, none kept
+
+v1a190, 192, 194, 195, 196 and 197 (Angel Crossing 4v4): we made 86 Construction Aircraft to 15:00 and lost 71 (v1a197: 24 of 28,
+16 of them one player's). In the four games against Armada an enemy Falcon was within 1,000 of 42 of the 60 that died. No killer is recorded for any of
+them (a sight gap). In v1a196 they had 6 Falcons at 9:00 and we had none.
+
+The forecast of their lives (`Fates::life`) is still far too hopeful for aircraft: 28 deaths told where 127 came in minutes 5 to 10
+(v1a189, 190, 192 to 197). Idea: the danger grows with what of theirs can hit it, so the seconds are weighed by that and the life
+read at what they have now. Deaths told, and log likelihood (higher is better):
+
+| minutes | true | as installed | by all their anti-air and fighters, in metal | by their fighter aircraft only |
+|---|---|---|---|---|
+| 0-5 | 12 | 0 (-37) | 0 (-37) | 0 (-37) |
+| 5-10 | 127 | 28 (-185) | 98 (-150) | 70 (-170) |
+| 10-15 | 110 | 43 (-157) | 121 (-164) | 49 (-151) |
+| 15-20 | 39 | 58 (-52) | 120 (-82) | 20 (-114) |
+
+Neither is better over the whole game (sums -431, -433, -472), so neither was built. For ground constructors, weighed by their
+ground army's metal, it is worse in minutes 0 to 15 and overshoots (549 told for 290 at 10-15). It used the true units, which we don't see all
+of, so in a game it could only be worse. Still open: what of theirs stands near the way, and any danger at all before the first death.
+
 ## 2026-12-27: a hunt is held for the time it was told to take; a constructor's life is read where it is lived
 
 v1a197 (e628648; Angel Crossing 4v4, our four Legion v four Armada BARb hard_aggressive): **LOST at 22:49**. Our Commanders fell at
