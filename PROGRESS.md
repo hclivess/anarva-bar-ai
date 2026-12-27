@@ -7,6 +7,37 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a184 won at 2:12 on Hooked by a Commander duel; a scout is credited with what it drove past
+
+**v1a184** (Hooked, our Armada v BARb hard_aggressive Cortex, fd948a1): WON at 2:12 ([page](docs/spectator/v1a184.md)).
+Five of the 17 Hooked games are won. By faction: Cortex 1 of 7, Armada 2 of 6, Legion 2 of 4 (few games each).
+
+- **Not our doing:** their Commander walked at ours and lost a near-even laser duel (our Commander ended on 15% health). We
+  were behind the same-map winners in energy and army, and the change under test (remembered health) never acted.
+- Our Commander stood 39 s beside a Tidal frame it could not pay for; energy was empty from 1:12.
+- **Found in the code, not fixed:** the duel's forecast priced our laser at 103 damage a second where about 200 was measured.
+  A beam's loss over distance is priced at full reach (`Defs::landed_share`), and this duel was fought 17-90 apart.
+
+**Fixed: a scout's find was nearly never credited.** Its place was noted once an army tick (10 s; a Rascal drives 2,700
+in that). One that died before its first tick had no way at all: it was booked as having found nothing, and its death
+was put at (0,0) or where the scout before it was last seen, so the wrong road was held. Now its way starts where it
+leaves, ends where the engine's event says it died (`scout_fell`), and a building counts when it lay within sight of the
+lines between those places (`saw_first`).
+
+| Replays, old and new code | trips booked | promised | found | trips with no find | deaths at (0,0) |
+|---|---|---|---|---|---|
+| Hooked v1a171-183, before | 38 | 33,733 | 1,720 | 35 | 19 |
+| Hooked v1a171-183, after | 39 | 34,302 | 9,725 | 21 | 0 |
+
+- Test `a_scout_is_credited_with_what_it_drove_past` fails on the old rule (0 for 310) and holds the opposite case (what
+  lies past the place of death, or to the side, isn't counted). `look_tests` 10 passed, comment gate PASS. NOT run: the
+  full test set, `gate.py`, `perf_check`, `tool_tests`.
+- **Still wrong:** a look on Hooked finds 28% of its promise. In the four 4v4s v1a163-166 it is 3,413 of 508,425: the
+  promise itself is far too high there. The replays before and after ran to different lengths in the 4v4s, so those
+  are not compared.
+- **Disproved:** that the promise counts army metal the find leaves out. Of 101,918 guessed on Hooked, 96,102 was buildings
+  (`bld=` in the log, new).
+
 ## 2026-12-27: v1a183 won at 9:10 on Hooked; a foe that limped off is remembered hurt
 
 **v1a183** (Hooked, our Legion v BARb hard_aggressive Cortex, fdf5c75): WON at 9:10

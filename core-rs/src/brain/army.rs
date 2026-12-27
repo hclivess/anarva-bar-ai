@@ -1015,9 +1015,16 @@ impl Look {
 }
 
 /// The metal of the buildings `new` (place, metal), first known while a scout was out, that lay within its sight `los` of a
-/// place it stood at on its way: what it found itself, not what the army or an ally's scout saw elsewhere meanwhile
+/// way: what it found itself, not what the army or an ally's scout saw elsewhere meanwhile. Its way is the lines between
+/// the places it was known at: those are an army tick apart, 2,700 for a Rascal, and seen only from the places themselves
+/// what it drove past was no find (v1a173 f=1057: 310 metal of buildings seen on the way, 0 booked)
 fn saw_first(way: &[Vec3], los: f32, new: impl Iterator<Item = (Vec3, f32)>) -> f32 {
-    new.filter(|(at, _)| way.iter().any(|p| p.d2(at) <= los)).map(|b| b.1).sum()
+    // along: straight between two places it was known at, no path asked for a scout that has already walked it
+    let passed = |at: &Vec3| match way {
+        [p] => p.d2(at) <= los,
+        _ => way.windows(2).any(|w| seg_dist(*at, w[0], w[1]) <= los),
+    };
+    new.filter(|(at, _)| passed(at)).map(|b| b.1).sum()
 }
 
 /// Which start to look at: the most value ruled out (`gain`) per second of the walk there, the last of equals. Walked to
@@ -1168,6 +1175,17 @@ mod look_tests {
         assert_eq!(saw_first(&way, 400.0, new.into_iter()), 520.0);
         assert_eq!(saw_first(&way, 400.0, new[..1].iter().copied()), 0.0);
         assert_eq!(saw_first(&[], 400.0, new.into_iter()), 0.0);
+        assert_eq!(saw_first(&way[..1], 400.0, new.into_iter()), 50.0);
+    }
+
+    /// v1a173 f=1057: a Rascal drove from our base and died 10 s later, before its place was noted once. What stood beside
+    /// its drive is its find; what stands past the place it died at, or off to the side, is not
+    #[test]
+    fn a_scout_is_credited_with_what_it_drove_past() {
+        let v = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
+        let way = [v(761.0, 507.0), v(2032.0, 1273.0)];
+        let new = [(v(1400.0, 1100.0), 310.0), (v(2700.0, 1900.0), 570.0), (v(900.0, 1700.0), 150.0)];
+        assert_eq!(saw_first(&way, 400.0, new.into_iter()), 310.0);
     }
 
     /// Little left to see, and scouts dying in a minute: nobody is sent to die for it
@@ -6298,6 +6316,25 @@ impl Brain {
         super::team::scout_ended(g.ally, [told, found, (g.frame - sent) as f32 / FPS, died]);
     }
 
+    /// The scout out died, told by the engine's event while its last place is still known (`on_destroyed`): the road past that
+    /// place is held (`road_fell`), and its outing is booked with the way to there and the seconds it lived. What it saw is
+    /// the way it walked, not the spot it was sent to (rs100: a scout dead at (6983,1287) marked its target looked and the
+    /// next went the same way and died). Read at the next army tick instead, up to 10 s later, the place was the one
+    /// noted a tick before, or none (`scout_told`)
+    pub(crate) fn scout_fell(&mut self, g: &mut Game, u: i32) {
+        let Some((_, at, sent)) = self.army.scout.filter(|s| s.0 == u) else { return };
+        if let Some(p) = self.world.own.get(&u).map(|o| o.pos) {
+            self.army.scout_at.0 = p;
+            self.army.scout_told.1.push(p);
+        }
+        let (f, seen) = (g.frame, self.their_eco_seen());
+        let (died, los) = self.army.scout_at;
+        g.log(&format!("[ANV-SCOUT] f={f} end #{u} dead at ({:.0},{:.0}) on the way to ({:.0},{:.0}) seen={seen:.0} trail={}", died.x, died.z, at.x, at.z, self.army.looked.len()));
+        road_fell(&mut self.army.scout_dead, died, los, seen);
+        self.army.scout = None;
+        self.scout_close(g, sent, 1.0);
+    }
+
     /// Sends a scout to look at where their economy may stand, or follows the one out: clears the spots looked at
     /// once a new lab of theirs is seen and every base of theirs found, holds the roads where scouts died until one of
     /// ours sees the place and lives, ends a scout dead or arrived, and logs each send and end (`[ANV-SCOUT]`).
@@ -6354,15 +6391,9 @@ impl Brain {
             .collect();
         self.army.scout_shared.retain(|e| near.iter().any(|(q, r)| q.d2(&e.2) <= *r));
         if let Some((u, at, sent)) = self.army.scout {
+            // (its death is told by the engine's event, `scout_fell`; gone without one, given away say, it ends here)
             let Some(o) = self.world.own.get(&u) else {
-                // dead on the way: what it saw is the trail it walked (kept below as it went), not the spot it was sent to
-                // (rs100: a scout dead at (6983,1287) marked its target looked and the next went the same way and died)
-                let (died, _) = self.army.scout_at;
-                g.log(&format!("[ANV-SCOUT] f={f} end #{u} dead at ({:.0},{:.0}) on the way to ({:.0},{:.0}) seen={seen:.0} trail={}", died.x, died.z, at.x, at.z, self.army.looked.len()));
-                let (_, los) = self.army.scout_at;
-                road_fell(&mut self.army.scout_dead, died, los, seen);
-                self.army.scout = None;
-                self.scout_close(g, sent, 1.0);
+                self.scout_fell(g, u);
                 return;
             };
             let los = self.def(o.def).map_or(0.0, |d| d.los);
@@ -6774,7 +6805,11 @@ impl Brain {
             return;
         }
         self.army.scout = Some((u, at, f));
-        self.army.scout_told = (look.told(t, t), Vec::new());
+        // where it leaves from is the first place of its way: dead before the next army tick it had none, and its death was
+        // put at (0,0) or where the scout before it was last seen (v1a173 f=1357, #6312, #22696, #27316)
+        let from = self.world.own.get(&u).map_or(at, |o| o.pos);
+        self.army.scout_told = (look.told(t, t), vec![from]);
+        self.army.scout_at = (from, sight);
         self.tell_scouts(g);
         self.army.look_wait = None;
         // the look took a member from the body: a jammer walking with it goes back to the body (`jams_join`)
@@ -6790,8 +6825,8 @@ impl Brain {
             .and_then(|o| self.def(o.def))
             .map_or("?", |d| d.name.as_str());
         g.log(&format!(
-            "[ANV-SCOUT] f={f} send {name}#{u} to ({:.0},{:.0}) t={t:.0} cost={cost:.0} net={net:.0} told={:.0} book={:.0}/{:.0} life={:.0} guessed={guessed:.0} seen={seen:.0} looked={} bases={found}/{their_players} allies={}",
-            at.x, at.z, self.army.scout_told.0, look.book[1], look.book[0], look.life, self.army.looked.len(), self.army.ally_scouts.len()
+            "[ANV-SCOUT] f={f} send {name}#{u} to ({:.0},{:.0}) t={t:.0} cost={cost:.0} net={net:.0} told={:.0} book={:.0}/{:.0} life={:.0} bld={:.0} guessed={guessed:.0} seen={seen:.0} looked={} bases={found}/{their_players} allies={}",
+            at.x, at.z, self.army.scout_told.0, look.book[1], look.book[0], look.life, self.enemy_ctx().static_unseen_m, self.army.looked.len(), self.army.ally_scouts.len()
         ));
     }
 

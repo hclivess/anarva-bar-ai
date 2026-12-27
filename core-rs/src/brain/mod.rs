@@ -6366,6 +6366,7 @@ impl Brain {
             }
         }
         self.eye_dead(g, u);
+        self.scout_fell(g, u);
         let lost = self.world.own.get(&u).and_then(|o| self.def(o.def)).map(|d| d.name.clone());
         // one of ours killed by ours (a stray shell, a blast): told with the shooter's kind and all it has cost so far
         // (`World::own_fire`; owner, 2026-12-19: "you tend to wreck your own army with a tremor")

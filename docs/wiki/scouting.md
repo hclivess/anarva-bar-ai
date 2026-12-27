@@ -145,5 +145,7 @@ What the scout sees updates enemy memory, `refine_enemy_home`, their income esti
 ## What a look is credited with
 
 A look's price is weighed by what the whole side's looks found against what they were told (`[ANV-SCOUT] book=`). A scout is credited
-with the enemy buildings first known since it was sent that lay within its own sight of a place it stood at (`saw_first`), never with
+with the enemy buildings first known since it was sent that lay within its own sight of its way (`saw_first`): the lines from where it
+left, over the places noted each army tick, to where the engine's event says it died (`scout_fell`; before, one dead inside its first
+tick was booked nothing and its death put at (0,0): v1a173 f=1057, 310 metal seen and 0 booked). It is never credited with
 what others found meanwhile (v1a159: 11,836 booked to three dead scouts, 2,540 new in their looks).
