@@ -243,11 +243,14 @@ rs263; owner 2026-11-30.
 ### A walk out of fire is always sent (v1a176)
 
 `army_go` sends no new order for a place that is the same as the last (`same_place`: within our own gun's reach), and none
-when the unit's ten orders of the minute are used up (`walk_waits`). Safety's walks differ in two ways:
+when the unit's ten orders of the minute are used up (`walk_waits`). Safety's walks differ in four ways:
 
 - A place off a tower's reach is not the same as one inside it, however near (f=8805: 87 apart, the Sentry's reach between
   them, and the commander walked on into it).
 - A leave goes though the minute is full (f=9015-9180: refused seven times, 1,081 health lost). The churn gate counts it.
+- Once the unit stands at its last place, the next is the same only within a step (`same_within`): a fight's place is chosen
+  at the edge of our reach (v1a185 f=26085-26590: 98 on, never sent, and the commander died where it stood).
+- A fight waits for room in the minute only over an order still under way (`fight_waits`; v1a185 f=26130-26415).
 
 ### Time to die counts the raider's walk (v1a22)
 

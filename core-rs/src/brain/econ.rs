@@ -9984,10 +9984,14 @@ impl Brain {
             // 10 s. Let through, the walk was refused by that hold and the rescue stopped below all the same: the
             // commander #1000, sent to a Metal Extractor at f=11220, stood stopped from 11430 with a Grunt 718 off, its
             // walk to it sent at 11460 (sim idle23, the idle stop at 6:23)
+            // - and only over an order still under way (`fight_waits`)
             if what == "fight"
                 && (!matches!(o.job, Job::Fight(_)) || self.rescue.contains_key(&id))
                 && finish.is_none()
-                && !g.order_room(id, crate::game::ORDER_PACE)
+                && super::fight_waits(
+                    !g.order_room(id, crate::game::ORDER_PACE),
+                    g.order_on_way(id) || g.unit_order_count(id) > 0,
+                )
             {
                 continue;
             }

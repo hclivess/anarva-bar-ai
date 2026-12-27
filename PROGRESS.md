@@ -7,6 +7,31 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a186 lost at 12:29 as Cortex; a Commander's fight is no longer held where it stands
+
+**The fix (installed for v1a187).** v1a185's Commander stood under a Sentry from f=26160 to its death at f=26590, for two
+reasons, both shown by replaying the game with every silent exit of `safety` logged:
+- its next place, 98 on, lay inside its gun's reach (300) of the one it had reached, so `army_go` took it for the same place
+  and sent nothing. Once the unit is at its last place, the next one is now the same only within a step (`same_within`);
+- its fight then waited 17 looks (f=26130-26415) for room in its minute of orders: 7 orders and 3 sent close together fill
+  the 10. That wait is for an order sent over another still under way, and none was. It now waits only then (`fight_waits`).
+
+In the replay it is told to attack the Sentry at f=26160. The order is given five times, 15 frames apart, because a replay
+shows the recorded queue, which stays empty; whether a real queue ends that is for the next game to show. Safety's lines go
+from 181 to 197 in v1a185 and from 244 to 324 in v1a186. Both tests fail on the old rules (`walk_sent_tests`). +39 lines, -2.
+Not run: the full tests, `gate.py`, `perf_check`, `tool_tests.py`. Still open: a kill counted though the foe is out of reach.
+
+**v1a186** ([page](docs/spectator/v1a186.md)), Hooked, our Cortex against BARb hard_aggressive's Armada, on 12e8ac4:
+- The plan's builder did pass over the job it couldn't pay for: the first extractor stood at 0:14 (v1a185: 3:10) and metal
+  income was level with theirs at 1:00. Their Commander killed that extractor at 2:32, and we were level no more.
+- 5:44-5:54: three hurt Pawns (162 metal) killed our only Vehicle Plant with our Commander at full health 200 away. The
+  fight cost 1,718 metal for 108. The page suspects it can't fire while building: the game's script (`corcom.bos`,
+  `AimWeapon1`) lets it fire and takes the building up again. The plant at (816,544) stood between it at (749,500) and the
+  Pawns at about (950,600), so its shot was likely blocked by our own building (as in v1a179). Not proven.
+- No lab from 5:54 to 10:30, while 1,857 metal ran over a full store: Bot Lab and Solar were rated below nothing while the
+  look-ahead was 110-141 s, and the lab was ordered once it was 473 s again. Why it jumps isn't known.
+- Fighters and constructors sent out one by one: some 900 metal for almost nothing.
+
 ## 2026-12-27: v1a185 lost at 14:46 as Cortex; a plan's builder passes over a job it can't pay for yet
 
 **v1a185** (Hooked, our Cortex v BARb hard_aggressive Armada, 32c4374): LOST at 14:46 ([page](docs/spectator/v1a185.md)).
@@ -38,7 +63,7 @@ built, and those it passed over stay on offer (`State::turn`, `e_pays`, sim.rs).
 **The Commander's death, read in the log (not fixed yet).** At 14:31 (f=26130) it was ordered to (1020,918), 300 from the
 Sentry at (1056,1216): its own laser's reach. It stopped at (1010,822), 397 off, under fire (3,442 health), and no choice was
 logged for it until f=26415 (1,481 health). From there each look read "stay" with a kill in 10.1 s that it couldn't deal from
-where it stood. So the place was right and the walk was cut short; what cut it is the next thing to find.
+where it stood. The place was right and was never sent; both causes are found and fixed, in the section on v1a186 above.
 
 ## 2026-12-27: v1a184 won at 2:12 on Hooked by a Commander duel; a scout is credited with what it drove past
 

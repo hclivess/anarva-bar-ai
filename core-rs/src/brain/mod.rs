@@ -1640,6 +1640,22 @@ fn same_place(apart: f32, reach: f32, into_fire: bool) -> bool {
     apart <= reach && !into_fire
 }
 
+/// How far from its last place safety's next one still counts as the same: while the unit walks there, its gun's `reach`
+/// for a fight and a `step` for a walk out of fire (`life`); once it is there (`there`), a step for both. A fight's place is
+/// chosen at the edge of our reach, so one 100 further on is the one we can shoot from: told by the gun's reach, the
+/// commander's next place at a Sentry (1020,918) was the same as (1019,820) where it stood, was never sent, and it stood
+/// under the Sentry without a shot till it died (v1a185 f=26085-26590)
+fn same_within(reach: f32, step: f32, life: bool, there: bool) -> f32 {
+    if life || there { step } else { reach }
+}
+
+/// Whether a fight a unit wins waits for room in its minute (`Game::order_room`; `full`: there is none): only over an order
+/// still under way, as that room is counted. One with nothing left to do undoes nothing by it. The commander, its walk
+/// over and its job cleared by that, was held so for 17 looks under a Sentry (v1a185 f=26145-26400)
+pub(crate) fn fight_waits(full: bool, under_way: bool) -> bool {
+    full && under_way
+}
+
 /// Whether a walk waits for room in the unit's minute (`Game::order_room`; `full`: there is none). One out of fire (`life`)
 /// never does: the unit has no later minute if it stays. The commander's was refused from f=9015 to 9180 because two cloak
 /// switches, four aims and a stop had used the minute up, and it lost 1,081 health standing there (v1a176). The churn gate
@@ -1667,6 +1683,25 @@ mod walk_sent_tests {
         assert!(!walk_waits(true, true));
         assert!(walk_waits(true, false));
         assert!(!walk_waits(false, false));
+    }
+
+    /// v1a185 f=26160: at its last place, the next 98 on, reach 300, a step 37: a new order. Opposite: still walking there
+    /// (sim ch6's places 9-80 apart), or there and the place within a step, it is the same one
+    #[test]
+    fn a_fight_place_further_on_is_sent_once_the_last_is_reached() {
+        assert!(!same_place(98.0, same_within(300.0, 37.5, false, true), false));
+        assert!(same_place(80.0, same_within(300.0, 37.5, false, false), false));
+        assert!(same_place(20.0, same_within(300.0, 37.5, false, true), false));
+        assert!(!same_place(98.0, same_within(300.0, 37.5, true, false), false));
+    }
+
+    /// v1a185 f=26145-26400: the minute full, nothing under way: the fight goes. Opposite: rc4b's fight and job by turns,
+    /// each sent over the other, still wait
+    #[test]
+    fn a_fight_waits_only_over_an_order_under_way() {
+        assert!(!fight_waits(true, false));
+        assert!(fight_waits(true, true));
+        assert!(!fight_waits(false, true));
     }
 }
 
@@ -5618,7 +5653,7 @@ impl Brain {
                     self.tower_covers(last, &d) && !self.tower_covers(to, &d)
                 };
                 // (one chasing a foe walks to the foe, one guarding the last of the wave walks with it: not to that place)
-                if same_place(last.d2(&to), if life { step } else { reach }, into_fire) && (near || g.unit_order_count(u) > 0) && !self.army.chasing.contains_key(&u) && !self.army.waits_on.contains_key(&u) {
+                if same_place(last.d2(&to), same_within(reach, step, life, from == "safe" && near), into_fire) && (near || g.unit_order_count(u) > 0) && !self.army.chasing.contains_key(&u) && !self.army.waits_on.contains_key(&u) {
                     self.army.want.remove(&u);
                     return true;
                 }
