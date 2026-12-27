@@ -7,6 +7,44 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a182 lost at 17:07; a Tidal that repays at once is no longer held for energy
+
+**v1a182** (Hooked, our Cortex v BARb hard_aggressive Armada, 4cc5d97): LOST at about 17:07
+([page](docs/spectator/v1a182.md)). At 17:00 against the same-map winners' middle: metal income 2.0 v 14.2, energy 30 v
+145, army 110 v 1,230, extractors 0 v 4.
+
+- 4cc5d97 acted: the near extractor was priced above nothing and begun at 1:22. It never got its metal: the store was empty from
+  1:18, and it ranked last (1.01, against a Solar's 35.77 and a Muskrat's 12.34). One Tick killed it at 1:39, 1% built.
+- The far corner's extractor stood at 2:42; the same Tick killed it at 3:03.
+- Our Vehicle Plant fell at 6:05 to our own Wolverine's shot, in the duel of the two Commanders (`track`, checked).
+- 13:06-13:41 the base fell with the army at the empty corner: Bot Lab, two constructors, two Aggravators, the Guard.
+- At 16:58 our Commander, on 13% health, was ordered to build a Vehicle Plant; a Rocketeer killed it at 17:01 (checked).
+
+**Why Cortex opens with the plant on Hooked.** At f=2 the plan's order with the plant first is worth 40,687, with the extractor
+first 39,942: 1.8% apart. The first promises its extractor at 63 s; the games had it at 352, 223, never, 323 and never finished.
+The plan runs a shortage slowly; the game's energy check refuses the job outright (extractor 30 and 76 energy short at 0:25 and
+0:37).
+
+- **Tried and taken out: the plan's builders wait for energy as the game's do.** Compared on the first 40 s of eight Hooked games:
+  Armada (v1a172, 175, 178) went from the extractor first to the plant first, Legion (174, 177) to a Tidal first, Cortex (173, 176,
+  182) did not change. A waiting builder blocks the whole queue in the model, where the game picks another job. Kept local as
+  `runs/kept/plan_waits/wait.patch`. The gap between plan and game is still open.
+
+**Fixed: a Tidal held for a few energy.** The plan's third job was a Tidal (85 metal, 250 energy, 80 a second). `e_decide` held it
+at every look in all six Cortex games on Hooked (3 short at 0:25), because its draw deepens the shortage for a few seconds.
+A producer built and repaid before any other could stand is no longer held (`repaid_first`).
+
+- Replayed to 8:00 against 4cc5d97: a Tidal in place of a Solar in v1a172 (1:15), v1a174 (1:12), v1a175 and v1a178 (1:58). No order
+  changed in v1a177 or in the 4v4s v1a164 and v1a165 (team 0).
+- **It does not change Cortex's opening, which it was looked for.** There the Tidal's site is the middle of the map, and the
+  Commander's walk to it is priced at 39,543 (4.6% to die, on a stake of 866,657), against a face worth of about nothing. The
+  stake is inflated by the energy price of that moment (10 a unit), an open fault.
+- Tests `repaid_tests`: with the building time left out the Fusion case fails; with it both pass. `_tests::` 449 passed, comment
+  gate PASS. Not run: the full tests, `gate.py`, `perf_check`. 39 lines added, 3 removed.
+
+**Not cured, largest first:** a begun extractor ranked last on an empty metal store; no answer to one Tick in the base; the army
+at an empty corner while the base falls; the Commander sent to build at 13% health.
+
 ## 2026-12-27: v1a181 lost at 19:07; the first extractor is no longer worth nothing for want of one
 
 **Game:** Hooked 1v1, our Cortex against BARb hard_aggressive Armada, code 2ddbe80. LOST at 19:07 (f=34399). Report:

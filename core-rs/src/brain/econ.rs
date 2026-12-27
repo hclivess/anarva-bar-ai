@@ -2586,6 +2586,36 @@ fn e_short(path: &[f32], thrown: &[f32], conv: &[f32], sto: f32, window: f32, dr
     out
 }
 
+/// Whether an energy producer that draws `total` energy over `secs` and then makes `make` a second has given it all back
+/// within `answer` seconds of its first draw, the time the quickest other producer needs to stand (none: it never comes,
+/// and what this one draws is then set against the shortage alone, `e_low`)
+fn repaid_first(secs: f32, total: f32, make: f32, answer: f32) -> bool {
+    make > 0.0 && answer.is_finite() && secs + total / make <= answer
+}
+
+#[cfg(test)]
+mod repaid_tests {
+    use super::*;
+
+    /// v1a182 f=751: the Tidal, 250 energy over 7 s for 80 a second, against 14 s to the next answer: it is not held
+    #[test]
+    fn a_tidal_repaid_in_three_seconds_is_not_waited_with() {
+        assert!(repaid_first(7.0, 250.0, 80.0, 14.0));
+        // a Solar costs no energy
+        assert!(repaid_first(9.0, 0.0, 20.0, 9.0));
+    }
+
+    /// sim zk0 f=7350: two Advanced Solars at once on a falling store, a minute each to repay, 1,555 -> 0 by 4:45; a
+    /// Fusion Reactor repays in 22 s but draws for a minute first; and with no other answer coming, the shortage decides
+    #[test]
+    fn a_producer_slow_to_repay_is_still_weighed_by_its_shortage() {
+        assert!(!repaid_first(88.0, 5000.0, 80.0, 15.0));
+        assert!(!repaid_first(60.0, 22000.0, 1000.0, 30.0));
+        assert!(!repaid_first(7.0, 250.0, 80.0, f32::INFINITY));
+        assert!(!repaid_first(7.0, 250.0, -3.0, 14.0));
+    }
+}
+
 /// The lowest the balance of `e_short` stands within `window`, below 0 where the store can't pay: how deep a shortage the
 /// draws make, so two sets of draws are set against each other (`Brain::e_decide`, a producer weighed)
 fn e_low(path: &[f32], thrown: &[f32], conv: &[f32], sto: f32, window: f32, draws: &[&EDraw], answered: impl FnMut(usize) -> f32) -> f32 {
@@ -7009,7 +7039,12 @@ impl Brain {
                 last
             };
             let without: Vec<&EDraw> = booked.iter().collect();
-            if if full { end(&all) >= end(&without) } else { low(&all) >= low(&without) } {
+            // - and one built and repaid sooner than any other answer could stand holds the rest up for less time than
+            // waiting for that answer would: a Tidal (200-250 energy, 80 a second, 7 s to build and 3 s to repay, against
+            // 14 s) was refused for want of a few energy, and a Solar at 20 a second for twice its metal went up instead
+            // (Hooked: v1a172 f=2252, v1a174 f=2162). Cortex's Tidal on that map was refused the same way (v1a182 f=751),
+            // but the Commander's walk to the middle of the map is priced above its worth there, so it still isn't built
+            if repaid_first(secs, total, make, answer) || if full { end(&all) >= end(&without) } else { low(&all) >= low(&without) } {
                 out = None;
             }
         }
@@ -7019,10 +7054,11 @@ impl Brain {
         if let Some((t, s)) = out {
             let owed: f32 = eco.gap_e.iter().take(t + 1).sum();
             g.log(&format!(
-                "[ANV-EHOLD] f={} who={who} what={what} t={t} short={s:.0} store={:.0} owed={owed:.0} booked={} window={window:.1} answer={answer:.1}",
+                "[ANV-EHOLD] f={} who={who} what={what} t={t} short={s:.0} store={:.0} owed={owed:.0} booked={} window={window:.1} answer={answer:.1} kind={}",
                 g.frame,
                 eco.e_path.get(t).copied().unwrap_or(0.0),
-                booked.len()
+                booked.len(),
+                self.def(what).map_or("?", |d| d.name.as_str())
             ));
         }
         // and each draw given, with the lowest the balance stands within its window: only the holds were logged, so a stall

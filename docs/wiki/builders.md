@@ -46,6 +46,11 @@ are gone). The start is the box point whose reachable spots are worth most (`cho
 before us left to it; every building from the first is the same live decision as later on (`decided`: what is short,
 energy, metal or both, and what spends it).
 
+**Paid back sooner than waiting.** An energy producer is held only where its own price makes a shortage deeper. One that is
+built and has given its energy back before any other producer could stand is never held (`repaid_first`, in
+`Brain::e_decide`): a Tidal Generator's 200-250 energy comes back 3 s after it stands. A Fusion Reactor draws for a minute
+first and is still weighed by the shortage. Each hold is logged with the kind's name (`[ANV-EHOLD] ... kind=`).
+
 **Both short.** With energy and metal both short the options are both: energy producers and extractors, weighed against
 each other by the plan search, instead of whichever gap is larger alone (sim t2f: the commander's lab then extractor after
 extractor at 0 energy).
