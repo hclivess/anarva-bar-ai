@@ -16,6 +16,33 @@ stays as last drawn and can't be redrawn). `make_live_gif.py --film N` photograp
 film is v1a174 (Hooked, Legion against Cortex, won at 19:17), 78 pictures, 2.4 MB (1.2 before). Test:
 `PublishedPictures.test_the_film_keeps_the_legend`.
 
+## 2026-12-27: one price for a fighter off the line; v1a194 lost at 33:50
+
+**v1a194: LOST at 33:50** (4v4, Angel Crossing 1.5.1, Armada x4 against Cortex, BARb hard_aggressive, code 7917375; report
+`docs/spectator/v1a194.md`, its claims not all verified). By last order, metal lost / killed: posts 41,946 / 27,335, intercepts 6,075 /
+9,734, hunts 3,671 / 1,013, no strike. Chases cost far less than in v1a193; using an army lead was not tested, there was none.
+
+**Found.** To 10:00 in six 4v4s (v1a188-190, 192-194) our fighters' time went to hunts (0.46), posts (0.30), nothing yet (0.15); a
+median of 2 units stood at the line, so raiders were within 700 of our constructors 0.143 of the time (same-format player
+winners 0.042). 22 of 43 constructors died before 10:00 in v1a194. The best stretch of line was told 4,148 (median), a hunt 332, and
+the hunt never paid for the line it left (whole line against one hunt, not the last unit's share).
+
+**Changed.** Posts, hunts and escorts pay one price for a fighter off the line (`front_less`); posts' and escorts' own copies are
+gone. While the front is held its price replaces the base's share in `body_rate` (the same stake was charged twice). A post's
+save counts the buildings after the first at what raiders really raze (v1a193: 797 posts told 9,873,334 of converted worth, 85,652
+metal razed in the 120 s after each).
+
+**Replayed to 10:00, four teams each** (before / shared price / and the post's save):
+
+| game | hunts | hunters | posts | units at the line, mean |
+|---|---|---|---|---|
+| v1a194 | 99 / 69 / 67 | 174 / 113 / 110 | 54 / 61 / 61 | 2.9 / 3.2 / 3.0 |
+| v1a193 | 104 / 81 / 82 | 201 / 142 / 143 | 50 / 52 / 51 | 5.2 / 5.6 / 5.7 |
+
+A third fewer hunters, but the line hardly gains. The post's save, told 13% and 36% lower, changes almost no post: **that posts are
+told too much is not why there are so many** (disproved). The rest of the line's thinness is not explained yet.
+Tests: `front_lost_tests`, `a_post_saves_what_raiders_do_raze` (all three fail without the code). Not run: full tests, gate, perf_check.
+
 ## 2026-12-27: a hunt is priced by what hunts really killed (v1a193's lead stayed at home)
 
 **v1a193: LOST at 51:36** (4v4, Angel Crossing 1.5.1, Armada x4 against Cortex, BARb hard_aggressive, code 8f00a8e; spectator's

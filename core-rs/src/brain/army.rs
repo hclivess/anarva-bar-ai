@@ -527,6 +527,39 @@ mod way_back_tests {
     }
 }
 
+/// What a front (its stake, what comes at it, the towers' dps and health there) loses while the body stands as `left` in
+/// place of `with` for `secs` of the horizon `h`: its stake times the share of it no longer held
+fn front_lost((stake, comes, dps, hp): (f32, f32, f32, f32), with: Force, left: Force, secs: f32, h: f32) -> f32 {
+    let hold = |b: Force| share(Force { dps: dps + b.dps, hp: hp + b.hp }.strength(), comes);
+    stake * (hold(with) - hold(left)).max(0.0) * (secs / h.max(1.0 / FPS)).min(1.0)
+}
+
+#[cfg(test)]
+mod front_lost_tests {
+    use super::*;
+
+    /// v1a194 to 10:00: a hunt told 332 took one of the two units at a line worth 23,138 for 46 s, and paid nothing for it
+    #[test]
+    fn a_hunter_off_a_thin_line_costs_more_than_a_small_hunt_brings() {
+        let one = Force { dps: 50.0, hp: 500.0 };
+        let two = Force { dps: 100.0, hp: 1000.0 };
+        assert!(front_lost((23138.0, 300.0, 0.0, 0.0), two, one, 92.0, 600.0) > 332.0);
+    }
+
+    /// The other side: a line towers hold, one with a large body, one nothing comes at, and a short absence cost little, so
+    /// raiders in our base are still hunted (v1a110: hunts refused while four Pawns took five of our extractors)
+    #[test]
+    fn a_hunter_off_a_line_held_without_it_is_nearly_free() {
+        let one = Force { dps: 50.0, hp: 500.0 };
+        let (many, less) = (Force { dps: 1000.0, hp: 10000.0 }, Force { dps: 950.0, hp: 9500.0 });
+        let thin = front_lost((23138.0, 300.0, 0.0, 0.0), one, Force { dps: 0.0, hp: 0.0 }, 92.0, 600.0);
+        assert!(front_lost((23138.0, 300.0, 0.0, 0.0), many, less, 92.0, 600.0) < thin / 10.0);
+        assert!(front_lost((23138.0, 300.0, 1000.0, 9000.0), one, Force { dps: 0.0, hp: 0.0 }, 92.0, 600.0) < thin / 10.0);
+        assert!(front_lost((23138.0, 300.0, 0.0, 0.0), one, Force { dps: 0.0, hp: 0.0 }, 9.2, 600.0) < thin / 9.0);
+        assert_eq!(front_lost((23138.0, 0.0, 0.0, 0.0), one, one, 92.0, 600.0), 0.0);
+    }
+}
+
 /// What a member worth `c` holds of a decision that brings `rate` a second by the `m` metal it takes to carry out: its
 /// metal's share, and nothing where there is no body to be a member of
 fn body_share(rate: f32, m: f32, c: f32) -> f32 {
@@ -2582,6 +2615,24 @@ impl Brain {
         idle.max(body_share(rate, m, d.value(self.defs.e_per_m)))
     }
 
+    /// What the front the body holds (`Army::front`) loses while `gone` of the `body`'s units are away for `secs`: the one
+    /// price of taking a fighter off the line, paid by posts, hunts and escorts alike. Nothing where no front is held.
+    /// Charged for the time away only: charged whole, one Pawn of three read `held=2824` against `save=2003 loss=31`, and
+    /// Grunts #7706 and #7869 were skipped 53 times while they took two extractors (v1a47 f=4897-8797)
+    pub(crate) fn front_less(&self, body: &[(i32, f32)], gone: &[i32], mix: &[(i32, f32)], secs: f32) -> f32 {
+        let front = self.army.front.get();
+        if front.1 <= 0.0 || gone.is_empty() {
+            return 0.0;
+        }
+        let mut left = body.to_vec();
+        for k in gone {
+            if let Some(i) = left.iter().position(|r| r.0 == *k) {
+                left.swap_remove(i);
+            }
+        }
+        front_lost(front, self.force_of(body, mix), self.force_of(&left, mix), secs, self.h)
+    }
+
     /// What a kind of ours has done against what they field now, in this game, over what the forecast expected of it:
     /// its metal destroyed over the pairings with each of their kinds, over what the forecast's exchange for each
     /// (`army_exchange`) expected of the metal it lost there, with one unit of the pairing (ours lost or theirs destroyed, the larger) at that exchange as what is known before the two
@@ -4048,6 +4099,7 @@ impl Brain {
             .filter_map(|u| self.world.own.get(u))
             .filter_map(|o| self.def(o.def).map(|d| (o.id, o.pos, d)))
             .collect();
+        let front_mix = self.enemy_mix();
         let raiders: Vec<(i32, Vec3, &Def)> = self
             .world
             .enemies
@@ -4632,8 +4684,13 @@ impl Brain {
             let parts = std::cell::Cell::new([0.0f32; 8]);
             // the loss's parts the same way: the fight, the time away from the body, and our own blasts on ours
             let loss_parts = std::cell::Cell::new([0.0f32; 3]);
+            // the part of the time away that is the front's loss, for the log
+            let front_part = std::cell::Cell::new(0.0f32);
+            // the body these hunters would leave: every free member of ours, those another hunt has a claim on too
+            let body: Vec<(i32, f32)> = free.iter().chain(&aside).map(|x| (x.2.id, 1.0)).collect();
             let price = |cands: &Hunters, k: usize| -> Option<(f32, f32, f32, f32, f32, Vec3, f32)> {
                 let picked = &cands[..k];
+                let away_s = std::cell::Cell::new(0.0f32);
                 // one entry per kind, as the tower's raid is (`merge_kinds`): force_of weighs each pair of entries, and the
                 // hunters and their armed units one by one were 642 force values in one hunt (rs273 Glitters replayed,
                 // 14:00: `hunt.force=31/642` ms)
@@ -4671,9 +4728,17 @@ impl Brain {
                     .iter()
                     .map(|p| {
                         let back = way_back(t, goal.map(|gp| (walk_to(p.2, at, gp, 0.0), walk_to(p.2, p.1, gp, 0.0))));
+                        away_s.set(away_s.get().max(t + t_k0 + back));
                         self.in_body(p.2) * (t + t_k0 + back)
                     })
                     .sum::<f32>();
+                // and what the front loses without them for the longest of those times, as posts and escorts pay it
+                // (`front_less`). Uncharged, hunts held 0.46 of the fighters' time to 10:00 at 0.18 of the way to the
+                // enemy, and a median of 2 units stood at the line: a hunt was told to bring 332 where the line's best
+                // place was told 4,148, and 85 of our constructors died to raiders in six games (v1a188 to v1a194)
+                let gone: Vec<i32> = picked.iter().filter(|p| self.world.own.contains_key(&p.0)).map(|p| p.2.id).collect();
+                let front = self.front_less(&body, &gone, &front_mix, away_s.get());
+                loss += front;
                 // and what their blasts do to ours around the raider until it dies: a blast hurts whatever stands inside
                 // it, ours too, at the engine's falloff (rs084: Thunderbird #7077 hunting an Instigator in our base
                 // killed our Construction Aircraft #30846 at 3:55)
@@ -4699,6 +4764,7 @@ impl Brain {
                     .sum();
                 loss += ff;
                 loss_parts.set([fight_loss, loss - fight_loss - ff, ff]);
+                front_part.set(front);
                 // what it would kill of ours, left alone, from when we have it on: the buildings nearest its path, each its
                 // run there plus its hp over the raider's dps against it, over the plans' horizon. What falls before we are
                 // on it falls hunted or not; what falls after is what the hunt saves. Priced the other way round - only
@@ -4799,8 +4865,8 @@ impl Brain {
                 if saved <= loss {
                     let lp = loss_parts.get();
                     why = format!(
-                        "not worth it: saved={saved:.0} loss={loss:.0} n={n} t={t:.0} us={a:.0} them={b:.0} loss_parts=[fight={:.0} away={:.0} blast={:.0}] parts={:?}",
-                        lp[0], lp[1], lp[2], parts.get()
+                        "not worth it: saved={saved:.0} loss={loss:.0} n={n} t={t:.0} us={a:.0} them={b:.0} loss_parts=[fight={:.0} away={:.0} blast={:.0} front={:.0}] parts={:?}",
+                        lp[0], lp[1], lp[2], front_part.get(), parts.get()
                     );
                 } else {
                     // a meeting ahead (not a run down from where it stands) is kept for the hunters to walk to
@@ -10142,6 +10208,9 @@ impl Brain {
                         let rate = dps * self.building_worth(od, &o.pos) / od.health.max(f32::EPSILON);
                         t_kill + (left - self.building_worth(od, &o.pos)).max(0.0) / rate.max(f32::EPSILON)
                     };
+                    // and the save itself: the buildings after the first at what raiders have razed of what they were told
+                    // this game (`Razes::post_save`), the Commander whole
+                    let left = if ours_com { left } else { self.army.razes.post_save(f, self.building_worth(od, &o.pos), left) };
                     // what the post stands by: our unit it meets the raider at, or none for a hunt
                     let guarded = (post_at.d2(&e.pos) > 0.0 || ours_com).then_some(o.id);
                     icpt = Some((e.id, post_at, t_save, (left + catch) * w, guarded));
@@ -11089,22 +11158,13 @@ impl Brain {
                         0.0
                     };
                     let mut held = 0.0f32;
-                    // what the body's hold loses with each member taken from it (`Army::front`): the stake at its front
-                    // times the share of it the body holds with that member less the share without, as the body stands
-                    // after those already posted
-                    let (f_w, f_thr, f_sd, f_sh) = self.army.front.get();
+                    // the body as it stands after those already posted: what its front loses with each is charged (`front_less`)
                     let mut rest: Vec<(i32, f32)> = alive
                         .iter()
                         .filter(|u| !posts.contains_key(u))
                         .filter_map(|u| self.world.own.get(u))
                         .map(|o| (o.def, 1.0))
                         .collect();
-                    let mut body = self.force_of(&rest, &mix);
-                    let holds = |b: Force| {
-                        let st = Force { dps: f_sd, hp: f_sh };
-                        let with = Force { dps: f_sd + b.dps, hp: f_sh + b.hp };
-                        share(with.strength(), f_thr) - share(st.strength(), f_thr)
-                    };
                     // the free fighters first; where they can't win, those on hunts worth less than what is saved here
                     // (`called_off`), looked at only then. The hunts choose first, so a defence had what they left: T2's
                     // buildings at (688,2960), a save of 8,078, were given up with 2 fighters weighed while a hunt told to
@@ -11163,28 +11223,14 @@ impl Brain {
                             continue;
                         };
                         let def = self.world.own.get(&u).map(|o| o.def).or(mates.get(&u).copied()).unwrap_or(-1);
-                        // the body without this member and the party with it, each weighed as the group it is: summed a
-                        // member at a time, every member read as one walker under the whole mix's fire (`force_of`)
-                        let mut rest_left = rest.clone();
-                        // (a hunter is not in the body: its going costs its hunt, not the front)
-                        if let Some(i) = rest_left.iter().position(|r| r.0 == def).filter(|_| hunt_cost.is_none()) {
-                            rest_left.swap_remove(i);
-                        }
-                        let left = if hunt_cost.is_none() { self.force_of(&rest_left, &mix) } else { body };
-                        let price_whole = if f_thr > 0.0 { f_w * (holds(body) - holds(left)).max(0.0) } else { 0.0 };
                         picked.push((def, 1.0));
                         let (with_mix, with_rd) = (self.force_of(&picked, &at_mix), self.force_of(&picked, &rd_mix));
                         let t_fight =
                             raider.map_or(0.0, |rd| rd.health / with_rd.dps.max(f32::EPSILON));
                         let t_meet = (t_u.max(t_raider) + t_fight).min(t_kill);
-                        // the hold is lost only while the member is away: out, the fight, and the walk back, as a share of
-                        // the horizon the front's stake is weighed over (`stay` charges the body's own walk the same way).
-                        // Charged whole, as if the member never came back, one Pawn of three read `held=2824` against
-                        // `save=2003 loss=31`, the front an extractor site on their half with everything behind it as its
-                        // stake (`5664,2336:w=1388 o=12950 k=21009`), and Grunts #7706 and #7869 were skipped 53 times in
-                        // minutes 3 and 4, in sight and hitting: two extractors, a radar and a Construction Bot (v1a47
-                        // f=4897-8797)
-                        let price = hunt_cost.unwrap_or(price_whole * ((t_meet + t_u) / self.h.max(1.0 / FPS)).min(1.0));
+                        // what the front loses without this member while it is away (a hunter is not in the body: its
+                        // going costs its hunt, not the front)
+                        let price = hunt_cost.unwrap_or_else(|| self.front_less(&rest, &[def], &mix, t_meet + t_u));
                         // and the member's own worth in the body likewise, for the time it is away: charged over the raider's
                         // whole time to kill, two Catapults (range 1350) read `held=79205` against `save=18462 loss=787` at
                         // `t_kill=162` and were skipped 696 times; they killed 24,611 and took 69 damage (v1a51 26:56-34:00)
@@ -11201,8 +11247,9 @@ impl Brain {
                             picked.pop();
                             break;
                         }
-                        body = left;
-                        rest = rest_left;
+                        if let Some(i) = rest.iter().position(|r| r.0 == def).filter(|_| hunt_cost.is_none()) {
+                            rest.swap_remove(i);
+                        }
                         gs = gs_new;
                         (win, win_react) = (t_meet, react);
                         loss = l;
@@ -11527,6 +11574,8 @@ impl Brain {
                 }
                 self.army.body_rate = match (mode, best) {
                     _ if hold_on => self.army.body_rate,
+                    // a front that is held charges its own loss (`front_less`): the base's share beside it is the same stake twice
+                    ("defend" | "intercept" | "retreat", _) if self.army.front.get().1 > 0.0 => (0.0, army_m),
                     ("attack" | "raid", Some((v, _, _))) => (v.max(0.0), army_m),
                     // over the horizon, their walk here first (`base_loss`): at the bare dps every member read worth more
                     // home than any post while their army stood across the map
@@ -12855,6 +12904,16 @@ impl Razes {
     }
 }
 
+impl Razes {
+    /// What a post saves of `all` the raider could raze from its first building on: the `first` whole, the rest at the part
+    /// of their told razing raiders have carried out (`share`). Told whole, v1a193's 797 posts were told 9,873,334 and
+    /// 85,652 metal fell in the two minutes after each; posts held 0.30 of the fighters' time to 10:00 in six 4v4s
+    /// (v1a188 to v1a194) while a median of 2 units stood at the line
+    fn post_save(&self, f: i32, first: f32, all: f32) -> f32 {
+        first + (all - first).max(0.0) * self.share(f, all)
+    }
+}
+
 impl Brain {
     /// At each world read: our allies' buildings that fell with a told raider in reach of them are razed (their killer
     /// isn't told to us), and the tours of raiders gone are ended
@@ -13092,6 +13151,23 @@ mod hunt_tests {
         a.last_hit.insert(9, 1);
         a.hunt_killed(9, 50.0);
         assert!(a.hunted[&9].caught);
+    }
+
+    /// A post is told the first building whole and the rest at what raiders have razed; the opposite: raiders that raze all
+    #[test]
+    fn a_post_saves_what_raiders_do_raze() {
+        // v1a193: raiders told to raze far more than they did; the base razed for real (rs071: 4,806 metal) counts whole
+        let mut idle = super::Razes::default();
+        assert_eq!(idle.post_save(0, 200.0, 5000.0), 5000.0, "the first raider counts in full");
+        for id in 0..50 {
+            idle.tell(id, 0, 5000.0, 600.0);
+        }
+        let quiet = idle.post_save(18000, 200.0, 5000.0);
+        assert!(quiet > 200.0 && quiet < 500.0, "{quiet}");
+        for id in 0..50 {
+            idle.razed(id, 5000.0);
+        }
+        assert_eq!(idle.post_save(18000, 200.0, 5000.0), 5000.0, "a base that is razed is worth a post");
     }
 
     /// v1a131: 348 raiders told to raze 857,608 razed 18,868, and each next one was told its whole tour again. Raiders that

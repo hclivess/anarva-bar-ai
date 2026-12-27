@@ -271,6 +271,17 @@ impl Brain {
         (danger > 0.0).then_some((b, danger, d.value(self.defs.e_per_m) + o.worth.0.max(0.0), left))
     }
 
+    /// Who has the army's fighters, as `post:3,hunt:2`: told where no escort goes, since 237 of the 572 trips to 10:00 of
+    /// v1a188 to v1a194 read `free=0` and nothing said what the fighters were doing
+    fn held_by(&self) -> String {
+        let mut by: std::collections::BTreeMap<&str, usize> = Default::default();
+        for &u in &self.army.members {
+            let who = if self.army.post_rid.contains_key(&u) { "post" } else { self.commander(u) };
+            *by.entry(who).or_default() += 1;
+        }
+        by.iter().map(|(k, n)| format!("{k}:{n}")).collect::<Vec<_>>().join(",")
+    }
+
     /// Picks the escort of constructor `b` from the body's free fighters that reach the place before it does, the nearest
     /// first, and sends it there. Priced against one raider of the kinds of theirs that can hit the constructor, each as
     /// likely as they have many: a fighter that can't hit a Banshee saves nothing from one
@@ -303,19 +314,11 @@ impl Brain {
             .iter()
             .filter_map(|&(u, def, pos)| self.def(def).filter(|d| d.speed > 0.0).map(|d| (pos.d2(&stand) / d.speed, u, def, pos)))
             .collect();
-        // why nobody goes is told: no free body, all too late, or ordered a moment ago
+        // why nobody goes is told: no free body and who has the fighters (`held_by`), all too late, or ordered a moment ago
         let (free, soon) = (near.len(), near.iter().filter(|n| n.0 <= walk).count());
         near.retain(|n| n.0 <= walk && !self.order_stands(g, n.1));
         near.sort_by(|x, y| x.0.total_cmp(&y.0));
-        let (f_w, f_thr, f_sd, f_sh) = self.army.front.get();
-        let h = self.h.max(1.0 / FPS);
-        let holds = |units: &[(i32, f32)]| {
-            let f = self.force_of(units, &mix);
-            share(super::army::Force { dps: f_sd + f.dps, hp: f_sh + f.hp }.strength(), f_thr)
-        };
         let whole: Vec<(i32, f32)> = body.iter().map(|x| (x.1, 1.0)).collect();
-        // what the front holds with everybody, asked once
-        let held = if f_thr > 0.0 { holds(&whole) } else { 0.0 };
         // the members taken so far: the walk is asked for each once, as a size first needs it
         let (mut picked, mut next): (Vec<(i32, i32, f32)>, usize) = (Vec::new(), 0);
         let best = best_size(near.len(), |n| {
@@ -344,23 +347,14 @@ impl Brain {
             // the longest of those
             let own: f32 = picked.iter().filter_map(|p| self.def(p.1).map(|d| self.in_body(d) * (left + p.2))).sum();
             let long = picked.iter().map(|p| left + p.2).fold(0.0, f32::max);
-            let front = if f_thr > 0.0 {
-                let mut rest = whole.clone();
-                for p in &picked {
-                    if let Some(i) = rest.iter().position(|r| r.0 == p.1) {
-                        rest.swap_remove(i);
-                    }
-                }
-                f_w * (held - holds(&rest)).max(0.0) * (long / h).min(1.0)
-            } else {
-                0.0
-            };
+            let gone: Vec<i32> = picked.iter().map(|p| p.1).collect();
+            let front = self.front_less(&whole, &gone, &mix, long);
             net(danger, stake, &met, m, own + front)
         });
         let Some((n, v)) = best else {
             g.log(&format!(
-                "[ANV-ESCORT] f={} none #{b} to=({:.0},{:.0}) danger={danger:.2} stake={stake:.0} walk={walk:.0} free={free} soon={soon} near={}",
-                g.frame, to.x, to.z, near.len()
+                "[ANV-ESCORT] f={} none #{b} to=({:.0},{:.0}) danger={danger:.2} stake={stake:.0} walk={walk:.0} free={free} soon={soon} near={} held={}",
+                g.frame, to.x, to.z, near.len(), self.held_by()
             ));
             return;
         };

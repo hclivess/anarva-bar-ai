@@ -783,6 +783,16 @@ walk back, never longer than the walk out (`way_back`). A second of it costs the
 off (`body_share`, over the larger of the two armies), nothing where there is no body. Before (v1a110) the emptier the base,
 the dearer each hunter, and 2,796 hunts were priced over 100,000.
 
+## One price for a fighter off the line
+
+A new post, a hunt and an escort all pay the same for each fighter they take (`Brain::front_less`, `front_lost`): what the front
+is worth, times the part of its chance to hold that goes with the fighter, for the time it is away. Each had its own copy, and
+hunts paid nothing. Standing posts, raids and the hunts' check against their whole army (`hunters_sent`) are not on it yet. The
+log shows it as `front=` in a hunt's `loss_parts` and `held=` for an escort.
+
+A post saves the first building whole and the rest at the part of their told razing raiders have carried out this game
+(`Razes::post_save`); a Commander counts whole.
+
 ## Hurt units in a fight's price
 
 A foe out of sight keeps the health last read of it, healed forward by what its kind heals (`foe_hp` in `world.rs`); one
