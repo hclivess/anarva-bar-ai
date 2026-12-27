@@ -470,6 +470,12 @@ the Solar it guarded had an open way on the bare ground (sim hh3, #1399 at f=690
 and water (v1a85, our start: land units 15 of 60, amphibious units and Commanders 60).
 `cargo run --release --example ground_check -- ../runs/v1a85/g00 --reach 652,1268 300`
 
+`--walls FILE --walkers armbull,armcv [--more N]` lays a base's buildings one by one (`def x z [facing]` a line, in the
+order they came) and names each that the walled-in rule (`walls_read`) would have refused; `--more` is the room in squares
+asked beyond a unit's own width (the game asks 1). `--pocket FILE [--wide N] [--out x,z]` floods the ground one unit gets
+to among buildings that stood at one moment (first line `unit x z`, then `def x z`) and names the single buildings
+whose removal lets it out. Both read every building as facing south unless told, so a plant's open yard may lie wrong.
+
 ### `sim_bias.py`: the live forecast against what came
 Each `[ANV-SIM]` line's 30 s forecast (`in30 m= e=`) against the stores logged 30 game seconds later, by minute: the
 mean signed error (bias) and the mean error. A forecast biased high on energy prices it too low and reads a Solar as

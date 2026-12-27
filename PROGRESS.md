@@ -7,6 +7,52 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a198 lost at 46:11; plants whose units can't get out; posts sent after raiders that never come
+
+**v1a198** (8db1465, Angel Crossing 4v4, Armada v Cortex, BARb hard_aggressive): LOST at 46:11, our longest there since
+v1a193. 332,889 metal lost, 116,471 killed. Constructors alive at 10:00: 29 (v1a195, same sides: 10); fighters' metal
+alive 10,883 v 9,732 at 10:00, 61,380 v 59,812 at 35:00, 42,819 v 184,735 at 45:00. Groups over our line: 12 by the
+spectator's count, only 4 wholly killed, none of those over 500 metal. Holding hunts for their told time acts, with no
+gain shown. Largest faults (they overlap): the locked yard below; bases razed with allies elsewhere, 96,092 metal; 189
+moving builders lost, 55,110; the left edge, 57,153; 147 of our dead revived by them, which killed 22,184.
+Report: docs/spectator/v1a198.md.
+
+**Plants whose units can't get out.** Made / never more than 900 elmos away, and the metal of those:
+
+| game | plant | made / never left | metal |
+|---|---|---|---|
+| v1a198 | T1 Advanced Vehicle Plant (8024,2776) | 49 / 44 | 33,650 |
+| v1a198 | T2 Advanced Vehicle Plant (5208,3336) | 15 / 7 | 4,130 |
+| v1a196 | T1 Advanced Vehicle Plant (8040,2712) | 7 / 7 | 3,810 |
+| v1a195 | T1 Vehicle Plant (7888,2720) | 70 / 57 | 6,516 |
+| v1a193 | T1 Vehicle Plant (7888,2720) | 109 / 32 | 7,310 |
+| v1a193 | T2 Bot Lab (5216,3104) | 99 / 33 | 4,334 |
+
+(Units that died young near home are among them.) T1's start is a pocket between cliffs and the map's edge, about 1,000
+elmos deep, with its mouth to the north, and T1 builds in the mouth. The walled-in rule let it be closed for two reasons:
+it took ground 512 elmos away as open, and it took a way just as wide as the unit as a way out.
+- The bases laid again building by building (`ground_check --walls`): the old rule names none of the closing buildings.
+  Followed farther, it names a Wind Turbine at (8008,2584) in v1a195 (6:35, 3,828 squares), one at (7992,2552) in v1a193
+  (9:10) and the Advanced Vehicle Plant itself in v1a196 (8:55). With a square of room as well, the energy converter at
+  (7752,2648) in v1a198 (23:20, 4,164 squares), after which none of 43 Bulls and Mausers got out.
+- The changed rule over the same four bases (Bulls counted from the start), first big closing refused: v1a193 6:50 (3,176
+  squares), v1a195 6:35 (3,828), v1a196 8:15 (3,628), v1a198 7:40 (3,812). 0.2-0.5 ms a building asked, 311 ms for
+  v1a198's 570. Tests: 28 passed; each half taken out fails its own test. NOT run: full tests, gate.py, perf_check.
+- Not known: why the engine did not send the Bulls through the 64-elmo gap. The last one out was past the mouth at 23:12,
+  before the converter stood; its pathfinder can split down to single squares, and our orders did not turn them back.
+- Fixed in `site.rs` (`walls_read`, `Walker::with_room`; labs.md). Still open: a yard shut already is not opened again,
+  nothing stops buying there, no log or flag names it, and `shut_in` still looks 512 elmos only.
+
+**Posts are sent after raiders that mostly never come.** `icpt` weighs how unsure a raider's place is, never whether it is
+heading for the place guarded.
+- 200-866 posts a game; at 31-54% of them no enemy came within 1,000. The raider named was within 700 of the place in the
+  time told at 4-14%. The strength counted is 13-24% of the group really there.
+- By walk to the place and by the raider's course (v1a196-v1a198 to 14:00): already in reach, came 109 of 109 (16 sent);
+  under 10 s away and heading there .79 (22 sent); 10-20 s .10; 20 s and more .00. Of about 367 posts sent, about 31 had a
+  real chance.
+- Counting a raider's companions in every case makes the forecast better where the raider came and worse where it didn't:
+  not kept. Next: weigh the raider itself by whether it is coming, and answer the ones that are with all four teams.
+
 ## 2026-12-27: where the army stands: holding a place longer is not the cure; the joint answer is missing
 
 Measured only, no code changed. Angel Crossing 4v4, v1a194 to v1a197 (v1a198 where named, read while it was still playing).

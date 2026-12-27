@@ -44,7 +44,12 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   tested at the Fatboy's 7 squares alone, a Construction Turret shut 48 squares a 6-wide walker stood on, sim self143).
   Cliffs, water a walker can't enter, the map's edge and allies' buildings close ground as our own buildings do
   (`walls_read`; the owner's Pinewood Derby game, 2026-12-24: our buildings and a cliff shut constructors in from 11:14 to
-  the end, and 22 of the 24 sites given up as out of reach were).
+  the end, and 22 of the 24 sites given up as out of reach were). The ground is followed until its sides meet or one of
+  them runs out: first 512 elmos beyond the buildings, twice as far each time two sides got that far without meeting. A
+  side that got 512 elmos away read as open until 2026-12-27, and T1's start on Angel Crossing is a pocket about 1,000
+  deep (v1a195: 57 units locked in from 7:00). A way out has to be a square wider than the unit (`Walker::with_room`;
+  v1a198: 64 elmos left for Bulls of 64, 51 units worth 37,170 metal never left). `shut_in`, which tells a builder shut
+  in already, still looks 512 elmos only.
   Only a building that touches two buildings of one joined group can close a ring (`wall_groups`/`may_wall`: bodies
   joined when, each grown by the walker, they overlap), and the test runs over that chain's window alone, so it costs
   what is near the site. One grid and one summed table serve every width; per width, the corners the new body takes are

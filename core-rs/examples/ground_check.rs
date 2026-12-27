@@ -251,6 +251,115 @@ fn main() {
         if dests.contains(&k) { return true; }
         if dests.len() < n_to { dests.push(k); true } else { false }
     });
+    // `--walls FILE`: a base's buildings laid one by one in the order they came (`def x z` a line), each asked of the
+    // walled-in rule against those before it: which of them it would have refused. `--walkers a,b` the units that must get
+    // out, `--more N` the squares of room asked beyond their own width
+    if let Some(file) = args.iter().position(|a| a == "--walls").and_then(|i| args.get(i + 1)) {
+        use SkirmishAI::brain::site::{block, walls_read, Block, Walker};
+        let arg = |n: &str| args.iter().position(|a| a == n).and_then(|i| args.get(i + 1));
+        let more: i32 = arg("--more").map_or(0, |s| s.parse().unwrap());
+        let def = |n: &str| b.defs.all.iter().find(|d| d.name == n);
+        let walkers: Vec<Walker> = arg("--walkers")
+            .expect("--walkers")
+            .split(',')
+            .filter_map(def)
+            .map(|d| Walker { w: d.xsize.max(d.zsize).max(d.move_xsize) + more, pt: ground.canon(d.path_type) })
+            .collect();
+        let mut stood: Vec<Block> = Vec::new();
+        let start = std::time::Instant::now();
+        for (n, l) in std::fs::read_to_string(file).unwrap().lines().enumerate() {
+            let p: Vec<&str> = l.split_whitespace().collect();
+            let Some(d) = def(p[0]) else { continue };
+            let new = block(&g, d, Vec3::new(p[1].parse().unwrap(), 0.0, p[2].parse().unwrap()), p.get(3).map_or(0, |f| f.parse().unwrap()));
+            let (shut, read) = walls_read(&stood, new, &walkers, Some(&ground));
+            if shut {
+                println!("{n}: {l} shuts {} squares", read.map_or(0, |r| r.shut));
+            }
+            stood.push(new);
+        }
+        println!("{} buildings asked in {:.1} ms", stood.len(), start.elapsed().as_secs_f32() * 1000.0);
+        return;
+    }
+    // `--pocket FILE`: the ground a unit walks to among the buildings that stood at one moment, flooded over the whole map
+    // (no window): the first line `unit x z`, then a building a line, `def x z`. Told: how much it reaches and between
+    // which bounds, and each building that taken away alone lets it reach at least twice as much (what shut it in)
+    if let Some(file) = args.iter().position(|a| a == "--pocket").and_then(|i| args.get(i + 1)) {
+        use SkirmishAI::brain::site::{block, Block};
+        let text = std::fs::read_to_string(file).unwrap();
+        let rows: Vec<Vec<&str>> = text.lines().map(|l| l.split_whitespace().collect()).collect();
+        let at = |p: &[&str]| Vec3::new(p[1].parse().unwrap(), 0.0, p[2].parse().unwrap());
+        let def = |n: &str| b.defs.all.iter().find(|d| d.name == n);
+        let d = def(rows[0][0]).expect("the unit's kind");
+        let from = at(&rows[0]);
+        let all: Vec<(&str, Vec3, Block)> = rows[1..].iter().filter_map(|p| def(p[0]).map(|x| (p[0], at(p), block(&g, x, at(p), 0)))).collect();
+        let (w, h) = (2 * ground.w as i32, 2 * ground.h as i32);
+        println!("footprint {}x{}, its move type's {}", d.xsize, d.zsize, d.move_xsize);
+        let size = args.iter().position(|a| a == "--wide").and_then(|i| args.get(i + 1)).map_or(d.xsize.max(d.zsize).max(d.move_xsize), |s| s.parse().unwrap());
+        let stands = ground.stander(d.path_type).expect("its ground");
+        let flood = |skip: usize| -> Vec<(i32, i32)> {
+            let mut full = vec![false; (w * h) as usize];
+            for (_, _, r) in all.iter().enumerate().filter(|(i, _)| *i != skip).map(|(_, r)| r) {
+                let (x0, z0) = ((r.x0 / 8.0).round() as i32, (r.z0 / 8.0).round() as i32);
+                for z in z0.max(0)..((r.z1 / 8.0).round() as i32).min(h) {
+                    for x in x0.max(0)..((r.x1 / 8.0).round() as i32).min(w) {
+                        full[(z * w + x) as usize] |= r.shape.blocks((x - x0) as usize, (z - z0) as usize);
+                    }
+                }
+            }
+            let fits = |x: i32, z: i32| {
+                let (a, c) = (x - size / 2, z - size / 2);
+                a >= 0 && c >= 0 && a + size <= w && c + size <= h && stands(x, z) && (c..c + size).all(|j| (a..a + size).all(|i| !full[(j * w + i) as usize]))
+            };
+            let (sx, sz) = ((from.x / 8.0) as i32, (from.z / 8.0) as i32);
+            let Some(s) = (-12..=12).flat_map(|j| (-12..=12).map(move |i| (sx + i, sz + j))).filter(|&(x, z)| fits(x, z)).min_by_key(|&(x, z)| (x - sx).pow(2) + (z - sz).pow(2)) else { return vec![] };
+            let mut met = vec![false; (w * h) as usize];
+            let mut back = vec![0usize; (w * h) as usize];
+            met[(s.1 * w + s.0) as usize] = true;
+            let mut got = vec![s];
+            let mut k = 0;
+            while k < got.len() {
+                let (x, z) = got[k];
+                k += 1;
+                for (u, v) in [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)] {
+                    if u >= 0 && v >= 0 && u < w && v < h && !met[(v * w + u) as usize] && fits(u, v) {
+                        met[(v * w + u) as usize] = true;
+                        back[(v * w + u) as usize] = k - 1;
+                        got.push((u, v));
+                    }
+                }
+            }
+            // `--out x,z`: the way there, where a body one square wider would not fit
+            if skip == usize::MAX {
+                if let Some((ox, oz)) = args.iter().position(|a| a == "--out").and_then(|i| args.get(i + 1)).and_then(|s| s.split_once(',')) {
+                    let to = ((ox.parse::<f32>().unwrap() / 8.0) as i32, (oz.parse::<f32>().unwrap() / 8.0) as i32);
+                    let mut i = got.iter().position(|&q| q == to).unwrap_or(0);
+                    while i > 0 {
+                        let (x, z) = got[i];
+                        let (a, c) = (x - size / 2, z - size / 2);
+                        let tight = |s: i32| (0..s).any(|j| (0..s).any(|i| full[((c - 1 + j).max(0) * w + (a - 1 + i).max(0)) as usize]));
+                        if tight(size + 1) || tight(size + 2) {
+                            print!("({},{}{}) ", x * 8 + 4, z * 8 + 4, if tight(size + 1) { "!" } else { "" });
+                        }
+                        i = back[(z * w + x) as usize];
+                    }
+                    println!();
+                }
+            }
+            got
+        };
+        let got = flood(usize::MAX);
+        let ends = |f: fn(&(i32, i32)) -> i32| (got.iter().map(f).min().unwrap_or(0) * 8, got.iter().map(f).max().unwrap_or(0) * 8);
+        println!("{} ({size} wide) from ({:.0},{:.0}): {} squares, x {:?} z {:?}", d.name, from.x, from.z, got.len(), ends(|p| p.0), ends(|p| p.1));
+        if got.len() < (w * h / 20) as usize {
+            for (i, (n, p, _)) in all.iter().enumerate().filter(|(_, (_, p, _))| got.iter().any(|q| (q.0 as f32 * 8.0 - p.x).abs().max((q.1 as f32 * 8.0 - p.z).abs()) < 160.0)) {
+                let m = flood(i).len();
+                if m > 2 * got.len() {
+                    println!("  let out by {n} at ({:.0},{:.0}): {m} squares", p.x, p.z);
+                }
+            }
+        }
+        return;
+    }
     // `--walks FILE`: walks really made (kind, from x z, to x z, hull heading at the start), each with its length over the
     // pieces the Brain uses and over the fine field, printed for the tool that closes them (`tools/walk_close.py`)
     if let Some(file) = args.iter().position(|a| a == "--walks").and_then(|i| args.get(i + 1)) {
