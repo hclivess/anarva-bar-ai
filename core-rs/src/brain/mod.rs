@@ -582,6 +582,8 @@ pub struct Brain {
     pub aim_at: BTreeMap<i32, i32>,
     /// the terms of the last prior on the enemy army, for the log
     pub prior_note: std::cell::RefCell<String>,
+    /// their army as it stood after the last crossing's meetings: the next estimate goes on from it (`reckoned_on`)
+    pub stood: std::cell::Cell<Option<army::Stood>>,
     /// milliseconds this minute inside the builders' job search, per part (`[ANV-TIME] jobs:`): the builders' total
     /// grew from 202 s to 1080 s per game minute 13:00-15:00 in rs106 with no way to say which part
     pub job_ms: std::cell::RefCell<BTreeMap<&'static str, (f64, u32)>>,
@@ -1974,6 +1976,7 @@ impl Brain {
             aim: Default::default(),
             aim_at: Default::default(),
             prior_note: Default::default(),
+            stood: Default::default(),
             job_ms: Default::default(),
             scope: Default::default(),
             asked_by: Default::default(),

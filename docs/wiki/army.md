@@ -129,7 +129,11 @@ claim at today's share of their build time on extractors: their income read 20.4
 2.0-4.3 from 7:00, against 15.8 true (sim es25). It reads high where we never looked (29.5-45.6 at 7:00-11:00 against
 20.4-25.0, sim es27): what we can't rule out.
 
-**Note** (`prior_note`, army.rs:629, in `[ANV-ARMY]` and `[ANV-FAC]`): `[inc=(seen= com= floor= spent=) earned= static= builders= shown= dead= rate=
+**What we met is carried on** (`Stood`, `reckoned_on`, army.rs): each crossing's estimate starts from what stood after the last
+one, with what they made since and without what died since, and no longer from all they could have made. `carried=` in the
+note is that start. Closed by `tools/unseen_close.py`.
+
+**Note** (`prior_note`, army.rs:629, in `[ANV-ARMY]` and `[ANV-FAC]`): `[inc=(seen= com= floor= spent=) earned= static= builders= shown= dead= rate= sofar= carried= newm=
 cap= made= budget= unplaced= bound= fs= fe= mix=name xN(dps= hp= c=),...]`.
 
 ### Meeting and our army then

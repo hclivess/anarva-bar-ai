@@ -1875,7 +1875,9 @@ impl Brain {
         let made_so_far = (our_share * (self.start_m.max(0.0) + self.their_income_total))
             .min(cap * (self.now - up).max(0.0))
             .max(shown + dead);
-        let reckoned = (made_so_far - dead).max(shown);
+        // - carried on from what the last crossing's meetings left of it (`Stood`), not guessed anew from all they earned
+        let last = self.stood.get();
+        let reckoned = reckoned_on(last, made_so_far, dead, shown);
         // ...and what we meet says how much of it we have not seen: of their fighters met within the last crossing
         // (`meet`), those known from before it are to all met as those known are to all there are. A player who keeps
         // meeting the same units knows there are few others; one who meets new ones each time knows there are more. The
@@ -1915,6 +1917,10 @@ impl Brain {
         // the army we meet: what stands of what they made, and what their pace adds while their fastest raider crosses -
         // the moment our own force is taken at (`our_force_met`, our labs' pace likewise)
         let budget = standing + rate * meet;
+        // one crossing's meetings are weighed once: kept as the start of the next only when a crossing has passed
+        if last.map_or(true, |l| self.now - l.at >= meet) {
+            self.stood.set(Some(Stood { at: self.now, army: standing, dead, made: made_so_far }));
+        }
         // what a look at them would show: what they earned that nothing seen accounts for - their buildings and labs,
         // their constructors (seen or killed), their army (seen or killed). Not a guess of where it went: the metal we
         // can't place (their store is in it too, and a look doesn't show it - a player can't tell it apart either)
@@ -2091,7 +2097,7 @@ impl Brain {
             })
             .collect();
         self.prior_note.replace(format!(
-            "[inc={:.1}(seen={:.1} com={:.1} floor={:.1} spent={:.0} shown={:.1}) earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} sofar={made_so_far:.0} newm={new_m:.0} mirror={mirror:.2} met={met:.0}/{again:.0} cap={cap:.2} up={up:.0} made={:.0} budget={budget:.0} unplaced={unplaced:.0} bound={bound_m:.0} fs={:.0} fe={:.0} mix={}]",
+            "[inc={:.1}(seen={:.1} com={:.1} floor={:.1} spent={:.0} shown={:.1}) earned={so_far:.0} static={seen_static:.0} builders={seen_b:.0} shown={shown:.0} dead={dead:.0} rate={rate:.2} sofar={made_so_far:.0} carried={reckoned:.0} newm={new_m:.0} mirror={mirror:.2} met={met:.0}/{again:.0} cap={cap:.2} up={up:.0} made={:.0} budget={budget:.0} unplaced={unplaced:.0} bound={bound_m:.0} fs={:.0} fe={:.0} mix={}]",
             self.their_m_inc,
             self.their_inc_parts[0],
             self.their_inc_parts[1],
@@ -12188,6 +12194,25 @@ fn turn_waits(age: i32, on_our_half: bool) -> bool {
     on_our_half && age < REDECIDE_FRAMES
 }
 
+/// Their army as it was reckoned to stand after a crossing's meetings, in metal: when, how much, and what they had lost
+/// and made by then.
+#[derive(Clone, Copy)]
+pub struct Stood {
+    at: f32,
+    army: f32,
+    dead: f32,
+    made: f32,
+}
+
+/// Their army before this crossing's meetings: what stood after the last one, with what they made since and without what
+/// died since, and no less than we know of. With no crossing behind us, all they made less all that died. Guessed anew
+/// from all they earned each time, what we had met counted for one crossing and was forgotten: in v1a173 at 18:50 every
+/// foe met was one we knew, crossing after crossing, and the budget read 1,958 against 312 true, our army staying home.
+/// Over 13 real 1v1s, where their army was over 300, 412 of 455 estimates are within half to twice so, 376 before
+fn reckoned_on(last: Option<Stood>, made: f32, dead: f32, shown: f32) -> f32 {
+    last.map_or(made - dead, |l| l.army + (made - l.made).max(0.0) - (dead - l.dead)).max(shown)
+}
+
 /// What is left of their army `rest` once our allies' armies have met it: the square law's survivors, sqrt(r^2 - a^2) of
 /// it, and nothing when the allies are the stronger. It takes the allies to stand and fight; without allies it is `rest`.
 fn unheld(rest: Force, allied: &Force) -> Force {
@@ -12983,6 +13008,19 @@ mod hunt_tests {
     #[test]
     fn a_raider_that_turns_on_our_half_is_hunted_on() {
         assert!(turn_waits(90, true));
+    }
+
+    // v1a173 18:50: once the meetings have brought the estimate down to 600 it goes on from there, with the 50 made since,
+    // and not back to the 6,000 their income could have paid. The opposite cases: what they make and what we see still
+    // raise it, their dead come off it, and with nothing met before it is the whole reckoning
+    #[test]
+    fn what_we_met_is_not_forgotten() {
+        let l = Some(Stood { at: 0.0, army: 600.0, dead: 890.0, made: 6890.0 });
+        assert_eq!(reckoned_on(l, 6940.0, 890.0, 528.0), 650.0);
+        assert_eq!(reckoned_on(l, 8890.0, 890.0, 528.0), 2600.0);
+        assert_eq!(reckoned_on(l, 6890.0, 990.0, 100.0), 500.0);
+        assert_eq!(reckoned_on(l, 6890.0, 890.0, 900.0), 900.0);
+        assert_eq!(reckoned_on(None, 6890.0, 890.0, 528.0), 6000.0);
     }
 
     // v1a173 f=33607: their Commander, hunted by seven that were winning, was let go as it crossed the middle. The opposite

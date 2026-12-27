@@ -15,6 +15,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import army_close  # noqa: E402
 import com_close  # noqa: E402
+import unseen_close  # noqa: E402
 import expand_close  # noqa: E402
 import attack  # noqa: E402
 import decision_gate  # noqa: E402
@@ -1971,6 +1972,25 @@ class CommanderTripTruth(unittest.TestCase):
     def test_it_dies_on_many_and_not_on_one(self):
         self.assertFalse(com_close.dies("corcom", ["armpw"], self.DEFS))
         self.assertTrue(com_close.dies("corcom", ["armpw"] * 9, self.DEFS))
+
+
+class UnseenArmyTruth(unittest.TestCase):
+    """v1a173: the budget read 1,958 against 312 for minutes and no tool said so. A first script for it read the wrong
+    `shown=` of the line and its figures were void: the budget is read from the line itself"""
+
+    def test_the_budget_is_closed_against_their_fighters_alone(self):
+        said = unseen_close.told(["x [ANV-ARMY] f=900 defend kept (1,2) n=3 [inc=9.2(shown=5.5) shown=528 budget=1958 bound=1]",
+                                  "[ANV-ARMY] f=950 held: goes on"])
+        self.assertEqual(said, {900: ("defend", 1958.0)})
+        units = [(False, 0, "armpw", 3, 0, 0, 100, 100), (False, 0, "armpw", 3, 0, 0, 100, 50),  # one half built
+                 (True, 0, "armpw", 3, 0, 0, 100, 100), (False, 0, "armck", 9, 0, 0, 100, 100),  # ours, a builder
+                 (False, 0, "armllt", 2, 0, 0, 100, 100)]  # a tower
+        self.assertEqual(unseen_close.army(units, lambda k: 60), 90)
+        self.assertEqual(unseen_close.close(said, [600, 930], [0, 400]), [(900, 1958.0, 400)])
+
+    def test_too_low_is_told_apart_from_too_high(self):
+        pairs = [(0, 1958, 312), (1, 100, 400), (2, 500, 400), (3, 900, 10)]  # the last: no army to speak of
+        self.assertEqual(unseen_close.summary(pairs)[:4], (3, 1, 1, 1))
 
 
 if __name__ == "__main__":

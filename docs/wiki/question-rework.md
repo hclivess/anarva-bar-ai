@@ -535,6 +535,11 @@ counted: places in ground.rs, army.rs, econ.rs, mod.rs, site.rs, eyes.rs and sta
 
 ## Disproved, not to be tried again
 
+- Why their army was reckoned too large (v1a171, 173, 174), three wrong causes and one wrong cure, all on 13 real 1v1s
+  against the recording. Their dead are not undercounted (1,140 of 1,140, 1,046 of 1,046, 240 of 240). Splitting the metal
+  we can't place by what they are known to spend it on: better on Hooked (38 to 59% within half to twice), worse on the
+  other maps (66 to 56%) and far too low on Acidic Quarry. Our own spending share on that metal alone, or the two blended:
+  no help in v1a173. The cause was that each crossing's meetings were forgotten.
 - One danger map for the side read by every asker, a walk's answer kept by the walker's kind, and the economy forecast
   shared by frame: none brought the totals down.
 - Simulating only the builder in question when no builder is without a plan: other builders' help changes with it.

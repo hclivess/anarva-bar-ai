@@ -116,6 +116,8 @@ def steps(run):
          PY + [t("join_close.py"), os.path.join("runs", run), "--worst", "8"], ROOT, None),
         ("com_close", "the commander's priced risk against the fighters that stood on the trip (a real game "
          "needs its capture)", PY + [t("com_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("unseen_close", "their army as we reckoned it against the army that stood (1v1s with a recording)",
+         PY + [t("unseen_close.py"), os.path.join("runs", run)], ROOT, None),
         ("walk_close", "each builder's walk forecast against the walk it made, over the Brain's pieces and the fine field "
          "(needs truth.txt with bpos rows: memory games)", PY + [t("walk_close.py"), os.path.join("runs", run)], ROOT, None),
         ("pick_close", "each job's forecast finish against when the building was done (needs truth.txt: memory games)",

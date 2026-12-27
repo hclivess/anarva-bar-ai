@@ -7,6 +7,38 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a174 won at 19:23; what we met of their army is no longer forgotten
+
+**v1a174 (Hooked 1.1.1, 1v1, Legion v Cortex, code d1b2d9d): won at 19:23**, killed/lost 6,635/5,150 metal: the third win
+running on Hooked, each on another version, so no verdict on any of them. Page: [v1a174](docs/spectator/v1a174.md).
+
+- **What won it:** a lone Decurion killed their Vehicle Plant at 12:29, and six fighters their Commander at the end.
+- **Costliest fight, 10:37-11:00: 2,223 metal lost for 405.** Five Cetus chased an Incisor into their Commander, which the
+  join had not counted (f=18810, loss 265 of 1,897 converted worth). Per the spectator 10 of 12 joins left a moving bystander
+  out. Open, and the next fix.
+- **The army stood at home from 14:00 to 18:10** on an estimate of 1,050-2,250 metal of fighters; 0-43 stood.
+- `stays_prey` (d1b2d9d): no harm seen, its use not shown.
+- First tower at 17:40 (the same-map winners have 237 metal in defences by 5:00); at 9:00 two extractors against four.
+
+**The fix: the estimate of their army goes on from the last one** (`reckoned_on`, army.rs). Every crossing it was guessed
+anew from all they had earned, then cut by how many of the foes met were ones we knew; the next crossing forgot the cut. Now
+it goes on from what stood, plus what they made since, less their dead since, and no less than we know of. Closed by the new
+`tools/unseen_close.py`, with their army over 300 metal:
+
+| | within half to twice | too low | too high |
+|---|---|---|---|
+| 13 real 1v1s, worked out from their logs, before | 376 of 455 | 6 | 73 |
+| the same, after | 412 of 455 | 16 | 27 |
+| v1a173, played again offline, before / after | 14 of 46 / 42 of 50 | 0 / 0 | 32 / 8 |
+| v1a174, before / after | 20 of 31 / 34 of 35 | 0 / 0 | 11 / 1 |
+| v1a161 (Angel), before / after | 84 of 98 / 98 of 98 | 0 / 0 | 14 / 0 |
+
+The price: ten more of the 455 are too low, most on v1a82 and v1a87. The army chooses to attack more often on the same
+tapes (v1a161 38 to 69 decisions, v1a174 9 to 24, v1a173 8 to 17); whether that wins is for real games to show. Not solved:
+v1a85 (Shore to Shore), where they had almost no army and we reckoned one. The new test calls a function the old code
+doesn't have, so it was not seen failing there; the replays are the before and after. Not run: the full tests, gate.py,
+perf_check.
+
 ## 2026-12-27: v1a173 won at 25:19; their hurt Commander is no longer let go at the middle of the map
 
 **v1a173 (Hooked 1.1.1, 1v1, Cortex v Armada, code 9e5473d): won at 25:19**, killed/lost 5,685/12,030 metal. The second

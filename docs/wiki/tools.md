@@ -564,6 +564,13 @@ line says how we knew the foes met on the trips priced far too low: seen, on rad
 closes another version's forecasts (a `decide` replay) against the same truth. `python -I tools/com_close.py runs/v1a89
 [more runs]`; in the overview.
 
+### `unseen_close.py`: their army as we reckoned it against the army that stood
+
+`python -P -X utf8 tools/unseen_close.py runs/<run> [more runs] [--log <a decide replay>]`: each `[ANV-ARMY]` line's `budget=`
+beside the metal of their fighters in the recording at that moment. Prints how many are within half to twice the truth, how
+many too low and too high (with their army over 300 metal), and the five furthest off. 1v1s only. The budget looks a crossing
+ahead, so a right one reads a little high. In the overview.
+
 ### `mex_fate.py`: what became of our extractors
 
 `python -I tools/mex_fate.py runs/<run>/g00/infolog.txt [to minute]`: per team the extractors built, those lost and to what, the
