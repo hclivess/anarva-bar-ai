@@ -7,6 +7,46 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: a hunt is priced by what hunts really killed (v1a193's lead stayed at home)
+
+**v1a193: LOST at 51:36** (4v4, Angel Crossing 1.5.1, Armada x4 against Cortex, BARb hard_aggressive, code 8f00a8e; spectator's
+report `docs/spectator/v1a193.md`, its claims not all verified). Our army weighed 67,745 metal against 39,780 at 31:00 and we did
+not use it; at 48:00 it was about 29,000 against 198,000. v1a192 (Legion against Armada) was lost at 28:33.
+
+Every fighter counted once, by its last order, metal lost / killed:
+
+| game | hunt | post | strike | intercept |
+|---|---|---|---|---|
+| v1a193, to 46:00 | 130,176 / 59,389 | 112,385 / 45,159 | 10,516 / 2,537 | 7,101 / 1,015 |
+| v1a192 | 14,868 / 7,018 | 22,756 / 10,047 | 2,250 / 710 | 1,700 / 999 |
+| v1a189 | 82,192 / 31,274 | 117,997 / 24,427 | 1,443 / 404 | 6,102 / 1,770 |
+
+We hardly attack; hunts and posts lose 2 to 5 times what they kill.
+
+**The fault.** A hunt's told gain was mostly the raider's companions (mean 5,116 of converted worth, the raider itself 318), as
+if a won fight destroyed them all. Of 1,851 chases in v1a193, 68 (4%) ended with the raider killed by its own hunters. The record
+behind the price (`caught`) counted any raider that died: of 376 hunted raiders 81 fell to their hunters, 115 to another unit.
+
+**The fix** (`Hunted`, `hunt_shares`, `at_share`, `hunt_killed`, `hunt_lost`). A catch counts only when one of the raider's hunters
+hit it last. The companions and the hunters' own losses count at the share that closed hunts really killed and lost of what they
+were told. With no record yet the price is as before. Test: `a_pack_counts_at_what_hunters_killed_of_packs`, seen failing under two
+mutations; the 82 army tests pass.
+
+**Replayed**, four teams, before and after:
+
+| | hunt orders | strikes | units sent | left within 15 s | army looks choosing attack |
+|---|---|---|---|---|---|
+| v1a193 to 31:00 | 2,255 to 565 | 21 to 40 | 430 to 995 | 321 to 235 | 35 to 129 |
+| v1a192 to 27:00 | 445 to 289 | 13 to 11 | 142 to 129 | 71 to 63 | 30 to 28 |
+
+Limits: a replay plays the recorded fights, so units the new code sends elsewhere earn hunts no kills and the measured shares
+(0.04 of the companions, 0.07-0.10 of the losses) are lower than a real game's. The last hitter stands for the killer. A joint
+hunt is told with allies' units but closed with ours alone. Risk to watch: raiders let be (v1a125, sim gp1). Posts are still
+credited with nearly the whole enemy army each: next. Full tests, gate.py and perf_check not run.
+
+**Tried and disproved the same day:** charging a unit that leaves a strike for the whole strike's failure. Strikes that lost half
+their units went from 21 of 34 to 28 of 42. Kept as `runs/kept/strike_price/strike_price.patch`, not installed.
+
 ## 2026-12-27: an ally's base broken into is a place to go
 
 From v1a192's report: armies stayed at quiet extractor posts while an ally's base burned. A foe through the line now counts

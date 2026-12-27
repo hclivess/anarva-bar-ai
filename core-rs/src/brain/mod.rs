@@ -6178,6 +6178,9 @@ impl Brain {
     pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {
         self.walk_over(g, u, true);
         self.turret_base.remove(&u);
+        // a hunter lost, booked to its hunt (`hunt_shares`)
+        let v = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.value(self.defs.e_per_m));
+        self.army.hunt_lost(u, v);
         // our commander dead where that ends the game for our side: "gg", once (`Remarks::lost`). Not while an ally of ours
         // plays on, nor when it only turned into its next form (another commander of ours stands, or it can turn and nobody
         // killed it)
@@ -6923,6 +6926,10 @@ impl Brain {
                 Some(x) => x.1 += hp,
                 None => on.push((k, hp)),
             }
+        }
+        // who hit it last, for the hunt that kills it (`Army::hunt_killed`)
+        if self.world.own.contains_key(&attacker) {
+            self.army.last_hit.insert(e, attacker);
         }
         self.landed_hit(g, e, vd, attacker, dmg, weapon);
         // an energy weapon of ours landing: it fires at its cost over its reload for as long as the fight holds it, the
@@ -8716,6 +8723,7 @@ impl Brain {
         for id in gone {
             self.world.enemies.remove(&id);
             self.landed.remove(&id);
+            self.army.last_hit.remove(&id);
             // the ground a guessed building was held to take is free again
             g.falls(id);
             self.world.enemy_gen += 1;
@@ -8768,6 +8776,9 @@ impl Brain {
         if let Some(x) = self.world.enemies.get(&e).filter(|x| x.team >= 0 && self.def(x.def).is_some_and(|d| d.commander)) {
             self.coms_dead.insert(x.team);
         }
+        // the kill of a hunter, booked to its hunt (`hunt_shares`)
+        let v = self.world.enemies.get(&e).and_then(|x| self.def(x.def)).map_or(0.0, |d| d.value(self.defs.e_per_m));
+        self.army.hunt_killed(e, v);
         // its metal destroyed, shared among our kinds by the damage each landed on it (`did`)
         if let Some(on) = self.landed.remove(&e) {
             let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);

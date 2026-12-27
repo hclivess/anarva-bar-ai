@@ -228,6 +228,9 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
   can't win takes hunters (`called_off`) from hunts told to gain less than it saves, the least given up for their metal
   first; the first taken costs the hunt's whole gain (`Army::hunt_gain`), and that hunt ends for all its hunters (v1a149
   f=58657: a save of 8,078 refused with 2 weighed, a hunt gaining 235 went on).
+- **A hunt's price follows the hunts' own record** (`hunt_shares`). The raider counts at the share caught by its own hunters (the
+  last hit), its companions and the hunters' losses at the shares closed hunts really killed and lost of what they were told; with
+  no record, all three are the chance to catch (v1a193: 4% of 1,851 chases caught, companions 5,116 of a told gain).
 - **A hunt fights what its way passes.** Its price counts the raider's pack and every known armed foe whose guns cover the
   straight way of any hunter to the meeting (`way_gap`), walking or built, on either half; one out of sight counts by its
   share (`in_pack`). A foe that could only come there is not counted.
