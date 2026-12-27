@@ -165,6 +165,38 @@ class Lean(unittest.TestCase):
         self.assertEqual(self.told("raid.front=3109/389 plans=40/122"), [])
 
 
+class NoAntiAir(unittest.TestCase):
+    """`noaa` names a team bombed past two towers' price with no anti-air (v1a188), and no team that had any"""
+
+    @staticmethod
+    def told(rows):
+        class Fails(list):
+            def fail(self, *a):
+                self.append((a[0], a[1]))
+        w = Fails()
+        stop_gates.noaa(w, "".join(f"[ANV] {what} {kind} t={t}s {by} f={t * 30} @t{team}\n" for what, kind, t, by, team in rows))
+        return list(w)
+
+    BOMBED = [("lost", "armmex", 200 + 10 * i, "by=corshad at=(1,1)", 0) for i in range(4)]
+
+    def test_a_team_bombed_without_any_is_named(self):
+        # an extractor is 50 metal, the cheapest tower 80: the fourth passes 160
+        self.assertEqual(self.told(self.BOMBED), [("noaa", 230)])
+        # an ally's tower covers nothing here
+        self.assertEqual(self.told([("built", "armrl", 100, "", 1)] + self.BOMBED), [("noaa", 230)])
+
+    def test_a_team_that_has_some_or_lost_little_is_not(self):
+        for own in ("armrl", "armfig", "armyork"):
+            self.assertEqual(self.told([("built", own, 205, "", 0)] + self.BOMBED), [])
+        self.assertEqual(self.told(self.BOMBED[:3]), [])
+        # tanks are no aircraft, and a Sentry is no anti-air
+        self.assertEqual(self.told([("lost", "armmex", 200 + i, "by=corgator", 0) for i in range(9)]), [])
+        self.assertEqual(self.told([("built", "armllt", 100, "", 0)] + self.BOMBED), [("noaa", 230)])
+
+    def test_it_is_on_the_list(self):
+        self.assertIn("noaa", stop_gates.GATES)
+
+
 class ShortSight(unittest.TestCase):
     """`shortsight` names a look-ahead cut by a wreck's metal (v1a186 f=13500-14250), and not one an extractor moved"""
 

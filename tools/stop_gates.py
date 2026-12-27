@@ -115,6 +115,7 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              reach `perf_check.PART_MAX`. perf_check judged the two gate tapes only, and the rule's "read every real
              game's jobs against the same rates" stood ungated: v1a63 ran 71,028 calls a minute against 35,000 and was
              installed and played on
+    noaa        aircraft took more from a team than two anti-air towers cost, and it had finished no anti-air at all
     shortsight  the plan's look-ahead fell to under half and was back within a minute: one payment (a wreck reclaimed)
              read as income to plan on (v1a186 7:30, no lab for 4.5 minutes with the metal store full)
     asking   questions in more than one frame of any 30 (owner, 2026-12-24: "did you already make it illegal to send
@@ -228,7 +229,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "slowlab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "shortsight", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("noaa", "opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "slowlab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "shortsight", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -854,6 +855,7 @@ def check(path, mapname=MAP, back=False):
     forecast(w, text)
     raids_closed(w, text)
     bombed(w, text)
+    noaa(w, text)
     unshared(w, text)
     deserted(w, text)
     slowlab(w, text)
@@ -1099,6 +1101,50 @@ def bombed(w, text):
                    f"{team} {len(rs)} runs: {sum(r['lost'] for r in rs)} of {sum(r['n'] for r in rs)} bombers lost, "
                    f"{paid:.0f} metal, for {took:.0f} taken; {sum(r['loss'] for r in rs):.0f} forecast lost")
             return
+
+
+_ANTIAIR = {}
+
+
+def antiair():
+    """{kind: metal} of every unit and building with a weapon kept to aircraft (`onlytargetcategory = "VTOL"` in the game's
+    own unit files, ref/game/units)"""
+    if not _ANTIAIR:
+        for d, _, names in os.walk(os.path.join(ROOT, "ref", "game", "units")):
+            for n in names:
+                if n.endswith(".lua") and n[:-4] in facts():
+                    with open(os.path.join(d, n), encoding="utf-8", errors="replace") as fh:
+                        if re.search(r'onlytargetcategory\s*=\s*"VTOL"', fh.read(), re.I):
+                            _ANTIAIR[n[:-4]] = facts()[n[:-4]][0]
+    return _ANTIAIR
+
+
+LOST_OR_BUILT = re.compile(r"\[ANV\] (lost|built) (\w+) t=(\d+)s(?: by=(\w+))?(?:[^\n]*@t(\d+))?")
+
+
+def noaa(w, text):
+    """`noaa`: aircraft took more metal from one of our teams than two of the cheapest anti-air towers cost, and that team
+    had finished nothing that shoots at aircraft, building or unit. The first tower's price lost is how the threat is
+    learned; the second is the tower not built. Owner, 2026-12-27: "you built exactly 0 antiair buildings after getting
+    attacked by 5 bombers" (v1a188: teams 0 and 2 lost 1,046 and 1,800 to aircraft and never had any). Each team by
+    itself: an ally's tower at its own base covers nothing here. What fell unfinished counts at its full price"""
+    kinds = antiair()
+    towers = [m for k, m in kinds.items() if not facts()[k][2] and m > 0]
+    if not towers:
+        return
+    lost, has, first = {}, set(), None
+    for what, kind, t, by, team in LOST_OR_BUILT.findall(text):
+        if what == "built":
+            if kind in kinds:
+                has.add(team)
+        elif aircraft(by) and team not in has:
+            lost[team] = lost.get(team, 0.0) + facts().get(kind, (0.0,))[0]
+            if first is None and lost[team] > 2 * min(towers):
+                first = int(t)
+    if first is not None:
+        w.fail("noaa", first, "aircraft took more than two anti-air towers cost, and no anti-air was finished",
+               "metal lost to aircraft before a team had any: " + ", ".join(
+                   f"team {t or 0} {m:.0f}{'' if t in has else ' (never had any)'}" for t, m in sorted(lost.items()) if m > 2 * min(towers)))
 
 
 def forecast(w, text):
@@ -1407,6 +1453,16 @@ def facts():
         for n, m, armed, speed, static, bp in c.execute("select name, cost_m, armed, speed, static, buildpower from unitdefs"):
             _FACTS[n] = (m or 0.0, bool(armed), (speed or 0) > 0 and not static, (bp or 0) > 0)
     return _FACTS
+
+
+_AIR = set()
+
+
+def aircraft(kind):
+    """a kind that flies (`unitdefs.air`)"""
+    if not _AIR and os.path.isfile(DEEP):
+        _AIR.update(n for n, in sqlite3.connect(f"file:{DEEP}?mode=ro", uri=True).execute("select name from unitdefs where air=1"))
+    return kind in _AIR
 
 
 def fighter(kind):

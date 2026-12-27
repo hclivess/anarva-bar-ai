@@ -12,7 +12,8 @@ and [TACTICS.md](TACTICS.md).
 **v1a188: LOST at 33:42.** 4v4, Angel Crossing 1.5.1, our four Armada (north) against four BARb hard_aggressive Cortex, on
 6f19a6e. Lost 139,294 metal, killed 42,480. The full story and its largest faults: [v1a188.md](docs/spectator/v1a188.md).
 
-**No anti-air.** Owner: "you built exactly 0 antiair buildings after getting attacked by 5 bombers". True. One team of theirs
+**No anti-air.** Owner: "you built exactly 0 antiair buildings after getting attacked by 5 bombers". Nearly so for the whole side: one missile tower, at 29:40.
+Teams 0 and 2 never had anything against aircraft; team 3 had fighters from 6:46, team 1 two flak vehicles from 10:14. One team of theirs
 kept 3 to 8 Whirlwinds and Valiants in the air from 3:00 to 20:00, and later 13 to 15 Shurikens; they went from one base of
 ours to the next. The bombers destroyed about 90 things of ours, some 5,100 metal by 20:00. A missile tower costs 80 metal.
 Three causes, all in `job_tower_air`:
@@ -48,6 +49,9 @@ under what is needed (2,995-4,836). Taken out. The real rest: `defend` with noth
 four Pounders standing together. At 14:50 four of their constructors stood unguarded 1,000-1,260 from him.
 
 **The gate `shortsight`** read the four teams' plans as one row: 112 falls told in v1a188, 11 read team by team. Same limit.
+
+**The gate `noaa`** (new): a team that lost more to aircraft than two towers cost, with nothing finished that shoots at them.
+The old `bombed` judges our own bombers only, so nothing named this.
 
 Run: the fixes' own tests, `ShortSight`, the comment gate. Not run: the full tests, `gate.py`, `perf_check`.
 
