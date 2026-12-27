@@ -2093,6 +2093,36 @@ mod stood_tests {
     }
 }
 
+/// Whether a foe of kind `d` at `at` holds the ground at `site`, `half` a building's half width: what stands on the ground
+/// shoots down whatever goes up in its reach. An aircraft holds none: it is gone in seconds and comes anywhere, and what
+/// ends it is a tower put up where it comes. One Whirlwind (reach 1,280) that killed an extractor's frame at 6:37 barred
+/// every building of team 0's base while it lived, the anti-air tower too (395 of its 447 places; ten buildings
+/// bombed 6:45-7:47, the first tower ordered at 11:31: v1a189 f=11911-12886)
+fn gun_holds(d: &Def, at: &Vec3, site: &Vec3, half: f32) -> bool {
+    !d.flies && at.d2(site) <= d.range_ground + half
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::*;
+
+    /// a foe's kind that reaches `range` on the ground, flying or not
+    fn foe(flies: bool, range: f32) -> Def {
+        Def { flies, range_ground: range, ..Default::default() }
+    }
+
+    /// v1a189 f=11911: a bomber over our base bars no ground there; a gun on the ground bars what it reaches (sim vl8
+    /// f=25669: Wolverines shelled the radar put up 48 beside the last one), and no more than that
+    #[test]
+    fn a_bomber_holds_no_ground_and_a_gun_does() {
+        let (at, near, far) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(1000.0, 0.0, 0.0), Vec3::new(1400.0, 0.0, 0.0));
+        assert!(!gun_holds(&foe(true, 1280.0), &at, &near, 24.0));
+        assert!(!gun_holds(&foe(true, 1280.0), &at, &at, 24.0));
+        assert!(gun_holds(&foe(false, 1280.0), &at, &near, 24.0));
+        assert!(!gun_holds(&foe(false, 1280.0), &at, &far, 24.0));
+    }
+}
+
 #[cfg(test)]
 mod frame_tests {
     use super::{frame_deal, in_time, raid_comes, stands_if_met};
@@ -3910,6 +3940,7 @@ impl Brain {
     /// each shelled by the same Wolverines (sim vl8 f=25669-26148, the unfinished stop at 14:31; vl9 #3002 and vl11 #1266
     /// the same with extractors, at 16:56 and 10:35)
     /// - and the ground a gun we never saw shot one down on, until we have looked where it can stand (`frame_dark`)
+    /// - but never by an aircraft (`gun_holds`)
     pub fn killed_site(&self, pos: Vec3, half: f32) -> bool {
         self.frame_dark.iter().any(|x| x.holds(&pos, half)) || self.frame_killed.iter().any(|(s, k)| {
             (s.d2(&pos) <= half && self.killers_stand(*s, *k, half))
@@ -3917,7 +3948,7 @@ impl Brain {
                     .world
                     .enemies
                     .get(k)
-                    .is_some_and(|e| self.def(e.def).is_some_and(|d| e.pos.d2(&pos) <= d.range_ground + half))
+                    .is_some_and(|e| self.def(e.def).is_some_and(|d| gun_holds(d, &e.pos, &pos, half)))
         })
     }
 
@@ -3928,13 +3959,13 @@ impl Brain {
     /// 11:04)
     pub(crate) fn killers_stand(&self, s: Vec3, k: i32, half: f32) -> bool {
         self.world.enemies.get(&k).is_some_and(|e| {
-            let reach = self.def(e.def).map_or(f32::INFINITY, |d| d.range_ground);
-            !((e.los || e.radar) && e.pos.d2(&s) > reach + half)
+            // (a killer of a kind not known yet holds it till we know; one out of sight, till it is seen elsewhere)
+            self.def(e.def).is_none_or(|d| !d.flies && (!(e.los || e.radar) || gun_holds(d, &e.pos, &s, half)))
         }) || self
             .world
             .enemies
             .values()
-            .any(|e| self.def(e.def).is_some_and(|d| d.is_armed() && e.pos.d2(&s) <= d.range_ground + half))
+            .any(|e| self.def(e.def).is_some_and(|d| d.is_armed() && gun_holds(d, &e.pos, &s, half)))
     }
 
     /// Seconds a builder of build power `bp` needs to finish `d`. Short of a resource, the engine feeds every consumer

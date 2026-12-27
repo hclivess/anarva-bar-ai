@@ -1910,7 +1910,8 @@ impl Brain {
         let square = |c: &Vec3, r: f32| Rect2 { x0: c.x - r, z0: c.z - r, x1: c.x + r, z1: c.z + r };
         let known = self.frame_killed.iter().filter_map(|(_, k)| {
             let e = self.world.enemies.get(k)?;
-            Some(square(&e.pos, self.def(e.def)?.range_ground))
+            // (an aircraft holds none: `gun_holds`)
+            self.def(e.def).filter(|d| !d.flies).map(|d| square(&e.pos, d.range_ground))
         });
         let unseen = self.frame_dark.iter().filter_map(|x| x.places.first().map(|p| square(p, x.reach)));
         known.chain(unseen).collect()

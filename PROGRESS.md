@@ -7,6 +7,28 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: a bomber no longer bars the ground it bombs
+
+v1a189 (4 Armada v 4 Cortex on Angel Crossing, still played as this is written) had the new anti-air pricing, and team 0
+still ordered its first missile tower at 11:31, after ten buildings bombed at 6:45-7:47.
+
+- **Cause:** a Whirlwind killed an unfinished extractor at 6:37 (f=11901). Ground "in the reach of what killed a frame of
+  ours" is no building site (`killed_site`), a rule made for guns on the ground. The bomber's reach is 1,280, so every
+  building of the base was refused about wherever it was last known, while it lived: of 447 places for the missile tower
+  395 were refused for that, 52 for lanes, none for room. The tower that would end the bomber was barred by it. The same
+  could happen 13 times in v1a188 (frames killed by Whirlwinds, from 3:24 on) and 7 times in v1a189 so far.
+- **Fix:** an aircraft holds no ground (`gun_holds`, read by the site search, the job list and the extractors' check). Guns
+  on the ground hold theirs as before, also at a place a bomber hit. What a raid may do to the job is still in its price.
+- **Replayed** (decisions only, the game does not answer): team 0's first tower at 6:45 (f=12168) for 9:47 (f=17612);
+  the tower never `nosite` again (10 and 2 picks before, teams 0 and 2). Team 2's first Ferret at 9:38 is no longer
+  ordered there, its missile tower comes at 9:53 as before; why was not looked into.
+- Test `a_bomber_holds_no_ground_and_a_gun_does`, seen failing without the fix. Not run: the full tests, the gate,
+  `perf_check`. Not yet seen in a real game.
+- **Still open, from the same four minutes:** a tower waits when the energy store would run short at all, whatever it is
+  worth, while the plants go on drawing (team 0: twelve Blitzes and three Stouts, about 17,100 energy, 6:40-11:40); the
+  Commander's tower ordered at 10:05 was dropped when a rescue took them 11 frames later, and not taken up again; and when
+  the best place has no site the next one is not tried.
+
 ## 2026-12-27: anti-air towers sized as a group; v1a188 lost at 33:42; a rescue's foes arrive as they come
 
 **v1a188: LOST at 33:42.** 4v4, Angel Crossing 1.5.1, our four Armada (north) against four BARb hard_aggressive Cortex, on
