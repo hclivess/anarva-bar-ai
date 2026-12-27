@@ -5888,7 +5888,7 @@ impl Brain {
     }
 
     /// When another of our builders can first be building at `at`: a constructor we have (its walk), or the first one our
-    /// lab makes (first_from_lab). What the commander builds there is worth the income it brings forward of that.
+    /// lab makes (first_from_lab), only once a lab stands or is begun (`other_there`). What the commander builds there is worth the income it brings forward of that.
     /// - from when it is through with the building it is at, and has built the open spots nearer to it (`open`), one after
     ///   another. Counted by its walk alone, a constructor at work elsewhere had every spot of the map: v1a107 (Pinewood
     ///   Derby, 4v4), of 47 extractors the commanders left to another by 12:00, 6 were ever gone to; the four teams had 4
@@ -5915,10 +5915,12 @@ impl Brain {
                     })
             })
             .fold(f32::INFINITY, f32::min);
-        let made = self
-            .first_from_lab(g, at, |u| u.builder && u.mobile && !u.commander && !u.flies)
-            .map_or(f32::INFINITY, |x| x.1);
-        have.min(made)
+        // a lab stands or is begun: its first constructor is on the way. With none, that constructor is one the asker itself
+        // would first have to build the lab for, instead of this very job
+        let lab = self.world.own.values().any(|o| self.def(o.def).is_some_and(|d| d.factory && !d.mobile));
+        other_there(have, lab, || {
+            self.first_from_lab(g, at, |u| u.builder && u.mobile && !u.commander && !u.flies).map_or(f32::INFINITY, |x| x.1)
+        })
     }
 
     /// The guards our lab can have at `at` by `by` seconds from now, while we have no fighter: its first one, and one more
@@ -17946,5 +17948,39 @@ mod first_there_tests {
     #[test]
     fn no_kind_is_no_first() {
         assert_eq!(first(&[], &[]), (None, 0));
+    }
+}
+
+/// When another builder can be at a spot: the soonest of the constructors we have (`have`) and, once a lab stands or is
+/// begun (`lab`), the first one it makes (`made`). With neither, nobody: the commander does it or it isn't done.
+/// Counted from a lab nobody had begun, the constructor was "there in 40 s" at 0:13, so the extractor 4 s from the commander
+/// was worth 142 of the 1665 s ahead (`mex:armmex@1024,672 v=546`) while the Tidal Generator 26 s away, which that same
+/// constructor could have built too, was worth all of them (`v=8847`): both fell to their commander by 2:02, no extractor
+/// until 4:25, lost at 8:57 (v1a168, Hooked 1v1). Of its three winners two had an extractor at 0:09 and 0:20 (f644ae6a,
+/// 1415ee6a), the third its lab at 0:54 (f2b2c46a)
+fn other_there(have: f32, lab: bool, made: impl FnOnce() -> f32) -> f32 {
+    if lab {
+        have.min(made())
+    } else {
+        have
+    }
+}
+
+#[cfg(test)]
+mod other_there_tests {
+    use super::other_there;
+
+    /// No lab and no constructor: nobody else takes the spot, whatever a lab could make (v1a168 f=392, `other=40`)
+    #[test]
+    fn a_lab_nobody_began_sends_no_constructor() {
+        assert_eq!(other_there(f32::INFINITY, false, || 40.0), f32::INFINITY);
+    }
+
+    /// The opposite case: a lab begun, or a constructor we have, does take it
+    #[test]
+    fn a_begun_lab_and_a_constructor_do() {
+        assert_eq!(other_there(f32::INFINITY, true, || 40.0), 40.0);
+        assert_eq!(other_there(25.0, false, || 40.0), 25.0);
+        assert_eq!(other_there(25.0, true, || 40.0), 25.0);
     }
 }

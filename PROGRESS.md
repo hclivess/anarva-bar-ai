@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: Hooked decides the project; its opening left the first extractor to a constructor nobody was building
+
+Owner: "hooked is all about really thinking about the game" / "thats the one which decides whether we continue this project or not" / "body blocking turrets etc".
+
+**v1a168 (Hooked 1.1.1, 1v1, Armada v Cortex): lost at 8:57** (v1a167: 12:45). Our commander walked 26 s to a Tidal Generator at (1528,984); their commander killed it at 1:28 and our first extractor at 2:02. No extractor until after 4:25, no tower all game, lab done at 1:50-1:55. The commander stood still under two Brutes and a Pounder for its last 13 s. Spectator: docs/spectator/v1a168.md.
+
+- **Cause of the opening:** the commander's extractor is worth only the time it is brought forward of another builder. With no lab standing, that builder was one from a lab the commander would have had to start at once itself (`other=40` at 0:13). The extractor 4 s away read 546 (`kept=142/1665`), the Tidal 26 s away, which the same constructor could have built, 8,847.
+- **Fix (`other_there`, econ.rs):** another builder counts only when we have one, or a lab stands or is begun.
+- **Replayed on v1a168's tape:** extractor ordered at 0:24 and lab at 0:29 (before: 0:58 and 1:13), no walk to the Tidal. On v1a161's tape (Angel Crossing 1v1, won) the first four jobs to 0:46 are unchanged. Its three Hooked winners: first extractor 0:09, 0:20, 1:32; first lab done 0:55, 1:10, 0:54.
+- **Test:** `other_there_tests`, 2 pass; without the fix one fails.
+- **Not checked:** rs171's own case (a corner extractor 40 s away), the full tests, the gate, perf_check.
+- **Disproved:** "the Tidal isn't priced for being lost" (it is: `up=0.72`) and "the extractor's hold cut it" (0.79).
+
+**v1a169 (free-for-all, Tetrad_V2, ours Armada v Cortex, Legion, Armada): lost at 36:22, third of four.** Never more than six extractors; 31 extractors and 33 constructors lost; two attacks into Legion's forward towers lost 9,691 metal for 2,185 (the commander not counted). Our army forecast does not drop when another player falls, and foes killed by others count as our kills (spectator; the code not checked by me). Spectator: docs/spectator/v1a169.md.
+
 ## 2026-12-27: free-for-all games can be played, and the install check found us without an army
 
 **FFA** (owner: "you will play 1v1 4v4 and FFA"). `--ffa` in `run_match.py`, `batch.py` and `swing.py` gives every player a side of
