@@ -7,6 +7,24 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: v1a199 lost at 38:12; why no army ever attacks
+
+Angel Crossing 4v4, our Cortex x4 v BARb hard_aggressive Armada x4, code 5049f07, LOST at 38:12 ([report](docs/spectator/v1a199.md)).
+Metal lost/killed 152,801/70,905. Constructors to 10:00: 30 made, 12 dead, 18 alive. Largest faults by the spectator: posts held under
+guns that outrange us (21,830 of fighters), builders 19,575, the left edge 19,540, T0's base after its fighters were called across the map
+to one Centurion 11,503, Commanders 10,800. No plant's yard was shut (5049f07); one game can't tell whether that is the fix.
+
+**Measured since, for the side's one goal (nothing coded yet):**
+
+- An army changed its aim 1.4 to 4.4 times a minute, held one 10 s (median) and dropped 67-82% of them within 20 s.
+- By the true places, every third minute of v1a197, v1a198 and v1a199: our fighters together had at least 1.5 times the metal of all enemy
+  fighters and towers within 1,800 of some enemy base (v1a199 24:00: 13,236 against 7,436, with 15,045 metal of buildings there; v1a198
+  18:00: 12,689 against 1,255). Not counted: what they could bring up during our walk, and aircraft.
+- The price of an attack saw only the body that posts and hunts had left (median 1 to 14 units), and told "beaten everywhere" on 34-94% of
+  v1a198's looks and 50-100% of v1a199's.
+- That price adds reinforcements as the whole enemy side's income for as long as the fight lasts, all of it fighters, all of it at the target
+  at once. At the least guarded target they weighed as much as the guard, up to six times as much. Labs a map away can't do that.
+
 ## 2026-12-27: posts are sent only against raiders that are coming
 
 Owner: "you completely miss the concept of taking action all your behavior is probabilistic just like barb.. no planning no
