@@ -7,6 +7,43 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a181 lost at 19:07; the first extractor is no longer worth nothing for want of one
+
+**Game:** Hooked 1v1, our Cortex against BARb hard_aggressive Armada, code 2ddbe80. LOST at 19:07 (f=34399). Report:
+[docs/spectator/v1a181.md](docs/spectator/v1a181.md). Checked against the recording:
+- One Gunslinger (range 365) shot our Commander (laser 300) from 100% to 39% between 18:20 and 18:40 from 273-411 away, and
+  killed it at 19:00 from 331-363. The Commander held no order nearly all that time. Open.
+- Their Commander captured our only Vehicle Plant between 4:47 and 4:55. Open.
+- 2ddbe80 did not act: the begun corner extractor (80,1936) ranked 1.23-1.87 against 5-98 for Solars and units, stood at 34%
+  from 3:40 to 4:55 and was the only extractor all game. The near one (1024,672), begun 3:40, was gone by 4:10.
+
+**Found (v1a180 replayed):** the opening plan's own extractor is refused for energy at 0:37 and 0:48 (`[ANV-EHOLD]`), and it was
+also priced at nothing: `held=0.00 unheld=0 kept=0` of 2,025 s for the spot in our own base. How long an extractor stands
+(`mex_life`) was learned from our extractors alone, so with none built it read 0 s, the first was worth nothing from the second
+a raider could come, and none was built to show otherwise.
+
+**Fix:** until an extractor of ours has fallen, every building of ours that stood counts as evidence too (`mex_stands`, econ.rs).
+Once one fell, extractors alone say. Losses forecast against true ones (`runs/kept/extractor_life/life.py`, 14 games on Hooked
+v1a167-181, 6 4v4s v1a160-166):
+
+| to | Hooked before | Hooked now | true | 4v4 before | 4v4 now | true |
+|---|---|---|---|---|---|---|
+| 3:00 | 34.2 | 14.7 | 6 | 98.0 | 55.0 | 1 |
+| 5:00 | 44.5 | 19.3 | 10 | 122.5 | 69.3 | 23 |
+| 10:00 | 64.5 | 36.9 | 26 | 188.9 | 130.9 | 115 |
+
+It is still too fearful early. Replayed to 4:00: in v1a180 and v1a181 the first constructor now takes the near extractor, not
+the far corner; in v1a179 it takes the corner extractor, not a radar; the wins v1a172 and v1a174 pick the same; v1a173 (won)
+changes from 1:38 on, a Tidal Generator in place of a converter at 2:07. The Commander still puts the plant and three Solars
+before any extractor in every Cortex game: not cured.
+
+**Tried and taken out:** letting a builder's job take the energy of running work worth less, as a lab's unit may
+(`runs/kept/energy_way/both.patch`). It never acted in its own case, since the extractor ranked 1-5 against the Construction
+Vehicle's 41-59, and acted in 1 of 14 games replayed (v1a171, four times).
+
+**Checked:** the new test fails on the old arithmetic, passes now, with its opposites; 447 `_tests::`; the comment gate. Not run:
+the full gate, `perf_check`, `tool_tests`.
+
 ## 2026-12-27: v1a180 lost at 10:33; a begun extractor keeps its worth when metal is dear
 
 **Game:** Hooked 1v1, our Cortex against BARb hard_aggressive Armada, code 014d729. LOST at 10:33 (f=18980). Report:
@@ -30,7 +67,7 @@ and [TACTICS.md](TACTICS.md).
 **Forecast invalidated: the first extractor.** The opening plan said 63 s; it took 352 s in v1a179, 223 s in v1a176 and never came in
 v1a180. The 63 s is the plan's own fourth job in its run, not the constructors' averaged pace, as I first said. From 0:36 (v1a179 f=1096)
 the energy check holds the extractor (`[ANV-EWAIT] cormex@0s:81:walk`), as the plant and its first constructor have emptied the store. Whether
-the plan's run starts a job the game's check refuses is not verified yet.
+the plan's run starts a job the game's check refuses: yes, verified in v1a181's section above.
 
 **The near extractor is priced at a loss** (v1a180 f=2386: `cormex@1024,672 v=-5077 kept=78/1922 tb=217 arr=24`): 217 s to build
 with the metal shared, and a raid expected after 24 s. Not fixed yet.

@@ -2003,6 +2003,20 @@ fn stood_per_loss(stand: impl Iterator<Item = f32>, fell: impl Iterator<Item = f
     (stand.sum::<f32>() + s) / n.max(1) as f32
 }
 
+/// The seconds an extractor of ours stands before they take it: what extractors stood per one lost (`mex`: those standing,
+/// those that fell), and while none has fallen, what every other building of ours stood too (`all`) per one of those lost.
+/// Of extractors alone, a side with none read 0 s, so its first was worth nothing from the second a raider could come, and
+/// was never built to show otherwise (v1a180 f=1441: the spot in our own base `held=0.00 unheld=0 kept=0` of 2,025 s, no
+/// extractor in 10:33). Over 14 real games on Hooked and 6 4v4s (v1a160-v1a181) to 5:00 it tells 19 and 69 losses for
+/// extractors alone's 45 and 123, against 10 and 23 in truth: nearer, and still on the fearful side
+fn mex_stands((stand, fell): (&[f32], &[f32]), (all_stand, all_fell): (&[f32], &[f32])) -> f32 {
+    if fell.is_empty() {
+        let stood = stand.iter().chain(all_stand).copied();
+        return stood_per_loss(stood, all_fell.iter().copied());
+    }
+    stood_per_loss(stand.iter().copied(), fell.iter().copied())
+}
+
 /// The seconds of `rest` (what is left once a raider could be at a spot) an extractor brings metal where we don't hold it:
 /// it stands until they do come, `life` seconds in the mean (`Brain::mex_life`), or we win it back for `again` seconds,
 /// whichever is more. `there`: a tower or a defender of theirs has the spot already, so nothing stands there.
@@ -2031,7 +2045,7 @@ fn spots_before(n: usize, work: f32, speed: f32) -> f32 {
 
 #[cfg(test)]
 mod stood_tests {
-    use super::{first_nearer, spots_before, stood_per_loss, unheld_secs};
+    use super::{first_nearer, mex_stands, spots_before, stood_per_loss, unheld_secs};
     use crate::game::Vec3;
 
     // v1a107 T0 1:41: two extractors stood some 80 s, none lost, nothing of ours at the spot: its 75 metal is repaid
@@ -2039,6 +2053,21 @@ mod stood_tests {
     fn a_free_spot_is_not_lost_the_second_a_raider_could_be_there() {
         let life = stood_per_loss([92.0, 45.0].into_iter(), [].into_iter());
         assert!(unheld_secs(life, 660.0, 0.0, false) > 100.0);
+    }
+
+    // v1a180 f=1441: no extractor yet, a plant and two Solars standing, nothing lost: the first is worth its metal
+    #[test]
+    fn the_first_extractor_is_not_worth_nothing_for_want_of_one() {
+        let life = mex_stands((&[], &[]), (&[24.0, 13.0, 2.0], &[]));
+        assert!(unheld_secs(life, 2025.0, 0.0, false) > 30.0);
+    }
+
+    // the opposites: where our buildings fall fast the first is taken as fast, and once extractors fell they alone say,
+    // however long the base behind them stood
+    #[test]
+    fn a_safe_base_does_not_make_extractors_that_fall_worth_more() {
+        assert!(mex_stands((&[], &[]), (&[5.0], &[10.0, 12.0, 8.0])) < 15.0);
+        assert!(mex_stands((&[5.0], &[10.0, 12.0, 8.0]), (&[500.0, 600.0], &[])) < 15.0);
     }
 
     // the opposites: under their gun nothing stands, and where extractors fall in seconds the next one does too
@@ -10297,18 +10326,29 @@ impl Brain {
     }
 
     /// How long an extractor of ours stands before they take it, as this game has shown: the seconds all of ours have stood
-    /// over how many we lost, the next loss reckoned as now while there is none. Read once a frame.
+    /// over how many we lost, the next loss reckoned as now while there is none; until one fell, by all our buildings
+    /// (`mex_stands`). Read once a frame.
     /// Over v1a96-v1a107 (12 real 4v4s) one was lost per 1,889 s stood to 5:00, 947 to 10:00, 626 to 15:00, 411 to 20:00;
     /// this measure told 292, 96, 57 and 59 losses against 14, 89, 95 and 136: too fearful early, near after
     pub(crate) fn mex_life(&self, g: &Game) -> f32 {
         if let Some((_, l)) = self.mex_life_at.get().filter(|x| x.0 == g.frame) {
             return l;
         }
-        let is_mex = |def: i32| self.def(def).is_some_and(|x| x.is_mex());
-        let stand = self.world.own.values().filter(|o| o.done && is_mex(o.def)).map(|o| seconds(g.frame - o.born));
+        // (whether a kind is an extractor; a unit that moves is no evidence of how long a building stands)
+        let is_mex = |def: i32| self.def(def).filter(|x| x.speed <= 0.0).map(|x| x.is_mex());
+        let (mut stand, mut fell) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
+        for o in self.world.own.values().filter(|o| o.done) {
+            if let Some(m) = is_mex(o.def) {
+                stand[m as usize].push(seconds(g.frame - o.born));
+            }
+        }
         // (a frame that died was never standing: `spot_life` and `frame_deal` have those)
-        let fell = self.world.deaths.iter().filter(|x| x.5 >= 1.0 && is_mex(x.0)).map(|x| seconds(x.2 - x.4));
-        let l = stood_per_loss(stand, fell);
+        for x in self.world.deaths.iter().filter(|x| x.5 >= 1.0) {
+            if let Some(m) = is_mex(x.0) {
+                fell[m as usize].push(seconds(x.2 - x.4));
+            }
+        }
+        let l = mex_stands((&stand[1], &fell[1]), (&stand[0], &fell[0]));
         self.mex_life_at.set(Some((g.frame, l)));
         l
     }

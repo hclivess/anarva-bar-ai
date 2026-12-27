@@ -181,7 +181,8 @@ the frame forecast said; before, a raider that could come was read as there.
 
 Once a raider could be there, the part of the time we don't hold a spot is not lost at once. An extractor there is
 reckoned to stand `mex_life` seconds in the mean: the seconds all our extractors have stood this game over how many we
-lost, with one loss at the least. If winning the spot back brings more, that counts instead. Under their tower, or with
+lost, with one loss at the least. Until an extractor has fallen, all our other buildings count too, stood and lost
+(`mex_stands`): extractors alone read 0 s with none built, and the first was never worth building (v1a180). If winning the spot back brings more, that counts instead. Under their tower, or with
 their defenders there, nothing stands. The spot's own record (`spot_life`) still caps it. Read by a builder's extractor job
 (`mex.rs`) and by a new constructor's worth (`cv.spot`).
 
