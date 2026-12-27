@@ -270,7 +270,7 @@ impl Brain {
                 // extractor 480 from home read below its cost and left the opening too, rs171 decide f=0).
                 let _m5 = TimeOnDrop::new(self, "mex.risk");
                 let other = if b.commander {
-                    self.other_builder_at(g, s.pos, bid, &free, d.build_time)
+                    self.other_builder_at(g, eco, s.pos, bid, &free, d.build_time)
                 } else {
                     f32::INFINITY
                 };
@@ -278,16 +278,13 @@ impl Brain {
                 // it: every spot after moves forward by that (the constructors take the open spots one after another;
                 // counted for this spot alone, the middle extractor read `kept=24/1580` and left the commander's
                 // jobs: one extractor by 3:00, rs172; the winner 1415ee6a's commander took it at 0:20)
-                let (kept, paid) = if other.is_finite() {
+                // The tower paired with it is paid whoever builds it too (`led`)
+                let (kept, paid, guard_m) = if other.is_finite() {
                     let lead = (other - tt - tb).clamp(0.0, left);
-                    let saved = self.con_build_secs(d);
                     let rest = (open_m - gm).max(0.0) / gm.max(f32::EPSILON);
-                    (
-                        (kept * lead / left.max(f32::EPSILON) + saved * rest * share).min(kept),
-                        0.0,
-                    )
+                    led(kept, lead / left.max(f32::EPSILON), self.con_build_secs(d) * rest * share)
                 } else {
-                    (kept, d.value(ev))
+                    (kept, d.value(ev), guard_m)
                 };
                 let rebuild = if again > 0.0 {
                     d.value(ev) * (1.0 - share).max(0.0) * won
@@ -432,6 +429,36 @@ enum Line {
     Next,
     /// behind one of them: left for the pick made there
     Behind,
+}
+
+/// What a spot another builder would take later brings the one that takes it now, and what it is charged for the extractor
+/// and for the tower paired with it: the lead's part of what it `kept`, and the constructor's time `saved` for the next
+/// spots, never more than the spot itself; and nothing paid, for both are paid whoever builds them. The tower charged in
+/// full against a 47 s lead made the near spot a loss at every look to 0:48 (v1a179 f=751 `v=-61` for its Guard's 347,
+/// Hooked, lost at 12:32: no extractor there all game)
+fn led(kept: f32, lead: f32, saved: f32) -> (f32, f32, f32) {
+    ((kept * lead + saved).min(kept), 0.0, 0.0)
+}
+
+#[cfg(test)]
+mod led_tests {
+    use super::led;
+
+    /// The near spot at v1a179 f=751: 47 s ahead of the constructor in 1,873 s, no other spot helped. It is worth its lead,
+    /// where the Guard's 347 charged against it read a loss
+    #[test]
+    fn a_spot_taken_sooner_is_not_charged_its_tower() {
+        let (kept, paid, guard) = led(11_400.0, 47.0 / 1873.0, 0.0);
+        assert!(kept - paid - guard > 0.0, "{kept} {paid} {guard}");
+    }
+
+    /// The opposite: a spot the other builder reaches as soon is worth nothing more to this one, tower or none, and no lead
+    /// makes it worth more than the spot
+    #[test]
+    fn no_lead_brings_nothing_and_none_more_than_the_spot() {
+        assert_eq!(led(11_400.0, 0.0, 0.0).0, 0.0);
+        assert_eq!(led(100.0, 0.5, 900.0).0, 100.0);
+    }
 }
 
 /// Where a spot `away` from the builder lies among those worth taking (`worth`): behind one that is nearer to the builder,

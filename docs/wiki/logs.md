@@ -102,7 +102,7 @@ flowchart LR
 | `[ANV-SAFE] stay` | econ.rs (`safety`) | the commander: `<name> #id stay at (x,z) dps_in= t_die= fire_at= t_kill= hp= wins= taken= run= line=[#id:dps/seconds till it is dead@seconds till it fires] kited= chased= pays= foes= <cover>`; a builder: `<name> #id stay at (x,z) dps_in= t_die= fire_at= foes= fire= hp= t_go= work= worth= job= <cover>`: a builder (never the commander) with work where it stands (`job=` build, assist or reclaim; one with none leaves) kept at its job, its walk to the best cover longer than its time to die or costing more work there and back than it is worth | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-SAFE] fight over` | econ.rs:3182 | the fight ended | [safety-retreat.md](safety-retreat.md) |
 | `[ANV-CLOAK]` | econ.rs:3981, 5003 | `on at (x,z) to (x,z) t_go= need_e= e= worth= cost=`; `#id off at (x,z) near=<name@dist/reach came=>\|- e=`: why it came off, the nearest of theirs that can have it in range before it reaches cover (`-`: none), the chance and the energy store | [safety-retreat.md](safety-retreat.md) |
-| `[ANV-DGUN]` | mod.rs (`dgun`) | `at <name>#id v= gain= ours= cost= saves=`; `off #id from=(x,z)`: an order not yet fired taken back | [commander.md](commander.md) |
+| `[ANV-DGUN]` | mod.rs (`dgun`) | `at <name>#id v= gain= ours= cost= saves=`; `off #id from=(x,z)`: an order not yet fired taken back; `over #id`: its fight is over, the Commander is the economy's again | [commander.md](commander.md) |
 
 ## Sight and measured facts
 

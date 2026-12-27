@@ -6444,14 +6444,16 @@ impl Brain {
             return;
         };
         // the fight the shot began is over when no foe in sight is left in its reach: the commander is free for the plan
-        // again (held through the reload, see the idle handler), and the economy's round is told
+        // again (held through the reload, see the idle handler), and the economy's round picks for it at the next pass.
+        // Freed here by hand, it asked for a pass and told no one why: no round ran for it, and it stood with nothing to
+        // do until a later fight's end freed it (v1a179 f=11940-13950, 14490-16140, 18240-20235, the store full and no
+        // plant standing)
         if com.by == "dgun" && g.unit_order_count(com.id) == 0 && !self.dgun_foe_near(com.pos) {
             let cid = com.id;
-            if let Some(o) = self.world.own.get_mut(&cid) {
-                o.by = "";
-                o.task_v = 0.0;
-            }
+            self.give_back(cid, f);
+            self.event_news[NEWS_ECON] = crate::cause::now();
             self.dirty = true;
+            g.log(&format!("[ANV-DGUN] f={f} over #{cid}"));
             return;
         }
         // an order not carried out yet is weighed again at each look, from where both stand now: the shot is priced for its

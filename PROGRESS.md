@@ -7,6 +7,45 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a179 lost at 12:32; the Commander gets work again after its D-gun
+
+Hooked 1.1.1, 1v1, our Cortex against BARb hard_aggressive Armada, on cde8578. At 12:00: 1 extractor against 4, metal income 7.2
+against 14.2, no army against 1,230 metal. The spectator's page: [v1a179.md](docs/spectator/v1a179.md).
+
+**Largest fault, fixed: after a D-gun fight the Commander stood with nothing to do until some later fight ended.** The shot takes
+the unit from its job; when no foe was left in its reach, `Brain::dgun` freed it by hand and asked for a pass, but never told the
+economy, so no round picked for it. It stood 279 of the game's 752 s, the store full for most of it and no plant standing. The
+plan still held the job. It is given back by `give_back` now, as every other fight's end is, and the round is told.
+- Same fault in older games (seconds stood after a shot, `[HARNESS] idle` within 4 s of the D-gun's take, to the next job):
+  v1a166 269, v1a163 200 (both 4v4 on Pinewood), v1a175 95, v1a165 52, v1a167 44, v1a176 21, v1a170 14; none in v1a161, 164,
+  168, 171-174, 177, 178.
+- Replayed to 12:32 with the fix: a job is given within 16 frames of each release. A replay can't show what the jobs bring.
+- The `idle` stop gate had named it (4:55): the gate was right and I had not followed it to its cause. No unit test: a `Brain`
+  can't be built in one, so that gate is this fix's test, failing on v1a179.
+- Disproved: that a lasting `stay` verdict held it (safety read no fire from f=11940 to 13260), and that the plan forgot the plant.
+
+**Two prices of the near extractor corrected; they changed no pick in five replays to 3:00** (v1a172, 173, 174, 176, 179).
+- The Guard paired with a spot was charged in full (347) against the 47 s the Commander would be there before the constructor
+  (`led`, `jobs/mex.rs`). The near spot read -61 at f=751 and as a loss at every look to 0:48.
+- The first constructor was timed at the lab's full pace, with no thought for the energy it costs (`paid_by`, `econ.rs`): 35 s
+  where the store and income pay for it in 78. The same clock for the first guard (`first_guard`) is left as it was.
+- Both have tests, seen failing without the fix.
+
+**Next forecast fault, not fixed: energy is priced too high while metal is what runs out.** Solars outbid the near extractor:
+113,022 at f=1112. The price takes each metal the energy would let through at 39 times its worth over 1,900 s, for a demand of
+11.1 metal/s, while we made 2.0; the extractor's own metal is valued at 1.00. The store then held 0.4 metal at f=2400 with 825
+of 1,250 energy. Every decision reads this price, so it is measured both ways before it is changed.
+
+**Open from this game:** the plant comes before any extractor in every Cortex game on Hooked (170, 173, 176, 179); their Commander
+walked our base alone from 1:40 to 4:20; the last plant drained the energy a D-gun shot needs while their Commander came from 432
+to 90; one Blitz killed our only factory 268 from our Commander, which never hit it (perhaps our own factory in the line of fire:
+not shown).
+
+**The changes of cde8578 in this game:** the refused intercept let go never came up. The fight walked to where it was priced came
+true five times and failed once (f=5985-6060).
+
+Not run: the full test set, `gate.py`, `perf_check` (443 `_tests::` passed, comment gate passed).
+
 ## 2026-12-27: v1a178 lost at 11:56; a refused intercept is let go, and a fight is walked to where it was priced
 
 v1a178: Hooked 1v1, ours Armada against Cortex (BARb hard_aggressive), version 45655dd. **Lost at 11:56.** Full report:

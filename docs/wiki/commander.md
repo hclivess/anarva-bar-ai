@@ -54,7 +54,8 @@ shot. At f=31320 one Centurion read 2,307 against ten Construction Bots at 1,502
 (`shot_lines`): worth nothing on either, or the target out of reach, and the order is taken back (`off`). v1a170 f=7260: ordered at
 a Pawn 258 away, the commander walked after it for 48 frames and shot through our own Vehicle Plant. In all recorded games 123 of
 our own died within 4 s of one of 2,249 such orders, eight of them labs.
-**Log:** `[ANV-DGUN] f= at <name>#id v= gain= ours= cost= saves=`; `[ANV-DGUN] f= off #id from=(x,z)`.
+**Log:** `[ANV-DGUN] f= at <name>#id v= gain= ours= cost= saves=`; `[ANV-DGUN] f= off #id from=(x,z)`; `[ANV-DGUN] f= over #id`: no foe
+left in its reach, the Commander given back to the economy (`give_back`), whose round picks for it at the next pass (v1a179).
 **Not seen by it:** our army's fire on the foes round the commander (a fight it would win with help reads as lost); the time
 the order takes to reach the commander (30-35 frames in v1a88: the line is judged where all stand now); enemies on radar only as targets, and enemies out of sight on the line (see [open-gaps.md](open-gaps.md)).
 

@@ -5986,21 +5986,23 @@ impl Brain {
     /// the quickest one now), the unit made, and its walk from the lab. The same clock that tells us when their first
     /// raider comes (spot_hold).
     fn first_guard(&self, g: &Game, at: Vec3) -> Option<(i32, f32, f32)> {
-        self.first_from_lab(g, at, |u| self.is_fighter(u) && !u.flies)
+        self.first_from_lab(g, at, None, |u| self.is_fighter(u) && !u.flies)
     }
 
     /// The first unit of a kind (`want`) our lab can stand at `at`, as first_guard reads it: (its def, the seconds until it
-    /// is there, the seconds each one takes).
+    /// is there, the seconds each one takes). With `pay` (our income and store, metal and energy) it is made no sooner than
+    /// what is left of the lab, of the unit in its yard and of itself is paid for (`paid_by`)
     fn first_from_lab(
         &self,
-        _g: &Game,
+        g: &Game,
         at: Vec3,
+        pay: Option<([f32; 2], [f32; 2])>,
         want: impl Fn(&Def) -> bool,
     ) -> Option<(i32, f32, f32)> {
         let com = self.def(self.our_com)?;
         let bp = com.build_speed.max(f32::EPSILON);
-        let labs: Vec<(&Def, Vec3, f32)> = {
-            let had: Vec<(&Def, Vec3, f32)> = self
+        let labs: Vec<(&Def, Vec3, f32, i32)> = {
+            let had: Vec<(&Def, Vec3, f32, i32)> = self
                 .world
                 .own
                 .values()
@@ -6014,6 +6016,7 @@ impl Brain {
                             } else {
                                 (1.0 - o.progress).max(0.0) * d.build_time / bp
                             },
+                            o.id,
                         )
                     })
                 })
@@ -6023,7 +6026,7 @@ impl Brain {
                     .iter()
                     .filter_map(|&l| self.def(l))
                     .filter(|l| l.factory && l.build_speed > 0.0)
-                    .map(|l| (l, self.home, l.build_time / bp))
+                    .map(|l| (l, self.home, l.build_time / bp, -1))
                     .collect()
             } else {
                 had
@@ -6032,14 +6035,37 @@ impl Brain {
         // every kind of every lab, with where it comes out and the seconds until it is made
         let made: Vec<(&Def, Vec3, f32, f32)> = labs
             .iter()
-            .flat_map(|(l, p, t)| {
+            .flat_map(|(l, p, t, id)| {
+                // what it has to make first: the rest of its own frame and of the unit in its yard, or the one ordered
+                // next (each its share of the whole left to do)
+                let frame = (l, *t * bp / l.build_time.max(f32::EPSILON));
+                let yard = pay.and_then(|_| {
+                    let made = self.lab_gap.get(id).filter(|e| e.1 < 0).and_then(|e| self.world.own.get(&e.0)).filter(|o| !o.done);
+                    match made {
+                        Some(o) => Some((self.def(o.def)?, (1.0 - o.progress).max(0.0))),
+                        None if self.lab_queued(g, *id) => Some((self.def(self.fac_order.get(id)?.1)?, 1.0)),
+                        None => None,
+                    }
+                });
                 l.options
                     .iter()
                     .filter_map(|&u| self.def(u))
                     .filter(|u| want(u) && u.speed > 0.0)
                     .map(move |u| {
-                        let each = u.build_time / l.build_speed.max(f32::EPSILON);
-                        (u, *p, t + each, each)
+                        let secs = |d: &Def, share: f32| share * d.build_time / l.build_speed.max(f32::EPSILON);
+                        let each = secs(u, 1.0);
+                        let Some((inc, cur)) = pay else { return (u, *p, t + each, each) };
+                        // the one in the yard is the one asked for, or stands before it
+                        let (first, last) = match yard {
+                            Some((y, s)) if y.id == u.id => (None, s),
+                            y => (y, 1.0),
+                        };
+                        let cost = |k: usize| {
+                            let of = |d: &Def| if k == 0 { d.cost_m } else { d.cost_e };
+                            of(frame.0) * frame.1 + first.map_or(0.0, |(y, s)| of(y) * s) + of(u) * last
+                        };
+                        let full = t + first.map_or(0.0, |(y, s)| secs(y, s)) + secs(u, last);
+                        (u, *p, paid_by(full, [cost(0), cost(1)], inc, cur), each)
                     })
             })
             .collect();
@@ -6097,7 +6123,7 @@ impl Brain {
     ///   Derby, 4v4), of 47 extractors the commanders left to another by 12:00, 6 were ever gone to; the four teams had 4
     ///   extractors from 10:00 to 15:00
     /// `work`: the build time of what goes on each of them
-    pub(crate) fn other_builder_at(&self, g: &Game, at: Vec3, me: i32, open: &[Vec3], work: f32) -> f32 {
+    pub(crate) fn other_builder_at(&self, g: &Game, eco: &Eco, at: Vec3, me: i32, open: &[Vec3], work: f32) -> f32 {
         let have = self
             .world
             .own
@@ -6122,7 +6148,9 @@ impl Brain {
         // would first have to build the lab for, instead of this very job
         let lab = self.world.own.values().any(|o| self.def(o.def).is_some_and(|d| d.factory && !d.mobile));
         other_there(have, lab, || {
-            self.first_from_lab(g, at, |u| u.builder && u.mobile && !u.commander && !u.flies).map_or(f32::INFINITY, |x| x.1)
+            // (as our income and store pay for it: timed at the lab's full pace with nothing before it, `paid_by`)
+            let pay = Some(([eco.m_inc, eco.e_inc], [eco.m_cur, eco.e_cur]));
+            self.first_from_lab(g, at, pay, |u| u.builder && u.mobile && !u.commander && !u.flies).map_or(f32::INFINITY, |x| x.1)
         })
     }
 
@@ -18293,6 +18321,35 @@ fn other_there(have: f32, lab: bool, made: impl FnOnce() -> f32) -> f32 {
         have.min(made())
     } else {
         have
+    }
+}
+
+/// When work of `full` s at full pace is done that costs `cost` (metal, energy), from the income `inc` and the store `cur`:
+/// no sooner than both are paid for. A bound, not the whole forecast: what else draws beside it makes it later, a producer
+/// built meanwhile sooner. The Vehicle Plant stood at 0:25 with 20 energy left and 30 a second coming in, and its first
+/// Construction Vehicle (2,100 energy, a Rascal before it) was read as at the spot beside our start in 28 s: the extractor 6 s
+/// from the commander was priced for the lead on it alone, and it was made at 1:20 (v1a179, Hooked 1v1, Cortex). The tower
+/// charged to that spot was the larger part of its loss (`led`, `jobs/mex.rs`)
+fn paid_by(full: f32, cost: [f32; 2], inc: [f32; 2], cur: [f32; 2]) -> f32 {
+    (0..2).fold(full, |t, k| if cost[k] > cur[k] { t.max((cost[k] - cur[k]) / inc[k].max(f32::EPSILON)) } else { t })
+}
+
+#[cfg(test)]
+mod paid_by_tests {
+    use super::paid_by;
+
+    /// An empty store: the Rascal and the Construction Vehicle wait for their energy (v1a179 f=751, read as 28 s)
+    #[test]
+    fn an_empty_store_makes_the_constructor_late() {
+        let t = paid_by(35.4, [171.0, 2370.0], [2.0, 30.0], [430.0, 20.0]);
+        assert!((t - 78.3).abs() < 0.1, "{t}");
+    }
+
+    /// The store or the income pays for it: made at the lab's pace, and the commander leaves the spot to it as before
+    #[test]
+    fn what_is_paid_for_is_made_at_full_pace() {
+        assert_eq!(paid_by(35.4, [171.0, 2370.0], [2.0, 30.0], [430.0, 2400.0]), 35.4);
+        assert_eq!(paid_by(35.4, [171.0, 2370.0], [20.0, 300.0], [0.0, 0.0]), 35.4);
     }
 }
 
