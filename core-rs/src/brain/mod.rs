@@ -4781,18 +4781,16 @@ impl Brain {
     /// extractor at (7604,1750) and a few more put their base at (6556,2346), 1700 from BARb's at (6899,684); the
     /// scouts went there, and the army's every estimate took that point as where their units come from).
     fn refine_enemy_home(&mut self) {
-        let b: Vec<Vec3> = self
+        let labs: Vec<(i32, Vec3)> = self
             .world
             .enemies
-            .values()
-            .filter(|e| self.defs.get(e.def).is_some_and(|d| !d.mobile && d.factory))
-            .map(|e| e.pos)
+            .iter()
+            .filter(|(_, e)| self.defs.get(e.def).is_some_and(|d| !d.mobile && d.factory))
+            // one whose player isn't known stands for a base of its own
+            .map(|(id, e)| (if self.their_n <= 1 { 0 } else if e.team >= 0 { e.team } else { -1 - id }, e.pos))
             .collect();
-        if !b.is_empty() {
-            let n = b.len() as f32;
-            let s = b.iter().fold(Vec3::default(), |a, p| a.add(p));
-            let nh = s.scale(1.0 / n);
-            self.enemy_home = nh;
+        if let Some(p) = near_base(&labs, &self.home) {
+            self.enemy_home = p;
             return;
         }
         let reach = self
@@ -7039,14 +7037,9 @@ impl Brain {
         }
         // unseen as World::damaged reads it: the engine names the attacker even out of our sight and radar (rs133: a
         // Guardian killed 15 Tidals 9:27-10:00 at 0% sight; a gate on `attacker < 0` heard none of it)
-        // our own shots and blasts are not theirs (rs135: our Pawns' fire and our D-gun were 'heard', spectator note)
-        let unseen = !self.world.own.contains_key(&attacker)
-            && (attacker < 0
-                || !self
-                    .world
-                    .enemies
-                    .get(&attacker)
-                    .is_some_and(|e| e.los || e.radar));
+        // our own shots and blasts are not theirs (rs135: our Pawns' fire and our D-gun were 'heard', spectator note), nor
+        // an ally's
+        let unseen = self.world.shot_unseen(attacker);
         if unseen && weapon >= 0 {
             self.hear_shot(g, u, weapon, dir);
             // where it came from: along the shot's direction, as near as it can stand unseen (our unit's sight) and no
@@ -9437,5 +9430,40 @@ mod farthest_clear_tests {
         assert_eq!(farthest_clear(361.0, 319.0, |r| r <= reach), Some(353.0));
         assert_eq!(farthest_clear(319.0, 319.0, |r| r <= reach), None);
         assert_eq!(farthest_clear(361.0, 319.0, |_| false), None);
+    }
+}
+
+/// Their base as one place, of the labs known, each with whose it is: the middle of one player's labs, of several players'
+/// the one nearest `home`. The middle of all their labs together was no base: with four of theirs side by side along the
+/// far edge it is a point between them, and where raids come from, our half of the map and the army's way were all read
+/// from it (review 2026-12-27)
+fn near_base(labs: &[(i32, Vec3)], home: &Vec3) -> Option<Vec3> {
+    let mut by: std::collections::BTreeMap<i32, (Vec3, f32)> = Default::default();
+    for (who, p) in labs {
+        let l = by.entry(*who).or_default();
+        *l = (l.0.add(p), l.1 + 1.0);
+    }
+    // along: which of their bases faces ours, not how long the walk there is
+    by.values().map(|(p, n)| p.scale(1.0 / n)).min_by(|a, b| a.d2(home).total_cmp(&b.d2(home)))
+}
+
+#[cfg(test)]
+mod near_base_tests {
+    use super::{near_base, Vec3};
+
+    /// A point of the flat ground
+    fn at(x: f32, z: f32) -> Vec3 {
+        Vec3 { x, y: 0.0, z }
+    }
+
+    /// Of two players' labs the nearer player's, never the empty ground between; one player's two labs still give their middle
+    #[test]
+    fn their_base_is_one_players_and_no_middle_of_two() {
+        let home = at(1000.0, 0.0);
+        let two = [(4, at(1000.0, 7000.0)), (5, at(7000.0, 7000.0))];
+        assert_eq!(near_base(&two, &home).map(|p| (p.x, p.z)), Some((1000.0, 7000.0)));
+        let one = [(4, at(1000.0, 7000.0)), (4, at(1200.0, 7000.0))];
+        assert_eq!(near_base(&one, &home).map(|p| (p.x, p.z)), Some((1100.0, 7000.0)));
+        assert!(near_base(&[], &home).is_none());
     }
 }

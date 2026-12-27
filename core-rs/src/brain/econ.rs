@@ -13892,7 +13892,10 @@ impl Brain {
                         .own
                         .values()
                         .any(|o| self.def(o.def).is_some_and(|d| d.factory && !d.mobile));
-                    if no_lab {
+                    // Their lab doesn't wait for ours to be built again: once our first was begun, its clock stands. Set anew with
+                    // every plan made while we owned none, our plant's loss at 20:00 told us their first fighter would
+                    // come a lab and a unit after our next one, and no raid until then (review 2026-12-27)
+                    if clock_moves(no_lab, self.first_lab) {
                         // (an order with no lab in it puts theirs no sooner than its end: the clock must exist once a
                         // plan does, or `their_first` would read no raid for good)
                         // when the plan's own run has its lab done, the economy it forecasts paying for it: summed from
@@ -18555,5 +18558,23 @@ mod other_there_tests {
         assert_eq!(other_there(f32::INFINITY, true, || 40.0), 40.0);
         assert_eq!(other_there(25.0, false, || 40.0), 25.0);
         assert_eq!(other_there(25.0, true, || 40.0), 25.0);
+    }
+}
+
+/// Whether a plan of ours sets when theirs can have a lab (`plan_lab`): while we have none and none was ever begun (`first`, the frame it was)
+fn clock_moves(no_lab: bool, first: Option<i32>) -> bool {
+    no_lab && first.is_none()
+}
+
+#[cfg(test)]
+mod clock_moves_tests {
+    use super::clock_moves;
+
+    /// A plan before our first lab is the mirror of theirs; one made after ours fell is not
+    #[test]
+    fn a_lost_lab_does_not_put_off_their_first_raid() {
+        assert!(clock_moves(true, None));
+        assert!(!clock_moves(true, Some(3000)));
+        assert!(!clock_moves(false, None));
     }
 }

@@ -9017,6 +9017,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.WeaponDef_getSalvoSize = Some(w_WeaponDef_getSalvoSize);
     c.WeaponDef_getReload = Some(w_WeaponDef_getReload);
     c.WeaponDef_getCost = Some(w_WeaponDef_getCost);
+    c.WeaponDef_getProjectilesPerShot = Some(w_WeaponDef_getProjectilesPerShot);
     c.WeaponDef_isWaterWeapon = Some(w_WeaponDef_isWaterWeapon);
     c.WeaponDef_isFireSubmersed = Some(w_WeaponDef_isFireSubmersed);
     c.WeaponDef_isTracks = Some(w_WeaponDef_isTracks);

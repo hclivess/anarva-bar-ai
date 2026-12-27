@@ -953,6 +953,11 @@ impl World {
                         self.ally_home.insert(id, g.unit_pos(id));
                     }
                     self.ally_mob.insert(id, d);
+                    // theirs until an ally captured it, or heard as theirs before we knew it: no enemy any more
+                    if self.enemies.remove(&id).is_some() {
+                        self.enemy_gen += 1;
+                        self.armed_gen += 1;
+                    }
                 }
             }
         }
@@ -1143,6 +1148,7 @@ impl World {
         if let Some(k) = by_ours {
             self.own_fire.entry(k).or_default().0 += metal;
         }
+        let unseen = self.shot_unseen(attacker);
         if let Some(o) = self.own.get_mut(&id) {
             o.hit = f;
             o.hit_by = attacker;
@@ -1150,12 +1156,7 @@ impl World {
             if self.enemies.contains_key(&attacker) {
                 self.fired_on.insert(attacker, f);
             }
-            if by_ours.is_none() && (attacker < 0
-                || !self
-                    .enemies
-                    .get(&attacker)
-                    .is_some_and(|e| e.los || e.radar))
-            {
+            if unseen {
                 // bounded by what is read of it: the longest window a reader asked (`unseen_keep`), in frame order
                 let keep = self.unseen_keep.get();
                 if keep > 0 {
@@ -1167,6 +1168,16 @@ impl World {
                 self.unseen_hits.push((o.pos, f, metal, dmg));
             }
         }
+    }
+
+    /// A hit by `attacker` came from a foe we don't see (-1: the engine names none): no shooter of ours or of an ally's,
+    /// and none of theirs in sight or on radar. An ally's stray shot was heard as theirs, and its shooter kept as an enemy
+    /// where its gun reaches from: 150 of the 201 shooters placed so in v1a189 were allies' units, 50 of 60 in v1a188
+    pub fn shot_unseen(&self, attacker: i32) -> bool {
+        !self.own.contains_key(&attacker)
+            && !self.ally_mob.contains_key(&attacker)
+            && !self.ally_bld.contains_key(&attacker)
+            && (attacker < 0 || !self.enemies.get(&attacker).is_some_and(|e| e.los || e.radar))
     }
 
     pub fn count(&self, def: i32) -> usize {
@@ -1305,5 +1316,22 @@ mod drift_tests {
         assert_eq!(true_motion(v(12.0), true).x, 0.0);
         assert_eq!(true_motion(v(28.0), true).x, v(28.0).x);
         assert_eq!(true_motion(v(12.0), false).x, v(12.0).x);
+    }
+}
+
+#[cfg(test)]
+mod shot_unseen_tests {
+    use super::World;
+
+    /// An ally's unit or tower that hits ours is no foe; one not known, or not named, is
+    #[test]
+    fn an_allys_stray_shot_is_no_foe() {
+        let mut w = World::default();
+        w.ally_mob.insert(7, 1);
+        w.ally_bld.insert(8, (2, Default::default()));
+        assert!(!w.shot_unseen(7));
+        assert!(!w.shot_unseen(8));
+        assert!(w.shot_unseen(9));
+        assert!(w.shot_unseen(-1));
     }
 }

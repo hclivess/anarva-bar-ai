@@ -94,6 +94,8 @@ pub struct Army {
     /// each body's held decision's forecast as it set out: what it takes and kills, what it loses, its walk there and
     /// its fight, in seconds (`att_open`)
     pub held_fc: std::cell::Cell<[(f32, f32, f32, f32); 2]>,
+    /// the same forecast's gain and loss before the book weighed them (`att_book`): what the book is closed against
+    pub held_raw: std::cell::Cell<[(f32, f32); 2]>,
     /// the front the body holds, as the last look weighed it: what is at stake there, the strength of what comes, and
     /// the towers' damage and health there. A post prices each member it takes at what the body's hold loses without
     /// it. Priced at its fighter value alone, every unit of their army in our base was a raider with its own post and
@@ -307,7 +309,8 @@ pub struct Army {
     /// the worth our own team's parties were weighed at, of `raid_book[0]`: what our labs bought for raids is known of our
     /// own team alone, and is set against this (`our_raid_takes`)
     pub raid_sent_worth: f32,
-    /// the attack out as it was chosen: what it was weighed to destroy (`taken + killed`) and to lose, the body's members
+    /// the attack out as it was chosen: what it was weighed to destroy (`taken + killed`) and to lose, both before
+    /// `att_book` weighed them, the body's members
     /// with the metal of each, their kinds, and the metal those kinds had destroyed when it went (`did`)
     pub att_open: Option<(f32, f32, Vec<(i32, f32)>, BTreeSet<i32>, f32, i32, f32, f32)>,
     /// what the attacks ended so far were weighed at against what they did, as `raid_book` for the parties: destroyed
@@ -912,6 +915,76 @@ mod still_held_tests {
         assert!(still_held("intercept", 2429, &BTreeSet::from([5846])));
         assert!(still_held("attack", 5846, &BTreeSet::from([5846])));
         assert!(still_held("raid", 5846, &BTreeSet::from([5846])));
+    }
+}
+
+/// What an attack has proved wrong of its forecast `fc` (destroyed, lost) goes into the book `b`, each side alone: its dead
+/// past the loss, or what it destroyed past the gain. A side not yet contradicted is untested and adds nothing
+fn book_proved(b: &mut [f32; 4], fc: (f32, f32), did: f32, dead: f32) {
+    if dead > fc.1 {
+        b[2] += fc.1;
+        b[3] += dead;
+    }
+    if did > fc.0 {
+        b[0] += fc.0;
+        b[1] += did;
+    }
+}
+
+/// A forecast `fc` (destroyed, lost) weighed by the book `b` of the attacks before it, itself one more outcome beside
+/// theirs (so an empty book leaves it as it is), its loss at most the `most` the body is worth
+fn booked(b: &[f32; 4], fc: (f32, f32), most: f32) -> (f32, f32) {
+    let gain = if fc.0 > 0.0 { fc.0 * (b[1] + fc.0) / (b[0] + fc.0) } else { fc.0 };
+    let loss = if fc.1 > 0.0 { (fc.1 * (b[3] + fc.1) / (b[2] + fc.1)).min(most.max(fc.1)) } else { fc.1 };
+    (gain, loss)
+}
+
+/// A forecast before the book weighed it, as the attack's reasons carry it beside the weighed one (`raw_read` reads it)
+fn raw_said(fc: (f32, f32)) -> String {
+    format!("raw_gain={:.0} raw_loss={:.0}", fc.0, fc.1)
+}
+
+/// The forecast before the book weighed it, out of an attack's reasons: what the book is closed against
+fn raw_read(why: &str) -> (f32, f32) {
+    let num = |k: &str| why.split(k).nth(1).and_then(|r| r.split(' ').next()).and_then(|x| x.parse::<f32>().ok()).unwrap_or(0.0);
+    (num(" raw_gain="), num(" raw_loss="))
+}
+
+#[cfg(test)]
+mod att_book_tests {
+    use super::{book_proved, booked, raw_read, raw_said};
+
+    /// Forecasts always ten times the truth: the book comes to a tenth of what they say; a true one is left as it is
+    #[test]
+    fn a_forecast_always_ten_times_too_high_comes_to_a_tenth() {
+        let run = |truth: f32| {
+            let mut b = [0.0f32; 4];
+            let raw = (1000.0, 500.0);
+            for _ in 0..500 {
+                let (gain, loss) = booked(&b, raw, f32::INFINITY);
+                let why = format!("taken={gain:.0} killed=0 {} loss={loss:.0} t=9", raw_said(raw));
+                let fc = raw_read(&why);
+                b[0] += fc.0;
+                b[1] += raw.0 * truth;
+                b[2] += fc.1;
+                b[3] += raw.1;
+            }
+            booked(&b, raw, f32::INFINITY).0 / raw.0
+        };
+        assert!((run(0.1) - 0.1).abs() < 0.01, "{}", run(0.1));
+        assert!((run(1.0) - 1.0).abs() < 1e-3);
+    }
+
+    /// An attack shot to pieces on its way books its loss; one turned home whole books nothing
+    #[test]
+    fn an_attack_shot_on_its_way_books_its_dead() {
+        let mut b = [0.0f32; 4];
+        book_proved(&mut b, (5000.0, 400.0), 0.0, 4072.0);
+        assert_eq!(b, [0.0, 0.0, 400.0, 4072.0]);
+        assert!(booked(&b, (5000.0, 400.0), 9000.0).1 > 2000.0);
+        let mut b = [0.0f32; 4];
+        book_proved(&mut b, (5000.0, 400.0), 0.0, 154.0);
+        assert_eq!(b, [0.0; 4]);
     }
 }
 
@@ -4317,6 +4390,7 @@ impl Brain {
                     first,
                     |p| self.line_own(rd, p, rpos, rd.range_ground),
                     |p| self.walk_own(rd, p, rpos, rd.range_ground),
+                    |q, p| self.line_own(rd, q, p, rd.range_ground),
                     |p| {
                         let there: Vec<&(Vec3, &Def)> = guards.iter().filter(|g| g.0.d2(&p) <= g.1.range_ground).collect();
                         let kinds = super::econ::merge_kinds(&there.iter().map(|g| (g.1.id, 1.0)).collect::<Vec<_>>());
@@ -5276,15 +5350,8 @@ impl Brain {
         let mut b = self.army.att_book;
         let Some((worth, loss, sent, kinds, kd, ..)) = self.army.att_open.as_ref() else { return b };
         let dead: f32 = sent.iter().filter(|m| !self.world.own.contains_key(&m.0)).map(|m| m.1).sum();
-        if dead > *loss {
-            b[2] += loss;
-            b[3] += dead;
-        }
         let did = (self.did_of(kinds) - kd).max(0.0);
-        if did > *worth {
-            b[0] += worth;
-            b[1] += did;
-        }
+        book_proved(&mut b, (*worth, *loss), did, dead);
         b
     }
 
@@ -5303,12 +5370,15 @@ impl Brain {
         // an attack turned before its walk was over tested nothing, and books nothing, neither the forecast nor what it
         // met on the way: its fights last seconds (`t_fight` 0-6 s against walks of 20-110 s), so a share of the fight
         // read 0 for almost every attack, and what the walk met alone went in: the book stood at 17,964 destroyed for
-        // 6,655 weighed and an attack of 51 lost 4,072 for 91 (sim seed_od17_1 f=48427)
+        // 6,655 weighed and an attack of 51 lost 4,072 for 91 (sim seed_od17_1 f=48427). Dead past the loss it was
+        // weighed at are no untested forecast but one proved wrong: they stay in, as `att_book_live` counted them while
+        // it went on. Dropped here, an attack shot to pieces on its way was forgotten as it ended (review 2026-12-27)
         let went = (g.frame - from) as f32 / FPS;
         if went < t {
+            book_proved(&mut self.army.att_book, (worth, loss), 0.0, dead);
             g.log(&format!(
-                "[ANV-ATTB] f={} attack of {} turned after {went:.0}s of a {t:.0}s walk: not booked (destroyed={did:.0} lost={dead:.0})",
-                g.frame, sent.len()
+                "[ANV-ATTB] f={} attack of {} turned after {went:.0}s of a {t:.0}s walk: {} (destroyed={did:.0} lost={dead:.0} loss={loss:.0})",
+                g.frame, sent.len(), if dead > loss { "its loss booked" } else { "not booked" }
             ));
             return;
         }
@@ -9483,9 +9553,10 @@ impl Brain {
                         // Goliaths killed 20,000 of the army by 31:20 and the game was lost (sim yr0 f=36577-39877)
                         let b = self.att_book_live();
                         let gain = taken + killed;
-                        let by = if gain > 0.0 { (b[1] + gain) / (b[0] + gain).max(f32::EPSILON) } else { 1.0 };
+                        let raw = (gain, loss);
+                        let (told, loss) = booked(&b, raw, army_m);
+                        let by = if gain > 0.0 { told / gain } else { 1.0 };
                         let (taken, killed) = (taken * by, killed * by);
-                        let loss = if loss > 0.0 { (loss * (b[3] + loss) / (b[2] + loss)).min(army_m.max(loss)) } else { loss };
                         worst_loss.set(worst_loss.get().max(loss));
                         let wrecks = self.wreck_share * (loss + killed);
                         let field = wrecks * (2.0 * hold - 1.0);
@@ -9531,7 +9602,7 @@ impl Brain {
                         let (v, home_lost, raiders) = if v_none < v { (v_none, made, 0.0) } else { (v, home_lost, raiders) };
                         let home_s = home_force.strength();
                         let rest_s = rest.strength();
-                        let why = format!("taken={taken:.0} killed={killed:.0} stays={stays:.2}/{speed:.0}/{body_reach:.0} loss={loss:.0} home_lost={home_lost:.0} raiders={raiders:.0} back={} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} raid_seen={raid_seen:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} seen={react:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0} mob={:.0} base_t={:.0}/{:.0}", (v_back > v_on && rest.dps > 0.0) as u8, more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp, g_mob.hp, if unseen_com { base_unseen.dps } else { 0.0 }, if unseen_com { base_unseen.hp } else { 0.0 });
+                        let why = format!("taken={taken:.0} killed={killed:.0} {} stays={stays:.2}/{speed:.0}/{body_reach:.0} loss={loss:.0} home_lost={home_lost:.0} raiders={raiders:.0} back={} home={home_s:.0}/{rest_s:.0} raid_t={raid_t:.0} raid_seen={raid_seen:.0} army_m={army_m:.0} keep={keep:.2} approach={approach:.0} t={t:.0} seen={react:.0} t_fight={t_fight:.0} reinf={:.0} razed={razed:.2} t_hold={t_hold:.0} lab_m={our_lab_m:.1} field={field:.0} hold={hold:.2} gs={gs:.0} guard={:.0}/{:.0} way={:.0}/{:.0} route={} ours={:.0}/{:.0} mob={:.0} base_t={:.0}/{:.0}", raw_said(raw), (v_back > v_on && rest.dps > 0.0) as u8, more.strength(), g.dps, g.hp, way.dps, way.hp, if near.is_empty() { 0 } else { route.len() }, ours.dps, ours.hp, g_mob.hp, if unseen_com { base_unseen.dps } else { 0.0 }, if unseen_com { base_unseen.hp } else { 0.0 });
                         ((gs, parts), Some((v, why)))
                     };
                     let ((gs, parts), home) = eval(g, g_army, less(fe_all, g_army));
@@ -10766,6 +10837,9 @@ impl Brain {
                     if !hold_on {
                         fc[pass] = (num(" taken=") + num(" killed="), num(" loss="), num(" t="), num(" t_fight="));
                         self.army.held_fc.set(fc);
+                        let mut raw = self.army.held_raw.get();
+                        raw[pass] = raw_read(&why);
+                        self.army.held_raw.set(raw);
                     }
                     fc[pass]
                 };
@@ -11102,7 +11176,7 @@ impl Brain {
                         self.time_part("army.icpt", &mut tp);
                         continue 'pick;
                     }
-                    if loss.is_finite() && save > loss + held && (n < alive.len() || pool.len() > alive.len()) {
+                    if loss.is_finite() && save > loss + held && sent_as_post(n, alive.len(), pool.len(), called.len()) {
                         notes.push(format!("[ANV-POST] f={f} #{rid} at ({:.0},{:.0}) n={n} of {} save={save:.0} loss={loss:.0} held={held:.0} gs={gs:.0} t_kill={t_kill:.0} react={win_react:.0} stand={stand_names}", at.x, at.z, alive.len()));
                         // the post sent, with the fight it forecasts and who went, closed as an attack is (`tools/fight_close.py`;
                         // owner, 2026-12-21: "can you add forecasting wherever it is missing?"): of ours `loss`; of theirs the
@@ -11339,7 +11413,11 @@ impl Brain {
                                 &super::remarks::attack(foe, &at),
                             );
                         }
-                        self.army.att_open = Some((att_fc.0, att_fc.1, members, kinds, kd, f, att_fc.2, att_fc.3));
+                        // booked against the forecast as it was before the book weighed it: closed against the weighed
+                        // one, a forecast ten times too high drove the book to about 0.32 and never to 0.1, and every
+                        // attack after it was still told three times what it did (review 2026-12-27)
+                        let raw = self.army.held_raw.get()[pass];
+                        self.army.att_open = Some((raw.0, raw.1, members, kinds, kd, f, att_fc.2, att_fc.3));
                     }
                     self.army.target = Some(target);
                     self.army.mode = mode;
@@ -12140,6 +12218,25 @@ fn joint_fewest(ours: &[bool], wins: impl Fn(usize) -> bool) -> usize {
     if ours[..n].contains(&true) && ours[..n].contains(&false) { n } else { 0 }
 }
 
+/// Whether a paying defence goes out as a post of its own: not all of the body's `alive` are in it (`n`), hunters called off
+/// are among those who may stand there (`pool`), or allies are `called`. Only what needs the whole body and nobody else is
+/// the body's own order. A defence that needed all of ours and one ally's was the body's too: the ally was never told, and
+/// ours went alone to the fight just forecast as too much for them (review 2026-12-27)
+fn sent_as_post(n: usize, alive: usize, pool: usize, called: usize) -> bool {
+    n < alive || pool > alive || called > 0
+}
+
+#[cfg(test)]
+mod sent_as_post_tests {
+    /// All of ours and an ally's go as one post; all of ours alone are the body's own order
+    #[test]
+    fn a_defence_with_an_ally_in_it_is_told_to_them() {
+        assert!(super::sent_as_post(4, 4, 4, 1));
+        assert!(!super::sent_as_post(4, 4, 4, 0));
+        assert!(super::sent_as_post(3, 4, 4, 0));
+    }
+}
+
 /// Our allies' fighters a post of ours can call (unit, kind, walk in s), nearest first: those in their team's body, in no
 /// call of ours (`taken`), that are there before the raider has razed what the post saves (`t_kill`). `free` as
 /// `team::free_of_allies` reads it; `walk` is asked only of the free ones, none for one that can't come or hurt the raider
@@ -12445,30 +12542,40 @@ enum Held {
 type Stop = (f32, f32, f32, f32, Held);
 
 /// The buildings of ours a raider left alone gets to by `h`, nearest first, and what holds each. `near`: for each building
-/// the seconds to kill it, its value, where it stands, its dark metal; `least` is never over `walk`. The way ends where its
-/// runs and kills fill `h` and at guards that end its tour (`tour_takes` reads no further); with `first`, asked where it goes
-/// and not what it takes, at the first it takes. No building after the end is walked to
+/// the seconds to kill it, its value, where it stands, its dark metal; `least` is never over `walk`, both from where the
+/// raider is; `between` is the least time from one building into reach of another. The way ends where its runs and kills
+/// fill `h` and at guards that end its tour (`tour_takes` reads no further); with `first`, asked where it goes and not what
+/// it takes, at the first it takes. No building after the end is walked to.
+/// From one stop it runs to the next, not from where it was seen: the least that run can be is the longer of `between` and
+/// how much farther the next lies from where it was seen. The whole walk from there was added for every building, so a
+/// raider 30 s off a cluster of six was told to take two of them (review 2026-12-27). One it goes round costs it no time
 fn raid_stops(
     near: &[(f32, f32, Vec3, f32)],
     h: f32,
     first: bool,
     least: impl Fn(Vec3) -> f32,
     walk: impl Fn(Vec3) -> f32,
+    between: impl Fn(Vec3, Vec3) -> f32,
     holds: impl Fn(Vec3) -> Held,
 ) -> Vec<(Stop, Vec3)> {
     let (mut stops, mut when) = (Vec::new(), 0.0);
+    let mut last: Option<(f32, Vec3)> = None;
     by_walk(
         near.len(),
         |i| least(near[i].2),
         |i| walk(near[i].2),
         |run, i| {
             let (kill, v, p, dark) = near[i];
-            when += run + kill;
-            if when > h {
+            let leg = last.map_or(run, |(r, q)| (run - r).max(between(q, p)));
+            if when + leg + kill > h {
                 return false;
             }
             let held = holds(p);
-            stops.push(((run, kill, v, dark, held), p));
+            if held != Held::Round {
+                when += leg + kill;
+                last = Some((run, p));
+            }
+            stops.push(((leg, kill, v, dark, held), p));
             held != if first { Held::Open } else { Held::Ends }
         },
     );
@@ -12992,7 +13099,7 @@ mod hunt_tests {
         let walks = std::cell::Cell::new(0);
         let go = |h: f32, first: bool, holds: &dyn Fn(Vec3) -> Held| {
             walks.set(0);
-            let s = raid_stops(&near, h, first, |p| p.x, |p| { walks.set(walks.get() + 1); p.x }, holds);
+            let s = raid_stops(&near, h, first, |p| p.x, |p| { walks.set(walks.get() + 1); p.x }, |q, p| q.d2(&p), holds);
             (s, walks.get())
         };
         // where it goes: the third, the first it takes
@@ -13005,12 +13112,28 @@ mod hunt_tests {
         let (s, n) = go(10_000.0, false, &|_| Held::Open);
         assert_eq!((tour_takes(&s, 0.0, 10_000.0), n), (2_000.0, 20));
         let (s, n) = go(80.0, false, &|_| Held::Open);
-        assert_eq!((tour_takes(&s, 0.0, 80.0), s.len(), n), (300.0, 3, 4));
+        // 10 s there and 5 for the first, then 10 and 5 for each: the fifth falls at 75 s
+        assert_eq!((tour_takes(&s, 0.0, 80.0), s.len(), n), (500.0, 5, 6));
         // where it goes is read past guards that end its tour, as an ally was told it before, and by the way there, not the
         // line: the second by the line is the first it walks to
         let round = |p: Vec3| if p.x == 10.0 { 25.0 } else { p.x };
-        let past = raid_stops(&near, 10_000.0, true, |p| p.x, round, |p| if p.x == 20.0 { Held::Ends } else { Held::Open });
+        let past = raid_stops(&near, 10_000.0, true, |p| p.x, round, |q, p| q.d2(&p), |p| if p.x == 20.0 { Held::Ends } else { Held::Open });
         assert_eq!(past.last().map(|s| s.1.x), Some(10.0));
+    }
+
+    /// A raider 30 s off a cluster takes it whole, running on from each to the next; the opposite, buildings on either side
+    /// of it, each as near, cost it the way across though none is farther from where it was seen
+    #[test]
+    fn a_raider_runs_on_from_its_last_stop() {
+        let place = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+        let far = |p: Vec3| p.x.abs();
+        let go = |at: &[f32]| {
+            let near: Vec<(f32, f32, Vec3, f32)> = at.iter().map(|&x| (5.0, 100.0, place(x), 0.0)).collect();
+            let s = raid_stops(&near, 100.0, false, far, far, |q, p| q.d2(&p), |_| Held::Open);
+            tour_takes(&s, 0.0, 100.0)
+        };
+        assert_eq!(go(&[30.0, 31.0, 32.0, 33.0, 34.0, 35.0]), 600.0);
+        assert_eq!(go(&[30.0, -30.0, 31.0]), 200.0);
     }
 
     // The same failure for a raider on their half: its nearest building of ours is read against its walk home alone

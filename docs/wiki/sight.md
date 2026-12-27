@@ -106,7 +106,8 @@ and our Bot Lab, with no factory for 89 s, and no line of ours knew.
 **When:** one of our units is hit. The steps:
 
 1. **The hit is recorded** (`world.damaged`, world.rs:688) as `(frame, damage, attacker)` on the unit, and its value
-   (damage x unit value / unit hp) goes into `unseen_hits` when the shooter was out of sight and radar. Safety reads
+   (damage x unit value / unit hp) goes into `unseen_hits` when the shooter was out of sight and radar and is no unit of ours or an ally's
+   (`World::shot_unseen`; an ally's stray shot was kept as a foe there until 2026-12-27). Safety reads
    these hits ([safety-retreat.md](safety-retreat.md)). The shot is also measured for how much of a weapon lands
    (`landed_hit`, `[ANV-LAND]`).
 2. **The farthest distance an attacker hit from is kept** (`hit_reach`). A tower on a height reaches farther than its
@@ -169,6 +170,9 @@ Each slow pass, every metal spot inside the sight of a finished unit of ours has
 - their income estimate above.
 
 ## Where their base is (`refine_enemy_home`, mod.rs:2556)
+
+With labs of several players known it is **one player's** base, the one nearest ours (`near_base`), never the middle of all
+theirs. Where each of their players walks out from is `their_homes`.
 
 Called each slow pass (mod.rs:2290). The first rule that applies sets `enemy_home`:
 

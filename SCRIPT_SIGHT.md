@@ -256,6 +256,12 @@ hit (Armada, 162) and 12 s (Cortex, 69), read once a second; no Legion Solar amo
 - **Raids both ways** (`est/raid.rs` `stop_takes`): a Solar fired on loses its energy from the first hit, and for the wait
   after the last one if the raid leaves it standing. Read by `our_raid_takes`, `raid_takes` and, with its own tour, the
   hunts (`tour_takes`).
+
+### Projectiles a shot (2026-12-27)
+
+- `WeaponDef_getProjectilesPerShot` was never read, so a shotgun's shot counted as one pellet. 25 of the game's unit files have
+  two or more: the Juggernaut 10, the Prowler 14, the Alaris 5, Legion's most. `defs::salvo` multiplies it in, for the game and the
+  world model alike.
 - **How long it stands under fire** (`Def::kill_secs`, near twice as long): the raids above, hunts, interceptions, attacks
   on a building, the commander's rescues and turns, the raid tour on our base (which the towers read) and `est/hold.rs`.
 - **What our guns land** (`Brain::landed_hit`): a hit on a folded Solar is told halved, and is counted at its whole.

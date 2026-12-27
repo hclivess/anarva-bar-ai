@@ -344,7 +344,11 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
         name: cstr(cb!(g, WeaponDef_getName, wd)),
         range: cb!(g, WeaponDef_getRange, wd),
         reload,
-        salvo: cb!(g, WeaponDef_getSalvoSize, wd) as f32,
+        // every projectile of one shot: the engine fires `projectilesPerShot` at each of a salvo's `salvoSize` steps
+        // (Recoil Weapon.cpp `CWeapon::UpdateSalvo`). Read as the steps alone, a Prowler's 14 pellets counted as one, a
+        // Juggernaut's 10 and an Alaris's 5: 25 unit files of the game's, most of them Legion's, valued at a fraction of
+        // their fire (review 2026-12-27)
+        salvo: salvo(cb!(g, WeaponDef_getSalvoSize, wd), cb!(g, WeaponDef_getProjectilesPerShot, wd)),
         aoe: cb!(g, WeaponDef_getAreaOfEffect, wd),
         edge: cb!(g, WeaponDef_getEdgeEffectiveness, wd),
         speed: cb!(g, WeaponDef_getProjectileSpeed, wd) * 30.0, // elmos per frame -> per second
@@ -1215,6 +1219,11 @@ fn unmasked(all: &[Def], seen: i32, weapon: i32) -> Option<i32> {
     all.iter().find(|d| d.decoy == seen && fires(d)).map(|d| d.id)
 }
 
+/// The projectiles of one shot: `size` steps of a burst, `each` fired at every step; a weapon fires at least one
+pub fn salvo(size: i32, each: i32) -> f32 {
+    (size.max(1) * each.max(1)) as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1292,6 +1301,14 @@ mod tests {
         assert!(((splash(&w, &t, 1000.0, 0.0) - 1.0) / 999.0 - 1.0 / 3.0).abs() < 1e-3);
         w.edge = 1.0;
         assert!(((splash(&w, &t, 1000.0, 0.0) - 1.0) / 999.0 - 1.0).abs() < 1e-3);
+    }
+    /// A Prowler's shot is its 14 pellets at once; a gun of one projectile, or a burst of three, is as before
+    #[test]
+    fn a_shotgun_counts_every_pellet() {
+        assert_eq!(crate::defs::salvo(1, 14), 14.0);
+        assert_eq!(crate::defs::salvo(1, 1), 1.0);
+        assert_eq!(crate::defs::salvo(3, 1), 3.0);
+        assert_eq!(crate::defs::salvo(0, 0), 1.0);
     }
     #[test]
     fn underwater_gun_only_in_water() {

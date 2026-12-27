@@ -65,7 +65,7 @@ bit set's width (owner's game, Comet Catcher Remake, 5:43), so the order is now 
 Pairwise advantages summed are not that order (rs141).
 
 **Log:** `[ANV-ORDER] f= u= n= best= ratio_first= order a@x,z(v= b= w=) > b@... > ... [| shadowed: ...]` (econ.rs): the cost of the
-best order and of the order by value per second alone (rs142), and the labs whose site another job holds. While we have no lab, the time the best order has the lab
+best order and of the order by value per second alone (rs142), and the labs whose site another job holds. Until our first lab is begun, the time the best order has the lab
 done is kept as `plan_lab` (econ.rs:5331-6253), which the opponent model reads.
 
 A pick cut by the frame budget goes on where it stopped (`Brain::pick_order`, `econ::PickOrder`): the walk rows found, the order reached and, once the search ended, its answer, keyed by the builder and its jobs. Before, each attempt searched the order afresh (self11: the commander's first pick ran it 95 times; order time a minute 59/0/0/36/230/1/15/83 ms, self13 36/0/0/0/1/45/6/2; perf_check rs275 to 25:00: heaviest minute 16.3 -> 6.2 s, replay 167 -> 106 s, PASS at 28 ms).

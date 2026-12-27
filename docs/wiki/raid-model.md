@@ -44,7 +44,7 @@ flowchart TD
     - rs167-rs169: BARb's lab stood at 1:04-1:20, its first fighter at 1:20-1:28.
   - **The mirror** is when our own best order puts our first lab up (`plan_lab`), plus their quickest fighter's build
     time. `plan_lab` is set by the [order search](order-search.md#step-2-the-order-econrs5770-5836) while we have no
-    lab, and kept once ours stands. They face the same choice, so their lab stands no sooner than our best order puts
+    lab, and kept once our first was begun, also after it is lost (`clock_moves`). They face the same choice, so their lab stands no sooner than our best order puts
     ours.
     - rs170: `ready=25`, every spot raided from 0:25, four Sentries before the lab at 4:05; BARb's lab stood at 1:14.
   - **Before our first plan** there is no mirror, and no raid is counted (`ready=inf`). The first plan is drawn with

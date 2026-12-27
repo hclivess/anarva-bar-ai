@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: the whole code reviewed afresh, first eight faults fixed
+
+Owner: "before continuing can you review the whole codebase without assumptions set by the previous model? some changes might be
+needed and bugs present". Twelve fresh reviewers read the code in twelve parts and named 88 findings (8 that lose games, 1 hang, 46
+wrong decisions, 22 wrong reports, 11 minor). They are findings, not facts: each is checked in the code before it is fixed. The
+list is `runs/kept/review_2026-12-27.json` (not in the repo).
+
+Fixed, each with its test seen failing without the fix:
+
+| Fault | Was | Now |
+|---|---|---|
+| Shotguns | a shot counted as one pellet, for 25 unit files (Juggernaut 10, Prowler 14, Alaris 5) | every pellet counted (`defs::salvo`) |
+| An ally's stray shot | its shooter kept as a foe we can't see: of the foes so placed, allies were 50 of 60 (v1a188), 150 of 201 (v1a189), 6 of 19 (v1a190), 11 of 33 (v1a192) | an ally is no foe (`World::shot_unseen`) |
+| The attack book | kept on forecasts it had already corrected, so a steady error never came out whole | kept on the raw forecast |
+| Attacks shot on their way | turned back before their walk was over, their dead were booked nowhere | the loss is booked, the untested gain is not |
+| A raider's tour | the whole walk from where it was seen, added again for every building | each leg from the last stop (`raid_stops`) |
+| A defence that needs an ally | with all of ours in it, the ally was never told and ours went alone | it goes out as a post, the ally called (`sent_as_post`) |
+| Their first raid | put off each time we planned a lab after losing ours | the clock stands once our first lab was begun (`clock_moves`) |
+| Their base | the middle of all their players' labs, a place where nobody is | the nearest player's (`near_base`) |
+
+**Replayed** (v1a192 to 14:00, all four teams, before and after): our own look-ups 2.89M to 2.74M, engine questions 585k to 632k,
+posts named in the log 337 to 424. Play changes; a replay can't say whether it is better, since the foe doesn't answer.
+
+**Not covered:** an ally's building placed as a foe before it was first read stays one. **Not run:** the full tests, `gate.py`,
+`perf_check`, a real game.
+
+**What the findings share** (still open): much of the code knows the enemy as one player in one place, which is wrong in every
+4v4; "not ours" is read as "theirs"; decisions pass their figures on through log text; caches leave out what they were computed
+from; several parts answer "is this place held" differently; gates read team 1 as the enemy.
+
 ## 2026-12-27: the corner fix froze v1a191 at 7:43, repaired
 
 **v1a191** (4v4, Angel Crossing, our Legion v Armada, version 8e200e1) hung at 7:43 (f=13897) and was ended. It is no result. The
