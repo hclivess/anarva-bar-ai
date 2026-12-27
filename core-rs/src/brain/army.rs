@@ -3740,20 +3740,21 @@ impl Brain {
         // of 156 attacks 37 went at Guards and Twin Guards, 8 at Dragon's Maws and Teeth, 35 at their commander, 2 at
         // a builder, and one hunt (owner, 2026-12-09: "there are 2 completely exposed builders you run to towers and
         // the base front instead")
+        // - and their Commander once we hunt it, for as long as the hunt's own weighing holds (`stays_prey`)
         let prey: BTreeSet<i32> = self
             .world
             .enemies
-            .values()
-            .map(|e| e.def)
-            .filter(|&def| self.def(def).is_some_and(|d| d.builder && !d.commander && !d.is_armed() && d.mobile && !d.flies))
+            .iter()
+            .filter(|(id, e)| self.def(e.def).is_some_and(|d| stays_prey(d, self.army.hunt.values().any(|h| h == *id))))
+            .map(|(&id, _)| id)
             .collect();
-        let prey = move |def: i32| prey.contains(&def);
+        let prey = move |id: &i32| prey.contains(id);
         // what the hunts were weighed on: their units in sight on our side, and our hunters alive
         let seen_now: BTreeSet<i32> = self
             .world
             .enemies
             .iter()
-            .filter(|(id, e)| (e.los || e.radar) && (come(e.pos, e.vel, self.reach_of(e.def)) || fires(id) || prey(e.def)))
+            .filter(|(id, e)| (e.los || e.radar) && (come(e.pos, e.vel, self.reach_of(e.def)) || fires(id) || prey(id)))
             .filter(|(_, e)| self.def(e.def).is_some_and(|d| (d.is_armed() || d.builder) && d.mobile && !d.flies))
             .map(|(&id, _)| id)
             .collect();
@@ -3823,7 +3824,7 @@ impl Brain {
                 !self.army.rehunt.contains(e) && self.world
                     .enemies
                     .get(e)
-                    .is_some_and(|x| ((x.los || x.radar) && (come(x.pos, x.vel, self.reach_of(x.def)) || fires(e) || prey(x.def) || turn_waits(age, ours_side(x.pos)))) || (due && !(x.los || x.radar)))
+                    .is_some_and(|x| ((x.los || x.radar) && (come(x.pos, x.vel, self.reach_of(x.def)) || fires(e) || prey(e) || turn_waits(age, ours_side(x.pos)))) || (due && !(x.los || x.radar)))
             })
             .map(|(&u, &e)| (u, e))
             .collect();
@@ -3923,7 +3924,7 @@ impl Brain {
             .world
             .enemies
             .iter()
-            .filter(|(id, e)| (e.los || e.radar) && (come(e.pos, e.vel, self.reach_of(e.def)) || fires(id) || prey(e.def)))
+            .filter(|(id, e)| (e.los || e.radar) && (come(e.pos, e.vel, self.reach_of(e.def)) || fires(id) || prey(id)))
             // a builder of theirs on our side is hunted too: it is worth its metal dead, and one that raises our dead or
             // builds there takes more (rs090: BARb's 9 Rezzers raised our dead and our log has no line on a Rezzer)
             .filter_map(|(&id, e)| {
@@ -12169,6 +12170,15 @@ fn hunt_stands(age: i32, news: &[(f32, f32)], lost: bool) -> bool {
     !lost && (news.is_empty() || age < REDECIDE_FRAMES && news.iter().all(|&(d, near)| in_pack(d, near, 0.0) == 0.0))
 }
 
+/// Whether one of theirs is hunted wherever it stands: a constructor out in the open, and their Commander while a hunt of
+/// ours is on it (`hunted`): its death ends the game, and what the chase costs, the towers on its way home with it, is in
+/// the hunt's weighing. Let go the moment it crossed the middle, as any raider gone home, it left two hunts that were
+/// winning (v1a173 f=24547, and f=33607: 7 on it, 1,159 against 290, it at 45%), and killed 4,040 metal of
+/// ours after 18:40
+fn stays_prey(d: &Def, hunted: bool) -> bool {
+    d.mobile && !d.flies && d.builder && if d.commander { hunted } else { !d.is_armed() }
+}
+
 /// Whether a hunt goes on though its raider is on no ground we hold and walks at none of our buildings now
 /// (`raid_ground`). On our half that is a turn of its course, news like any other, and waits until the hunt is
 /// `REDECIDE_FRAMES` old (`hunt_stands`); back on theirs it has gone home. Ended at the first turn, 338 of v1a165's 899
@@ -12973,6 +12983,18 @@ mod hunt_tests {
     #[test]
     fn a_raider_that_turns_on_our_half_is_hunted_on() {
         assert!(turn_waits(90, true));
+    }
+
+    // v1a173 f=33607: their Commander, hunted by seven that were winning, was let go as it crossed the middle. The opposite
+    // cases: one nobody hunts is no prey at home, nor is a fighter that goes home hunted
+    #[test]
+    fn their_commander_under_a_hunt_stays_prey() {
+        let com = Def { mobile: true, builder: true, commander: true, ..Default::default() };
+        assert!(stays_prey(&com, true) && !stays_prey(&com, false));
+        let raider = Def { mobile: true, ..Default::default() };
+        assert!(!stays_prey(&raider, true));
+        let con = Def { mobile: true, builder: true, ..Default::default() };
+        assert!(stays_prey(&con, false));
     }
 
     // The opposite case: one back on their half has gone home, and one that stays turned is let go with the hunt's hold

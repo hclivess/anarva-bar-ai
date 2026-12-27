@@ -7,6 +7,40 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a173 won at 25:19; their hurt Commander is no longer let go at the middle of the map
+
+**v1a173 (Hooked 1.1.1, 1v1, Cortex v Armada, code 9e5473d): won at 25:19**, killed/lost 5,685/12,030 metal. The second
+win running on Hooked, on two different versions. Page: [v1a173](docs/spectator/v1a173.md). Its conclusions:
+
+- **Won because their Commander walked into our base, not because we caught it.** It got away hurt four times: at 17% (4:52),
+  14% (13:34), 45% (18:40) and 44% (23:30). The second and third time five and seven of ours were on it and winning
+  (f=33547: 1,159 against 290) when the hunt ended `raider home`: it had crossed the middle. After 18:40 it killed 4,040
+  metal of ours.
+- The army stood at home against a wrong estimate: f=33907 `enemy=2557 unseen=1513`, true about 333 besides their
+  Commander. Where that comes from is not traced. Open.
+- Three Sentries killed 28 of ours, 2,161 metal, mostly sent in ones to threes. Open.
+- The base fell at 4:33 (1,835 lost for 0), no tower all game, no lab until about 6:00. Open.
+- The new distance-keeping (9e5473d): 60 bouts with their Commander, 301 to 313 apart after 3 s. No harm shown, little
+  gained; one game, no verdict.
+
+**The fix (`stays_prey`, army.rs):** a hunt on their Commander isn't ended by where it stands; each re-weighing decides, with
+the towers on its way home priced (`way_gap`). One nobody hunts is still no prey at home, nor is any other raider gone home.
+On v1a173's tape: after f=24547 the chase goes on to f=24787, where new foes make it `no win`; after f=33607 it is weighed on at
+f=34537, 34867 and 35167 and given up at f=35707 (`no win`). The fourth escape (f=42187, 2,030 against 3,574) is refused as
+before. A tape can't show whether a chase kills it. Its test uses a new function, so it wasn't seen failing on the old code.
+Not run: the full tests, the gate, perf_check.
+
+**Tried and taken out: a shot counted on all it hits** (`runs/kept/beside/beside.patch`: the D-gun's line and each blast, on
+those beside the target, in a join's price). It was written for v1a171 f=29985, a join told to lose 163 (worth, energy
+converted), in which their Commander killed 1,220 metal. That price didn't move. It moved 2 of the 14 joins of v1a171 and
+v1a173: 220 to 816 where 43 metal of the joined died, and 341 to 659 where 498 did. None came nearer. The finding stands: most
+of the 1,220 were both labs and others beside the fight, which no join counts. That is what to price.
+
+**v1a172's page** ([v1a172](docs/spectator/v1a172.md)) adds to the section below: only the Commander duel was won (at the end our
+army was 0 against 704, extractors 1 against 4); 7 of 8 fighters died in ones and twos; two Possums were sent on to the place of
+a hunt that was over (f=10327, 350 metal); a rescue that was won had been told as lost (f=10800); the Commander still left a won
+fight at f=10365 and f=10605-10665. All open.
+
 ## 2026-12-27: v1a172 won at 6:32, and why no tank ever kept its distance
 
 **v1a172 (Hooked 1.1.1, 1v1, Armada v Cortex, code 3d5e7f0): won at 6:32**, the first of five on Hooked. A narrow one: killed/lost

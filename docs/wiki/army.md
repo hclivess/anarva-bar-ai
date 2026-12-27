@@ -595,6 +595,7 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
 
 - **Ends** when the hunter or raider is gone, the raider leaves sight and radar, or it is back on their side:
   `[ANV-HUNT] f= end #hunter on #raider <hunter dead|raider dead|raider gone from sight|raider lost|raider home>`
+  (`raider home` doesn't end a hunt on their Commander: `stays_prey`, v1a173; its re-weighing does)
   (army.rs:1291; rs054).
   What a raider would raze counts at the share raiders have razed of their told tours this game (`Razes::share`; v1a131: 857,608 told,
   18,868 metal razed).
