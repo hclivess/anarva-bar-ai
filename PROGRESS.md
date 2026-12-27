@@ -32,8 +32,22 @@ Not judged in a real game yet (paused by the owner). Not run: the full tests, `g
 - **Limits:** a replay doesn't move the builders to the new orders. What a tower or an extractor would have been worth had
   it stood through the repair is not in the repair's worth, before or now. More repairs weighed are more questions asked of the
   engine, not counted yet.
-- **Still open:** most who died under a repair order (52 of 79) had been given a build, not a repair, as their last logged
-  pick. Which part sends them to repair is not looked into.
+- **Checked: would a builder not sent have lived?** 12 of the 14 dead of the dropped repairs had 4 s or more to walk. 9 of the
+  32 dropped were under 4 s away (2 died): those builders stand in the same danger idle, and their mending is lost for
+  little. Open: charge a builder only the danger beyond that of staying where it is.
+- **The other 52 of the 79 who died under a repair order were not repairing.** The engine shows a builder helping a lab with
+  a repair order on the unit in its yard. 28 of the 52 targets could be named and all were moving units, no building; the other
+  24 are never seen in the record, as a unit that is not finished isn't. So most of them, if not all, were helping our labs:
+
+| lab helps, v1a164 and v1a165 (no Commanders) | orders | died | their metal |
+|---|---|---|---|
+| no foe within 900 at the order | 1,188 | 4 | 1,780 |
+| foe within 900, builder moved under 250 | 330 | 43 | 10,015 |
+| foe within 900, builder went further | 180 | 7 | 1,390 |
+
+- **Decided: the same charge is NOT put on lab helps.** 43 of the 54 dead stood where they already were, so refusing the help
+  leaves them idle in the same place, and the lab without them. What kills them is a base raided with nobody closing with the
+  raiders; the cure is its defence.
 - `tools/reclaim_close.py` closes repairs too and counts those sent with no danger told. Its new test fails on the old log form.
 
 ## 2026-12-27: a builder sent to a wreck is told its real chance of dying, and a dead one brings nothing in
