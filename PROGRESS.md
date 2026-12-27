@@ -28,6 +28,16 @@ still ordered its first missile tower at 11:31, after ten buildings bombed at 6:
   worth, while the plants go on drawing (team 0: twelve Blitzes and three Stouts, about 17,100 energy, 6:40-11:40); the
   Commander's tower ordered at 10:05 was dropped when a rescue took them 11 frames later, and not taken up again; and when
   the best place has no site the next one is not tried.
+- **The tower not taken up again, looked into.** At the pick after the rescue (f=18361) energy was decided short, and a
+  tower or radar is then dropped whatever it is worth when an energy building is on offer (`rider`, econ.rs `jobs`): the
+  Commander got a Solar priced at -14. The drop is not logged; that it was this rule is read from the code and the pick's
+  log, not seen in the game. Counted by replaying all four teams to 12:00 with the drop logged: 23 drops, the dropped job
+  worth more than the energy building in 2 (both Radar Towers, 39 against -52 and 214 against 179). Too rare to change
+  the energy order for; not changed. `e_decide` books each builder's draw in the round and is newer than this rule, so
+  the rule may be one decider too many: to be judged when energy is weighed by worth.
+- **A rescue's price assumes the job is taken up again** ("the job is resumed after, so it loses that time and no more"),
+  and it mostly is not: of 72 rescues that took a builder from a job (v1a185, 187, 188, 189 to 33:00) the next order was the
+  same job within 200 in 27, another in 45. Not fixed; whether the other job was the better one by then was not looked into.
 
 ## 2026-12-27: anti-air towers sized as a group; v1a188 lost at 33:42; a rescue's foes arrive as they come
 
