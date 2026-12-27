@@ -569,6 +569,7 @@ Every slow update (mod.rs:2024), for each member:
   target from beyond that, steps back along the line to its own range's edge when less fire of every enemy seen (each by
   its reach plus one look's walk) reaches it there, and the shot from there is clear. Weighed only in that case. Before,
   nothing stepped a unit back: it stood where the army's order left it, often inside a shorter gun's reach.
+  (The edge is the farthest place beyond the target's reach the shot clears from, not the full flat range: v1a171.)
   `[ANV-KITE] f= u= <name> at (x,z) #eid <name> dist= theirs= ours= fire=<here>-><there> -> (x,z)`. In memory on v1a12's
   tape (25 min, both teams): 218 steps, Warriors off Halberds (325 against 300), Fatboys off Arrows (700 against 575),
   each from 360-440 dps of their fire to none.

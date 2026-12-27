@@ -7421,6 +7421,14 @@ impl Brain {
                                 <= w.reach_at(y1 - y)
                     })
                 };
+            // the farthest distance from `e` on the line to this unit, from `from` in to `to`, its shot clears from
+            let fires_from = |e: &crate::world::Enemy, ed: &crate::defs::Def, from: f32, to: f32| {
+                let dist = e.pos.d2(&o.pos).max(f32::EPSILON);
+                farthest_clear(from, to, |r| {
+                    let (x, z) = (e.pos.x + (o.pos.x - e.pos.x) * r / dist, e.pos.z + (o.pos.z - e.pos.z) * r / dist);
+                    clear_from(e, ed, x, z, g.elevation(x, z) + d.radius)
+                })
+            };
             // those its guns can hurt within their flat range, nearest first (a stable sort: equals keep the order they
             // were met in, so the step picked below is the one the single pass picked)
             let mut near: Vec<(f32, &crate::world::Enemy, &crate::defs::Def)> = self
@@ -7527,20 +7535,7 @@ impl Brain {
                         continue;
                     }
                     // from its own reach in: no shot clears from beyond it, so nothing farther is traced
-                    let mut r = dist.min(self.defs.range_vs(d, ed));
-                    let mut at = None;
-                    while r > ed.radius {
-                        let k = r / dist.max(f32::EPSILON);
-                        let (x, z) = (
-                            e.pos.x + (o.pos.x - e.pos.x) * k,
-                            e.pos.z + (o.pos.z - e.pos.z) * k,
-                        );
-                        if clear_from(e, ed, x, z, g.elevation(x, z) + d.radius) {
-                            at = Some(r);
-                            break;
-                        }
-                        r -= 8.0;
-                    }
+                    let at = fires_from(e, ed, dist.min(self.defs.range_vs(d, ed)), ed.radius);
                     // - and only where the step pays: the metal it destroys a second there (its dps on the target, the
                     //   target's metal by its health) above the metal it loses a second to the fire it walks into (every
                     //   gun that reaches the place by the next look and not where it stands, its dps on the unit, the unit's
@@ -7626,22 +7621,30 @@ impl Brain {
             // next look (its reach and its walk in that time), whose own reach still covers the target from beyond that,
             // steps back along the line to its own edge when less of their fire reaches it there (every enemy seen,
             // not the target alone: a step back into another's reach is no gain). Weighed only in that case, so a unit out
-            // of reach, or outranged, or level costs nothing more
+            // of reach, or outranged, or level costs nothing more. Its own edge is the farthest place beyond their reach its
+            // shot clears from (`fires_from`): asked at its full flat range alone, a target whose body stands higher was
+            // just out of reach there, and on level ground no step was ever taken (v1a171: Decurions, reach 361, walked in
+            // to 180-290 of a commander, reach 300, D-gun 262, and died one by one; no `[ANV-KITE]` in four Hooked games).
+            // A hunting unit steps too: its foe stays in its reach, so the hunt goes on (v1a171 #8826, #29505)
             let mut kited = false;
             if let (None, Some(&(_, _, _, _, e, ed))) = (walking, best) {
                 let ours = self.defs.range_vs(d, ed);
                 let theirs = self.defs.range_vs(ed, d);
                 let closes = theirs + ed.speed * dt;
                 let dist = e.pos.d2(&o.pos);
-                if self.army.mode != "retreat"
-                    && !self.army.away(&u)
+                let edge = if self.army.mode != "retreat"
+                    && (!self.army.away(&u) || self.army.hunt.contains_key(&u))
                     && d.speed > 0.0
                     && self.defs.dps(ed, d) > 0.0
                     && dist <= closes
-                    && ours > closes
                 {
+                    fires_from(e, ed, ours, closes)
+                } else {
+                    None
+                };
+                if let Some(edge) = edge {
                     let (rx, rz) = (o.pos.x - e.pos.x, o.pos.z - e.pos.z);
-                    let k = ours / rx.hypot(rz).max(f32::EPSILON);
+                    let k = edge / rx.hypot(rz).max(f32::EPSILON);
                     let (x, z) = (e.pos.x + rx * k, e.pos.z + rz * k);
                     let to = Vec3 { x, y: g.elevation(x, z), z };
                     let fire_at = |p: &Vec3| -> f32 {
@@ -7655,7 +7658,7 @@ impl Brain {
                             .sum()
                     };
                     let (here, there) = (fire_at(&o.pos), fire_at(&to));
-                    if there < here && clear_from(e, ed, to.x, to.z, to.y + d.radius) {
+                    if there < here {
                         kited = true;
                         steps.push((
                             u,
@@ -9300,5 +9303,35 @@ mod chase_tests {
         assert!((t - 8.0).abs() < 0.01 && (lost - 50.0).abs() < 0.1, "{t} {lost}");
         let (t, lost) = fight(20.0, 30.0);
         assert!((t - 8.0).abs() < 0.01 && lost == 0.0, "{t} {lost}");
+    }
+}
+
+/// The farthest distance from a target, from `from` in and still beyond `to`, a shot is clear from (`clear`), a map square
+/// (8 elmos) at a time; none where no place in between has one.
+fn farthest_clear(from: f32, to: f32, clear: impl Fn(f32) -> bool) -> Option<f32> {
+    let mut r = from;
+    while r > to {
+        if clear(r) {
+            return Some(r);
+        }
+        r -= 8.0;
+    }
+    None
+}
+
+#[cfg(test)]
+mod farthest_clear_tests {
+    use super::farthest_clear;
+
+    /// A Decurion (reach 361) against a commander whose body stands 24 higher and who reaches 319 by the next look: at its
+    /// full range the shot falls short, a square nearer it holds (v1a171 f=14730, no step taken and the tank lost). And the
+    /// opposite: no step for a unit with no room beyond their reach, nor where a cliff hides the target all the way.
+    #[test]
+    fn a_step_back_ends_where_the_shot_still_clears() {
+        let reach = (361.0f32 * 361.0 - 24.0 * 24.0).sqrt();
+        assert!(reach < 361.0, "the full flat range is out of reach");
+        assert_eq!(farthest_clear(361.0, 319.0, |r| r <= reach), Some(353.0));
+        assert_eq!(farthest_clear(319.0, 319.0, |r| r <= reach), None);
+        assert_eq!(farthest_clear(361.0, 319.0, |_| false), None);
     }
 }

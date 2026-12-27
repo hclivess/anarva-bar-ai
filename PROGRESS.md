@@ -7,12 +7,34 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a172 won at 6:32, and why no tank ever kept its distance
+
+**v1a172 (Hooked 1.1.1, 1v1, Armada v Cortex, code 3d5e7f0): won at 6:32**, the first of five on Hooked. A narrow one: killed/lost
+1,430/2,870 metal, army 175 against 295 at 6:00. Their commander walked into our base, cleared six buildings and was shot dead by
+ours, which came out at 32% health. `finish=` acted 9 times from f=11055, where the ordinary check still refused the fight (3,776
+damage expected against 3,711 health). An older build (ad3e42e and the D-gun fix) on the same tape stands and fights from f=11385:
+the change brought the fight 11 s forward; that it decided the game is not shown.
+
+**No unit of ours kited a taller foe on level ground.** v1a171 lost six of eight Decurions (300 metal each) to their commander one at
+a time, though a Decurion reaches 361 at speed 45 and a commander 300 (D-gun 262) at 37.5. The step back to a unit's own edge was
+tested at exactly its full range. Reach is a sphere, and the commander's body stands about 20 higher, so the shot from there fell just
+short: refused in all 44 looks printed of v1a171, clear in all of them 5% nearer. Hence no `[ANV-KITE]` line in v1a167, 168, 170, 171
+or 172, against 47 and 260 in v1a166 and v1a165. Now the step goes to the farthest place beyond their reach the shot clears from
+(`fires_from`, the search the step into reach already used), and a hunting unit steps too.
+
+Replayed on the tapes: v1a171 0 to 152 `[ANV-KITE]` lines, v1a167 0 to 48, v1a172 0 to 22, v1a170 none. The tape's units don't move
+by the new orders, so what it saves only a real game shows. Limits: a gun that can't fire backwards is not told apart (few vehicles);
+scouts, raiders and escorts still don't step; the army's post on their commander's road is unchanged.
+
+Checked: the new test (the function is new, so not seen failing on the old code), the comment gate, the four replays. Not run: the
+full tests, `gate.py`, `perf_check`.
+
 ## 2026-12-27: v1a171, held to a walk that was never sent
 
 **v1a171 (Hooked 1.1.1, 1v1, Legion v Cortex): lost at 19:49**, killed/lost 2,255/10,167 metal, the longest of the four Hooked
 games. Page: [v1a171](docs/spectator/v1a171.md). By cost:
 1. Eight Decurions (2,400 metal) died to their Commander, most sent one at a time: the army's defend post near (1352,1009) lies on
-   its road, and `[ANV-AIM]` turns a tank on it with `threat=0`. The hunts refused that fight. **Open.**
+   its road, and `[ANV-AIM]` turns a tank on it with `threat=0`. The hunts refused that fight. **Cause found: no kiting, above.**
 2. The join at f=29985 forecast a loss of 163; that minute cost 1,910 with both labs. **Open.**
 3. Our Commander left our only lab's frame (71%) because of one Grunt it beat, f=32625 (`taken=720` of 3,700 hp). **Fixed below.**
 4. Income 2-4 until 6:00 against the winners' 7-11; 1-2 extractors all game; 3:02-7:52 on one Radar Tower. **Open.** No tower. **Open.**
