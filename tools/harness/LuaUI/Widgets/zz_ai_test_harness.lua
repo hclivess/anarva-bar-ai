@@ -38,6 +38,31 @@ local function lastCommander(unitID, unitTeam)
 	end
 	return true
 end
+-- the sides that still have a commander, but for the one that falls now; their teams; and whether one of ours is among them.
+-- An FFA is decided when one side is left or none of ours is: what the others then do among themselves is no game of ours
+-- (owner, 2026-12-27: "you will play 1v1 4v4 and FFA")
+local outWith, outPlace   -- the teams left when ours fell with more than one side standing, and the place that gives us
+local function standing(fallen)
+	local left, teams, ours = {}, {}, false
+	for _, ally in ipairs(Spring.GetAllyTeamList()) do
+		local alive = false
+		for _, team in ipairs(ally ~= fallen and Spring.GetTeamList(ally) or {}) do
+			for _, u in ipairs(Spring.GetTeamUnits(team) or {}) do
+				local d = UnitDefs[Spring.GetUnitDefID(u) or -1]
+				if d and d.customParams and d.customParams.iscommander and not Spring.GetUnitIsDead(u) then alive = true end
+			end
+		end
+		if alive then
+			left[#left + 1] = ally
+			for _, team in ipairs(Spring.GetTeamList(ally)) do
+				teams[#teams + 1] = team
+				local _, name = Spring.GetAIInfo(team)
+				if name and name:find("^Anarva") then ours = true end
+			end
+		end
+	end
+	return left, teams, ours
+end
 -- the observer's track (tools/watch.py; owner, 2026-12-26: "we need continuous high quality observation and fill gaps in
 -- it"): live_track.txt holds every finished unit that moves, by its id, each 2 s where it moved, was hurt or got another order,
 -- and every death with its place and killer. The 5 s snapshots have no ids: nobody could be followed, and who killed what
@@ -96,6 +121,13 @@ function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerD
 		end
 	end
 	if ud.customParams and ud.customParams.iscommander and lastCommander(unitID, unitTeam) then
+		local left, teams, ours = standing(select(6, Spring.GetTeamInfo(unitTeam, false)))
+		-- with more than one side left and ours among them an FFA plays on; the numbers must not stop at the first fall
+		if #left > 1 and ours then
+			Spring.Echo(string.format("[HARNESS] side_out f=%d team=%d left=%d", Spring.GetGameFrame(), unitTeam, #left))
+			return
+		end
+		if #left > 1 then outWith, outPlace = teams, #left + 1 end
 		logAll("decided")
 		Spring.Echo(string.format("[HARNESS] side_fell f=%d team=%d", Spring.GetGameFrame(), unitTeam))
 		decided = true
@@ -663,6 +695,14 @@ function widget:GameFrame(n)
 	if n % 30 == 0 and VFS.FileExists("LuaUI/STOP", VFS.RAW) then
 		logAll("final")
 		Spring.Echo("[HARNESS] RESULT stopped")
+		Spring.SendCommands("quitforce")
+	end
+	-- ours fell in an FFA that the others would play on: the result is told here, `winners` being those still standing
+	if outWith and n % 30 == 0 then
+		logAll("final")
+		if #track > 0 then writeTrack(n) end
+		Spring.Echo(string.format("[HARNESS] place %d of %d", outPlace, #Spring.GetAllyTeamList() - 1))
+		Spring.Echo("[HARNESS] RESULT winners=" .. table.concat(outWith, ","))
 		Spring.SendCommands("quitforce")
 	end
 	-- 0: no cap, the game ends when a side is dead (owner, 2026-12-01: "full length from now on")

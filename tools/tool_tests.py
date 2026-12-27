@@ -493,13 +493,50 @@ class LegionIsPlayed(unittest.TestCase):
         import run_match
         # the start script's own text, not the helper alone: the option must stand in its [modoptions]
         src = inspect.getsource(run_match)
-        self.assertIn("{legion_option(args.side0, args.side1)}", src[src.index("[modoptions]"):src.index("ishost=1")])
+        self.assertIn('{legion_option(args.side0, *args.side1.split(","))}', src[src.index("[modoptions]"):src.index("ishost=1")])
         return run_match.legion_option(side0, side1)
 
     def test_the_option_is_set_for_legion_alone(self):
         self.assertIn("experimentallegionfaction=1;", self.script("Legion", "Cortex"))
         self.assertIn("experimentallegionfaction=1;", self.script("Armada", "Legion"))
         self.assertEqual(self.script("Cortex", "Armada"), "")
+
+
+class FreeForAll(unittest.TestCase):
+    """`run_match.make_script`: an FFA gives every player a side and a start of its own; a team game keeps its two sides"""
+
+    def script(self, ffa, n0, n1, starts=((100, 200), (300, 400), (500, 600)), side1="Cortex,Legion"):
+        import argparse
+        import re
+        import run_match
+        args = argparse.Namespace(ffa=ffa, n0=n0, n1=n1, ai0="Anarva:anarva", ai1="BARb:hard_aggressive", side0="Armada",
+                                  side1=side1, map="none", boxes="0,0.2,0,1;0.8,1,0,1", startpostype=2)
+        real, run_match.map_starts = run_match.map_starts, lambda _: list(starts)
+        try:
+            text = run_match.make_script(args)
+        finally:
+            run_match.map_starts = real
+        self.assertEqual(text.count("{"), text.count("}"))
+        teams = re.findall(r"\[team(\d+)\]\n\{\nallyteam=(\d+);\nteamleader=0;\nside=(\w+);\nhandicap=0;\n(?:startposx=(\d+);startposz=(\d+);\n)?\}", text)
+        return text, teams
+
+    def test_each_player_is_a_side_at_its_own_start(self):
+        text, teams = self.script(True, 1, 2)
+        self.assertEqual(teams, [("0", "0", "Armada", "100", "200"), ("1", "1", "Cortex", "300", "400"), ("2", "2", "Legion", "500", "600")])
+        self.assertEqual(text.count("[allyteam"), 3)
+        self.assertIn("startpostype=3;", text)
+        self.assertIn("experimentallegionfaction=1;", text)
+
+    def test_more_players_than_starts_is_refused(self):
+        with self.assertRaises(SystemExit):
+            self.script(True, 1, 3)
+
+    def test_a_team_game_keeps_two_sides(self):
+        text, teams = self.script(False, 2, 2, side1="Cortex")
+        self.assertEqual([t[1] for t in teams], ["0", "0", "1", "1"])
+        self.assertEqual({t[3] for t in teams}, {""})
+        self.assertEqual(text.count("startrectleft"), 2)
+        self.assertIn("startpostype=2;", text)
 
 
 class GameEnd(unittest.TestCase):

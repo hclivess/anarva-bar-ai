@@ -23,7 +23,7 @@ def legion_option(*sides):
     return "experimentallegionfaction=1;\n" if any(s.lower() == "legion" for s in sides) else ""
 
 
-def ai_block(idx, spec, ally=None, side="Random"):
+def ai_block(idx, spec, ally=None, side="Random", start=None):
     short, profile = spec.split(":")
     opts = f"profile={profile};"
     if short == "BARb":
@@ -47,7 +47,7 @@ allyteam={idx if ally is None else ally};
 teamleader=0;
 side={side};
 handicap=0;
-}}
+{"" if start is None else f"startposx={start[0]};startposz={start[1]};" + chr(10)}}}
 """
 
 
@@ -108,14 +108,42 @@ def any_core(cpus):
     return "SetCoreAffinity = %d\n" % ((1 << min(cpus, 32)) - 1)
 
 
-def make_script(args):
+def map_starts(map_name, maps=None):
+    """The start places the map's maker set, in their order ((x, z) each), from its own mapinfo.lua: where the players of an
+    FFA stand. Read with Windows' tar, which opens both kinds of map archive; empty when the map isn't installed"""
+    maps = maps or os.path.join(BAR_DATA, "maps")
+    stem = os.path.join(maps, map_name.lower().replace(" ", "_"))
+    for path in (stem + ".sd7", stem + ".sdz"):
+        if os.path.exists(path):
+            tar = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe")
+            out = subprocess.run([tar, "-xOf", path, "mapinfo.lua"], capture_output=True).stdout.decode("utf-8", "replace")
+            out = re.sub(r"--[^\n]*", "", out)
+            return [(float(x), float(z)) for x, z in
+                    re.findall(r"startPos\s*=\s*\{\s*x\s*=\s*([\d.]+)\s*,\s*z\s*=\s*([\d.]+)", out)]
+    return []
+
+
+def ffa_sides(args, starts):
+    """(the script's ally teams, its players) of a free-for-all: every player is a side of its own at one of the map's own
+    start places, so all of them know where the others stand, as players do there. `--side1 Cortex,Legion` gives the
+    opponents their factions in turn (owner, 2026-12-27: "you will play 1v1 4v4 and FFA")"""
+    if args.n0 != 1 or args.n1 < 2:
+        raise SystemExit("an FFA is one of ours (--n0 1) against two or more (--n1 2)")
+    if len(starts) < 1 + args.n1:
+        raise SystemExit(f"{args.map} has {len(starts)} start places, {1 + args.n1} players need one each")
+    theirs = args.side1.split(",")
+    players = [ai_block(0, args.ai0, 0, args.side0, starts[0])]
+    players += [ai_block(1 + k, args.ai1, 1 + k, theirs[k % len(theirs)], starts[1 + k]) for k in range(args.n1)]
+    return "".join(f"[allyteam{k}]\n{{\nnumallies=0;\n}}\n" for k in range(1 + args.n1)), "".join(players)
+
+
+def two_sides(args):
+    """(the script's ally teams, its players) of a game of two sides, each in its start box"""
     # given (`--boxes l,r,t,b;l,r,t,b`), else the players' own on this map, else two corners
     given = [tuple(b.split(",")) for b in args.boxes.split(";")] if args.boxes else None
     boxes = given or replay_boxes(args.map, args.n0, args.n1) or (("0", "0.25", "0", "0.25"), ("0.75", "1", "0.75", "1"))
     b0, b1 = boxes
-    return f"""[game]
-{{
-[allyteam0]
+    return f"""[allyteam0]
 {{
 startrectleft={b0[0]}; startrectright={b0[1]}; startrecttop={b0[2]}; startrectbottom={b0[3]}; numallies=0;
 }}
@@ -123,9 +151,15 @@ startrectleft={b0[0]}; startrectright={b0[1]}; startrecttop={b0[2]}; startrectbo
 {{
 startrectleft={b1[0]}; startrectright={b1[1]}; startrecttop={b1[2]}; startrectbottom={b1[3]}; numallies=0;
 }}
-{"".join(ai_block(k, args.ai0, 0, side=args.side0) for k in range(args.n0))}
-{"".join(ai_block(args.n0 + k, args.ai1, 1, side=args.side1) for k in range(args.n1))}
-[player0]
+""", "".join(ai_block(k, args.ai0, 0, side=args.side0) for k in range(args.n0)) + "".join(ai_block(args.n0 + k, args.ai1, 1, side=args.side1) for k in range(args.n1))
+
+
+def make_script(args):
+    """The start script of the game the arguments ask for"""
+    sides, players = ffa_sides(args, map_starts(args.map)) if args.ffa else two_sides(args)
+    return f"""[game]
+{{
+{sides}{players}[player0]
 {{
 name=Observer;
 spectator=1;
@@ -135,13 +169,13 @@ team=0;
 {{
 deathmode=com;
 draft_mode=disabled;
-{legion_option(args.side0, args.side1)}}}
+{legion_option(args.side0, *args.side1.split(","))}}}
 ishost=1;
 hostip=127.0.0.1;
 hostport=0;
 numplayers=1;
 numusers={1 + args.n0 + args.n1};
-startpostype={args.startpostype};
+startpostype={3 if args.ffa else args.startpostype};
 gametype={GAME};
 mapname={args.map};
 myplayername=Observer;
@@ -205,6 +239,7 @@ def main():
     ap.add_argument("--n0", type=int, default=1, help="number of ai0 copies (all allied, teams 0..n0-1)")
     ap.add_argument("--n1", type=int, default=1, help="number of ai1 copies (all allied, teams n0..)")
     ap.add_argument("--boxes", default="", help="start boxes as fractions 'left,right,top,bottom;...' for ally teams 0 and 1 (only for a map and team sizes no player game in ref/lib has)")
+    ap.add_argument("--ffa", action="store_true", help="free-for-all: each of the --n1 opponents is a side of its own, at the map's own start places")
     ap.add_argument("--tape-teams", default="", help="teams that record a decision tape, e.g. 0,8 (empty: every Anarva)")
     ap.add_argument("--minutes", type=float, default=20.0, help="wall-clock limit (0: none)")
     ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap (harness widget; 0: none, the game ends when a side is dead)")

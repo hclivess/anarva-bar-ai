@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: free-for-all games can be played, and the install check found us without an army
+
+**FFA** (owner: "you will play 1v1 4v4 and FFA"). `--ffa` in `run_match.py`, `batch.py` and `swing.py` gives every player a side of
+its own at the map's own start places; the harness no longer takes the first Commander's death for the end while ours and
+another side stand. Tests: `FreeForAll` in `tool_tests.py` (each player its own side and start; more players than places refused; a team
+game keeps its two sides). The harness widget's part has no test, there is no Lua here to run it: the first FFA game is its check.
+The Brain is unchanged. It takes every placed enemy start as one of their bases, but holds one `enemy_home` (the lowest
+team's, not the nearest) and counts all the others as one enemy. No FFA replay is in the database, so there are no winners to compare with.
+
+**The install check of c9247fa failed one of ten:** `army ARMY=0` (Hooked's first run was held back by it). Six minutes on its map, Armada
+v Cortex: our fighters 135 metal against 1,014, lost 638 for 50 killed. The code before the chase fix (fd5d328) replayed on the same tape
+gives no army order either, so that fix is not the cause. The Vehicle Plant's list: first fighter ordered at 2:43, and eight of its first
+eleven picks were constructors (a pick can be made again before it is built). At 3:57 a constructor was put at `v=15.3` with `raid=981`, while theirs were forecast at 7 Grunts. Open. The check stays as it is.
+
 ## 2026-12-27: a chased foe leads us under its towers, and a standing radar dot doesn't walk (Hooked, v1a167 lost)
 
 v1a167 (Hooked 1v1, Armada against Cortex, BARb hard_aggressive) was lost at 12:45. Owner: "this was horrid" / "you built

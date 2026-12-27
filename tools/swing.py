@@ -141,6 +141,7 @@ def main():
     ap.add_argument("--opp", default="BARb:hard_aggressive", help="Anarva:anarva for self-play (phase 2)")
     ap.add_argument("--n1", type=int, default=1, help="opponents on the other side (1vN lane)")
     ap.add_argument("--n0", type=int, default=1, help="players on our side, team 0 first (8v8: --n0 8 --n1 8)")
+    ap.add_argument("--ffa", action="store_true", help="free-for-all: every one of the --n1 opponents is a side of its own, at the map's own start places")
     ap.add_argument("--boxes", default="", help="start boxes 'l,r,t,b;l,r,t,b' for maps with no 1v1 replay")
     ap.add_argument("--tape-teams", default="", help="teams that record a decision tape (all when empty)")
     ap.add_argument("--stop", action="store_true",
@@ -167,7 +168,7 @@ def main():
     win = players(a.map)
     cmd = [sys.executable, "tools/batch.py", a.out, "--games", "1", "--par", "1", "--me", "Anarva:anarva", "--opp", a.opp, "--n1", str(a.n1),
            "--n0", str(a.n0), "--boxes", a.boxes, "--tape-teams", a.tape_teams,
-           "--side0", a.side0, "--side1", a.side1, "--maps", a.map, "--game-minutes", str(a.minutes), "--minutes", str(a.minutes + 15 if a.minutes > 0 else 0)]
+           "--side0", a.side0, "--side1", a.side1, "--maps", a.map, "--game-minutes", str(a.minutes), "--minutes", str(a.minutes + 15 if a.minutes > 0 else 0)] + (["--ffa"] if a.ffa else [])
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     log = os.path.join(a.out, "g00", "infolog.txt")
     seen = 0
@@ -290,6 +291,9 @@ def main():
             else:
                 won = [int(x) for x in res.group(1).split(",") if x]
                 verdict = "WIN" if 0 in won else ("DRAW" if not won else "LOSS")
+                out_of = re.search(r"\[HARNESS\] place (\d+ of \d+)", txt)  # an FFA ends for us when we fall: `winners` are then those still standing
+                if out_of:
+                    verdict += f", place {out_of.group(1)}"
                 print(f"RESULT: {verdict}{when} (winners={res.group(1) or '-'}); {fell}")
                 if verdict == "WIN":
                     # a won game's code is tagged, and the tag pushed: the way back to it

@@ -21,6 +21,11 @@ team sizes: the most frequent pair over every replay in `ref/lib/*` (any format)
 `runs/boxes.json` (Supreme Isthmus 8v8: (0-0.565, 0.365-1) against (0.435-1, 0-0.635), 59 of its 73 sixteen-player games).
 `--boxes 'l,r,t,b;l,r,t,b'` gives them by hand, only for a map and sizes no player game has. And `--tape-teams 0,8` so only those teams record a decision tape (`ANV_TAPE_TEAMS`;
 sixteen tapes would hold the disk and the frame). `batch.py` and `swing.py` take the same three.
+Free-for-all: `--ffa --n1 3 --side1 Cortex,Legion,Armada` (`run_match`, `batch`, `swing`; owner, 2026-12-27: "you will play 1v1 4v4 and FFA").
+Every player is an ally team of its own at one of the start places in the map's own `mapinfo.lua`, given in the script
+(`startpostype=3`), so all of them know where the others start. More players than places is refused. The game is ours until our
+Commander falls or one side is left; if we fall first the harness ends it there and says our place (`[HARNESS] place 3 of 4`).
+Not covered yet: the page and the closing tools show all the others together as "them", and there is no FFA replay to compare with.
 A hang is caught here: a tape that stops growing for 120 s (`HANG_S`) while the game runs is a game stuck in the AI's
 update. The engine waits on the AI, so the harness can't read STOP; run_match kills the game and writes `HUNG` beside it
 with the last update on the tape and what the game was stuck in (`hung_in`): the AI's update, or LuaUI out of memory, which

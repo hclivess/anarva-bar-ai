@@ -110,7 +110,7 @@ def run_one(args, i):
         ai.reverse()
     subprocess.run([sys.executable, "-I", os.path.join(HERE, "run_match.py"), out, "--ai0", ai[0], "--ai1", ai[1],
                     "--map", m, "--minutes", str(args.minutes), "--game-minutes", str(args.game_minutes), "--n1", str(args.n1 if tac_team == 0 else 1), "--n0", str(args.n0),
-                    "--boxes", args.boxes, "--tape-teams", args.tape_teams, "--startpostype", str(spt), "--side0", args.side0, "--side1", args.side1], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    "--boxes", args.boxes, "--tape-teams", args.tape_teams, "--startpostype", str(spt), "--side0", args.side0, "--side1", args.side1] + (["--ffa"] if args.ffa else []), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     r = parse(out, tac_team, args.n1)
     r.update({"game": i, "map": m, "tac_team": tac_team, "start": "choose" if spt == 2 else "fixed"})
     t = r.get("teams", {})
@@ -131,6 +131,7 @@ def main():
     ap.add_argument("--opp", default="BARb:hard_aggressive")
     ap.add_argument("--n1", type=int, default=1, help="opponents (allied); >1 keeps Anarva on team 0")
     ap.add_argument("--n0", type=int, default=1, help="players on Anarva's side (allied, teams 0..n0-1); >1 keeps Anarva on team 0")
+    ap.add_argument("--ffa", action="store_true", help="free-for-all: every opponent is a side of its own (run_match.py)")
     ap.add_argument("--boxes", default="", help="start boxes 'l,r,t,b;l,r,t,b' (run_match.py)")
     ap.add_argument("--tape-teams", default="", help="teams that record a decision tape, e.g. '0,8' (all when empty)")
     ap.add_argument("--maps", default=None)
