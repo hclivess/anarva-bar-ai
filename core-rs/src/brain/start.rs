@@ -1400,10 +1400,8 @@ pub(super) fn walk_len_read(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, 
 /// The walk's length for move type `pt` from `from` to within `goal` of `to`, read off the ground model's field to
 /// `to` (`walk_field`), never shorter than the straight line; `None` when the field has no way
 fn walk_len_in(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal: f32) -> Option<f32> {
-    let (co, f) = walk_field(b, g, pt, to)?;
-    let (w, h) = (ground_of(b, g).w, ground_of(b, g).h);
-    let straight = from.d2(&to);
-    co.length(w, h, &f, from, to).map(|l| (l - goal).max(straight))
+    let l = walk_len_on(b, ground_of(b, g), pt, from, to)?;
+    Some((l - goal).max(from.d2(&to)))
 }
 
 /// The walk's course from `from` to within `goal` of `to` for move type `pt`, over the same pieces and field as its
@@ -1415,10 +1413,14 @@ pub(super) fn walk_way(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, goal:
     if !ground_of(b, g).knows(pt) {
         return None;
     }
-    let (co, f) = walk_field(b, g, pt, to)?;
+    let (co, f, end) = walk_field_to(b, ground_of(b, g), pt, from, to)?;
     let (w, h) = (ground_of(b, g).w, ground_of(b, g).h);
     let t_way = std::time::Instant::now();
-    let r = super::ground::cut_at(co.route(w, h, &f, from, to)?, to, goal);
+    let mut r = co.route(w, h, &f, from, end)?;
+    if end.d2(&to) > 0.0 {
+        r.push(to);
+    }
+    let r = super::ground::cut_at(r, to, goal);
     spent(b, "walk_way", t_way);
     Some(r)
 }
@@ -1431,10 +1433,10 @@ pub(super) fn walk_way_back(b: &Brain, g: &Game, pt: i32, from: Vec3, to: Vec3, 
     if !ground_of(b, g).knows(pt) {
         return None;
     }
-    let (co, f) = walk_field(b, g, pt, from)?;
+    let (co, f, end) = walk_field_to(b, ground_of(b, g), pt, to, from)?;
     let (w, h) = (ground_of(b, g).w, ground_of(b, g).h);
     let t_way = std::time::Instant::now();
-    let mut r = co.route(w, h, &f, to, from)?;
+    let mut r = co.route(w, h, &f, to, end)?;
     r.reverse();
     // it begins where the walker stands, as the course from `from` does
     if let Some(p) = r.first_mut() {
@@ -1728,8 +1730,30 @@ pub(super) fn walk_len_to(b: &Brain, pt: i32, from: Vec3, to: Vec3) -> Option<Op
     if !ground.knows(pt) {
         return None;
     }
-    let Some((co, f)) = walk_field_on(b, ground, pt, to) else { return Some(None) };
-    Some(co.length(ground.w, ground.h, &f, from, to).map(|l| l.max(from.d2(&to))))
+    Some(walk_len_on(b, ground, pt, from, to))
+}
+
+/// The walk's length over the field to `to`, never shorter than the straight line; the last of it, where `to` is on
+/// ground cut off from the walker's, straight from the nearest ground it gets to (`walk_field_to`). `None`: no way
+fn walk_len_on(b: &Brain, ground: &super::ground::Ground, pt: i32, from: Vec3, to: Vec3) -> Option<f32> {
+    let (co, f, end) = walk_field_to(b, ground, pt, from, to)?;
+    co.length(ground.w, ground.h, &f, from, end).map(|l| (l + end.d2(&to)).max(from.d2(&to)))
+}
+
+/// The field a walk between `other` and `root` is read off, and the end it is made at: `root`, or where the ground
+/// joining the two stops short of it (`Coarse::foot`: a building site on a ledge in a cliff)
+fn walk_field_to(
+    b: &Brain,
+    ground: &super::ground::Ground,
+    pt: i32,
+    other: Vec3,
+    root: Vec3,
+) -> Option<(std::rc::Rc<super::ground::Coarse>, std::rc::Rc<(Vec<u32>, Vec<f32>)>, Vec3)> {
+    let (co, f) = walk_field_on(b, ground, pt, root)?;
+    match co.foot(ground.w, ground.h, &f, other, root) {
+        Some(end) => walk_field_on(b, ground, pt, end).map(|(co, f)| (co, f, end)),
+        None => Some((co, f, root)),
+    }
 }
 
 /// The ground in pieces for move type `pt`; `None` where the ground is not read yet or doesn't know the move type

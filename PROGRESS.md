@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: a site on a ledge in a cliff is walked to round the cliff
+
+v1a197 (Angel Crossing 4v4, Legion v Armada, lost at 22:49), T2's opening: at 0:13 the Commander left its base for a Tidal Generator at
+(5304,2088), told as a 10 s walk; it took about 64 s, and its first extractor came at 2:40, the other seats' at 0:15. The site is on a small ledge
+the slopes cut off. `Coarse::entry` puts a walker on the nearest ground that leads to the walk's end: here the ledge itself, over the cliff,
+so the walk read as the straight 522 elmos.
+
+Now a walk whose ends no ground joins is measured on the larger of the two grounds, the end on the smaller one moved to the nearest place on
+the larger (`Coarse::foot`, `start::walk_field_to`): lengths and courses alike.
+
+| walk asked | before | now | true |
+|---|---|---|---|
+| Commander (5292,2610) to (5304,2088) | 522 elmos, 10 s | 2,231, 56 s | about 64 s |
+
+- Tests: `a_ledge_in_a_cliff_is_walked_to_round_the_cliff` (fails without the rule: 560 told for a straight 560) and the opposite,
+  `a_ledge_beside_our_ground_is_a_short_walk` (from the ledge's own side, and starting on the ledge). 37 ground and start tests pass.
+- v1a197 replayed: at 0:13 T2's Commander takes a Wind Turbine 68 elmos away. All eight seats of v1a196 and v1a197 replayed to 10:00 without an error.
+- Not run: the full tests, `gate.py`, `perf_check`. Not counted: how many other walks this changes.
+- Still wrong: the pieces read some walks near a cliff too long (484 for 210 on the fine ground at (5304,2400)); the fine model's own
+  `Ground::length` still puts the walker on the ledge (nothing of this fix reads it).
+
+**v1a197's spectator, in short** ([report](docs/spectator/v1a197.md)): 74,300 metal lost, 24,400 killed.
+
+- Four bases were razed one after another (about 32,000 metal) while an ally's army stood 1,600 to 2,400 elmos away. The choice to help an ally's base
+  acted, and relieved none: it moves only the army's body (5 of T3's 27 fighters), the rest stand at their own team's posts, and the chosen place
+  changes every 10 to 30 s.
+- All four Commanders died (10,800). T3's was sent to the same extractor five times in 28 s under a Sentry's fire.
+- Constructors 8,630; 8 of the 18 dead by 10:00 were Construction Aircraft.
+- Next: posts under the one plan, and a chosen place held until it is reached or shown wrong.
+
 ## 2026-12-27: Construction Aircraft: 71 of 86 dead by 15:00; three ways to tell it sooner, none kept
 
 v1a190, 192, 194, 195, 196 and 197 (Angel Crossing 4v4): we made 86 Construction Aircraft to 15:00 and lost 71 (v1a197: 24 of 28,

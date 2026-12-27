@@ -964,6 +964,9 @@ pub struct Coarse {
     /// part (across water, a cliff band) rang outward for every place (rs277 replayed: 749,327 of 1,853,883 walks,
     /// `start_len` 179 s). Bounded by the squares walked from and the parts walked to
     near: std::cell::RefCell<crate::det::HashMap<((isize, isize), u32), Option<(u32, f32, isize)>>>,
+    /// each walk's end on ground cut off from the walker's, by the walker's part: the place `foot` found. Kept and
+    /// bounded as `near`
+    feet: std::cell::RefCell<crate::det::HashMap<((isize, isize), u32), Option<Vec3>>>,
 }
 
 impl std::ops::Deref for Coarse {
@@ -1010,7 +1013,7 @@ impl Ground {
             key = fold(key, c.iter().enumerate().fold(0u64, |a, (j, &b)| a | (b as u64) << j));
         }
         if let Some(core) = SHARED.with(|s| s.borrow().get(&key).and_then(|w| w.upgrade())) {
-            return Some(Coarse { core, near: Default::default() });
+            return Some(Coarse { core, near: Default::default(), feet: Default::default() });
         }
         // a step between two squares the mover stands on, diagonals only past two standing corners (as `make`)
         let step = |x: isize, z: isize, dx: isize, dz: isize| -> Option<usize> {
@@ -1184,7 +1187,7 @@ impl Ground {
             s.retain(|_, w| w.strong_count() > 0);
             s.insert(key, std::rc::Rc::downgrade(&core));
         });
-        Some(Coarse { core, near: Default::default() })
+        Some(Coarse { core, near: Default::default(), feet: Default::default() })
     }
 }
 
@@ -1802,6 +1805,42 @@ impl Coarse {
         self.parts_by(w, h, to, reach).contains(&self.part[q as usize])
     }
 
+    /// Where a walk between `other` and the field's end `root` ends instead, when no ground joins the two: the nearest
+    /// place to `root` on the ground `other` is on, if that is the larger of the two grounds; `None` where `root` holds.
+    /// The walk is on the larger one: the smaller is a ledge the slopes cut off, worked at from beside it. `entry` puts
+    /// the walker on ground that leads to the end, so a walk to a ledge began on the ledge, over the cliff: v1a197, 0:13,
+    /// T2's Commander chose a Tidal Generator at (5304,2088) for a walk told as 10 s, and it took about 64
+    pub fn foot(&self, w: usize, h: usize, f: &(Vec<u32>, Vec<f32>), other: Vec3, root: Vec3) -> Option<Vec3> {
+        let (x, z) = self.sq(w, h, other);
+        let q = self.piece[z as usize * w + x as usize];
+        let q = if q != u32::MAX { q } else { self.snap(w, h, other, &|_| true)?.0 };
+        let c = self.part[q as usize];
+        let size = |c: u32| self.part_sq.get(&c).map_or(0, |s| s.0.len());
+        let own = size(c);
+        if f.0.iter().any(|&r| self.part[r as usize] == c || size(self.part[r as usize]) >= own) {
+            return None;
+        }
+        let at = self.sq(w, h, root);
+        *self.feet.borrow_mut().entry((at, c)).or_insert_with(|| {
+            let (_, _, r) = self.snap_part(w, h, root, c)?;
+            // the nearest square of that ring, as `snap_part` found it
+            let mut best: Option<(isize, isize, isize)> = None;
+            for k in -r..=r {
+                for (x, z) in [(at.0 + k, at.1 - r), (at.0 + k, at.1 + r), (at.0 - r, at.1 + k), (at.0 + r, at.1 + k)] {
+                    if x < 0 || z < 0 || x >= w as isize || z >= h as isize {
+                        continue;
+                    }
+                    let q = self.piece[z as usize * w + x as usize];
+                    let s = (x - at.0).pow(2) + (z - at.1).pow(2);
+                    if q != u32::MAX && self.part[q as usize] == c && best.is_none_or(|b| s < b.0) {
+                        best = Some((s, x, z));
+                    }
+                }
+            }
+            best.map(|(_, x, z)| Vec3::new((x as f32 + 0.5) * SQ, root.y, (z as f32 + 0.5) * SQ))
+        })
+    }
+
     /// Where a walk from `from` joins the field: the nearest piece that leads there and the step to it
     fn entry(&self, w: usize, h: usize, f: &(Vec<u32>, Vec<f32>), from: Vec3) -> Option<(u32, f32)> {
         let mut parts: Vec<u32> = f.0.iter().map(|&q| self.part[q as usize]).collect();
@@ -1886,7 +1925,7 @@ mod ring_tests {
             part_sq: Default::default(),
             spot_fields: Default::default(),
         };
-        let co = Coarse { core: std::rc::Rc::new(core), near: Default::default() };
+        let co = Coarse { core: std::rc::Rc::new(core), near: Default::default(), feet: Default::default() };
         let at = |x: usize, z: usize| Vec3::new((x as f32 + 0.5) * SQ, 0.0, (z as f32 + 0.5) * SQ);
         assert_eq!(co.rings_from(w, h, 39, 0).start, 20);
         assert_eq!(co.rings_from(w, h, 4, 3).start, 0);
@@ -1975,6 +2014,45 @@ mod walk_tests {
                 let way = legs(&c.route(g.w, g.h, &f, from, to).expect("a course"));
                 assert!((way - l).abs() < 0.5, "the course is {way} long, the walk {l}");
             }
+        }
+    }
+
+    /// The walk's length from `from` to `to` as the Brain measures it (`start::walk_field_to`): its end moved to `foot`
+    /// where no ground joins the two
+    fn walked(g: &Ground, c: &Coarse, from: Vec3, to: Vec3) -> f32 {
+        let f = c.field(g.w, g.h, to).expect("a field");
+        match c.foot(g.w, g.h, &f, from, to) {
+            Some(e) => c.length(g.w, g.h, &c.field(g.w, g.h, e).expect("a field"), from, e).expect("a way") + e.d2(&to),
+            None => c.length(g.w, g.h, &f, from, to).expect("a way"),
+        }
+    }
+
+    /// A long cliff (z 80..=100, x up to 160) with a ledge 5 squares wide in it, 3 squares from its far edge
+    fn ledge(x: usize, z: usize) -> bool {
+        x <= 160 && (80..=100).contains(&z) && !((50..=54).contains(&x) && (93..=97).contains(&z))
+    }
+
+    // A place on a ledge in a cliff is walked to round the cliff. The failure it holds off (v1a197, 0:13): the walker was
+    // put on the ledge, over the cliff, and the way round read as the straight line
+    #[test]
+    fn a_ledge_in_a_cliff_is_walked_to_round_the_cliff() {
+        let (g, c) = land(&ledge);
+        let to = Vec3::new(52.5 * SQ, 0.0, 95.5 * SQ);
+        let from = Vec3::new(52.5 * SQ, 0.0, 60.5 * SQ);
+        let l = walked(&g, &c, from, to);
+        assert!(l > 5.0 * from.d2(&to), "{l} elmos, {} straight", from.d2(&to));
+    }
+
+    // The opposite cases: from the ledge's own side it is a short walk, and a walk that starts on the ledge goes on from
+    // the ground beside it
+    #[test]
+    fn a_ledge_beside_our_ground_is_a_short_walk() {
+        let (g, c) = land(&ledge);
+        let on = Vec3::new(52.5 * SQ, 0.0, 95.5 * SQ);
+        let beside = Vec3::new(52.5 * SQ, 0.0, 125.5 * SQ);
+        for (a, b) in [(beside, on), (on, beside)] {
+            let l = walked(&g, &c, a, b);
+            assert!(l < 1.5 * a.d2(&b), "{l} elmos, {} straight", a.d2(&b));
         }
     }
 

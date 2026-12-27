@@ -262,7 +262,12 @@ fn main() {
             let v = |i: usize| p[i].parse::<f32>().unwrap();
             let (from, to) = (Vec3::new(v(1), 0.0, v(2)), Vec3::new(v(3), 0.0, v(4)));
             let c = co.entry(d.path_type).or_insert_with(|| ground.coarse(d.path_type, 2 * SkirmishAI::brain::ground::BLOCK));
-            let pieces = c.as_ref().and_then(|c| c.field(w, h, to).and_then(|f| c.length(w, h, &f, from, to)));
+            let pieces = c.as_ref().and_then(|c| {
+                // (as `start::walk_len_on` reads it: a site on a ledge walked to from beside it)
+                let f = c.field(w, h, to)?;
+                let Some(end) = c.foot(w, h, &f, from, to) else { return c.length(w, h, &f, from, to) };
+                c.length(w, h, &c.field(w, h, end)?, from, end).map(|l| l + end.d2(&to))
+            });
             let fine = ground.length(d.path_type, from, to, 0.0, n as i32);
             println!("{} {:.1} {:.1} {:.0} {:.1} {:.1}", n, pieces.unwrap_or(-1.0), fine.unwrap_or(-1.0), d.build_distance, d.speed, d.turn_rate);
         }

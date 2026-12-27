@@ -152,6 +152,10 @@ stockpiles, the D-gun, idle engagement by move state (an idle unit chases a targ
   tape, 2026-12-07); the engine's two-update make (`CUnit::UpdateResources`) is modelled since vs112, the activation's
   delay before an extractor extracts is not.
 
+A walk whose two ends no ground joins (a building site on a ledge in a cliff) is measured on the larger of the two grounds: the end on the
+smaller one is moved to the nearest place on the larger, the last bit is the straight line (`Coarse::foot`, `start::walk_field_to`; v1a197:
+a Tidal Generator on a ledge told as 10 s, walked in about 64).
+
 ## Engine parity: our models against the engine's C++
 
 Each model of an engine rule is compiled against the engine function it copies: `tools/parity.py` cuts the function
