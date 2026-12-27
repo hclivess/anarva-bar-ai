@@ -1955,5 +1955,23 @@ class Watch(unittest.TestCase):
         self.assertTrue(watch.check(good.replace("Why:", "", 1)))
 
 
+class CommanderTripTruth(unittest.TestCase):
+    """v1a167-170 had no deep capture, so the commander's risk could not be closed on them at all"""
+
+    DEFS = {"corcom": (3700, 300, 37, 2700), "armpw": (370, 60, 80, 54), "armck": (700, 0, 36, 110)}
+
+    def test_the_recorder_is_the_truth_of_a_real_game(self):
+        rows = ["F\t60\n", "U\t7\t0\tcorcom\t100\t200\t3700\t0\t0\n", "U\t9\t1\tarmpw\t150\t200\t370\t0\t0\n",
+                "U\t8\t0\tarmpw\t120\t200\t370\t0\t0\n"]
+        com, home, at, foes = com_close.tracked(rows, "7", 900, self.DEFS)
+        self.assertEqual((com, home), (("7", "corcom"), (100.0, 200.0)))
+        self.assertEqual(at[90], (100.0, 200.0))
+        self.assertEqual([u[0] for u in foes[60]], ["9"])  # theirs, and not our own Pawn beside it
+
+    def test_it_dies_on_many_and_not_on_one(self):
+        self.assertFalse(com_close.dies("corcom", ["armpw"], self.DEFS))
+        self.assertTrue(com_close.dies("corcom", ["armpw"] * 9, self.DEFS))
+
+
 if __name__ == "__main__":
     unittest.main()

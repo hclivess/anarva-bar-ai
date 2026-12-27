@@ -50,7 +50,11 @@ shot. At f=31320 one Centurion read 2,307 against ten Construction Bots at 1,502
 **Tie-break:** the best `v > 0`, first strictly better in the order enemies are iterated (a deterministic map, see
 [init.md](init.md)).
 **Action:** `manual_fire` at the target; `dgun_at` = now.
-**Log:** `[ANV-DGUN] f= at <name>#id v= gain= ours= cost= saves=`.
+**Until it leaves** the shot is weighed again at each slow look, on the line from where both stand now and on the one a look later
+(`shot_lines`): worth nothing on either, or the target out of reach, and the order is taken back (`off`). v1a170 f=7260: ordered at
+a Pawn 258 away, the commander walked after it for 48 frames and shot through our own Vehicle Plant. In all recorded games 123 of
+our own died within 4 s of one of 2,249 such orders, eight of them labs.
+**Log:** `[ANV-DGUN] f= at <name>#id v= gain= ours= cost= saves=`; `[ANV-DGUN] f= off #id from=(x,z)`.
 **Not seen by it:** our army's fire on the foes round the commander (a fight it would win with help reads as lost); the time
 the order takes to reach the commander (30-35 frames in v1a88: the line is judged where all stand now); enemies on radar only as targets, and enemies out of sight on the line (see [open-gaps.md](open-gaps.md)).
 
@@ -73,6 +77,17 @@ deathmode it is its own priced value.
 `hold = share(our home mix against their mix, the bound of their army we can't rule out)`: cover saves the commander only
 as far as it holds (rs243: the army beside a site in the middle, 216 against 691, made the walk there read
 `com_risk=101`; it died there at 4:51 to six Grunts and two Thuds).
+
+### Three things its risk no longer counts (v1a170, 8 minutes idle with every job priced below nothing)
+
+- **Home is not safe by being home:** against a raid we have not seen, home holds as far as what stands there beats it
+  (`cover_holds`), not surely. Staying had read 0 against 39,270 for a job beside it.
+- **The raid is charged once:** `jobs/mex.rs` charged the commander's extractor again for the raid `com_risk` already held.
+- **Their commander comes by a chance, not surely** (`com_comes` in est/raid.rs): from how long it has stayed away against the
+  job's seconds, and whether it was ever nearer our home than theirs; whole where its gun already reaches the place.
+
+Closed on v1a167, 168, 170 (`com_close.py --log`): true over priced 0.67 before, 1.10 after. Too hopeful still in v1a168: twelve
+trips priced 0.08 of the stake truly cost 0.64.
 
 ### Its jobs (`com_risk`, econ.rs:1221; applied in `jobs()` at econ.rs:2592-2612)
 

@@ -3413,7 +3413,7 @@ impl Brain {
     }
 
     /// The farthest any weapon of def `d` reaches (0: unarmed or unknown)
-    fn reach_of(&self, d: i32) -> f32 {
+    pub(crate) fn reach_of(&self, d: i32) -> f32 {
         self.def(d).map_or(0.0, |d| d.weapons.iter().map(|w| w.range).fold(0.0, f32::max))
     }
 

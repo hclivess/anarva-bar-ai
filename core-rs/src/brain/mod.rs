@@ -514,6 +514,8 @@ pub struct Brain {
     /// every commander we may be given: ours alone once known (`commanders_to_weigh`), read by the ground made before frame 0
     pub our_coms: Vec<i32>,
     pub their_com: i32,
+    /// Their commander was seen nearer our home than theirs this game (`est::raid::com_comes`)
+    pub com_came: std::cell::Cell<bool>,
     /// what was said in chat already, so each event is told once (`remarks`)
     pub remarks: std::cell::RefCell<remarks::Remarks>,
     /// defs the enemy's faction can make in tier 1 (its commander's options and their labs' options)
@@ -775,7 +777,7 @@ pub struct Brain {
     pub home_walks: std::cell::RefCell<est::walk::HomeWalks>,
     /// what the commander runs to (`com_cover`), by the clock it was read at, the army's share and the commander's kind:
     /// one answer for every job and every step weighed until the world is read again
-    pub com_covers: std::cell::RefCell<Option<((u32, u32, i32), std::rc::Rc<Vec<(f32, est::walk::Places)>>)>>,
+    pub com_covers: std::cell::RefCell<Option<((u32, u32, i32), std::rc::Rc<econ::ComCover>)>>,
     /// when the first can be at a place, kept over one slow pass (`est::arrive`): their armed units, our guards, their
     /// builders
     pub arrivals: std::cell::RefCell<[Option<(i32, std::rc::Rc<est::arrive::Arrivals>)>; 4]>,
@@ -1099,6 +1101,8 @@ pub struct Brain {
     pub start_m: f32,
     /// the frame our commander last fired its D-gun
     pub dgun_at: i32,
+    /// the foe its last D-gun order was given at (`dgun`: weighed again while the order waits)
+    pub dgun_on: i32,
     /// the energy store a team holds by the game's setup, apart from its units' (our store less our units' storages,
     /// read once: the same for both teams, a fact a player knows)
     pub e_sto_base: Option<f32>,
@@ -1945,6 +1949,7 @@ impl Brain {
             our_com,
             our_coms,
             their_com,
+            com_came: Default::default(),
             their_t1,
             their_all,
             start_coms,
@@ -2201,6 +2206,7 @@ impl Brain {
             m_inc: 0.0,
             start_m: -1.0,
             dgun_at: i32::MIN / 2,
+            dgun_on: 0,
             e_sto_base: None,
             lab_value: 0.0,
             h: 0.0,
@@ -6399,7 +6405,13 @@ impl Brain {
             self.dirty = true;
             return;
         }
-        if (f - self.dgun_at) as f32 / FPS < w.reload || g.current(g.res_e) < w.cost_e {
+        // an order not carried out yet is weighed again at each look, from where both stand now: the shot is priced for its
+        // line, and the line turns while the commander steps and aims. Priced once, a shot at a Pawn (`f=7260 v=40 gain=49
+        // ours=-0`) left 48 frames later, when the Pawn had run behind our only lab, and killed the lab, a Lasher and a
+        // Solar (v1a170 f=7308, no lab for the rest of the game). In the games to v1a170, 123 of ours died within 4 s of
+        // such an order, eight of them labs
+        let waiting = (com.by == "dgun" && g.unit_order_count(com.id) > 0).then_some(self.dgun_on);
+        if waiting.is_none() && ((f - self.dgun_at) as f32 / FPS < w.reload || g.current(g.res_e) < w.cost_e) {
             return;
         }
         // the part of each unit's value one shot takes: its health or less, over its health
@@ -6457,14 +6469,9 @@ impl Brain {
         // it aims (rs187 f=4308: the commander beside the Bot Lab it assisted fired east at a Gator, and the lab north of it
         // took 4954 from the shot)
         let muzzle = self.def(com.def).map_or(0.0, |d| d.radius);
-        let path = |q: Vec3, to: Vec3| -> f32 {
-            let (dx, dz) = (to.x - com.pos.x, to.z - com.pos.z);
-            let len = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
-            let (ux, uz) = (dx / len, dz / len);
-            let t = ((q.x - com.pos.x) * ux + (q.z - com.pos.z) * uz).clamp(0.0, w.range);
-            let (px, pz) = (com.pos.x + ux * t - q.x, com.pos.z + uz * t - q.z);
-            (px * px + pz * pz).sqrt()
-        };
+        let path = |q: Vec3, to: Vec3| -> f32 { ShotLine { from: com.pos, to, range: w.range }.off(q).0 };
+        // where the commander is by the next look: a shot not ordered yet is taken from where it stands
+        let com_next = if waiting.is_some() { moved_on(com.pos, com.vel, SLOW as f32) } else { com.pos };
         // and ours walk on while it flies: each is where its velocity has it when the shot passes its point of the line
         // (engine velocity in elmos a frame), and it is caught if either place lies in the blast (rs140 f=32190:
         // `at corgator#1926 ... ours=-0`, and Construction Bot #167 died to our commander 19 frames later at (2447,1584))
@@ -6472,7 +6479,7 @@ impl Brain {
         // commander, and in the shot's flight (range over its speed) a unit walks at most its speed times that. Read of
         // every unit we had at every reloaded look, the velocities grew with the base (rs275 replayed: `Unit_getVel` 15.7k
         // a game minute at 12:00, 24.5k at 23:00)
-        if !self.world.enemies.values().any(|e| e.los && e.pos.d2(&com.pos) <= w.range) {
+        if waiting.is_none() && !self.world.enemies.values().any(|e| e.los && e.pos.d2(&com.pos) <= w.range) {
             return;
         }
         // ...and what the shot saves of the commander (`dgun_saves`): every foe seen now that reaches it fires on it until
@@ -6521,7 +6528,7 @@ impl Brain {
             .filter(|q| q.id != com.id)
             .filter(|q| {
                 let walk = self.def(q.def).map_or(0.0, |d| d.speed * flight);
-                q.pos.d2(&com.pos) <= w.range + r + body(q.def) + muzzle + walk
+                q.pos.d2(&com.pos) <= w.range + r + body(q.def) + muzzle + walk + com_next.d2(&com.pos)
             })
             // a building's velocity is none, told by its def; asked of the buildings in reach too, the velocity at update
             // was 597 of 804 questions a game minute the answer it had (gate03 replayed, 18:00, `Unit_getVel@update`)
@@ -6538,17 +6545,14 @@ impl Brain {
             .filter(|q| q.done && self.def(q.def).is_some_and(|d| d.factory))
             .map(|q| (q.def, q.pos))
             .collect();
-        let along = |q: Vec3, to: Vec3| -> f32 {
-            let (dx, dz) = (to.x - com.pos.x, to.z - com.pos.z);
-            let len = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
-            (((q.x - com.pos.x) * dx + (q.z - com.pos.z) * dz) / len).clamp(0.0, w.range)
-        };
         for e in self
             .world
             .enemies
             .values()
-            .filter(|e| e.los && e.pos.d2(&com.pos) <= w.range)
+            .filter(|e| e.los && waiting.is_none_or(|id| id == e.id))
         {
+            // the shot leaves between this look and the next: its line now and its line then, both in reach
+            let Some(lines) = shot_lines((com.pos, com_next), (e.pos, moved_on(e.pos, e.vel, SLOW as f32)), w.range) else { continue };
             let kills: f32 = self
                 .world
                 .enemies
@@ -6568,13 +6572,7 @@ impl Brain {
             let saves = dgun_saves(&foes, com_hp, com_v, game, more, w.reload);
             let caught: Vec<(f32, f32, f32)> = mine
                 .iter()
-                .filter(|(p, v, def, _, _)| {
-                    let t = along(*p, e.pos) / w.speed.max(f32::EPSILON) * FPS; // along: a shot's flight, through the air
-                    let r = r + body(*def);
-                    path(*p, e.pos) <= r
-                        || p.d2(&com.pos) <= r + muzzle
-                        || path(Vec3::new(p.x + v.x * t, p.y, p.z + v.z * t), e.pos) <= r
-                })
+                .filter(|(p, v, def, _, _)| lines.iter().any(|l| l.takes(*p, *v, r + body(*def), muzzle, w.speed)))
                 .filter_map(|&(p, _, def, hp, done)| {
                     let d = self.def(def)?;
                     let price = d.value(self.defs.e_per_m);
@@ -6598,6 +6596,16 @@ impl Brain {
                 best = Some((v, e.id, gain, ours, saves));
             }
         }
+        // the waiting shot is called off where it is no longer worth its price or its foe has left its reach: the walk after
+        // it was never weighed. It is stopped by its own commander, and let go when the stop has landed (above)
+        if let Some(id) = waiting {
+            if best.is_none() {
+                self.stop_unit(g, com.id, "dgun");
+                self.dgun_at = i32::MIN / 2;
+                g.log(&format!("[ANV-DGUN] f={f} off #{id} from=({:.0},{:.0})", com.pos.x, com.pos.z));
+            }
+            return;
+        }
         if let Some((v, id, gain, ours, saves)) = best {
             // the shot replaces the commander's queue, for as long as it takes to fly and be ready again, when it is
             // weighed anew: a job of the economy waits that long and is not lost (`put_off`). Weighed against the whole
@@ -6614,6 +6622,7 @@ impl Brain {
                 g.manual_fire(cid, id);
             }
             self.dgun_at = f;
+            self.dgun_on = id;
             let name = self
                 .world
                 .enemies
@@ -8998,6 +9007,48 @@ pub(crate) struct ComFoe {
     pub hit: bool,
 }
 
+/// Where a thing at `at` moving `v` a frame is `frames` later
+fn moved_on(at: Vec3, v: Vec3, frames: f32) -> Vec3 {
+    Vec3::new(at.x + v.x * frames, at.y, at.z + v.z * frames)
+}
+
+/// The line one D-gun shot runs along: from the commander through its foe, on to the weapon's reach
+struct ShotLine {
+    from: Vec3,
+    to: Vec3,
+    range: f32,
+}
+
+impl ShotLine {
+    /// How far `q` lies off the line, and how far along it the shot passes nearest to it
+    fn off(&self, q: Vec3) -> (f32, f32) {
+        let (dx, dz) = (self.to.x - self.from.x, self.to.z - self.from.z);
+        let len = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
+        let (ux, uz) = (dx / len, dz / len);
+        let t = ((q.x - self.from.x) * ux + (q.z - self.from.z) * uz).clamp(0.0, self.range);
+        ((self.from.x + ux * t - q.x).hypot(self.from.z + uz * t - q.z), t)
+    }
+
+    /// Whether the shot takes a thing at `p` moving `v` a frame, touched within `r` of its middle: where it stands, where it
+    /// has walked when the shot passes, or at the commander's own body (`muzzle`). `speed` is the shot's, a second
+    fn takes(&self, p: Vec3, v: Vec3, r: f32, muzzle: f32, speed: f32) -> bool {
+        let (off, t) = self.off(p);
+        // along: a shot's flight, through the air
+        let frames = t / speed.max(f32::EPSILON) * FPS;
+        off <= r || p.d2(&self.from) <= r + muzzle || self.off(moved_on(p, v, frames)).0 <= r
+    }
+}
+
+/// The lines of a shot that leaves between this look and the next: the commander and the foe where they are (`.0`) and where
+/// they will be (`.1`). None where the foe is out of reach at either: the commander would walk after it, and only the shot
+/// is weighed, not the walk (v1a170 f=7260: the Pawn 258 off and running on)
+fn shot_lines(com: (Vec3, Vec3), foe: (Vec3, Vec3), range: f32) -> Option<[ShotLine; 2]> {
+    if foe.0.d2(&com.0) > range || foe.1.d2(&com.1) > range {
+        return None;
+    }
+    Some([ShotLine { from: com.0, to: foe.0, range }, ShotLine { from: com.1, to: foe.1, range }])
+}
+
 /// What a D-gun shot saves of our commander, in metal: what the fight against all the foes on it costs without the shot,
 /// less what it costs with it. A commander that beats them loses its own worth by the share of its hp spent; one that
 /// doesn't loses the game, as the posts price a raider at it (army.rs, `lost`). Where one shot doesn't turn a lost fight it
@@ -9053,7 +9104,30 @@ pub(crate) fn lab_brings(labs: &[(i32, Vec3)], hit: (i32, Vec3), output: impl Fn
 
 #[cfg(test)]
 mod dgun_tests {
-    use super::{dgun_saves, dgun_worth, lab_brings, ComFoe, Vec3};
+    use super::{dgun_saves, dgun_worth, lab_brings, moved_on, shot_lines, ComFoe, Vec3};
+
+    /// v1a170 f=7260-7308: the Pawn runs west at (840,745), the Commander steps after it from (938,506), and our only Vehicle
+    /// Plant at (816,544) comes between them: off the line at the order, on it when the shot left. The opposite: a foe
+    /// standing still in reach keeps its shot, and the plant beside that line is not on it
+    #[test]
+    fn a_waiting_shot_is_weighed_where_its_line_has_turned_to() {
+        let at = |x: f32, z: f32| Vec3::new(x, 0.0, z);
+        let still = Vec3::default();
+        let (plant, body) = (at(816.0, 544.0), 60.0);
+        let on_plant = |com: (Vec3, Vec3), foe: (Vec3, Vec3)| {
+            shot_lines(com, foe, 300.0).map(|ls| ls.iter().any(|l| l.takes(plant, still, body, 20.0, 300.0)))
+        };
+        let first = (at(938.0, 506.0), at(840.0, 745.0));
+        assert_eq!(on_plant((first.0, first.0), (first.1, first.1)), Some(false));
+        // three looks later (f=7305), three quarters of the Pawn's way of 60 frames to (689,687) walked
+        let run = at((689.0 - 840.0) / 60.0, (687.0 - 745.0) / 60.0);
+        let (com, foe) = (at(955.0, 546.0), moved_on(first.1, run, 45.0));
+        let reached = |com: Vec3, foe: Vec3| on_plant((com, com), (foe, moved_on(foe, run, 15.0)));
+        assert_ne!(reached(com, foe), Some(false), "the plant stands on the line or the Pawn is out of reach");
+        assert_eq!(on_plant((com, com), (at(720.0, 600.0), at(700.0, 590.0))), Some(true));
+        // a foe that runs out of reach before the shot can leave is not shot at
+        assert_eq!(on_plant((com, com), (at(954.0, 830.0), at(954.0, 860.0))), None);
+    }
 
     /// v1a112 f=18075: a Grunt worth 800 to shoot, our only Vehicle Plant (617) on the line, 9.8 metal a second coming in.
     /// The shot is not fired; it is with a second plant beside it, and to save a Commander worth far more

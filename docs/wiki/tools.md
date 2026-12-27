@@ -554,6 +554,8 @@ hull stood off the way. `python -I tools/walk_close.py runs/sim/nBp_0 [more runs
 
 ### `com_close.py`: the commander's priced risk against what stood on the trip
 
+A real 1v1's truth is the recorder's `live_track.txt`. The last column counts the trips it would have died on, alone.
+
 Walks every trip the commander weighed (`com_risk` over `stake` in `[ANV-BELOW]` and `[ANV-PICK]`) again in the game's truth:
 to the site, the job, and home. Who of theirs came within its sight is who it would have met, and the square law says what
 share of its life they cost. Prints priced against true by band; `--to 10:00`, `--list`. Units that would have turned to a

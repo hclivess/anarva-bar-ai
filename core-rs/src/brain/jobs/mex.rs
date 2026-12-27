@@ -298,35 +298,13 @@ impl Brain {
                 // - one we see comes when it is this spot's turn, from where it is once the builder stands here: the ground is
                 // empty until then (`raid_turn`)
                 let (reach, own) = (self.raid_come(g, s.pos, (ready, raider), tt, Some(o.pos)), or_whole(f.own));
-                // and the commander is the one unit their whole army comes for: where its death ends the game, a raid
-                // the spot's guard beats is not the fight it meets - the share it is held at is the whole army's
-                // (rs075: armcom at (3636,2891), 2100 out, `held=1.00 ... risk=72` against the raid mix, killed by
-                // 4 Lashers (cormist) and a Brute while our army was 3078 against 5210). Kept beside `com_risk_rel`
-                // (econ.rs, after the picks), which prices the walk against where the commander stands: that one reads
-                // the raid it could meet as one it wins alone before anything of theirs is seen, so without this hold
-                // every spot on the map read safe at 0:12, the one beside their base (5088,432) too, the order search
-                // filled its extractor-first plans with walks across the map and put a Hovercraft Platform up first at
-                // 0:43 (v1a15 f=376: `order lab@1488,2720(v=14484)`, n=81 jobs against v1a14's 34; first extractor 2:00+;
-                // the same-map winners: 3 extractors and 2 energy before the lab at 70-82 s)
+                // The commander's part of it is `com_risk_rel`'s alone (econ.rs, after the picks), which weighs the same raid
+                // at the same site against where it would stand instead. It was charged here a second time, against
+                // nothing: 140 from where it stood, `cormex@1040,656 v=-80812 risk=62968` beside `com_risk=16578
+                // stay=54694`, and it built nothing for eight minutes (v1a170 f=7306). The charge dated from when that
+                // price read a raid not seen yet as one won alone (v1a15 f=376, first extractor past 2:00)
                 let _r3 = TimeOnDrop::new(self, "mex.r.com");
-                let held_b = if b.commander {
-                    let out = tt + tb + self.walk_own(b, s.pos, self.home, 0.0);
-                    let late = self.raid_by(g, s.pos, out, self.their_first());
-                    let late_hp = late
-                        .iter()
-                        .filter_map(|&(i, k)| self.def(i).map(|d| k * d.health))
-                        .sum();
-                    // (asked once per spot, raid and news like the other builders' holds: worked out per pick it was
-                    // 3,793 of the 13,386 holds a minute, v1a02 replayed, 19:00)
-                    // and the commander fights for itself there: it stands at the site while it builds (the hold's
-                    // `guard`, a unit by the spot). Left out, the hold counted only what else of ours comes, and the
-                    // commander alone read `caught=1.00` and every extractor about -40,000 against one Incisor (65 dps,
-                    // 820 hp) that it kills alone (305 dps, 3,700 hp): v1a48 f=4561, `armmex@1184,1856 risk=42791`,
-                    // the commander's plan dropped for a radar; 3 extractors at 4:00, the same-map winners 7
-                    self.spot_held_memo(s.pos, b, &late, late_hp, 1.0, Some(b))
-                } else {
-                    own
-                };
+                let held_b = if b.commander { 1.0 } else { own };
                 drop(_r3);
                 // the spot's own record (`met`: the share of builds there a raid met within a build's time) is what
                 // happened with whatever guard we had, so the modelled hold does not discount it again: multiplied by

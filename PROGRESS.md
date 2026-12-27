@@ -7,6 +7,33 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a170, the commander shot its own lab and then stood idle for eight minutes
+
+**v1a170 (Hooked 1.1.1, 1v1, Cortex v Armada): lost at 14:37**, killed/lost 2,116/3,497 metal. Page: [v1a170](docs/spectator/v1a170.md).
+
+- **Our own D-gun killed our only lab** (4:03): ordered at a Pawn at the edge of reach, it left 48 frames later through the Vehicle
+  Plant, a Lasher and a Solar. All recorded games: 2,249 orders, 123 of our own dead within 4 s of one, eight of them labs.
+  **Fix:** the shot is weighed until it leaves and taken back (`shot_lines`, mod.rs). On v1a170's tape the shot is not ordered.
+- **Idle 4:04-11:52**, 795 metal overflowed, no lab again: every job priced below nothing. Three faults, all fixed: home counted as
+  surely safe against an unseen raid (econ.rs `cover_holds`); the raid charged twice on an extractor (jobs/mex.rs, 29 lines out, 7 in);
+  their commander whole in every raid from 0:47 on (est/raid.rs `com_comes`), though in v1a163-170 it was within 600 of ours in 7
+  of 2,063 looks (6 of 45 in v1a167, 1 of 21 in v1a168, none elsewhere).
+- **Replayed on v1a170's tape to 12:00:** picks that ended without work 28 -> 13; the extractor beside it at 4:03 -133,325 -> -2,703, and
+  ordered from 4:36. Not fully solved: the near extractor is still refused right after the lab falls, and at 1:42.
+- **The forecast closed** (`com_close.py`, v1a167, 168, 170): true over priced 0.67 -> 1.10 (223 trips before, 206 after). v1a168 is now too
+  hopeful: twelve trips priced 0.08 truly cost 0.64. Foes not yet built when the trip was weighed are most of what is missed.
+- **Opposite case:** v1a14 and v1a15 to 2:30: the printed opening search is the same as before.
+- **Third cause, not fixed:** told to "stay" with a fight it loses, it stood 9 s against nine Pawns until dead (also v1a167-169).
+- **Tests:** `dgun_tests` 6, `a_bare_home_is_no_safer_than_the_job_beside_it`, `a_commander_that_stayed_away_is_not_in_every_raid`,
+  `CommanderTripTruth` pass. They test new functions and were not seen failing on the old code; the replay shows the change in play.
+- **Not checked:** the full tests, the gate, perf_check; the jobs/mex.rs change has no test of its own.
+
+**A count for "weight damage and damage absorbtion"** (owner): our fighters that died below half health with a mate of twice their
+health within 200 and a foe within 600, by metal of all our dead: v1a164 216,098 of 435,451; v1a165 118,705 of 272,966; v1a166
+6,500 of 11,749; v1a167 810 of 3,780; v1a168 0 of 965. Theirs: 95,681 of 165,168; 58,666 of 107,016; 3,901 of 10,686; 390 of
+1,046; 120 of 360. An opportunity, not a saving. A nearly dead unit still deals its whole damage; a healthier one should take the
+shots. Not coded yet.
+
 ## 2026-12-27: Hooked decides the project; its opening left the first extractor to a constructor nobody was building
 
 Owner: "hooked is all about really thinking about the game" / "thats the one which decides whether we continue this project or not" / "body blocking turrets etc".

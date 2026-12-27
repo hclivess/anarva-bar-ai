@@ -113,6 +113,33 @@ pub(crate) fn unseen_at(out: f32, pace: f32, len: f32) -> f32 {
     if pace <= 0.0 { f32::INFINITY } else { (out + len / pace).max(0.0) }
 }
 
+/// The chance their commander comes to a place of ours within `t` seconds, `now` seconds into the game. It has come `came`
+/// times so far, and what the next seconds bring is told from those that passed: the longer it stayed away, the surer it
+/// stays. That it could walk there was read as its being there: it stood whole in every raid from 0:47 on and halved what
+/// our commander could win (v1a170 f=7306: `alone=0.21` against it, a Tick and three Pawns, for a site 140 off), where in
+/// ten real games' tracks (v1a163-170) 7 of 2,063 looks had the two within 600 of each other
+pub(crate) fn com_comes(now: f32, t: f32, came: bool) -> f32 {
+    let stays = now.max(0.0) / (now.max(0.0) + t.max(0.0)).max(f32::EPSILON);
+    1.0 - if came { stays * stays } else { stays }
+}
+
+#[cfg(test)]
+mod com_comes_tests {
+    use super::com_comes;
+
+    // v1a170: four minutes in and never seen on our half, a two-minute job doesn't meet it as a sure thing; a job of
+    // seconds hardly does. The opposite: right at the start a long job may well meet it, and one that has come once
+    // (rs167: it killed our Bot Lab at 5:09) comes again more likely than one that never did
+    #[test]
+    fn a_commander_that_stayed_away_is_not_in_every_raid() {
+        assert!(com_comes(243.0, 119.0, false) < 0.35);
+        assert!(com_comes(243.0, 5.0, false) < 0.03);
+        assert!(com_comes(10.0, 119.0, false) > 0.9);
+        assert!(com_comes(243.0, 119.0, true) > 1.5 * com_comes(243.0, 119.0, false));
+        assert_eq!(com_comes(243.0, 0.0, true), 0.0);
+    }
+}
+
 /// Who of theirs a raid is counted from, the same for every place (`Brain::raid_side`)
 pub struct RaidSide {
     /// each fighter on the ground we know, in the world's order: kind, where, how far it may have gone since
@@ -122,6 +149,8 @@ pub struct RaidSide {
     /// what their raid is made of, by share (`raid_kinds`)
     kinds: Vec<(i32, f32)>,
     com_known: bool,
+    /// their commander was seen nearer our home than theirs this game
+    com_came: bool,
 }
 
 /// A raid as one place reads it (`Brain::raid_place`): each known fighter's seconds there, in `RaidSide::known`'s order,
@@ -525,7 +554,7 @@ impl Brain {
     ///   five 120-metal fighters in truth).
     pub fn raid_by(&self, g: &Game, at: Vec3, t: f32, first: f32) -> Vec<(i32, f32)> {
         let place = self.raid_place(g, at);
-        let mut out: Vec<(i32, f32)> = self.known_by(at, &place, t).map(|k| (k.0, 1.0)).collect();
+        let mut out: Vec<(i32, f32)> = self.known_by(at, &place, t).map(|k| (k.0, self.counts_as(g, at, t, &place.side, k))).collect();
         if !place.side.com_known {
             if let Some(c) = self.def(self.their_com) {
                 // never seen: at their start now, building there (a commander builds its base first) and walking from
@@ -570,7 +599,7 @@ impl Brain {
                     },
                 };
                 if there {
-                    out.push((c.id, 1.0));
+                    out.push((c.id, com_comes(when - t, t, place.side.com_came)));
                 }
             }
         }
@@ -632,7 +661,7 @@ impl Brain {
             .filter(|d| !d.flies)
             .map(|d| d.speed)
             .fold(0.0, f32::max);
-        let mut s = RaidSide { known: Vec::new(), known_m: 0.0, kinds: self.raid_kinds(), com_known: false };
+        let mut s = RaidSide { known: Vec::new(), known_m: 0.0, kinds: self.raid_kinds(), com_known: false, com_came: self.com_came.get() };
         for e in self.world.enemies.values() {
             let Some(d) = self
                 .def(e.def)
@@ -641,11 +670,14 @@ impl Brain {
                 continue;
             };
             s.com_known |= d.commander;
-            if !d.commander {
+            if d.commander {
+                s.com_came |= e.pos.d2(&self.home) < e.pos.d2(&self.enemy_home);
+            } else {
                 s.known_m += d.cost_m;
             }
             s.known.push((e.def, e.pos, e.uncertainty(&self.defs, g.frame, fastest)));
         }
+        self.com_came.set(s.com_came);
         let s = std::rc::Rc::new(s);
         self.raid_side.put((), s.clone());
         s
@@ -680,6 +712,15 @@ impl Brain {
         })
     }
 
+    /// How much of a known one of theirs counts in a raid at `at` within `t` seconds: a fighter whole, their commander by the
+    /// chance it comes (`com_comes`), and whole too where the place is under its gun already
+    fn counts_as(&self, g: &Game, at: Vec3, t: f32, side: &RaidSide, &(i, p, _): &(i32, Vec3, f32)) -> f32 {
+        match self.def(i) {
+            Some(d) if d.commander && p.d2(&at) > d.range_ground => com_comes(seconds(g.frame), t, side.com_came),
+            _ => 1.0,
+        }
+    }
+
     /// The chance that the raid `them` (`raid_by` at `at` within `t` seconds) is met by one of ours that sweeps `swept` of
     /// ground: `raid_by` says who can be there, this says whether they are. Each is somewhere on the ground it can have
     /// reached by then: one known, round where it was last seen (`unsure`, and its walk since); one never seen, anywhere on
@@ -697,9 +738,9 @@ impl Brain {
         }
         let (mut known, mut met) = (0.0, 0.0);
         let place = self.raid_place(g, at);
-        for &(i, _, unsure) in self.known_by(at, &place, t) {
+        for k @ &(i, _, unsure) in self.known_by(at, &place, t) {
             let gone = unsure + self.def(i).map_or(0.0, |d| d.speed) * t;
-            let m = metal(i, 1.0);
+            let m = metal(i, self.counts_as(g, at, t, &place.side, k));
             known += m;
             met += m * chance_met(swept, sight, gone, map);
         }

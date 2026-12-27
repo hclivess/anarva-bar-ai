@@ -326,6 +326,18 @@ fn caught_by<F: FnOnce() -> f32>(warned: f32, covers: impl IntoIterator<Item = (
     })
 }
 
+/// What the commander runs to from a raid (`Brain::com_cover`): the share each kind of place holds, whether it is home that
+/// holds it, and where they are; and what fights at home
+pub struct ComCover {
+    places: Vec<(f32, bool, super::est::walk::Places)>,
+    at_home: Vec<(i32, f32)>,
+}
+
+/// The share a cover holds: what it was read to, and at home no more than what stands there does `against` the raid
+fn cover_holds(read: f32, home: bool, against: Option<f32>) -> f32 {
+    if home { against.map_or(read, |a| read.min(a)) } else { read }
+}
+
 /// One walk of the commander as a raid finds it, whatever it does there and for how long (`Brain::com_way`): the route's
 /// points past the first, each with the seconds it is walked by, its length, when a raid not seen and one in sight is at its
 /// end, and their fighters in sight as it was looked at (`com_seen`); the share caught on the way (`Brain::com_on_way`) and
@@ -340,7 +352,8 @@ struct ComWay {
     on_way: std::cell::OnceCell<f32>,
     r_far: f32,
     r_near: f32,
-    caught_far: std::cell::OnceCell<f32>,
+    /// (of the last job weighed at its end, for the log)
+    caught_far: std::cell::Cell<Option<f32>>,
     caught_near: std::cell::OnceCell<f32>,
 }
 
@@ -616,6 +629,22 @@ mod caught_tests {
         };
         assert_eq!((pick(3.0, 40.0), asked.get()), (Some((3.0, 40.0)), 2));
         assert_eq!((pick(5.0, 60.0), asked.get()), (Some((5.0, 60.0)), 4));
+    }
+
+    // v1a170 f=7306: a raid the commander wins 0.07 of is there at once, home is 6 s off and has nothing on it. A job
+    // beside home costs little more than standing at home. The opposite: a home whose towers win 0.9 of that raid is
+    // safer than the site, and a home already read worse than that stays so
+    #[test]
+    fn a_bare_home_is_no_safer_than_the_job_beside_it() {
+        let lost = |walk: f32, read: f32, home: f32| {
+            0.93 * caught_by(0.0, [(cover_holds(read, true, Some(home)), move || walk)])
+        };
+        let charged = |home: f32| lost(6.0, 1.0, home) - lost(0.0, 1.0, home);
+        assert!(charged(0.07) < 0.1, "{}", charged(0.07));
+        assert!(charged(0.9) > 0.8, "{}", charged(0.9));
+        assert!((cover_holds(0.05, true, Some(0.9)) - 0.05).abs() < 1e-6);
+        // other cover than home, and no raid named: as read
+        assert_eq!((cover_holds(1.0, false, Some(0.1)), cover_holds(1.0, true, None)), (1.0, 1.0));
     }
 
     // The nearest cover is not the safest where it holds less; cover that can't be reached, or none, saves nobody
@@ -4035,7 +4064,7 @@ impl Brain {
     /// says from anywhere how far the nearest of them is (`nearest_to`). Read once for every job and step weighed until the
     /// world is read again: each step of each road walked to every cover was 12.6 million walks of a 31-minute game, and
     /// to those that could still be the safest 6.6 million (v1a80 replayed; owner, 2026-12-22: "completely unacceptable")
-    fn com_cover(&self, b: &Def, def: i32, hold: f32) -> std::rc::Rc<Vec<(f32, super::est::walk::Places)>> {
+    fn com_cover(&self, b: &Def, def: i32, hold: f32) -> std::rc::Rc<ComCover> {
         let key = (self.now.to_bits(), hold.to_bits(), def);
         if let Some(c) = self.com_covers.borrow().as_ref().filter(|c| c.0 == key) {
             return c.1.clone();
@@ -4083,13 +4112,23 @@ impl Brain {
                 self.force_of(&them, &ours).strength(),
             )
         };
-        let cover: Vec<(Vec3, f32)> = self
+        // (what fights for home against a raid not seen yet: what stands armed with home in its own reach, and the commander)
+        let mut at_home: Vec<(i32, f32)> = self
+            .world
+            .own
+            .values()
+            .filter(|o| o.done && self.def(o.def).is_some_and(|d| d.is_armed() && !d.flies && !d.builder))
+            .filter(|o| o.pos.d2(&self.home) <= self.reach_of(o.def))
+            .map(|o| (o.def, 1.0))
+            .collect();
+        at_home.push((def, 1.0));
+        let cover: Vec<(Vec3, f32, bool)> = self
             .army
             .members
             .iter()
             .filter_map(|u| self.world.own.get(u))
-            .map(|o| (o.pos, hold))
-            .chain(std::iter::once((self.home, home_hold)))
+            .map(|o| (o.pos, hold, false))
+            .chain(std::iter::once((self.home, home_hold, true)))
             // home is where what holds it stands, not the start point alone: our lab and our towers hold as it does.
             // Home read as one point, the commander 150 from it at our own lab read caught, and it refused to finish a
             // Construction Bot there at `com_risk=251327 way=0.00` and a Sentry at 303945 (rs247 f=4200)
@@ -4103,18 +4142,24 @@ impl Brain {
                             .is_some_and(|d| d.factory || (!d.mobile && d.is_armed()))
                     })
                     // those standing in the fight at home hold as home does
-                    .map(|o| (o.pos, if o.pos.d2(&self.home) <= far_home { home_hold } else { 1.0 })),
+                    // (a tower too far to reach home is still read as holding fully against a raid not seen)
+                    .map(|o| {
+                        let off = o.pos.d2(&self.home);
+                        let bare = self.def(o.def).is_some_and(|d| !d.is_armed());
+                        (o.pos, if off <= far_home { home_hold } else { 1.0 }, bare || off <= self.reach_of(o.def))
+                    }),
             )
             .collect();
         // those that hold alike are one question: the nearest of them
-        let mut by: Vec<(f32, Vec<Vec3>)> = Vec::new();
-        for (p, h) in cover {
-            match by.iter_mut().find(|x| x.0 == h) {
-                Some(x) => x.1.push(p),
-                None => by.push((h, vec![p])),
+        let mut by: Vec<(f32, bool, Vec<Vec3>)> = Vec::new();
+        for (p, h, home) in cover {
+            match by.iter_mut().find(|x| x.0 == h && x.1 == home) {
+                Some(x) => x.2.push(p),
+                None => by.push((h, home, vec![p])),
             }
         }
-        let c = std::rc::Rc::new(by.into_iter().map(|(h, at)| (h, self.nearest_to(b, at))).collect::<Vec<_>>());
+        let places = by.into_iter().map(|(h, home, at)| (h, home, self.nearest_to(b, at))).collect();
+        let c = std::rc::Rc::new(ComCover { places, at_home });
         *self.com_covers.borrow_mut() = Some((key, c.clone()));
         c
     }
@@ -4158,7 +4203,7 @@ impl Brain {
     ) -> ((f32, f32, usize, f32, f32), bool) {
         let (site, reach) = self.com_site(g, b, def, w, busy, hold, rr);
         // what the raid catches at the end, for the log: NaN where no risk hung on it and it was not asked
-        let caught = || if w.r_far <= w.r_near { &w.caught_far } else { &w.caught_near }.get().copied().unwrap_or(f32::NAN);
+        let caught = || if w.r_far <= w.r_near { w.caught_far.get() } else { w.caught_near.get().copied() }.unwrap_or(f32::NAN);
         if stake * site >= stop {
             return ((stake * site, f32::NAN, w.pts, reach, caught()), false);
         }
@@ -4167,7 +4212,12 @@ impl Brain {
     }
 
     /// The share of a raid that catches commander `b` at `q`, `r` seconds before a raider gets there
-    fn com_caught(&self, b: &Def, def: i32, hold: f32, q: &Vec3, r: f32, after: f32) -> f32 {
+    // - and the raid not seen (`raid`) that catches it there follows it home, where only what stands there fights it. Home
+    // held fully against it with nothing on it, so standing there read free and every job beside it cost the whole raid: 140
+    // from where it stood the commander's extractor read `v=-133325 com_risk=69091 stay=2181 caught=1.00`, and it built
+    // nothing from 4:04 to 11:52 with 795 metal thrown away (v1a170 f=7306-21360)
+    #[allow(clippy::too_many_arguments)]
+    fn com_caught(&self, b: &Def, def: i32, hold: f32, q: &Vec3, r: f32, after: f32, raid: Option<&[(i32, f32)]>) -> f32 {
         let cover = self.com_cover(b, def, hold);
         // their ground fighters, the raid a warning is read against (`warning`: its fastest and its reach)
         let their_ground: Vec<(i32, f32)> = self
@@ -4186,7 +4236,10 @@ impl Brain {
         // `r` comes in moved `after` seconds nearer, which says whether the raid is there by then (`exposure`); the warning
         // is what the raid gives from now (`raid_warned`)
         let warned = raid_warned(r, after, self.warning(*q, b.los, &their_ground));
-        caught_by(warned, cover.iter().map(|(h, p)| (*h, || self.nearest_secs(b, p, *q))))
+        let against = raid.filter(|them| !them.is_empty()).map(|them| {
+            super::army::share(self.force_of(&cover.at_home, them).strength(), self.force_of(them, &cover.at_home).strength())
+        });
+        caught_by(warned, cover.places.iter().map(|(h, home, p)| (cover_holds(*h, *home, against), || self.nearest_secs(b, p, *q))))
     }
 
     /// Their fighters a commander can meet, in our sight or radar now: (kind, where, how far it shoots, its speed; a tower's
@@ -4290,7 +4343,7 @@ impl Brain {
             return (x, true);
         }
         let (after, raider) = (w.after, rr.1);
-        let caught_at = |q: &Vec3, r: f32| self.com_caught(b, def, hold, q, r, after);
+        let caught_at = |q: &Vec3, r: f32| self.com_caught(b, def, hold, q, r, after, None);
         let won_alone = |them: &[(i32, f32)]| self.com_alone(def, them);
         // the share those in sight at `q` by `t` win against it, first there at `r`
         let lost_to = |q: &Vec3, t: f32, r: f32| {
@@ -4369,11 +4422,6 @@ impl Brain {
         let seen_by = |q: &Vec3, t: f32, ground: f32| Self::com_meets(g, b, &w.seen, q, t + after, ground);
         let won_alone = |them: &[(i32, f32)]| self.com_alone(def, them);
         let swept = |secs: f32, own: f32| ground_swept(b.los, raider, secs, own);
-        // (what either raid catches, asked once for the two)
-        let caught_in = |r: f32| {
-            let kept = if r == r_far { &w.caught_far } else { &w.caught_near };
-            *kept.get_or_init(|| self.com_caught(b, def, hold, &pos, r, after))
-        };
         // - and at the site it stands with the army's share or its own against what can come there by the job's end,
         // the better of the two: any raid read as one it loses, one Rascal-class raider 1.4 s off kept it from a Sentry
         // at our base it would have won alone (`com_risk=303945 hold=0.73 reach=1.4 caught=1.00`, rs247 f=4200)
@@ -4385,6 +4433,16 @@ impl Brain {
             self.their_first(),
         );
         let alone = won_alone(&them);
+        // (what each raid catches; the one not seen is the job's own, by its length, so only the other's is kept with the walk)
+        let caught_in = |unseen: bool| {
+            if unseen {
+                let x = self.com_caught(b, def, hold, &pos, r_far, after, Some(&them));
+                w.caught_far.set(Some(x));
+                x
+            } else {
+                *w.caught_near.get_or_init(|| self.com_caught(b, def, hold, &pos, r_near, after, None))
+            }
+        };
         // along: the same way's length (`walk_route`)
         let t_site = w.walked / b.speed.max(f32::EPSILON) + busy;
         // the seconds of the job the unseen raid can be there, and the chance it is
@@ -4394,7 +4452,7 @@ impl Brain {
         let near = worst_met(seen_by(&pos, t_site, swept((busy - r_near).min(busy), 0.0)), |x| 1.0 - hold.max(won_alone(x))) * exposure(r_near, busy);
         // the way back to cover is asked last, for the raid that takes more first, and for the other only where it could take
         // more still: with none there, or none it loses to, nothing is caught wherever our cover is
-        let at_site = worst_place(vec![(far, (far, r_far)), (near, (near, r_near))], 0.0, f32::INFINITY, |&(share, r), _| share * caught_in(r));
+        let at_site = worst_place(vec![(far, (far, true)), (near, (near, false))], 0.0, f32::INFINITY, |&(share, unseen), _| share * caught_in(unseen));
         (at_site, r_far.min(r_near))
     }
 

@@ -1,7 +1,7 @@
 """The commander's risk as priced (`com_risk` over `stake`, on its picks and its rescues) against what stood on the trip.
 
-For every job the commander weighed, the trip is walked again in the game's truth (`truth.txt` of a memory game, the deep
-capture `ours-<run>` of a real one): straight from where it
+For every job the commander weighed, the trip is walked again in the game's truth (`truth.txt` of a memory game, the
+recorder's `live_track.txt` of a real one, 1v1s only, or an older one's deep capture `ours-<run>`): straight from where it
 stood to the site at its speed, the job's seconds there, and back home. Every armed ground unit of theirs that came within
 NEAR of it on the way is who it would have met, all of them together, and the square law of the two (`army::share`) says what
 share of its life they cost. Units that would have turned to it but never came near are not in it: the truth is of the game as
@@ -81,7 +81,13 @@ def truth_of(root, to, defs, log, deep=DEEP):
                 elif p[0] == "pos" and p[2] == "1" and int(p[1]) <= to + 9000 and p[4] in defs:
                     foes[int(p[1])].append((p[3], p[4], float(p[5]), float(p[6]), None))
         return com, home, at, foes
-    # a real game: every unit's place each second, both sides, whoever saw it
+    # a real game: every moving unit's place each 2 s, both sides, whoever saw it, as the recorder wrote it while it was played
+    track = root + "/LuaUI/Config/live_track.txt"
+    if os.path.exists(track):
+        first = next((m[1] for m in (re.search(r"\[ANV-PICK\] f=\d+ u=(\d+)", x) for x in log) if m), None)
+        with open(track, encoding="utf-8", errors="replace") as h:
+            return tracked(h, first, to, defs)
+    # an older one: its deep capture
     run = os.path.basename(os.path.dirname(os.path.abspath(root)))
     db = sqlite3.connect("file:" + deep.replace("\\", "/") + "?mode=ro", uri=True, timeout=900)
     who = {u: (d, t) for u, d, t in db.execute("select u,def,team from d_unit where replay_id=? order by born_f desc", ("ours-" + run,))}
@@ -99,6 +105,35 @@ def truth_of(root, to, defs, log, deep=DEEP):
             foes[f].append((str(u), d, x, z, los or 0))
     db.close()
     return com, home, at, foes
+
+
+def tracked(lines, first, to, defs):
+    """`truth_of` from the recorder's rows (`live_track.txt`): our commander is the unit of number `first`, theirs are the units
+    of other teams (a team game's allies are told apart by nobody here: read 1v1s with it). A look stands for the two seconds
+    from it, so a trip's every second finds one"""
+    at, com, home, foes, team, rows, f = {}, None, None, collections.defaultdict(list), None, [], 0
+    for ln in lines:
+        c = ln.rstrip("\n").split("\t")
+        if c[0] == "F" and len(c) == 2:
+            f = int(c[1]) // 30 * 30
+        elif c[0] == "U" and len(c) == 9 and f <= to + 9000:
+            p = (float(c[4]), float(c[5]))
+            if c[1] == first:
+                com, home, team = (first, c[3]), home or p, c[2]
+                at[f] = at[f + 30] = p
+            elif armed_walker(defs.get(c[3])):
+                rows.append((f, c[2], (c[1], c[3], *p, None)))
+    for f, t, u in rows:
+        if t != team:
+            foes[f].append(u)
+            foes[f + 30].append(u)
+    return com, home, at, foes
+
+
+def dies(com, them, defs):
+    """Whether the commander loses the fight against them all: only then is its stake, the game, gone"""
+    hp, dps = defs[com][:2]
+    return sum(defs[d][0] for d in them) * sum(defs[d][1] for d in them) > hp * dps
 
 
 def armed_walker(d):
@@ -120,7 +155,7 @@ def main():
         else:
             names.append(x)
     missed = collections.Counter()
-    bins = collections.defaultdict(lambda: [0, 0.0, 0.0, 0])
+    bins = collections.defaultdict(lambda: [0, 0.0, 0.0, 0, 0])
     for name in names:
         root = name.rstrip("/\\")
         root = root if root.endswith("g00") else root + "/g00"
@@ -159,17 +194,18 @@ def main():
             b[1] += priced
             b[2] += truth
             b[3] += bool(met)
+            b[4] += dies(com[1], list(met.values()), defs)
             if priced < 0.2 and truth > 0.5:
                 missed.update(knew)
             n += 1
             if listed and priced > 0:
                 print(f"  {root.split('/')[-2]} f={f} {what}@{site[0]:.0f},{site[1]:.0f} trip={t:.0f}s priced={priced:.2f} true={truth:.2f} met={dict(collections.Counter(met.values()))} knew={dict(knew)}")
         print(f"{name}: {n} trips weighed")
-    print("priced share of the stake   trips  mean priced  mean true  trips that met a fighter")
+    print("priced share of the stake   trips  mean priced  mean true  trips that met a fighter  trips it would have died on")
     for b in sorted(bins):
-        n, p, t, m = bins[b]
+        n, p, t, m, lost = bins[b]
         lab = "0" if b < 0 else (f"{b*0.2:.1f}-{b*0.2+0.2:.1f}" if b < 6 else "1.2+")
-        print(f"{lab:>24} {n:7d} {p/n:12.2f} {t/n:10.2f} {m:8d} ({m/n:.0%})")
+        print(f"{lab:>24} {n:7d} {p/n:12.2f} {t/n:10.2f} {m:8d} ({m/n:.0%}) {lost:8d} ({lost/n:.0%})")
     n, p, t = (sum(b[i] for b in bins.values()) for i in range(3))
     if n:
         print(f"{'all':>24} {n:7d} {p/n:12.2f} {t/n:10.2f}   true over priced {t/max(p,1e-9):.2f}")
