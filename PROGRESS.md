@@ -7,6 +7,41 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a176 lost at 6:08; a walk out of fire is never refused by the order limit
+
+**v1a176** (Hooked 1.1.1, 1v1, our Cortex against Armada, code d0979ff): lost at 6:08, our shortest game on this map. Killed
+291 metal, lost 3,317, the Commander 2,700 of it. Page: [v1a176](docs/spectator/v1a176.md).
+
+Metal put in, ours / theirs: 2:00 1,214 / 1,327; 4:00 1,546 / 2,306; 6:00 1,260 / 3,566. At 6:00: metal income 5.6 against 9.0
+for the same-map winners (3 games), energy income 50 against 277, extractors 0 against 3.
+
+Causes:
+
+1. **The Commander walked at a Pawn into the reach of a Sentry already on its list** (4:52-5:08, 3,487 health to 1,209). The
+   new aim at f=8805, (1064,740), 476 from the Sentry, was taken for the old one, (1123,804), inside its 430: they are 87 apart
+   and our own gun reaches 300. **Fixed in this step.**
+2. **The step out of fire (d0979ff) was chosen at f=9015 and first sent at f=9195.** Two cloak switches, a walk, four aims, a
+   stop and a cloak had used up the unit's ten orders in the minute. It lost 1,081 health waiting. **Fixed in this step.** Not
+   shown that this health would have saved the game.
+3. **No home extractor all game; the only one, in a far corner, stood from 3:43 to 3:59.** At f=2 the lab first beat the extractor first by 2% (40,687
+   against 39,942-39,975); all three Cortex games here (v1a170, 173, 176) opened so. At f=2371 the spot at home was priced
+   -26,170: its 50 metal was forecast to take 217 s, sharing the income with the Commander's Solar, and the long frame lowered
+   what it would keep. Open: why it was not ranked before that Solar.
+4. The first constructor took a Radar Tower at 1:22, priced 174,112. Open, see below.
+5. No tower all game, both fighters sent out alone. Open.
+
+**The fix** (`same_place`, `walk_waits` in mod.rs): safety's new place is another place when a tower reaches the old one and not
+the new one; a walk out of fire goes though the minute is full. The churn gate and its count are as they were.
+
+Checked: `walk_sent_tests` (2) pass; v1a176 replayed: the walk to (1064,740) is sent at f=8805, the step out at f=9015, none is
+left unsent (7 before); comment gate passes. A replay shows the orders, not that the Commander lives. **Not checked:** the tests
+were not seen failing on the old code (the functions are new); the full tests, `gate.py` and `perf_check` did not run (overdue).
+
+**Tried and not installed: the radar's price** (`runs/kept/radar_price/radar.patch`, local). What a radar saves was their unseen
+metal, however little we own; bounded by what we own, it fell from 174,112 to 34,263 at f=2372. But the builder then goes to the
+far corner (cause 3), and in v1a175's opening replayed the Commander picks a radar at 0:15 (value 547) where it picked a Solar.
+Paying it only from their first fighter on did not change that pick. Next: cause 3, then the order search at f=452.
+
 ## 2026-12-27: v1a175 lost at 12:59; the commander steps out of the reach of a gun it can't answer
 
 **v1a175** (Hooked 1.1.1, 1v1, our Armada against Cortex, code 987b985): lost at 12:59. Killed 1,787 metal, lost 4,192, the

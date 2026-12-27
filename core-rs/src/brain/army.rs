@@ -6741,7 +6741,7 @@ impl Brain {
         // it stood at that place while the log said it was sent (sim idle1 f=3157 and 3247, Tick #1091)
         // (the same place as its last only within its sight: it goes to see it)
         let sight = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.los);
-        if !self.army_go(g, u, at, "army", Some(sight)) {
+        if !self.army_go(g, u, at, "army", Some(sight), false) {
             return;
         }
         self.army.scout = Some((u, at, f));
@@ -6853,7 +6853,7 @@ impl Brain {
                 if self.army.sent_on.get(&u).is_some_and(|&(from, q)| q.d2(&p) <= width && (p.d2(&from) - p.d2(&at)) <= width) {
                     continue;
                 }
-                if self.army_go(g, u, p, "army", None) {
+                if self.army_go(g, u, p, "army", None, false) {
                     self.army.sent_on.insert(u, (at, p));
                     g.log(&format!("[ANV-REST] f={} #{u} short of its place, sent on ({:.0},{:.0}) to ({:.0},{:.0}) in {}", g.frame, at.x, at.z, p.x, p.z, self.army.mode));
                 }

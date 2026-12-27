@@ -1632,6 +1632,44 @@ pub struct TowerSite {
     pub kind_dps: crate::det::HashMap<i32, f32>,
 }
 
+/// Whether a place `apart` from the one a unit was last sent is that same place, so that no new order is sent: within
+/// `reach` of it, and not one that takes it off a place a tower of theirs reaches (`into_fire`). Told by our own gun's
+/// reach alone, the commander's fight moved from (1123,804), under a Sentry's 430, to (1064,740), 476 from it, was "the
+/// same ground": it walked on into the Sentry and went from 3,487 health to 2,549 (v1a176 f=8775-9015)
+fn same_place(apart: f32, reach: f32, into_fire: bool) -> bool {
+    apart <= reach && !into_fire
+}
+
+/// Whether a walk waits for room in the unit's minute (`Game::order_room`; `full`: there is none). One out of fire (`life`)
+/// never does: the unit has no later minute if it stays. The commander's was refused from f=9015 to 9180 because two cloak
+/// switches, four aims and a stop had used the minute up, and it lost 1,081 health standing there (v1a176). The churn gate
+/// counts it as any other order
+fn walk_waits(full: bool, life: bool) -> bool {
+    full && !life
+}
+
+#[cfg(test)]
+mod walk_sent_tests {
+    use super::*;
+
+    /// v1a176 f=8805: 87 apart, our reach 300, the old place under the Sentry and the new one not: a new order. Opposite:
+    /// sim ch6's places 9-80 apart with no tower between them stay one order
+    #[test]
+    fn a_place_off_a_tower_is_not_the_same_place() {
+        assert!(!same_place(87.0, 300.0, true));
+        assert!(same_place(80.0, 300.0, false));
+        assert!(!same_place(301.0, 300.0, false));
+    }
+
+    /// v1a176 f=9015: the minute full, the walk out goes. Opposite: rc4b's fight and job by turns still wait
+    #[test]
+    fn a_walk_out_of_fire_never_waits() {
+        assert!(!walk_waits(true, true));
+        assert!(walk_waits(true, false));
+        assert!(!walk_waits(false, false));
+    }
+}
+
 impl Brain {
     /// Says a line in the game's chat and logs it (`[ANV-CHAT]`, read by the live page). Chat says only the few decisions
     /// a watcher would follow (the greeting, an attack, a raid, a bomber run; owner, 2026-12-21: "btw please add chit chat
@@ -5530,12 +5568,13 @@ impl Brain {
     /// Warrior #4087 the wave's last at (3069,2006), `d=3123 was=3123 sent=0`; 676 of 1,086 ticks of an army of 30 or
     /// more with 70% of it holding, 14:00-30:00)
     pub fn army_move(&mut self, g: &mut Game, u: i32, to: Vec3, from: &'static str) -> bool {
-        self.army_go(g, u, to, from, None)
+        self.army_go(g, u, to, from, None, false)
     }
 
     /// `army_move`, with how near a place must be to the one last given to count as the same: `look`, the sight of a unit
-    /// sent to see a place (a scout); None for one sent to fight, which covers the ground its guns reach
-    pub fn army_go(&mut self, g: &mut Game, u: i32, to: Vec3, from: &'static str, look: Option<f32>) -> bool {
+    /// sent to see a place (a scout); None for one sent to fight, which covers the ground its guns reach. `life`: the walk
+    /// takes the unit out of fire (`safety`'s leave), and waits for nothing (`walk_waits`)
+    pub fn army_go(&mut self, g: &mut Game, u: i32, to: Vec3, from: &'static str, look: Option<f32>, life: bool) -> bool {
         // refused when another part commands it: its place is forgotten, so the army sends it again once the unit is
         // back under it
         if !self.chain(g, u, from) {
@@ -5572,8 +5611,14 @@ impl Brain {
                 // was sent (sim vi4 f=34117, the idle stop at 19:00)
                 let reach = if micro { step } else { look.unwrap_or(d.range_ground.max(d.radius)) };
                 let near = !micro && o.pos.d2(&last) <= step;
+                // - and safety's place is chosen for the fire on it: one a tower of theirs reaches is not the same as one
+                // it doesn't (asked for safety's walks only: the army goes into a tower's reach by a plan that weighed it)
+                let into_fire = from == "safe" && last.d2(&to) <= reach && {
+                    let d = d.clone();
+                    self.tower_covers(last, &d) && !self.tower_covers(to, &d)
+                };
                 // (one chasing a foe walks to the foe, one guarding the last of the wave walks with it: not to that place)
-                if last.d2(&to) <= reach && (near || g.unit_order_count(u) > 0) && !self.army.chasing.contains_key(&u) && !self.army.waits_on.contains_key(&u) {
+                if same_place(last.d2(&to), if life { step } else { reach }, into_fire) && (near || g.unit_order_count(u) > 0) && !self.army.chasing.contains_key(&u) && !self.army.waits_on.contains_key(&u) {
                     self.army.want.remove(&u);
                     return true;
                 }
@@ -5588,8 +5633,8 @@ impl Brain {
         // such rest: held too, a Pawn #1259 at its place stood before a Grunt 204 away, its reach 180, micro's step to it
         // refused 7 frames before the hold was over (sim idle12 f=6600, the idle stop at 3:42)
         let body = self.army.members.contains(&u) && self.commander(u) == "army";
-        if self.order_stands(g, u) && (body || g.order_on_way(u) || g.unit_order_count(u) > 0)
-        {
+        let busy = body || g.order_on_way(u) || g.unit_order_count(u) > 0;
+        if busy && walk_waits(self.order_stands(g, u), life) {
             self.army.slot.remove(&u);
             // the plan's place, kept for when it comes to rest: sent on to its old order's place instead, 52 members walked
             // into the Goliaths 1,060 from the attack's target (sim fk_1 f=40275, `Army::want`)

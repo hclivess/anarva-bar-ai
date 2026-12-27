@@ -237,6 +237,15 @@ straight-off step. See [open-gaps.md](open-gaps.md).
 rs173, rs174, rs176, rs177, rs179, rs180, rs183, rs186, rs187, rs197, rs203-rs205, rs214-rs218, rs243, rs245, rs246,
 rs263; owner 2026-11-30.
 
+### A walk out of fire is always sent (v1a176)
+
+`army_go` sends no new order for a place that is the same as the last (`same_place`: within our own gun's reach), and none
+when the unit's ten orders of the minute are used up (`walk_waits`). Safety's walks differ in two ways:
+
+- A place off a tower's reach is not the same as one inside it, however near (f=8805: 87 apart, the Sentry's reach between
+  them, and the commander walked on into it).
+- A leave goes though the minute is full (f=9015-9180: refused seven times, 1,081 health lost). The churn gate counts it.
+
 ### Time to die counts the raider's walk (v1a22)
 
 `t_die = fire_at + hp / dps_in`. `fire_at` is the seconds before the first fire lands: 0 for fire already taken, else the

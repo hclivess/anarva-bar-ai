@@ -9834,7 +9834,7 @@ impl Brain {
             // of f=30452 still standing) held the commander to it 57 s later (v1a171, `leave_to` above)
             let at = if on {
                 Some(was.or(g.last_sent_at(id)).unwrap_or(g.frame))
-            } else if self.army_move(g, id, to, "safe") {
+            } else if self.army_go(g, id, to, "safe", None, what == "leave") {
                 Some(g.last_sent_at(id).unwrap_or(g.frame))
             } else {
                 None
