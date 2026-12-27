@@ -1063,9 +1063,34 @@ fn fights_from(at: Vec3, foe: Vec3, reach: f32) -> Vec3 {
     Vec3::new(at.x + (foe.x - at.x) * k, at.y, at.z + (foe.z - at.z) * k)
 }
 
+/// How near a fight is fought: in reach of every weapon (`ranges`) where all of them are counted on the foe (`all`: it
+/// stands at ours, and the D-gun lands too), else at the longest reach on the ground (`ground`)
+fn closes_to(all: bool, ground: f32, ranges: impl Iterator<Item = f32>) -> f32 {
+    if all {
+        ranges.filter(|r| *r > 0.0).fold(ground, f32::min)
+    } else {
+        ground
+    }
+}
+
 #[cfg(test)]
 mod fights_from_tests {
-    use super::{fights_from, Vec3};
+    use super::{closes_to, fights_from, Vec3};
+
+    /// v1a178 f=18375: the Commander (laser 300, D-gun 250) at (1196,847), a Brute 266 off at (1289,1096): it steps to
+    /// the D-gun's reach and no nearer, where it walked on to the Brute. The opposite, rs205: their Commander in our base,
+    /// 600 off, is still closed on till the D-gun reaches; one not at ours is shot from the laser's reach
+    #[test]
+    fn the_walk_ends_where_the_fight_was_weighed() {
+        let guns = [300.0, 250.0, 0.0];
+        let (us, brute) = (Vec3::new(1196.0, 0.0, 847.0), Vec3::new(1289.0, 0.0, 1096.0));
+        let to = fights_from(us, brute, closes_to(true, 300.0, guns.into_iter()));
+        assert!((to.d2(&brute) - 250.0).abs() < 0.1 && to.d2(&us) < 20.0);
+        let theirs = Vec3::new(1796.0, 0.0, 847.0);
+        let to = fights_from(us, theirs, closes_to(true, 300.0, guns.into_iter()));
+        assert!((to.d2(&theirs) - 250.0).abs() < 0.1);
+        assert_eq!(closes_to(false, 300.0, guns.into_iter()), 300.0);
+    }
 
     /// v1a177 f=11385: a Pounder 290 off, inside our 300, and a Guard (reach 435) 480 past it: we shoot from where we
     /// stand and the Guard never fires. The opposite, rs119: a Grunt 700 off with the Guard beside it is shot from 300
@@ -8710,6 +8735,14 @@ impl Brain {
                     self.defs.dps_ours_at(d, ed, n, e.pos.d2(&o.pos))
                 }
             };
+            // and the place it lands from, one for the whole fight: the towers are counted there and the walk ends there. In
+            // reach of every weapon where all are counted (`land`), else of the longest. Counted from the laser's reach and
+            // walked on to the foe itself, a Brute 266 off led it into a Guard's reach that the forecast had left out:
+            // 3,853 health to 1,781 with the Brute alive (v1a178 f=18375-18645)
+            let stand = |e: &crate::world::Enemy| -> Vec3 {
+                let all = self.at_ours(e, id, o.pos, d);
+                fights_from(o.pos, e.pos, closes_to(all, d.range_ground, d.weapons.iter().map(|w| w.range)))
+            };
             let (mut their_hp, mut my_dps) = (0.0f32, 0.0f32);
             // and before it fires it walks into its reach of the nearest, under fire all the way (rs071: the commander
             // fought an Aggravator (corstorm) on t_kill=1.9 from hp 961 down to 214, the estimate never coming true)
@@ -8751,7 +8784,7 @@ impl Brain {
                 let from = foes
                     .iter()
                     .min_by(|a, b| a.pos.d2(&o.pos).total_cmp(&b.pos.d2(&o.pos)))
-                    .map(|e| fights_from(o.pos, e.pos, d.range_ground));
+                    .map(|e| stand(e));
                 // and one out of sight now that we remember, where we last saw it: a player keeps the Goliath seen by
                 // the base half a minute ago in mind. Weighed by sight alone, the commander walked out after a Mauser
                 // 900 off while the Goliath and a Banisher our posts had hunted 400-600 away were out of sight; 3,737 hp
@@ -9171,7 +9204,9 @@ impl Brain {
                 .iter()
                 .filter(|e| self.def(e.def).is_some_and(|ed| ed.range_ground > d.range_ground))
                 .min_by(|a, b| a.pos.d2(&o.pos).total_cmp(&b.pos.d2(&o.pos)))
-                .map(|e| e.pos)
+                .or(foes.iter().filter(|e| near.is_some_and(|p| p.d2(&e.pos) <= 0.0)).min_by_key(|e| e.id))
+                // walked to the place the fight was weighed at, not on to the foe
+                .map(|e| stand(e))
                 .or(near)
                 .unwrap_or(o.pos);
             // the kill that ends the game: their only commander, in sight, dead by our weapons before we are (`finishes`)

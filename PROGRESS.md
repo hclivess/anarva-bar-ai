@@ -7,6 +7,40 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a178 lost at 11:56; a refused intercept is let go, and a fight is walked to where it was priced
+
+v1a178: Hooked 1v1, ours Armada against Cortex (BARb hard_aggressive), version 45655dd. **Lost at 11:56.** Full report:
+[docs/spectator/v1a178.md](docs/spectator/v1a178.md).
+
+At 11:00 ours / the winners on Hooked: metal income 7.2 / 14.2, energy 101 / 145, army 390 / 1,230 metal, extractors 1 / 4.
+Killed 1,063 metal, lost 6,719 (the Commander 2,700 of it). The largest faults:
+
+1. **Fighters spent one at a time.** Guard #17480 at (992,1248), about 780 from our start, killed seven units from 7:04 to
+   10:22 and was never attacked in earnest; their Commander killed six (two Crocodiles and two Maces among them). Open.
+2. **One extractor until about 6:30.** Home has one spot; the middle and the far corners were priced as impossible to hold
+   (`held=0.01-0.26`). The winners hold the middle with a Guard from 0:39-2:47. Open.
+3. **A second lab at 6:30** with one extractor's income, radar at 0:30, no tower all game (theirs 815 metal by 10:00). Open.
+4. **The Commander walked into that Guard's reach at 10:12**, harm done by 45655dd (fixed, below).
+5. **It stood from 11:20 with leaving refused** (`home:shot`), as in v1a177. Open.
+
+**Fix 1: a refused intercept was carried out all the same.** The body's hold is written when the intercept is picked, before
+the raider is weighed for a post. Refused there (`[ANV-SKIP]`), the look picked `defend`, and the hold, with nothing of theirs
+changed since, put the intercept straight back. In the logs of v1a167-178: 25 refusals of the body's own raider, all 25
+carried out, all with `loss=inf`; 18 of the 63 intercept orders that read their own fight as lost.
+- Now a held intercept ends once this look has answered its raider (`still_held`, `let_go=answered`). Other holds stay.
+- Replayed against 45655dd, `intercept` lines: v1a177 13 to 5, v1a175 32 to 7, v1a171 17 to 9, v1a178 23 to 4, v1a172
+  (a win) 13 to 6. A replay doesn't show what the units kept home would have done.
+- Not explained: 45 of the 63. And the log of v1a178 itself showed none of these refusals, while its replay lets 17 go.
+
+**Fix 2: the Commander's fight is walked to the place it was priced at.** At f=18375 a Brute stood 266 off, inside our 300. The
+price left out the Guard (449 off, reach 435), as we would not need to move; the order walked to the Brute, 334 from the
+Guard. Health 3,853 to 1,781 in 9 s, and the Brute lived. Three parts assumed three distances: the damage counted the D-gun
+(250), the towers were checked from the laser's reach (300), the order went to 0. One place (`stand`, `closes_to`) now
+serves all three. Replayed: at f=18375 it stands still; v1a172 and v1a177 change in a handful of looks.
+
+**Checked:** both new tests fail on the old behaviour and pass with the fixes; the 439 unit tests in `_tests` modules;
+comment gate. **Not checked:** the rest of the test set, `gate.py`, `perf_check`.
+
 ## 2026-12-27: v1a177 lost at 8:30; the Commander no longer reads a fight it is winning as lost
 
 v1a177: Hooked 1v1, ours Legion against Cortex (BARb hard_aggressive), version be71b1b. **Lost at 8:30.** Full report:

@@ -886,6 +886,35 @@ fn turns_back(odds: f32, worth: f32, party: f32) -> bool {
     (1.0 - odds) * worth <= odds * party
 }
 
+/// Whether the body's held choice still stands beside what this look settled: an intercept doesn't once its raider is
+/// answered (`covered`: refused, met by a post or a hunt, or awaited by the guard at home). The hold is written when the
+/// intercept is picked, before the raider is weighed for a post in the same look, so with nothing of theirs changed since,
+/// it put a refused intercept straight back: all 25 refusals of the body's own raider in v1a167-178, 18 of its 63 intercept
+/// orders that read their own fight as lost (v1a177 f=9577: one Cetus sent at their Commander, `loss=inf`). An attack, a
+/// raid and an intercept still unanswered stay held: the army must not turn about on each look
+fn still_held(held: &str, raider: i32, covered: &BTreeSet<i32>) -> bool {
+    held != "intercept" || !covered.contains(&raider)
+}
+
+#[cfg(test)]
+mod still_held_tests {
+    use super::{still_held, BTreeSet};
+
+    /// The intercept of a raider refused in this look ends (v1a177 f=9577, #5846)
+    #[test]
+    fn an_answered_intercept_is_let_go() {
+        assert!(!still_held("intercept", 5846, &BTreeSet::from([5846])));
+    }
+
+    /// An intercept of a raider nobody answers, an attack and a raid are left as they are
+    #[test]
+    fn every_other_hold_stands() {
+        assert!(still_held("intercept", 2429, &BTreeSet::from([5846])));
+        assert!(still_held("attack", 5846, &BTreeSet::from([5846])));
+        assert!(still_held("raid", 5846, &BTreeSet::from([5846])));
+    }
+}
+
 #[cfg(test)]
 mod turns_back_tests {
     use super::{beaten_odds, turns_back};
@@ -10621,10 +10650,15 @@ impl Brain {
                     }
                     _ => None,
                 });
+                // and neither stands once this look answered its raider otherwise (`still_held`)
+                let answered = stands.is_some_and(|s| !still_held(s.1, self.army.held_raider.get()[pass], &covered));
+                let stands = stands.filter(|_| !answered);
                 let hold_on = stands.is_some();
                 // why a hold set out was let go: the first of its conditions that failed
                 if let (None, Some(k)) = (stands, held[pass]) {
-                    let gone = if mode == "defend" && !bare {
+                    let gone = if answered {
+                        "answered"
+                    } else if mode == "defend" && !bare {
                         "home"
                     } else if (k.0, k.1) != gens
                         && !news_kept

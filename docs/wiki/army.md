@@ -473,6 +473,8 @@ hold (`fighter_value / H x t_kill`, summed as `held`).
 - **Skip** when no member reaches in time or the save does not pay: the raider is covered (left to the base) and the body
   decides again (rs061, rs067). `[ANV-SKIP] f= #raider at (x,z) n= of N save= loss= held= gs= t_kill= react= stand=`
   (army.rs:5158).
+- A raider answered in this look (skipped, met by a post or a hunt, awaited at home) also ends the body's held intercept of it
+  (`still_held`, `let_go=answered`): the hold put a refused intercept straight back, 25 of 25 in v1a167-178.
 - Otherwise all are needed and pay: the whole body intercepts.
 
 ### Formation (`form_up`, army.rs:2524)

@@ -79,11 +79,13 @@ flowchart TD
 land(e) = our dps on it; for a mobile foe at least as fast as us, read at the distance it stands now
           (min of its reach and its distance), else at our full reach               (rs263 f=12330-12570)
           a foe `at_ours` is closed on: every weapon, the D-gun too                   (rs205)
+stand   = the one place the fight is fought from (`fights_from`, `closes_to`): in reach of every weapon for a foe
+          `at_ours`, else of the longest. Towers are counted there and the fight's walk ends there (v1a178 f=18375)
 run     = the walk into our reach of the farthest attacker (from where its reach begins, or nearer) / speed  (rs071, rs171)
 t_kill  = run + their hp / our mean dps on them
 joiners = every armed ground enemy in sight or on radar not among the attackers that joins before t_kill:
           a mobile one when its walk into reach <= t_kill; a tower when it covers the builder, or the place it
-          would shoot the nearest attacker from (`fights_from`, v1a177 f=11385)                              (rs073, rs119)
+          would shoot the nearest attacker from (`stand`, v1a177 f=11385)                              (rs073, rs119)
           (their hp, their dps x fire share on us and our dps on them are added; t_kill is recomputed)
           a mobile one out of sight counts too, where we last saw it (one proven gone is dropped from memory):
           vs103 f=38550, the commander fought a Mauser 900 off with a Goliath and a Banisher 400-600 away out of
