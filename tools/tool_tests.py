@@ -183,6 +183,19 @@ class ShortSight(unittest.TestCase):
     def test_an_extractor_that_stands_is_not(self):
         self.assertEqual(self.told([(420, 1625), (495, 801), (765, 858), (2295, 1053)]), [])
 
+    def test_each_teams_plan_is_read_by_itself(self):
+        # v1a188: four plans with looks of their own, none of which falls; and one team's fall among them is still told
+        def told(rows):
+            class Fails(list):
+                def fail(self, *a):
+                    self.append(a[0])
+            w = Fails()
+            stop_gates.shortsight(w, "".join(f"[ANV-SIM] f={f} m=1.0/1050 h={h} turbines=yes | far m60=0 @t{t}\n" for f, h, t in rows))
+            return list(w)
+        steady = [(f, h, t) for f in range(300, 3000, 300) for t, h in ((0, 635), (2, 1001), (3, 1994))]
+        self.assertEqual(told(steady), [])
+        self.assertEqual(told(sorted(steady + [(300, 501, 1), (600, 79, 1), (900, 501, 1)])), ["shortsight"])
+
     def test_it_is_among_the_gates(self):
         self.assertIn("shortsight", stop_gates.GATES)
 

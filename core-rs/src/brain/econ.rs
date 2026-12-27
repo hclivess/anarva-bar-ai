@@ -10609,6 +10609,10 @@ impl Brain {
             // Each of them is walked to the building once, and only where the line could bring it in time (`who_joins`):
             // every enemy known was walked to every building razed again at each turn of this loop, 23,800 walks in one
             // game minute (v1a94 replayed, 41:00-41:55)
+            // At the pace it is closing on the building now, not the one it could (`later_by`): 54 rescues were refused in
+            // v1a187's first 16 minutes, one at 13:21 with a Rover alone at the extractor, for their Commander and others
+            // 1,360 away that never came. Of the foes 20 s or less from a building of ours that fell in eight Hooked games
+            // (v1a178-187), those closing got into reach in time 47 in 100, those standing 7, those going away 5
             let others: Vec<(&crate::world::Enemy, &Def)> = self
                 .world
                 .enemies
@@ -10616,12 +10620,19 @@ impl Brain {
                 .filter(|e| (e.los || e.radar) && !line.iter().any(|x| x.2 == e.id))
                 .filter_map(|e| self.def(e.def).filter(|ed| ed.mobile && ed.is_armed() && ed.speed > 0.0).map(|ed| (e, ed)))
                 .collect();
+            let later: Vec<f32> = others
+                .iter()
+                .map(|(e, ed)| {
+                    let v = if e.stood() { (0.0, 0.0) } else { (e.vel.x * FPS, e.vel.z * FPS) };
+                    super::est::walk::later_by((b.pos.x - e.pos.x, b.pos.z - e.pos.z), v, ed.speed)
+                })
+                .collect();
             let come = super::est::walk::who_joins(
                 others.len(),
                 t_go,
                 line.iter().map(|x| x.1).sum::<f32>(),
-                |i| self.line_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground),
-                |i| self.walk_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground),
+                |i| self.line_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground) * later[i],
+                |i| self.walk_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground) * later[i],
                 |i| fight_line(others[i].0, others[i].1).1,
             );
             let joined = come.len();

@@ -872,12 +872,15 @@ impl Brain {
         Then::NextKind
     }
 
-    /// An anti-air tower where their aircraft have killed ours: what the kinds of theirs it can shoot have killed of ours
-    /// in its reach, at the rate they killed it since each kind was first known (`World::kind_first`), over the time it
-    /// stands; it holds the share it and the anti-air already there win against those kinds as seen now. Their aircraft
-    /// come where ours work, not along a raid path, so the record of where they killed is the forecast: the same as the
-    /// ground towers' `hit_book`, what happened closing what is expected (owner's game 2026-12-19: three of their
-    /// Fighters over our base from 12:00, our Construction Aircraft lost one after another, no Defender weighed)
+    /// An anti-air tower where their aircraft take ours: what they have killed there, and what those we have seen can
+    /// take there (`air_raze`), whichever is more, over the time it stands. The towers are weighed as the group that pays
+    /// best (`air_group`), and this is the next one of it: a Dragon beats any one tower, and one at a time each was
+    /// refused for losing alone (the owner's Pinewood Derby game, 2026-12-24, lost at 29:43: a Dragon seen at 20:34, a Hailstorm
+    /// weighed `alone=0.08`, below its cost, and 66 of ours, 17,220 metal, dead to it from 26:44; "you didnt build a
+    /// single antiair"). Aircraft that can't hurt what we have (a scout plane, a Fighter over buildings) take nothing by
+    /// sight, and count by what they killed (owner's game 2026-12-19: three Fighters over our base from 12:00, our
+    /// Construction Aircraft lost one after another). Each of us guards its own buildings and Commander; an ally's
+    /// anti-air there counts as standing, so what one built the next does not build again
     fn job_tower_air(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
         let JobCtx { o, b, h, ev, .. } = *cx;
         let now = g.frame;
@@ -896,84 +899,123 @@ impl Brain {
                 Some((x.1, self.def(x.0)?.value(ev) / secs, k.id, x.2))
             })
             .collect();
-        if hits.is_empty() {
-            self.kind_why.borrow_mut().insert(opt, "nothing of theirs it can hit has killed ours".into());
-            // nothing it shoots has hurt us: it guards nothing, no job
+        // the aircraft of theirs we have seen, as many of each as we know; a kind guessed from a blip's speed is not one
+        let mut kinds: Vec<(i32, f32)> = merge_kinds(
+            &self
+                .world
+                .enemies
+                .values()
+                .filter(|e| !e.by_speed && self.def(e.def).is_some_and(|k| k.flies && self.defs.dps(d, k) > 0.0))
+                .map(|e| (e.def, 1.0))
+                .collect::<Vec<_>>(),
+        );
+        // what they can take: our buildings and Commander, each kind of them with its number, and the seconds all they
+        // have takes to raze it
+        let stand: Vec<(&Def, Vec3)> = self
+            .world
+            .own
+            .values()
+            .filter_map(|q| self.def(q.def).filter(|k| !k.mobile || k.commander).map(|k| (k, q.pos)))
+            .collect();
+        let mut takes: Vec<(i32, f32, f32)> = Vec::new();
+        for (k, n) in merge_kinds(&stand.iter().map(|x| (x.0.id, 1.0)).collect::<Vec<_>>()) {
+            let Some(k) = self.def(k) else { continue };
+            let fire: f32 = kinds.iter().filter_map(|&(e, m)| Some(m * self.defs.dps(self.def(e)?, k))).sum();
+            if fire > 0.0 {
+                takes.push((k.id, n * k.value(ev), n * k.health / fire));
+            }
+        }
+        // only what hurts what stands, or has killed, is fought: v1a188 9:18, 14 Shurikens (they stun, and kill nothing)
+        // and 5 Construction Aircraft were read as strength to beat beside 3 Whirlwinds, so a group of 12 was asked for
+        let hurts = |k: i32| {
+            let e = self.def(k);
+            e.is_some_and(|e| takes.iter().any(|t| self.def(t.0).is_some_and(|q| self.defs.dps(e, q) > 0.0)))
+        };
+        kinds.retain(|k| fought(k.0, hits.iter().map(|x| x.2), hurts));
+        // a kind that killed and is not in sight now is one: the one that did it
+        for x in &hits {
+            if !kinds.iter().any(|k| k.0 == x.2) {
+                kinds.push((x.2, 1.0));
+            }
+        }
+        if kinds.is_empty() {
+            self.kind_why.borrow_mut().insert(opt, "nothing of theirs it can hit has killed ours, or could".into());
+            // nothing it shoots has hurt us or can: it guards nothing, no job
             return Then::NextOption;
         }
         let reach = d.range_air;
-        // the kinds that did it, as many of each as we know now (one, the one that killed, while none is in sight)
-        let mut kinds: Vec<(i32, f32)> = Vec::new();
-        for &(_, _, k, _) in &hits {
-            if !kinds.iter().any(|x| x.0 == k) {
-                let n = self.world.enemies.values().filter(|e| e.def == k).count() as f32;
-                kinds.push((k, n.max(1.0)));
-            }
-        }
-        // the places: where they killed, half a reach apart (as the ground towers' sites are)
+        // the places, half a reach apart (as the ground towers' sites are): where they killed, then what they can take,
+        // the dearest first
+        let at_risk = |k: &Def| takes.iter().any(|t| t.0 == k.id);
+        let mut dear: Vec<(f32, Vec3)> = stand.iter().filter(|x| at_risk(x.0)).map(|x| (x.0.value(ev), x.1)).collect();
+        dear.sort_by(|x, y| y.0.total_cmp(&x.0));
         let mut cands: Vec<Vec3> = Vec::new();
-        for &(p, _, _, _) in &hits {
-            if cands.iter().all(|c| c.d2(&p) >= reach * reach / 4.0) {
+        for p in hits.iter().map(|x| x.0).chain(dear.iter().map(|x| x.1)) {
+            if cands.iter().all(|c| c.d2(&p) >= reach / 2.0) {
                 cands.push(p);
             }
         }
-        // the anti-air of ours standing or going up: what holds a place already, each as far as its own air reach
-        // (mir_1h seed 1 f=20000-40000: 16-24 Sentinels, Beamers and a Heavy Laser Tower within a Defender's 765 of where
-        // Fighters killed ours at 10.6 metal/s were read as holding it, `held=0.97`, and no Defender was ever built; a
-        // Sentinel reaches 430)
+        // the anti-air standing or going up, ours and our allies': what holds a place already, each as far as its own air
+        // reach (mir_1h seed 1 f=20000-40000: 16-24 Sentinels, Beamers and a Heavy Laser Tower within a Defender's 765 of
+        // where Fighters killed ours at 10.6 metal/s were read as holding it, `held=0.97`, and no Defender was ever built;
+        // a Sentinel reaches 430). When an ally's was begun is not known: it never counts as having failed
+        let shoots_up = |k: i32| self.def(k).filter(|k| !k.mobile && k.range_air > 0.0);
         let aa: Vec<(i32, Vec3, f32, i32)> = self
             .world
             .own
             .values()
-            .filter_map(|q| {
-                self.def(q.def).filter(|qd| !qd.mobile && qd.range_air > 0.0).map(|qd| (q.def, q.pos, qd.range_air, q.born))
-            })
+            .filter_map(|q| shoots_up(q.def).map(|k| (q.def, q.pos, k.range_air, q.born)))
+            .chain(self.world.ally_bld.values().filter_map(|&(k, p)| shoots_up(k).map(|q| (k, p, q.range_air, i32::MAX))))
             .collect();
-        // what the tower does alone against the kinds: the share it holds where the record says what stands there holds
-        // nothing (below). One at a time: sized as a group by doubling (to twice the kinds' count, each priced at its
-        // share of the best group), the four mirror seeds lasted 93:55 in all against 95:38 one at a time, with 106
-        // losses to aircraft against 80 (mir4_* against mir3_*)
-        let alone = {
-            let me = [(opt, 1.0)];
-            crate::brain::army::share(self.force_of(&me, &kinds).strength(), self.force_of(&kinds, &me).strength())
-        };
-        let share = crate::brain::army::share;
+        let me = [(opt, 1.0)];
+        let one = self.force_of(&me, &kinds);
         let cost = eco.cost(d);
-        let mut best: Option<(f32, Vec3, String)> = None;
+        let tb = self.build_secs(eco, b.build_speed, d);
         let n_sites = if self.may_take(SITE, cands.len() as i64) { cands.len() } else { 0 };
-        for &at in cands.iter().take(n_sites) {
-            let tt = self.walk_own(b, at, o.pos, 0.0);
-            let tb = self.build_secs(eco, b.build_speed, d);
-            let left = (h - tt - tb).max(0.0);
+        // each place with the builder already there, the most it can be worth; then its walk is asked from the best down
+        // until none left can beat the one found: one or two walks and not one a place
+        let mut worth: Vec<(f32, usize)> = Vec::new();
+        let weigh = |at: Vec3, left: f32| {
             // the losses in its reach, split by the record: those with anti-air of ours already begun within its own
             // reach of the loss were not held by it, whatever the forecast says of it (mir_1h seed 1 f=20000-40000:
             // Fighters and Banshees killed ours at 8.8-10.6 metal/s inside 21 Sentinels' reach, `held=0.99`, and the
             // Sentinels shot down 1 Fighter in the game; the aircraft that fell, fell to Fighters, Mausers and a
-            // Ferret). Those are weighed at what the tower does alone; the rest at what it adds to what stands. Begun,
-            // not finished: a loss while one went up counts as one it did not hold
+            // Ferret). Those are weighed at what the new towers do alone; the rest at what they add to what stands.
+            // Begun, not finished: a loss while one went up counts as one it did not hold
             let (mut open, mut failed) = (0.0f32, 0.0f32);
-            for x in hits.iter().filter(|x| x.0.d2(&at) <= reach * reach) {
-                if aa.iter().any(|q| q.3 <= x.3 && q.1.d2(&x.0) <= q.2 * q.2) {
-                    failed += x.1;
+            for x in hits.iter().filter(|x| x.0.d2(&at) <= reach) {
+                if aa.iter().any(|q| q.3 <= x.3 && q.1.d2(&x.0) <= q.2) {
+                    failed += x.1 * left;
                 } else {
-                    open += x.1;
+                    open += x.1 * left;
                 }
             }
-            let rate = open + failed;
+            // what those seen can take by then, of it the part that stands here; what they already took here is in it
+            let here: f32 = stand.iter().filter(|x| at_risk(x.0) && x.1.d2(&at) <= reach).map(|x| x.0.value(ev)).sum();
+            let sight = air_raze(&takes, here, left);
+            open += (sight - open - failed).max(0.0);
             let have: Vec<(i32, f32)> =
-                merge_kinds(&aa.iter().filter(|x| x.1.d2(&at) <= x.2 * x.2).map(|x| (x.0, 1.0)).collect::<Vec<_>>());
-            let held = if have.is_empty() {
-                0.0
-            } else {
-                share(self.force_of(&have, &kinds).strength(), self.force_of(&kinds, &have).strength())
-            };
+                merge_kinds(&aa.iter().filter(|x| x.1.d2(&at) <= x.2).map(|x| (x.0, 1.0)).collect::<Vec<_>>());
             let mut with = have.clone();
             with.push((opt, 1.0));
-            let with = merge_kinds(&with);
-            let won = share(self.force_of(&with, &kinds).strength(), self.force_of(&kinds, &with).strength());
-            let v = left * (open * (won - held).max(0.0) + failed * alone) - cost;
+            let them = self.force_of(&kinds, &merge_kinds(&with)).strength();
+            let (n, v) = air_group(self.force_of(&have, &kinds), one, them, open, failed, cost);
+            (v / n, n, open, failed, sight, have)
+        };
+        for (i, &at) in cands.iter().take(n_sites).enumerate() {
+            worth.push((weigh(at, (h - tb).max(0.0)).0, i));
+        }
+        worth.sort_by(|x, y| y.0.total_cmp(&x.0));
+        let mut best: Option<(f32, Vec3, String)> = None;
+        for &(most, i) in &worth {
+            if best.as_ref().is_some_and(|x| x.0 >= most) || (most <= 0.0 && best.is_some()) {
+                break;
+            }
+            let at = cands[i];
+            let left = if most > 0.0 { (h - self.walk_own(b, at, o.pos, 0.0) - tb).max(0.0) } else { (h - tb).max(0.0) };
+            let (v, n, open, failed, sight, have) = weigh(at, left);
             if best.as_ref().is_none_or(|x| v > x.0) {
-                best = Some((v, at, format!("[air rate={rate:.2}/s failed={failed:.2}/s alone={alone:.2} left={left:.0} held={held:.2} won={won:.2} cost={cost:.0} kinds={kinds:?} have={have:?}")));
+                best = Some((v, at, format!("[air group={n:.0} open={open:.0} failed={failed:.0} sight={sight:.0} left={left:.0} cost={cost:.0} kinds={kinds:?} have={have:?}")));
             }
         }
         let Some((v, at, note)) = best.clone().filter(|x| x.0 > 0.0) else {
@@ -1000,5 +1042,134 @@ impl Brain {
             risk: 0.0, fight: None,
         });
         Then::NextOption
+    }
+}
+
+/// Whether an aircraft of kind `k` is one the towers are weighed against: it has killed ours, or can hurt what stands
+fn fought(k: i32, mut killed: impl Iterator<Item = i32>, hurts: impl Fn(i32) -> bool) -> bool {
+    killed.any(|x| x == k) || hurts(k)
+}
+
+/// The metal aircraft seen can take within `left` seconds from a place where `here` of what they can hurt stands. `takes`
+/// is all of ours they can hurt: (kind, its value, the seconds their fire takes to raze it). They are at one place at a
+/// time, so a place's part of what they take is its part of the value, and no more is taken than stands
+fn air_raze(takes: &[(i32, f32, f32)], here: f32, left: f32) -> f32 {
+    let secs: f32 = takes.iter().map(|t| t.2).sum();
+    if secs <= 0.0 {
+        return 0.0;
+    }
+    here * (left / secs).min(1.0)
+}
+
+/// How many of a tower to put up against aircraft of strength `them`, and what that many save less their price: `open`
+/// is the loss where nothing of ours failed, held by the share the group adds to `have`; `failed` the loss under
+/// anti-air of ours, held by what the new ones do alone. One Dragon's fight with one Hailstorm is lost, with six it is
+/// won, so the worth is not read off the first: the number doubles while the whole loss could still pay for it, then the
+/// steps about the best are halved
+fn air_group(have: Force, one: Force, them: f32, open: f32, failed: f32, cost: f32) -> (f32, f32) {
+    let share = crate::brain::army::share;
+    let held = if have.hp <= 0.0 { 0.0 } else { share(have.strength(), them) };
+    let net = |n: f32| {
+        let with = Force { dps: have.dps + n * one.dps, hp: have.hp + n * one.hp };
+        let alone = Force { dps: n * one.dps, hp: n * one.hp };
+        open * (share(with.strength(), them) - held).max(0.0) + failed * share(alone.strength(), them) - n * cost
+    };
+    let (mut best, mut n) = ((1.0f32, net(1.0)), 2.0f32);
+    while cost > 0.0 && n * cost < open + failed {
+        if net(n) > best.1 {
+            best = (n, net(n));
+        }
+        n *= 2.0;
+    }
+    let mut step = (best.0 / 2.0).floor();
+    while step >= 1.0 {
+        for m in [best.0 - step, best.0 + step] {
+            if m >= 1.0 && net(m) > best.1 {
+                best = (m, net(m));
+            }
+        }
+        step = (step / 2.0).floor();
+    }
+    best
+}
+
+#[cfg(test)]
+mod air_tests {
+    use super::*;
+
+    /// The Dragon of the owner's Pinewood Derby game against Hailstorms, as weighed at 20:49: one alone holds 0.08
+    const ONE: Force = Force { dps: 100.0, hp: 100.0 };
+    const DRAGON: f32 = 339.0;
+
+    /// A Dragon that can take 9,000 metal is met by the group that beats it, though one tower alone is not worth its price
+    #[test]
+    fn a_dragon_is_met_by_a_group() {
+        let share = crate::brain::army::share(ONE.strength(), DRAGON);
+        assert!((share - 0.08).abs() < 0.001);
+        assert!(727.0 * share < 468.0, "alone it was refused");
+        let (n, v) = air_group(Force::default(), ONE, DRAGON, 9000.0, 0.0, 468.0);
+        assert!((4.0..=8.0).contains(&n) && v > 0.0, "{n} {v}");
+    }
+
+    /// The opposite: a small loss buys no wall. One weak aircraft gets one tower, a scout plane that takes nothing none,
+    /// and a group that stands is not built again
+    #[test]
+    fn a_small_threat_buys_no_wall() {
+        let (n, v) = air_group(Force::default(), ONE, 30.0, 600.0, 0.0, 80.0);
+        assert!(n == 1.0 && v > 0.0, "{n} {v}");
+        assert!(air_group(Force::default(), ONE, 30.0, 0.0, 0.0, 80.0).1 < 0.0);
+        let six = Force { dps: 600.0, hp: 600.0 };
+        assert!(air_group(six, ONE, DRAGON, 2000.0, 0.0, 468.0).1 < 0.0);
+    }
+
+    /// v1a188 9:18: beside the Whirlwinds (3) flew Shurikens (1), which only stun, and a scout plane (2). Those are not
+    /// fought; a Fighter (4), harmless to buildings, is once it has killed one of ours
+    #[test]
+    fn only_aircraft_that_hurt_are_fought() {
+        let hurts = |k: i32| k == 3;
+        let kept = |killed: &[i32]| [1, 2, 3, 4].into_iter().filter(|&k| fought(k, killed.iter().copied(), hurts)).collect::<Vec<_>>();
+        assert_eq!(kept(&[]), [3]);
+        assert_eq!(kept(&[4]), [3, 4]);
+    }
+
+    /// What they can take is never more than stands, falls to a place by its part, and is nothing where they hurt nothing
+    #[test]
+    fn aircraft_take_no_more_than_stands() {
+        let takes = [(1, 3000.0, 100.0), (2, 1000.0, 100.0)];
+        assert_eq!(air_raze(&takes, 4000.0, 1000.0), 4000.0);
+        assert_eq!(air_raze(&takes, 1000.0, 50.0), 250.0);
+        assert_eq!(air_raze(&[], 1000.0, 50.0), 0.0);
+    }
+
+    /// `Vec3::d2` is the distance, not its square: held against a reach squared, every tower reached the whole map, any
+    /// Guard anywhere stood for anti-air and one place was ever weighed (to 2026-12-24). No line of the Brain may do it
+    #[test]
+    fn no_distance_is_held_against_a_reach_squared() {
+        let squared = |l: &str| {
+            let l = l.split("//").next().unwrap_or("");
+            l.match_indices(".d2(").any(|(i, _)| {
+                let rest = &l[i..];
+                let Some(op) = rest.find(['<', '>']) else { return false };
+                let w: Vec<&str> = rest[op + 1..].trim_start_matches('=').split_whitespace().collect();
+                w.len() >= 3 && w[1] == "*" && w[0] == w[2].trim_end_matches([')', ';', ','])
+            })
+        };
+        assert!(squared("if c.d2(&p) >= reach * reach / 4.0 {") && squared("x.0.d2(&at) <= q.2 * q.2)"));
+        assert!(!squared("if o.pos.d2(&to) <= d.speed * dt {"));
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/brain")];
+        let mut found = Vec::new();
+        while let Some(dir) = dirs.pop() {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    dirs.push(p);
+                } else {
+                    let text = std::fs::read_to_string(&p).unwrap_or_default();
+                    let real = |l: &&str| !l.contains("assert!");
+                    found.extend(text.lines().filter(real).filter(|l| squared(l)).map(|l| format!("{}: {}", p.display(), l.trim())));
+                }
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
     }
 }

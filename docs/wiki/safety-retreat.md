@@ -162,7 +162,8 @@ under fire (`rescue_target`), as a player sends the commander at the raider on t
 - the attackers, plus (for the building it is already going to) every armed enemy in sight in reach of it and the
   raiders it came for while unseen;
 - the fight line as in safety, with everything in sight or radar that reaches the building before the fight ends
-  joining it (rs245); a foe it can't hurt: refused (`unhurtable`); `taken >= hp`: refused (`dies`);
+  joining it (rs245), each at the pace it closes on the building, a standing or leaving one never (`later_by`, v1a187:
+  of those closing 47 in 100 came in time, of those standing 7); a foe it can't hurt: refused (`unhurtable`); `taken >= hp`: refused (`dies`);
 - `worth = here + raid + kill`: the building and its rebuild time if reached before it falls (`t_go < t_b`), the raid it
   stops (their dps on our buildings x metal per hp until another armed unit already answering would kill them, capped at
   what stands; rs216, rs218), and the raiders' value when we kill them first;

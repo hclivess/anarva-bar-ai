@@ -7,6 +7,50 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: anti-air towers sized as a group; v1a188 lost at 33:42; a rescue's foes arrive as they come
+
+**v1a188: LOST at 33:42.** 4v4, Angel Crossing 1.5.1, our four Armada (north) against four BARb hard_aggressive Cortex, on
+6f19a6e. Lost 139,294 metal, killed 42,480. The full story and its largest faults: [v1a188.md](docs/spectator/v1a188.md).
+
+**No anti-air.** Owner: "you built exactly 0 antiair buildings after getting attacked by 5 bombers". True. One team of theirs
+kept 3 to 8 Whirlwinds and Valiants in the air from 3:00 to 20:00, and later 13 to 15 Shurikens; they went from one base of
+ours to the next. The bombers destroyed about 90 things of ours, some 5,100 metal by 20:00. A missile tower costs 80 metal.
+Three causes, all in `job_tower_air`:
+- A tower was weighed **alone** against every bomber known (`alone=0.04`), so the first was never worth its price.
+- `Vec3::d2` is a distance, and was held against a reach **squared**: any Sentry of ours anywhere counted as anti-air that
+  stood there, and one place was ever weighed. `no_distance_is_held_against_a_reach_squared` now looks for that in all of
+  `brain/`.
+- Nothing counted until an aircraft had killed something of that same AI's.
+
+Now the towers are weighed as the group that pays best (`air_group`), from what the aircraft seen can take (`air_raze`) or
+have taken, whichever is more, and allies' anti-air counts as standing. Aircraft that hurt nothing (Shurikens stun,
+Construction Aircraft, scouts) are not fought unless they killed (`fought`): read as strength, 14 Shurikens made it a group
+of 12. Written on 2026-12-24, never finished; the last part is new. v1a188 replayed to 14:00, orders for anti-air, before:
+none in 12 minutes in any team. After: teams 0, 1 and 3 order it (first at 9:18, 10:47 and 13:53); at 4:10 team 0's builder
+plans one second, after an extractor. Team 2, bombed at 7:15, orders none by 14:00. A replayed builder follows its recorded
+moves, so only a real game shows what is built. Known limits: many looks still wait for energy (`ewait`, 900 a tower); under
+bombers the frame's own risk eats the worth (`frame_risk=1058`); a Shuriken's stun is not priced. The tests can't be built
+on the old code (the functions are new).
+
+**A rescue's foes.** The Commander refused to save a building because foes that merely *could* walk there were counted as in
+the fight. Counted over eight Hooked games, of the foes within 20 s of a building of ours 10 s before it fell, those closing
+on it came in time 168 of 359; nearer but not closing 24 of 124; standing 8 of 111; going away 11 of 211. A foe now arrives
+at the pace it closes (`later_by`), a standing or leaving one not at all. v1a187 replayed to 16:26: refusals because he would
+die 59 to 10, of 98. **No order changed**: the price of his walk refuses the rest. rs245 23:00-24:26, where he must stay,
+reads the same. Limit: pace is read along the straight line, so a foe going round a cliff counts late.
+
+**Disproved: an attack's strength read against the guard's kinds.** v1a187 23407-24307: our strength fell from 8,523 to 2,538
+while the army stood, being read against two Rovers. Read against the kinds that guard the target instead, the same replay
+defended nearly all the time from f=24607 where the old code attacked: our strength against the guard (2,681-3,523) is mostly
+under what is needed (2,995-4,836). Taken out. The real rest: `defend` with nothing bare sends the army home.
+
+**v1a187, more of its causes.** At 16:14 twelve of ours were lost for taking their Commander to 41%; one D-gun shot killed
+four Pounders standing together. At 14:50 four of their constructors stood unguarded 1,000-1,260 from him.
+
+**The gate `shortsight`** read the four teams' plans as one row: 112 falls told in v1a188, 11 read team by team. Same limit.
+
+Run: the fixes' own tests, `ShortSight`, the comment gate. Not run: the full tests, `gate.py`, `perf_check`.
+
 ## 2026-12-27: radar and jammers on the page's map; joins priced by splash disproved; v1a187 lost at 41:15
 
 **The page.** Owner: "on the site radar coverage and jammer coverage are not displayed". Only two folded charts had them.

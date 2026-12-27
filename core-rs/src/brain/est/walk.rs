@@ -898,6 +898,21 @@ mod soonest_tests {
     }
 }
 
+/// How many times its walk at full `speed` a unit takes to a place `to` away from it, at the pace its velocity `v` (elmos/s)
+/// is closing on it now: 1 for one that heads straight there, never (infinite) for one that stands or goes elsewhere. The
+/// velocity is read against the straight way there, so one going round a cliff is read as late as its detour looks
+pub(crate) fn later_by(to: (f32, f32), v: (f32, f32), speed: f32) -> f32 {
+    let off = to.0.hypot(to.1);
+    if off <= f32::EPSILON {
+        return 1.0;
+    }
+    let closing = (to.0 * v.0 + to.1 * v.1) / off;
+    if closing <= f32::EPSILON {
+        return f32::INFINITY;
+    }
+    (speed / closing).max(1.0)
+}
+
 /// Who of `n` comes to a fight before it is over, and when: it starts at `go`, lasts `fight` seconds with who is there, and
 /// each that comes makes it longer by its own `kill`, which may let the next in. `least(i)` is never over `walk(i)`: one it
 /// keeps out is not walked, and one walked and too late is not walked again as the fight grows. A fight that never ends
@@ -937,8 +952,22 @@ pub(crate) fn who_joins(
 
 #[cfg(test)]
 mod join_tests {
-    use super::who_joins;
+    use super::{later_by, who_joins};
     use std::cell::Cell;
+
+    // v1a187 13:21: a Rover alone at the extractor, their Commander standing 1,360 away counted into the fight, and the
+    // rescue refused. One that stands or drives off joins no fight; and rs245 23:14, the opposite: Levelers that drive at the
+    // building are in it as soon as they can be, one coming aslant later
+    #[test]
+    fn only_who_is_coming_joins_the_fight() {
+        let foes = [((0.0, 900.0), (0.0, 0.0)), ((0.0, 300.0), (0.0, -50.0)), ((0.0, 300.0), (0.0, 50.0)), ((0.0, 300.0), (40.0, 30.0))];
+        let walk = |i: usize| {
+            let (to, v): ((f32, f32), (f32, f32)) = foes[i];
+            to.0.hypot(to.1) / 50.0 * later_by(to, v, 50.0)
+        };
+        assert_eq!(who_joins(4, 0.0, 8.0, |_| 0.0, walk, |_| 0.1), vec![(2, 6.0)]);
+        assert_eq!(who_joins(4, 0.0, 11.0, |_| 0.0, walk, |_| 0.1).len(), 2);
+    }
 
     // The failure it holds off: every enemy known walked to the building again each time one more joined the fight, 23,800
     // walks in one game minute (v1a94 replayed, 41:00-41:55). 100 foes 1 s apart on the line, each 0.5 s to kill, all past a

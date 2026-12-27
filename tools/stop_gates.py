@@ -1169,16 +1169,19 @@ def asking(w, text):
             return
 
 
-SIGHT = re.compile(r"\[ANV-SIM\] f=(\d+) .*? h=(\d+)\b")
+SIGHT = re.compile(r"\[ANV-SIM\] f=(\d+) .*? h=(\d+)\b(?:[^\n]*@t(\d+))?")
 
 
 def shortsight(w, text):
     """`shortsight`: the look-ahead of the plan (`h=`, what we own over our metal income) fell to under half of what it was and
     stood within a tenth of it again inside a minute. An extractor built or lost moves it for good; a wreck reclaimed is
-    paid once. Read as income it cut v1a186's look-ahead from 501 to 79 s, six times, and a lab was worth nothing on it"""
-    seen = [(int(f), int(h)) for f, h in SIGHT.findall(text)]
-    fell = [(f, a, h) for (_, a), (f, h) in zip(seen, seen[1:])
-            if 2 * h < a and any(f < g <= f + 1800 and 10 * x >= 9 * a for g, x in seen)]
+    paid once. Read as income it cut v1a186's look-ahead from 501 to 79 s, six times, and a lab was worth nothing on it.
+    Each team's plan by itself (the line's `@t`): read as one row, the four plans of v1a188 were 112 falls"""
+    teams = {}
+    for f, h, t in SIGHT.findall(text):
+        teams.setdefault(t, []).append((int(f), int(h)))
+    fell = sorted((f, a, h) for seen in teams.values() for (_, a), (f, h) in zip(seen, seen[1:])
+                  if 2 * h < a and any(f < g <= f + 1800 and 10 * x >= 9 * a for g, x in seen))
     if fell:
         f, a, h = fell[0]
         w.fail("shortsight", f // 30, "the plan's look-ahead fell to under half and came back within a minute",
