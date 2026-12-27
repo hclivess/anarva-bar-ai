@@ -7,6 +7,31 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: posts are sent only against raiders that are coming
+
+Owner: "you completely miss the concept of taking action all your behavior is probabilistic just like barb.. no planning no
+reactions no nothing. BAD". The fighters were held near home by posts, and most posts waited for nobody.
+
+- **Found.** A post was priced as if its raider surely came. To 14:00 in v1a196-198 (Angel Crossing 4v4, all lost) a foe came at
+  26 of the 367 posts sent. Of 309 posts whose raider's course told that nobody comes, 8 were reached.
+- **Measured.** Their fighters hold a course (within their own gun's reach of the straight line on) for 12.7 to 14.1 s on the mean
+  over five games (v1a194-198), the share still on it falling about as exp(-t/13.4).
+- **Forms compared** on 2,697 raiders weighed against a place, 134 of which came, 25 of those from out of reach (Brier score, lower is
+  better; false alarms = told at .3 or more and did not come): as it was .9503 and 2,563; course and walk only .0127 and 63; the
+  course within the gun's reach .0086 and 6, telling 6 of the 25; **kept: the course with the stray it is expected to have by
+  then .0081 and 8**, telling 15 of the 25, 145 arrivals told in all.
+- **Changed.** `Courses` (world.rs) counts live how long foes hold a course; the raider choice in `army_loop` counts the building's
+  save by `come`. What we can run down keeps its full worth.
+- **Replayed** (same recorded games to 14:00, code before against after; a replay's world does not answer our orders): posts sent
+  369 -> 14, units sent to them 1,212 -> 66; units on strikes 298 -> 526, on hunts 470 -> 626; intercepts by the body 46 -> 1.
+- **What it costs.** Buildings lost with an order of ours near them in the 30 s before: 117 -> 86 of 218. Most of the lost
+  answers were 2 or 3 units against 6 to 29, or still 1,300 to 3,500 away; at least two were real, a lone 54-metal raider at an
+  extractor (v1a196 13:13 and 13:33). To be watched in v1a200.
+- **Tests:** `a_course_is_held_until_it_is_left`, `a_raider_far_off_is_not_sure_to_come` (also holds the opposite case: a raider
+  3 s from its shot counts nearly in full). Both fail with the stray taken out.
+- **Not done:** the save counts one raider, not its whole group; all four teams called until the group is outweighed; `held` and the
+  standing posts, which this may make needless, are not deleted yet. Not run: the full tests, gate.py, perf_check.
+
 ## 2026-12-27: v1a198 lost at 46:11; plants whose units can't get out; posts sent after raiders that never come
 
 **v1a198** (8db1465, Angel Crossing 4v4, Armada v Cortex, BARb hard_aggressive): LOST at 46:11, our longest there since

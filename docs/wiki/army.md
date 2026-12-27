@@ -224,6 +224,11 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
   counts when its held course brings `p` into its reach within `t` (`comes`), or when it can walk in and shoot between
   `react` and the next time the post may be weighed (`REDECIDE_FRAMES`). Their unseen army is not counted there. Before
   2026-12-26 every foe that could walk there in time counted: v1a146's refused defences were told 5,451, 479 came.
+- **How sure a raider is to come** (`come=`, 2026-12-27). What a post saves counts by the share of the raider that really
+  comes to the building: it is in reach of it now, or its course brings it there on its walk, until our next look. Foes
+  leave a course, so the circle round it grows by `Courses::stray` (world.rs): speed times the seconds it is expected to
+  be off its course by then, from how long all foes seen this game held theirs (nothing fixed; 13 s on the mean in
+  v1a194-198). The raider's own metal still counts by `w`: one we can run down is caught wherever it goes.
 - **Posts and hunts share the fighters by worth.** One at a standing post is not free for a hunt. A post the free fighters
   can't win takes hunters (`called_off`) from hunts told to gain less than it saves, the least given up for their metal
   first; the first taken costs the hunt's whole gain (`Army::hunt_gain`), and that hunt ends for all its hunters (v1a149
@@ -541,7 +546,7 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   loss= home_lost= raiders= home= raid_t= army_m= keep= approach= t= seen= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=
   ours= mob= base_t=dps/hp ws= other= walk=round|short] [via=(x,z)] second=` (`seen=` is the walk's seconds before one of their sight or radar discs is entered, from when their units count as coming: v1a34; `home_lost=` and `raiders=` are against the
   body staying home, since v1a33), and when the target changes `[ANV-ATT] f= <mode> of <n>: <name>#id@(x,z) v= t= on_way=
-  round|short taken= killed= loss= home_lost= raiders= | ...` (the eight best targets weighed), intercept `[raider= seen= v= save= t= t_kill= w= keep= second=]`, raid `[v= worth= share= since=
+  round|short taken= killed= loss= home_lost= raiders= | ...` (the eight best targets weighed), intercept `[raider= seen= v= save= t= t_kill= w= come= keep= second=]`, raid `[v= worth= share= since=
   t_c= loss= t=] second=`, defend `[front ...] [held ...] best_att=[...]`.
 
 ## The micro: each member to a clear shot (`micro`, mod.rs:3596)

@@ -38,6 +38,7 @@ pub(crate) type Rd = (
     f32,
     f32,
     f32,
+    f32,
 );
 pub(crate) type Memo = (Vec<i32>, Att, Vec<(f32, f32, Rd)>, Vec<(f32, Vec3, String)>);
 
@@ -9898,7 +9899,7 @@ impl Brain {
                         .collect();
                     let worth_of = |p: &Place| *p.worth.get_or_init(|| self.building_worth(p.od, &p.o.pos));
                     // what each place walked to came to: our travel, the raider's time to kill it, the share of the disc, the loss
-                    let read: std::cell::RefCell<crate::det::HashMap<usize, (f32, f32, f32, f32)>> = Default::default();
+                    let read: std::cell::RefCell<crate::det::HashMap<usize, (f32, f32, f32, f32, f32)>> = Default::default();
                     let most = |pi: usize| -> f32 {
                         let p = &places[pi];
                         let (dps, falls) = dps_at[pi];
@@ -9942,6 +9943,21 @@ impl Brain {
                         // the share of where it may be from which it reaches the building by the time we arrive
                         let reach = d.range_ground + d.speed * t;
                         let w = if u > reach { (reach / u).powi(2) } else { 1.0 };
+                        // and the share of it that comes to the building at all: it is in reach of it now, or its course
+                        // brings it there on its walk, until our next look, give or take how far foes stray from a course
+                        // (`Courses`). What the building's save counts by; the raider's own metal counts by `w`, as one we
+                        // can run down is caught wherever it goes. Every raider was counted as sure to come, and at 26 of
+                        // the 367 posts sent in v1a196 to v1a198 to 14:00 one did (`come=` in the line)
+                        let come = {
+                            let v = if e.stood() { (0.0, 0.0) } else { (e.vel.x * FPS, e.vel.z * FPS) };
+                            let till = way(d.range_ground) + REDECIDE_FRAMES as f32 / FPS;
+                            let stray = self.world.courses.stray(d.speed, till);
+                            comes(e.pos, v, u, d.range_ground, o.pos, 0.0)
+                                .max(comes(e.pos, v, u + stray, d.range_ground, o.pos, till))
+                        };
+                        if come <= 0.0 && catch <= 0.0 {
+                            return f32::INFINITY;
+                        }
                         // the army is held there until the raider could have killed it (t_kill, past our arrival): that is the
                         // time the save takes, not our travel alone - over the travel a building the army already stands at was
                         // worth any attack's metal per second (rs051: ratio 1.43 and 14 units, intercept at our own extractors
@@ -9984,15 +10000,15 @@ impl Brain {
                         };
                         // what the save is worth at best, our army keeping all of itself: a pair that can't pass the
                         // raider's runner-up even so changes nothing below, and its guard is not worked out
-                        read.borrow_mut().insert(pi, (t, t_kill, w, lost));
-                        -(lost + catch) * w / t_kill.max(1.0 / FPS)
+                        read.borrow_mut().insert(pi, (t, t_kill, w, come, lost));
+                        -(lost * come + catch * w) / t_kill.max(1.0 / FPS)
                     };
                     by_walk(places.len(), most, save, |ub, pi| {
                         if !ub.is_finite() || top.is_some_and(|(_, v2, _)| -ub <= v2) {
                             return false;
                         }
                         let &Place { o, od, ours_com, .. } = &places[pi];
-                        let Some((t, t_kill, w, lost)) = read.borrow().get(&pi).copied() else { return true };
+                        let Some((t, t_kill, w, come, lost)) = read.borrow().get(&pi).copied() else { return true };
                         let dps = dps_at[pi].0;
                         // against those that come to it (`guard_post`), once the raider there sees ours coming: with their whole
                         // army read as arriving at every extractor of ours no save paid (v1a01 12:00-19:00, 16
@@ -10031,7 +10047,7 @@ impl Brain {
                         // killed while attacks counted their dead (sim yg0 f=41347-42247, the loss at 26:03). What of
                         // the guard dies too is not credited: it bounds the walk over places (`ub`) from above
                         let loss = army_m * (1.0 - keep.sqrt());
-                        let v = ((lost + catch) * w * keep - loss) / t_kill.max(1.0 / FPS);
+                        let v = ((lost * come + catch * w) * keep - loss) / t_kill.max(1.0 / FPS);
                         // a save worth nothing is no target: a raider long out of sight, its disc grown past every building,
                         // held the army in intercept and so kept it from ever looking at their side (rs056: corfav#6110 unseen,
                         // v=0.0, 162 of 283 target changes; n_att=0 all game - no building of theirs was ever seen)
@@ -10041,7 +10057,7 @@ impl Brain {
                         // the raider's best place (its first at the highest value) and the value of its next: what the passes
                         // below compare, as the walk over every pair did
                         let pair = (
-                            e.id, d.id, o.id, od.id, ours_com, t, t_kill, dps, w, keep, v, catch,
+                            e.id, d.id, o.id, od.id, ours_com, t, t_kill, dps, w, come, keep, v, catch,
                             lost,
                         );
                         match top {
@@ -10100,7 +10116,7 @@ impl Brain {
                     memo = Some((body.clone(), att_state.clone(), std::mem::take(&mut rd_best), Vec::new()));
                 }
                 let pick = pick.and_then(
-                    |(eid, did, oid, odid, ours_com, t, t_kill, dps, w, keep, v, catch, lost)| {
+                    |(eid, did, oid, odid, ours_com, t, t_kill, dps, w, come, keep, v, catch, lost)| {
                         Some((
                             self.world.enemies.get(&eid)?,
                             self.def(did)?,
@@ -10111,6 +10127,7 @@ impl Brain {
                             t_kill,
                             dps,
                             w,
+                            come,
                             keep,
                             v,
                             catch,
@@ -10118,7 +10135,7 @@ impl Brain {
                         ))
                     },
                 );
-                if let Some((e, d, o, od, ours_com, t, t_kill, dps, w, keep, v, catch, lost)) = pick {
+                if let Some((e, d, o, od, ours_com, t, t_kill, dps, w, come, keep, v, catch, lost)) = pick {
                     // what a detachment saves is what the raider kills while unanswered, not the first building alone:
                     // one dropped keeps killing at its dps against our buildings' metal per hp, over the horizon, up
                     // to all we have standing (rs063: 39 of 66 losses before the wipe to raiders already skipped, the
@@ -10195,13 +10212,13 @@ impl Brain {
                     let left = if ours_com { left } else { self.army.razes.post_save(f, self.building_worth(od, &o.pos), left) };
                     // what the post stands by: our unit it meets the raider at, or none for a hunt
                     let guarded = (post_at.d2(&e.pos) > 0.0 || ours_com).then_some(o.id);
-                    icpt = Some((e.id, post_at, t_save, (left + catch) * w, guarded));
+                    icpt = Some((e.id, post_at, t_save, left * come + catch * w, guarded));
                     // with the fight it forecasts, closed by `tools/fight_close.py` when the body goes (`[ANV-STANCE] ... intercept`):
                     // of theirs the raider, caught at our pace (`catch`, its share where it may be `w`) and the square law's
                     // share kept; of ours what that law spends winning (`loss` above)
                     let f_killed = catch * w * keep;
                     let f_lost = army_m * (1.0 - keep.sqrt());
-                    why = format!("[raider={}#{} seen={} v={v:.1} save={} t={t:.0} t_kill={t_kill:.0} w={w:.2} keep={keep:.2} f_killed={f_killed:.0} f_lost={f_lost:.0} kept_m={:.0}", d.name, e.id, e.los || e.radar, od.name, (left * w * keep).max(0.0));
+                    why = format!("[raider={}#{} seen={} v={v:.1} save={} t={t:.0} t_kill={t_kill:.0} w={w:.2} come={come:.2} keep={keep:.2} f_killed={f_killed:.0} f_lost={f_lost:.0} kept_m={:.0}", d.name, e.id, e.los || e.radar, od.name, (left * come * keep).max(0.0));
                 }
                 // their extractors we have not seen, as their players' walks forecast them (`unseen_mexes`, the one forecast the
                 // raiding party and the lab's raid worth read too). Read before as "as many as we hold", spread evenly over
@@ -12285,6 +12302,21 @@ mod tests {
         assert_eq!(comes(p(1500.0, 0.0), (0.0, 0.0), 0.0, near, post, t), 0.0);
         // on course, but too far off to be there in time
         assert_eq!(comes(p(5000.0, 0.0), (-60.0, 0.0), 0.0, near, post, t), 0.0);
+    }
+
+    #[test]
+    /// Checks a raider's share with the stray of `Courses`: one a moment from the building on its way to it counts nearly in
+    /// full, one a long walk off hardly, though its course points at the place, and one that turns off may still come
+    fn a_raider_far_off_is_not_sure_to_come() {
+        use super::comes;
+        let p = |x: f32, z: f32| crate::game::Vec3 { x, y: 0.0, z };
+        let courses = crate::world::Courses::seen(130.0, 10.0);
+        let (post, reach) = (p(0.0, 0.0), 300.0);
+        let share = |x: f32, vx: f32, t: f32| comes(p(x, 0.0), (vx, 0.0), courses.stray(60.0, t), reach, post, t);
+        assert!(share(480.0, -60.0, 8.0) > 0.9, "3 s from its shot");
+        assert!(share(3300.0, -60.0, 55.0) < 0.1, "50 s off");
+        let (to, away) = (share(700.0, -60.0, 17.0), share(700.0, 60.0, 17.0));
+        assert!(to > 0.3 && away < to / 2.0, "{to} {away}");
     }
 
     #[test]

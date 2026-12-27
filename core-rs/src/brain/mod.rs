@@ -7125,6 +7125,7 @@ impl Brain {
                                 read: f,
                                 at: pos,
                                 since: f,
+                                course: None,
                             },
                         );
                         g.log(&format!(
@@ -8660,6 +8661,7 @@ impl Brain {
                 read: f,
                 at: pos,
                 since,
+                course: None,
             },
         );
         if !known {

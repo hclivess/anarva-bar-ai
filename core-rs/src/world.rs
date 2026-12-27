@@ -189,6 +189,52 @@ pub struct Enemy {
     pub at: Vec3,
     /// the frame it was first known: it existed from then at least (their income's walkers, `Brain::step` com_chain)
     pub since: i32,
+    /// the course it is on, for `Courses`: the frame, place and motion it was read at when it took it
+    pub course: Option<(i32, Vec3, Vec3)>,
+}
+
+/// How long their fighters hold a course, counted live over all we see: the seconds on one, and how often one was left.
+///
+/// A post was sent against every raider that could walk to a place of ours, as if it surely would. In v1a196 to v1a198 to
+/// 14:00 (Angel Crossing 4v4) 2,697 raiders were weighed so and 134 came; the 25 that came from out of
+/// reach were priced like the rest. They hold a course for 13 s on the mean (12.7 to 14.1 s over v1a194 to v1a198)
+#[derive(Default)]
+pub struct Courses {
+    secs: f32,
+    left: f32,
+}
+
+impl Courses {
+    #[cfg(test)]
+    /// A count to test with: this many seconds on a course, and this many left
+    pub fn seen(secs: f32, left: f32) -> Courses {
+        Courses { secs, left }
+    }
+
+    /// One read of a foe at `pos`, moving by `vel` a frame: whether it is still within its `reach` of the line it set out on.
+    /// The time since its last read (`dt`, frames) counts as held either way; off the line, or walking for the first time, it
+    /// takes a new course from here. One that stood has none
+    fn saw(&mut self, on: Option<(i32, Vec3, Vec3)>, f: i32, dt: i32, pos: Vec3, vel: Vec3, reach: f32) -> Option<(i32, Vec3, Vec3)> {
+        if let Some((from, at, v)) = on {
+            self.secs += dt as f32 / 30.0;
+            let k = (f - from) as f32;
+            // along: how far it is off its line, on open ground or not
+            if (pos.x - at.x - v.x * k).hypot(pos.z - at.z - v.z * k) <= reach {
+                return on;
+            }
+            self.left += 1.0;
+        }
+        (vel.x != 0.0 || vel.z != 0.0).then_some((f, pos, vel))
+    }
+
+    /// How far a foe of this `speed` may be off its course after `t` seconds: its speed over the seconds it is expected to
+    /// have left it by then, courses ending as often as they were seen to. Before any was seen left, the time watched is
+    /// how long one is known to hold
+    pub fn stray(&self, speed: f32, t: f32) -> f32 {
+        let hold = self.secs / self.left.max(1.0);
+        let on = if hold > 0.0 { hold * (1.0 - (-t / hold).exp()) } else { 0.0 };
+        speed * (t - on).max(0.0)
+    }
 }
 
 impl Enemy {
@@ -265,6 +311,8 @@ pub struct World {
     /// each one was news, 75 a minute, every spot's hold worked out again at each (v1a02 replayed, 19:00: `held.def`
     /// 13,386 a minute). A radar dot of no known kind is news only once read (v1a42 replayed, 14:00: 6 of 13 hold news)
     pub armed_gen: u64,
+    /// how long their fighters hold a course (`Courses`)
+    pub courses: Courses,
     /// metal value of enemy units we killed / of ours lost
     pub killed_m: f32,
     /// the part of `killed_m` that was their army (armed, mobile, not a builder)
@@ -828,8 +876,14 @@ impl World {
                 read: f,
                 at: pos,
                 since: f,
+                course: None,
             });
             if still.is_none() && parked.is_none() {
+                // its course is read on from its last read while it stayed in view, and anew once it was out of it
+                if let Some(d) = defs.get(e.def).filter(|d| d.mobile && !d.flies && d.is_armed()) {
+                    let on = e.course.filter(|_| e.los || e.radar);
+                    e.course = self.courses.saw(on, f, f - e.read, pos, vel, d.range_ground);
+                }
                 e.read = f;
                 e.at = pos;
             }
@@ -1333,5 +1387,35 @@ mod shot_unseen_tests {
         assert!(!w.shot_unseen(8));
         assert!(w.shot_unseen(9));
         assert!(w.shot_unseen(-1));
+    }
+}
+
+#[cfg(test)]
+mod course_tests {
+    use super::{Courses, Vec3};
+
+    #[test]
+    /// Checks `Courses`: a foe that walks straight on holds its course for as long as it is watched, one that turns off leaves
+    /// it once it is out of reach of the line, and how far one may stray grows with the walk and with how often they turn
+    fn a_course_is_held_until_it_is_left() {
+        let p = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
+        let mut c = Courses::default();
+        assert_eq!(c.stray(60.0, 10.0), 600.0, "nothing seen: it may go anywhere");
+        // 10 s straight on at 2 a frame, read every second
+        let mut on = c.saw(None, 0, 0, p(0.0, 0.0), p(2.0, 0.0), 200.0);
+        for k in 1..=10 {
+            on = c.saw(on, 30 * k, 30, p(60.0 * k as f32, 0.0), p(2.0, 0.0), 200.0);
+        }
+        assert_eq!((c.secs, c.left), (10.0, 0.0));
+        // it turns back: still near its line at first, off it after
+        for k in 1..=4 {
+            on = c.saw(on, 300 + 30 * k, 30, p(600.0 - 60.0 * k as f32, 0.0), p(-2.0, 0.0), 200.0);
+        }
+        assert_eq!((c.secs, c.left), (14.0, 1.0));
+        assert_eq!(on.map(|o| o.0), Some(360), "a new course from where it was off the old one");
+        // a moment ahead it is nearly where its course says, a minute ahead it may be anywhere
+        assert!(c.stray(60.0, 1.0) < 6.0 && c.stray(60.0, 60.0) > 0.7 * 3600.0);
+        let steady = Courses::seen(1000.0, 1.0);
+        assert!(steady.stray(60.0, 60.0) < 0.1 * 3600.0);
     }
 }
