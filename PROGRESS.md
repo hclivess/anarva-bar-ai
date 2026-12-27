@@ -7,6 +7,28 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: where the army stands: holding a place longer is not the cure; the joint answer is missing
+
+Measured only, no code changed. Angel Crossing 4v4, v1a194 to v1a197 (v1a198 where named, read while it was still playing).
+
+- **What was suspected:** the army changes its place at nearly every look (v1a198: 200 of 212 successive defences, 115 of them
+  leaving a place that still paid and was still met). The same place's worth changes by a median 1.7 to 1.95 times between two
+  looks 10 s apart, and the body itself, what posts and hunts leave over, by 32 to 57%.
+- **Holding is disproved as the cure.** Each rule moved a body at 60 elmos/s; counted is the share of our side's razed buildings
+  (by metal) that fell within 1,000 of it: the game itself 18.8%, the best place at each look 21.1%, today's rule 21.8%, held
+  until nothing comes 21.8%, held while it pays 20.6%.
+- **Plain reactions stand beside more:** where most was razed in the last 20 s 44.8%, where enemy fighters stand near our
+  standing buildings 52.9%, the most any rule could reach 73.8%.
+- **What a team's army did 5 to 30 s before a building fell** (by metal, v1a194 to v1a197): own building: no look 23%, other
+  stance 29%, stood there 14%, stand priced as lost 15%, another place paid more 16%. An ally's: **no look 56%**, stood there 6%,
+  another paid more 13%.
+- **Could it have been answered?** v1a194 to v1a198, at razings with enemy ground fighters there: we outweighed them there 26% of
+  the time, the owner's army alone within 60 s 40%, **all four armies together 77%** (v1a196 34%, the others 75 to 98%).
+- **Limits:** the foes' places are the true ones, not what we saw; "beside" is not "saved"; a recorded enemy doesn't answer; 60 s of
+  walk is straight distance over 1.3; metal stands for strength. "No look" also counts armies with no fighters left (v1a196 T2 from
+  9:30, T0 from 22:46), so it is not all a fault of deciding.
+- **Next:** find why armies with fighters make no look (v1a198 T2: 26 fighters, 310 s from 22:52), then one answer by all four.
+
 ## 2026-12-27: a site on a ledge in a cliff is walked to round the cliff
 
 v1a197 (Angel Crossing 4v4, Legion v Armada, lost at 22:49), T2's opening: at 0:13 the Commander left its base for a Tidal Generator at
