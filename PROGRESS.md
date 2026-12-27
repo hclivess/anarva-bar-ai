@@ -7,6 +7,39 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: v1a185 lost at 14:46 as Cortex; a plan's builder passes over a job it can't pay for yet
+
+**v1a185** (Hooked, our Cortex v BARb hard_aggressive Armada, 32c4374): LOST at 14:46 ([page](docs/spectator/v1a185.md)).
+Five of the 18 Hooked games are won; as Cortex 1 of 8. Owner: "yeah you seem to lose with cortex more so it must be bugged
+more".
+
+**Fixed: Cortex opened with its Vehicle Plant and had no extractor for minutes.** In all eight Cortex games the plant came
+first (0:19-0:24) and took the whole energy store; the first extractor stood between 2:26 and 12:46, once never (v1a180).
+Armada and Legion had theirs at 0:14. The plan's forecast let a builder wait on a job whose energy wasn't there, while the
+real game gives it another one. So the order with the extractor first was forecast too low (39,975 against 40,687 for the
+plant, f=2, v1a185). Now a free builder in the forecast takes the first job whose energy will be there by the time it is
+built, and those it passed over stay on offer (`State::turn`, `e_pays`, sim.rs). +160/-55 lines, tests included.
+
+- Test `a_builder_passes_over_the_job_it_cant_pay`: fails with the energy check taken out, passes with it. It also holds the
+  opposite case: with energy enough, the order stands. The resume test runs with short stores too.
+- Replayed, old code against new, first orders (a replay keeps the recorded world, so only the first orders say anything):
+
+| games | before | now |
+|---|---|---|
+| Hooked Cortex 173, 176, 179, 182, 185 | plant 0:00, three Solars | extractor 0:00, Solar 0:26, Tidal 0:37 |
+| Hooked Armada 172, 175, 178, 184 | extractor, Solar, radar, platform | the same |
+| Hooked Legion 174, 177, 183 | extractor, Solar 0:15, plant 0:26 | extractor, plant 0:15, Solar 0:47 |
+| Angel 4v4 164, team 0 | Solar first, no extractor in five orders | extractor first |
+| Pinewood 4v4 163, team 0 | extractor, two Solars, radar, Bot Lab 0:46 | extractor, radar, Bot Lab 0:37, Solar, extractor 1:08 |
+| Salt Reef 4v4 165, team 0 | extractor first | **Solar first, extractor 0:22: worse, not understood yet** |
+
+- Not run: the full tests, the gate, perf_check. Whether it wins more is for the next real games.
+
+**The Commander's death, read in the log (not fixed yet).** At 14:31 (f=26130) it was ordered to (1020,918), 300 from the
+Sentry at (1056,1216): its own laser's reach. It stopped at (1010,822), 397 off, under fire (3,442 health), and no choice was
+logged for it until f=26415 (1,481 health). From there each look read "stay" with a kill in 10.1 s that it couldn't deal from
+where it stood. So the place was right and the walk was cut short; what cut it is the next thing to find.
+
 ## 2026-12-27: v1a184 won at 2:12 on Hooked by a Commander duel; a scout is credited with what it drove past
 
 **v1a184** (Hooked, our Armada v BARb hard_aggressive Cortex, fd948a1): WON at 2:12 ([page](docs/spectator/v1a184.md)).
@@ -18,7 +51,7 @@ Five of the 17 Hooked games are won. By faction: Cortex 1 of 7, Armada 2 of 6, L
 - **Found in the code, not fixed:** the duel's forecast priced our laser at 103 damage a second where about 200 was measured.
   A beam's loss over distance is priced at full reach (`Defs::landed_share`), and this duel was fought 17-90 apart.
 
-**Fixed: a scout's find was nearly never credited.** Its place was noted once an army tick (10 s; a Rascal drives 2,700
+**Fixed: a scout's find was nearly never credited.** Its place was noted once an army tick (10 s; a Rascal drives 1,530
 in that). One that died before its first tick had no way at all: it was booked as having found nothing, and its death
 was put at (0,0) or where the scout before it was last seen, so the wrong road was held. Now its way starts where it
 leaves, ends where the engine's event says it died (`scout_fell`), and a building counts when it lay within sight of the

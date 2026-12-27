@@ -113,7 +113,7 @@ pub struct State {
 
 /// The builders of a plan and the jobs they take: the commander takes the first job in the order, and every builder that
 /// comes free - the commander done with a job, or a constructor the plan's lab has just made - takes the next one not yet
-/// taken. The lab makes a constructor while a job waits that no builder has taken; with none waiting, it makes the army.
+/// taken whose energy will be there (`State::e_pays`), as the game passes one over that it can't pay. The lab makes a constructor while a job waits that no builder has taken; with none waiting, it makes the army.
 /// A plan without it has the commander build every job alone, and every first job then scored within 3% of the others: the
 /// lab's constructors taking the far extractors while the commander stays home were not in any plan (rs149 f=0: nine jobs,
 /// the last done at 318 s by the commander; the winner's corner extractor went up by a Construction Bot at 2:31, 1415ee6a
@@ -192,8 +192,8 @@ pub struct Out {
     pub stood: Vec<f32>,
     /// constructors the plan's lab made (Crew)
     pub builders: usize,
-    /// how many of the crew's pool jobs a builder took within the time. Builders take the pool in order, so the run read
-    /// nothing of a job past these but that one was waiting: another order that begins with the same jobs, and has one
+    /// how many of the crew's pool jobs a free builder looked at within the time, from the first on: those taken, and those
+    /// passed over for want of energy. The run read nothing of a job past these but that one was waiting: another order that begins with the same jobs, and has one
     /// more waiting too, is the same run (econ.rs, the plan search's `eval`)
     pub taken: usize,
     /// stores at each whole second
@@ -243,15 +243,15 @@ struct Hand {
 pub struct Snap {
     s: State,
     hands: Vec<Hand>,
-    taken: usize,
+    read: Vec<bool>,
     toward: f32,
     out: Out,
     t: f32,
 }
 
-/// A crew run's record: for each pool position, the run at the top of the step that took it (none for a position not
-/// taken within the time), and the stores at each second. An order that keeps the first `j` positions runs the same
-/// until position `j` is taken, so it goes on from `snaps[j]` instead of from the start (`State::resume_crew`): the
+/// A crew run's record: for each pool position, the run at the top of the step that first looked at it (none for a position
+/// not looked at within the time), and the stores at each second. An order that keeps the first `j` positions runs the same
+/// until position `j` is looked at, so it goes on from `snaps[j]` instead of from the start (`State::resume_crew`): the
 /// plan search's energy copies differ from the order they grow from only after the copy (econ.rs)
 #[derive(Clone, Debug, Default)]
 pub struct Rec {
@@ -383,7 +383,7 @@ impl State {
     pub fn run_crew_rec(&self, secs: f32, crew: &Crew) -> (Out, Rec) {
         let (s, hands, out) = self.init(&[], Some(crew));
         let mut rec = Rec { snaps: vec![None; crew.pool.len()], ..Default::default() };
-        let out = Self::turn(s, hands, 0, 0.0, out, 0.0, secs, &[], Some(crew), Some(&mut rec));
+        let out = Self::turn(s, hands, Vec::new(), 0.0, out, 0.0, secs, &[], Some(crew), Some(&mut rec));
         rec.m_path = out.m_path.clone();
         rec.e_path = out.e_path.clone();
         rec.m_cap = out.m_cap.clone();
@@ -392,7 +392,7 @@ impl State {
     }
 
     /// `run_crew` of this state (its flows the new order's) going on from `rec`, a run of an order whose first `j` pool
-    /// positions are this one's, from the step that took position `j`: the same `Out` a run from the start gives, the
+    /// positions are this one's, from the step that first looked at position `j`: the same `Out` a run from the start gives, the
     /// steps before it not played again. `k0` is the first pool flow. Kept as a record too when `keep`.
     pub fn resume_crew(&self, rec: &Rec, k0: usize, j: usize, secs: f32, crew: &Crew, keep: bool) -> (Out, Option<Rec>) {
         let Some(snap) = rec.snaps.get(j).and_then(|x| x.clone()) else {
@@ -432,7 +432,7 @@ impl State {
             }
             Rec { snaps, ..Default::default() }
         });
-        let out = Self::turn(s, snap.hands.clone(), snap.taken, snap.toward, out, snap.t, secs, &[], Some(crew), new.as_mut());
+        let out = Self::turn(s, snap.hands.clone(), snap.read.clone(), snap.toward, out, snap.t, secs, &[], Some(crew), new.as_mut());
         if let Some(r) = new.as_mut() {
             r.m_path = out.m_path.clone();
             r.e_path = out.e_path.clone();
@@ -446,7 +446,7 @@ impl State {
     /// second 0 to `secs` (`turn`), no record kept
     fn go(&self, secs: f32, after: &[Option<(usize, f32)>], crew: Option<&Crew>) -> Out {
         let (s, hands, out) = self.init(after, crew);
-        Self::turn(s, hands, 0, 0.0, out, 0.0, secs, after, crew, None)
+        Self::turn(s, hands, Vec::new(), 0.0, out, 0.0, secs, after, crew, None)
     }
 
     /// A run's start: a copy of the state whose crew pool jobs and queued (`after`) jobs wait unstarted (start infinite)
@@ -491,7 +491,7 @@ impl State {
     fn turn(
         mut s: State,
         mut hands: Vec<Hand>,
-        mut taken: usize,
+        mut read: Vec<bool>,
         mut toward: f32,
         mut out: Out,
         mut t: f32,
@@ -511,6 +511,8 @@ impl State {
         // found again then, not by every flow at every step
         let mut rebuild = true;
         let mut next_start = f32::INFINITY;
+        // `read`: the pool positions a free builder has looked at, from the first on, each true once taken
+        let mut taken = read.iter().filter(|&&x| x).count();
         while t < secs {
             let dt = STEP.min(secs - t);
             lab_spent.clear();
@@ -519,57 +521,81 @@ impl State {
             let (mm0, em0, ms0, mw0, ew0) = (out.m_missing, out.e_missing, out.m_spent, out.m_waste, out.e_waste);
             let mut moved = false;
             if let Some(c) = crew {
-                // the run as it stands before a builder takes the next position: what an order sharing the positions
-                // before it goes on from
-                if let Some(r) = rec.as_deref_mut().filter(|_| {
-                    taken < c.pool.len() && hands.iter().any(|h| h.job.is_none())
-                }) {
+                // the run as it stands before a builder looks at a further position: what an order sharing the positions
+                // before it goes on from. What the step changes until then is the flows taken in it, put back in the copy
+                let read0 = read.clone();
+                let mut before: Vec<(usize, Flow)> = Vec::new();
+                for k in 0..hands.len() {
+                    if taken >= c.pool.len() {
+                        break;
+                    }
+                    if hands[k].job.is_some() {
+                        continue;
+                    }
+                    let (at, con) = (hands[k].at, hands[k].con);
+                    // The next job whose energy will be there: the game refuses the others (econ.rs `e_decide`) and its
+                    // builder takes the next one it can pay. Begun on an empty store, the Vehicle Plant first promised an
+                    // extractor at 63 s that the game refused at 0:37 and 0:48, and beat the extractor first by 1.8% on it
+                    // (v1a182 f=2; true: 78-352 s or never in the seven Cortex games on Hooked, v1a173, 176, 179-182).
+                    // None of them payable, the builder waits for the energy
+                    let mut pick = None;
+                    for x in 0..c.pool.len() {
+                        if x == read.len() {
+                            read.push(false);
+                        }
+                        if read[x] {
+                            continue;
+                        }
+                        let w = match at {
+                            None => c.first_walk.get(x).copied().unwrap_or(0.0),
+                            Some(a) => c.walk.get(a).and_then(|r| r.get(x)).copied().unwrap_or(0.0),
+                        };
+                        let (walk, power) = if con { (w * c.slow, c.power) } else { (w, 1.0) };
+                        if s.e_pays(c.pool[x], t, walk, power) {
+                            pick = Some((x, walk));
+                            break;
+                        }
+                    }
+                    // (another free builder walks at another speed, or builds at another power: it looks for itself)
+                    let Some((x, walk)) = pick else { continue };
+                    let i = c.pool[x];
+                    if rec.is_some() {
+                        before.push((i, s.flows[i].clone()));
+                    }
+                    let f = &mut s.flows[i];
+                    f.rank = if con { NEW } else { c.rank };
+                    if con {
+                        f.m *= c.power;
+                        f.e *= c.power;
+                        f.left /= c.power.max(f32::EPSILON);
+                    }
+                    f.start = t + walk;
+                    hands[k].job = Some(x);
+                    read[x] = true;
+                    taken += 1;
+                }
+                if let Some(r) = rec.as_deref_mut().filter(|_| read.len() > read0.len()) {
                     let m_path = std::mem::take(&mut out.m_path);
                     let e_path = std::mem::take(&mut out.e_path);
                     let m_cap = std::mem::take(&mut out.m_cap);
                     let e_cap = std::mem::take(&mut out.e_cap);
-                    let snap = std::rc::Rc::new(Snap {
-                        s: s.clone(),
-                        hands: hands.clone(),
-                        taken,
-                        toward,
-                        out: out.clone(),
-                        t,
-                    });
+                    let mut s0 = s.clone();
+                    let mut hands0 = hands.clone();
+                    for (i, f) in before {
+                        s0.flows[i] = f;
+                        for h in hands0.iter_mut().filter(|h| h.job.is_some_and(|x| c.pool[x] == i)) {
+                            h.job = None;
+                        }
+                    }
+                    let from = read0.len();
+                    let snap = std::rc::Rc::new(Snap { s: s0, hands: hands0, read: read0, toward, out: out.clone(), t });
                     out.m_path = m_path;
                     out.e_path = e_path;
                     out.m_cap = m_cap;
                     out.e_cap = e_cap;
-                    let free = hands.iter().filter(|h| h.job.is_none()).count();
-                    for x in taken..(taken + free).min(c.pool.len()) {
-                        if x < r.snaps.len() {
-                            r.snaps[x] = Some(snap.clone());
-                        }
+                    for x in from..read.len().min(r.snaps.len()) {
+                        r.snaps[x] = Some(snap.clone());
                     }
-                }
-                for h in hands.iter_mut().filter(|h| h.job.is_none()) {
-                    let Some(&i) = c.pool.get(taken) else { break };
-                    let w = match h.at {
-                        None => c.first_walk.get(taken).copied().unwrap_or(0.0),
-                        Some(a) => c
-                            .walk
-                            .get(a)
-                            .and_then(|r| r.get(taken))
-                            .copied()
-                            .unwrap_or(0.0),
-                    };
-                    let f = &mut s.flows[i];
-                    f.rank = if h.con { NEW } else { c.rank };
-                    if h.con {
-                        f.m *= c.power;
-                        f.e *= c.power;
-                        f.left /= c.power.max(f32::EPSILON);
-                        f.start = t + w * c.slow;
-                    } else {
-                        f.start = t + w;
-                    }
-                    h.job = Some(taken);
-                    taken += 1;
                 }
             }
             // what the flows running now want
@@ -1039,8 +1065,34 @@ impl State {
         }
         out.m = s.m;
         out.e = s.e;
-        out.taken = taken;
+        // (a job passed over was looked at too: the run depends on it)
+        out.taken = read.len();
         out
+    }
+
+    /// Whether the energy for flow `i`, taken now (`t`) by a builder `walk` seconds away with `power` times the flow's
+    /// build power, will be there by the time it is built: the store and what is made until then, less what the running
+    /// flows and those walked to draw by then, against its whole energy. A job that costs none, or one that makes
+    /// energy, is always taken: it is the answer to a shortage (econ.rs `is_e_answer`)
+    fn e_pays(&self, i: usize, t: f32, walk: f32, power: f32) -> bool {
+        let f = &self.flows[i];
+        if f.e <= 0.0 || f.gives_e > 0.0 || !f.left.is_finite() {
+            return true;
+        }
+        let end = t + walk + f.left / power.max(f32::EPSILON);
+        let mut e = self.e + (self.e_make - self.e_upkeep) * (end - t);
+        for (j, g) in self.flows.iter().enumerate() {
+            if j == i || g.left <= 0.0 || g.start >= end {
+                continue;
+            }
+            let from = g.start.max(t);
+            let done = from + g.left;
+            e -= g.e * (done.min(end) - from);
+            if done < end {
+                e += (g.gives_e - g.then_e) * (end - done);
+            }
+        }
+        e >= f.e * f.left
     }
 
     /// The state as one log line (`[ANV-SIM]`), read back by `examples/sim_check.rs` to play the model again offline.
@@ -1269,6 +1321,59 @@ mod tests {
             let (res, _) = sb.resume_crew(&rec, k0, p + 1, 400.0, &cb, true);
             assert_eq!(full, res, "copy after position {p}");
         }
+        // the same with jobs passed over for want of energy, at each step of a short store: the plant (30 s of 40) and
+        // a dear job wait, and what stands after them is taken first
+        for e in [0.0, 60.0, 150.0, 400.0] {
+            let poor = |order: &[usize]| {
+                let (mut st, crew, k0) = mk(order);
+                st.e = e;
+                st.e_make = 6.0;
+                (st, crew, k0)
+            };
+            let (sa, ca, k0) = poor(&a);
+            let (_, rec) = sa.run_crew_rec(400.0, &ca);
+            for p in 0..a.len() {
+                let mut b = a.to_vec();
+                b.insert(p + 1, a[p]);
+                let (sb, cb, _) = poor(&b);
+                let full = sb.run_crew(400.0, &cb);
+                let (res, _) = sb.resume_crew(&rec, k0, p + 1, 400.0, &cb, true);
+                assert_eq!(full, res, "copy after position {p}, store {e}");
+            }
+        }
+    }
+
+    /// A builder passes over the job whose energy won't be there and takes the next it can pay, as the game does; the
+    /// one passed over is taken once its energy has come. With the energy there the order stands as it is given.
+    /// Without this the second job was begun at once on an empty store (v1a182 f=2, the extractor after the plant)
+    #[test]
+    fn a_builder_passes_over_the_job_it_cant_pay() {
+        let play = |e: f32| {
+            let mut s = State {
+                m: 1000.0,
+                e,
+                e_make: 10.0,
+                ..base()
+            };
+            // a job of 500 energy, then a Solar: no energy, 20 a second once it stands
+            s.flows.push(Flow { m: 5.0, e: 50.0, left: 10.0, ..Default::default() });
+            s.flows.push(Flow { m: 15.0, left: 10.0, gives_e: 20.0, ..Default::default() });
+            let crew = Crew {
+                pool: vec![0, 1],
+                first_walk: vec![0.0, 0.0],
+                walk: vec![vec![0.0; 2]; 2],
+                power: 1.0,
+                slow: 1.0,
+                ..Default::default()
+            };
+            let o = s.run_crew(120.0, &crew);
+            (o.done[0], o.done[1])
+        };
+        let (dear, solar) = play(0.0);
+        assert!(solar < 12.0, "the one it can pay comes first: {solar}");
+        assert!(dear > solar && dear.is_finite(), "the dear one is taken once it is paid for: {dear}");
+        let (dear, solar) = play(900.0);
+        assert!(dear < 12.0 && solar > dear, "with the energy there the order stands: {dear}, {solar}");
     }
 
     /// An energy shortage slows a job (and its metal draw) to the pace energy covers rather than stopping it
