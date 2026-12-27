@@ -26,6 +26,8 @@ counted the allies who could have stood there with it.
 5. **The ways round** (`start::ways_round`): from each start of theirs, the walks that stay out of reach of every stretch so far.
    Stretches are added on those, on our side only, until no such way is left. What stands already isn't moved. In v1a189 (Angel
    Crossing) 338 of their fighters came round by the left corner, where the shortest walks had put 1-8 of 132-208 ways.
+   A place is added only out of reach of every stretch before it, which ends the search. A start of theirs on ground cut off from
+   ours has no way round (both missing, v1a191 froze at 7:43).
 
 A gap gives one stretch and an open map several. Nothing in the code says which map has passages.
 

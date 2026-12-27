@@ -224,8 +224,12 @@ fn closed(
     loop {
         let more = round(&line);
         n += more.len();
-        // each stretch added lies on a way out of reach of all before it, and only so many fit on our side
-        let add = on(more);
+        // Only a place out of reach of every stretch before it closes anything more, and only so many of those fit on a map:
+        // this is what ends the loop, whatever ways come. One way that came back however it was held was closed again at the
+        // same place without end: v1a191 froze at 7:43 in team 2's redraw (f=13897), and so did its replay (the ways were
+        // lines over a cliff: `Coarse::way_round`)
+        let mut add = on(more);
+        add.retain(|s| line.iter().all(|l| l.at.d2(&s.at) > cover));
         if add.is_empty() {
             return (line, n);
         }
@@ -466,6 +470,25 @@ mod line_tests {
         assert_eq!((l.len(), n), (2, 2), "{l:?}");
         assert_eq!(l.iter().map(|s| s.worth).collect::<Vec<_>>(), vec![100.0, 100.0], "{l:?}");
         assert!(l.iter().any(|s| s.at.z > 1200.0) && l.iter().any(|s| s.at.z < 1100.0), "{l:?}");
+    }
+
+    /// A way that comes back however it is held is closed once and the search ends: v1a191 froze at 7:43 (f=13897), its loop
+    /// closing the same place over and over. Without the check this fails at the hundredth round
+    #[test]
+    fn a_way_that_comes_back_ends_the_search() {
+        let asked = std::cell::Cell::new(0);
+        let corner = vec![at(6000.0, 1000.0), at(3500.0, 4000.0), at(400.0, 2800.0), at(400.0, 1000.0)];
+        let round = |_: &[Stretch]| {
+            asked.set(asked.get() + 1);
+            assert!(asked.get() < 100, "the same way is closed without end");
+            vec![(0, corner.clone())]
+        };
+        let straight = vec![at(6000.0, 1000.0), at(400.0, 1000.0)];
+        let (l, _) = closed(&[(100.0, 100.0)], vec![(0, straight)], &[at(400.0, 1000.0)], 400.0, &west, &round);
+        assert!(l.iter().any(|s| s.at.z > 1200.0), "the way round is closed all the same: {l:?}");
+        for (i, a) in l.iter().enumerate() {
+            assert!(l[..i].iter().all(|b| b.at.d2(&a.at) > 400.0), "no place twice: {l:?}");
+        }
     }
 
     /// The opposite case, Pinewood's one gap: nothing leads round it, so it stays one stretch worth all; and ways round that

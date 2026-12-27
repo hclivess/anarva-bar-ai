@@ -7,6 +7,29 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: the corner fix froze v1a191 at 7:43, repaired
+
+**v1a191** (4v4, Angel Crossing, our Legion v Armada, version 8e200e1) hung at 7:43 (f=13897) and was ended. It is no result. The
+fault is ours: the change below ("the line closes the ways round it too") could freeze any game played on it.
+
+- **Reproduced:** the tape stops inside the update, and a replay of it as it is ends before that update with exit 0, which proves
+  nothing. With the update appended to a copy, 8e200e1 never passes f=13897 (stopped after 60 s); the version before it does.
+- **Cause 1, the loop:** `line::closed` ran until no way round was left, and nothing made that happen. A way that came back however
+  it was held was closed again at the same place for ever. Now only a place out of reach of every stretch before it is added, and
+  the loop ends when there is none.
+- **Cause 2, the ways:** their base was estimated at (2560,6496), a pocket of ground cut off from ours. `Coarse::way_round` read it
+  as reached by a straight line over the cliff, which nothing on the ground shuts. Now both ends must stand on ground that hangs
+  together. A first fix (a way that ends in the piece it begins in is none) missed every pocket larger than one piece; its test
+  showed that before it was committed.
+- **Tests**, each seen failing without its half: `a_way_that_comes_back_ends_the_search`, `a_walled_in_base_has_no_way_round`;
+  the opposite case `a_base_behind_a_cliff_keeps_its_way_round`. The hung game replays to its end.
+- **Replayed to 12:00, 55 redraws each, before / after:** v1a189 team 0 (Angel Crossing) 10 / 9 stretches at the median, one at the
+  corner in all 55 both times; v1a165 team 0 (Salt Reef) 9 / 8. So most of Salt Reef's added stretches are real ways round;
+  whether they spread the army too thin is for a real game to show.
+- **Left open:** of the *shortest* ways, 1 of 29 from each of their starts is still a straight line of two points (3 of 29 from
+  the pocket), so a little worth lies on ways nobody walks. `decide` ends with exit 0 on a tape cut off inside an update.
+- Not run: the full tests, `gate.py`, `perf_check`.
+
 ## 2026-12-27: the line closes the ways round it too (the corner on Angel Crossing)
 
 Owner: "you are still getting leaked from that corner on angels crossing, unable to secure it,,, disappointing".

@@ -1731,6 +1731,14 @@ impl Coarse {
     /// The walk to `from` from where the clear field ends (`clear_field(home)`), turned round to begin at `home`, if it takes
     /// no fire at all: with the held places as the fire, a way round every one of them. `None`: each way there is crosses one
     pub fn way_round(&self, w: usize, h: usize, f: &Clear, home: Vec3, from: Vec3) -> Option<Vec<Vec3>> {
+        // both ends on ground that hangs together, else there is no way at all: `entry` takes a `home` in a pocket of ground as
+        // reached over the cliff round it, and such a line nothing on the ground shuts (v1a191 7:43, their base at
+        // (2560,6496): the front line closed those lines without end and the game froze)
+        let part = |q: &u32| self.part[*q as usize];
+        let ends = self.field_seeds(w, h, from)?;
+        if !ends.iter().any(|q| f.base.0.iter().any(|b| part(b) == part(q))) {
+            return None;
+        }
         let (p, _) = self.entry(w, h, &f.base, from)?;
         if f.hit[p as usize] > 0.0 {
             return None;
@@ -1968,6 +1976,28 @@ mod walk_tests {
                 assert!((way - l).abs() < 0.5, "the course is {way} long, the walk {l}");
             }
         }
+    }
+
+    // A base on ground walled in all round has no way to us, so none round the front line either. The failure it holds off
+    // (v1a191, 7:43): the way read as a straight line over the cliff, no stretch shut it and the game froze
+    #[test]
+    fn a_walled_in_base_has_no_way_round() {
+        let ring = |x: usize, z: usize| (90..=110).contains(&x) && (90..=110).contains(&z) && !((94..=106).contains(&x) && (94..=106).contains(&z));
+        let (g, c) = land(&ring);
+        let home = Vec3::new(100.0 * SQ, 0.0, 100.0 * SQ);
+        let f = c.clear_field(g.w, g.h, home, &vec![0.0; c.mid.len()]).expect("a field");
+        assert!(c.way_round(g.w, g.h, &f, home, Vec3::new(20.0 * SQ, 0.0, 100.0 * SQ)).is_none());
+    }
+
+    // The opposite case: a base behind a cliff that can be walked round keeps its way, and it goes round the cliff
+    #[test]
+    fn a_base_behind_a_cliff_keeps_its_way_round() {
+        let (g, c) = land(&|x, z| (58..=62).contains(&x) && z > 40);
+        let home = Vec3::new(100.0 * SQ, 0.0, 100.0 * SQ);
+        let from = Vec3::new(20.0 * SQ, 0.0, 100.0 * SQ);
+        let f = c.clear_field(g.w, g.h, home, &vec![0.0; c.mid.len()]).expect("a field");
+        let r = c.way_round(g.w, g.h, &f, home, from).expect("a way round the cliff");
+        assert!(legs(&r) > 1.3 * home.d2(&from), "{} elmos, {} straight", legs(&r), home.d2(&from));
     }
 
     /// Land with a sea on its left 64 squares and a pond on (150..156, 150..156), and one ship's pieces on it
