@@ -65,6 +65,10 @@ ally's front, not at our own nearest extractor, and that front is weighed beside
 allies' side to a quiet extractor (19:13). Replayed to 27:00 the effect is small: an ally's front was listed in 135 of the
 army's looks and chosen in 21. A front too strong for one army alone is still refused, though two together would win it.
 
+From that front the foe walks on to the others, ours and our allies' alike (`both_fronts`, `walks_on`; `/o=` in the list), up to
+what its fire can destroy before we are back (`/k=`), as from a front of ours. Counted without it, the ally's burning base was told
+1,050-2,400 against up to 34,389 for an empty stretch (v1a195 24:45). The foes standing there count as met (`/m=`).
+
 ## The military terms, and what they are here
 
 Read in FM 3-90 *Tactics*, the 2001 edition ([archive.org](https://archive.org/download/MManuals/Fm3-90Tactics.pdf));

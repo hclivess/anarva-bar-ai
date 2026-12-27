@@ -10531,6 +10531,12 @@ impl Brain {
                     let ally_at: Vec<(Vec3, usize)> =
                         ally_b.iter().filter_map(|b| nearest_of(&ally_fronts, b.0).map(|k| (b.0, k))).collect();
                     let in_ally: std::cell::RefCell<crate::det::HashMap<(u32, u32), Option<usize>>> = Default::default();
+                    // where a foe that breaks in walks on to, and what stands there: our fronts, then our allies'. An ally's
+                    // razed front counted only the buildings nearest it, ours all that the foe went on to: T3 was told
+                    // 1,050-2,400 for a field being razed, against 14,757-34,389 for a stretch nothing came to, and
+                    // chose the empty one in 29 of 82 looks (v1a194) and 19 of 91 (v1a195)
+                    let own_fronts: Vec<(Vec3, f32)> = fronts.iter().zip(&front_worth).map(|(p, w)| (*p, w.0)).collect();
+                    let all_fronts = both_fronts(&own_fronts, &ally_fronts, ally_b.iter().map(|b| b.1).zip(ally_at.iter().map(|a| a.1)));
                     let breaks_at = |q: Vec3| -> Option<usize> {
                         if comes_to(q).is_some() {
                             return None;
@@ -10671,14 +10677,7 @@ impl Brain {
                             // (the walks on are asked last, below, and only where they can change which front is taken)
                             let killable = threat.dps * span * built.1 / built.0.max(f32::EPSILON);
                             let line = |a: Vec3, b: Vec3, v: f32| (1.0 - a.d2(&b) / v.max(f32::EPSILON) / self.h.max(1.0 / FPS)).max(0.0);
-                            let mut on: Vec<(f32, usize)> = fronts
-                                .iter()
-                                .enumerate()
-                                .filter(|(i, _)| Some(*i) != fi)
-                                .map(|(i, q)| (front_worth[i].0 * line(p, *q, pace), i))
-                                .filter(|x| x.0 > 0.0)
-                                .collect();
-                            on.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+                            let on = walks_on(p, fi, &all_fronts, pace, self.h);
                             // and held only from when the body is there: the share of the horizon left after its walk from
                             // where it stands. A front as good as the one it stands at is not worth the walk, so the body
                             // stays until another is worth more by that much, and each step toward one chosen makes it
@@ -10732,12 +10731,11 @@ impl Brain {
                         super::clumps(&free.iter().filter(|m| super::team::comes_free(m.3)).map(|m| (m.2, m.1)).collect::<Vec<_>>())
                     };
                     // the line's stretches, then those allies' fronts: (place, worth, stretch or front)
-                    let worth_at = |k: usize| ally_b.iter().zip(&ally_at).filter(|x| x.1.1 == k).map(|x| x.0.1).sum::<f32>();
                     let stands: Vec<(Vec3, f32, Result<usize, usize>)> = line
                         .iter()
                         .enumerate()
                         .map(|(i, s)| (s.at, s.worth, Ok(i)))
-                        .chain(broke.iter().map(|&k| (ally_fronts[k], worth_at(k), Err(k))))
+                        .chain(broke.iter().map(|&k| (ally_fronts[k], all_fronts[fronts.len() + k].1, Err(k))))
                         .filter(|s| clear(s.0))
                         .collect();
                     for &(p, stands_for, which) in &stands {
@@ -10767,14 +10765,19 @@ impl Brain {
                         // though we were the stronger there (v1a144, v1a145)
                         let comes = crate::brain::line::meets(p, &places, &foes, span.max(t));
                         let met = force_us(&foe_kinds.iter().zip(&comes).filter(|x| *x.1).map(|x| *x.0).collect::<Vec<_>>()).strength();
+                        // those in an ally's base are met there whatever else is near them, as at a front of ours
+                        let met = if which.is_err() { met.max(threat.strength()) } else { met };
                         let keep = if met <= 0.0 { 1.0 } else { (1.0 - (met / with.strength().max(f32::EPSILON)).powi(2)).max(0.0) };
                         let cost = army_m * (1.0 - keep.sqrt());
                         // no more than what comes can shoot down in the time we would take to come back (as `killable` above)
                         let killable = threat.dps * span.max(t) * built.1 / built.0.max(f32::EPSILON);
                         let worth = stands_for.min(killable);
+                        // a stretch counts all that lies behind it already; a foe in an ally's base goes on from there
+                        let on = which.err().map_or(Vec::new(), |k| walks_on(p, Some(fronts.len() + k), &all_fronts, pace, self.h));
+                        let stake_most = worth.max((worth + on.iter().map(|x| x.0).sum::<f32>()).min(killable));
                         held_log.push(format!("{:.0},{:.0}:w={worth:.0}(line={:.0})/g={gain:.2}/c={cost:.0}/m={met:.0}/k={killable:.0}/t={:.0}/a={:.0}{}", p.x, p.z, stands_for, threat.strength(), allies.strength(), if which.is_err() { "/ally" } else { "" }));
-                        let most = if met >= with.strength() { 0.0 } else { worth * gain - cost };
-                        front.push((p, most, (worth, killable, gain, cost), Vec::new(), threat.strength(), st.dps, st.hp, met));
+                        let most = if met >= with.strength() { 0.0 } else { stake_most * gain - cost };
+                        front.push((p, most, (worth, killable, gain, cost), on, threat.strength(), st.dps, st.hp, met));
                     }
                     let mut weigh = |k: usize| {
                         let (p, _, (worth, killable, gain, cost), on, threat, dps, hp, _) = &front[k];
@@ -10783,8 +10786,8 @@ impl Brain {
                             if worth + onward >= *killable {
                                 break;
                             }
-                            onward += front_worth[i].0
-                                * (1.0 - self.walk_group(body_defs.iter().copied(), *p, fronts[i], 0.0, pace) / self.h.max(f32::EPSILON)).max(0.0);
+                            onward += all_fronts[i].1
+                                * (1.0 - self.walk_group(body_defs.iter().copied(), *p, all_fronts[i].0, 0.0, pace) / self.h.max(f32::EPSILON)).max(0.0);
                         }
                         let stake = worth.max((worth + onward).min(*killable));
                         let stay = (1.0 - self.walk_group(body_defs.iter().copied(), c, *p, 0.0, speed) / self.h.max(1.0 / FPS)).max(0.0);
@@ -12631,6 +12634,32 @@ fn breached(q: Vec3, own: &[Vec3], ally: &[(Vec3, usize)]) -> Option<usize> {
     (near.0.d2(&q) < ours).then_some(near.1)
 }
 
+/// Our fronts (`ours`: each its place and what stands there), then our allies' (`ally`) with what stands at each: the worth of
+/// their buildings (`worth`: a building's, and which of `ally` it is nearest)
+fn both_fronts(ours: &[(Vec3, f32)], ally: &[Vec3], worth: impl Iterator<Item = (f32, usize)>) -> Vec<(Vec3, f32)> {
+    let mut all: Vec<(Vec3, f32)> = ours.iter().copied().chain(ally.iter().map(|p| (*p, 0.0))).collect();
+    for (w, k) in worth {
+        all[ours.len() + k].1 += w;
+    }
+    all
+}
+
+/// The fronts a foe that breaks in at `p` walks on to within the horizon `h`, of `all` (each its place and what stands there)
+/// but the one it is at (`but`): the most each can add, on the straight line no walk is under, the largest first. One list for
+/// ours and our allies': an ally's base falls to the same foe that then comes to ours
+fn walks_on(p: Vec3, but: Option<usize>, all: &[(Vec3, f32)], pace: f32, h: f32) -> Vec<(f32, usize)> {
+    let mut on: Vec<(f32, usize)> = all
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| Some(*i) != but)
+        // along: straight, the most it can be; the walk itself is asked only where it can change which front is taken
+        .map(|(i, (q, w))| (w * (1.0 - p.d2(q) / pace.max(f32::EPSILON) / h.max(1.0 / FPS)).max(0.0), i))
+        .filter(|x| x.0 > 0.0)
+        .collect();
+    on.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    on
+}
+
 /// The front a body at `at` goes on to, of `fronts` (each its place and what is met there), `best` the one worth the most
 /// now: the one it was sent to (`to`, or the front that a stand there covers, within `reach`) until it is there, while that
 /// still pays, unless more of theirs is met at the best. A walk turned round has defended nothing: the best changed with
@@ -13266,6 +13295,22 @@ mod hunt_tests {
         // the opposite cases: nearer a building of ours, and no ally at all
         assert_eq!(breached(at(6350.0, 1500.0), &own, &ally), None);
         assert_eq!(breached(at(7700.0, 2700.0), &own, &[]), None);
+    }
+
+    /// A foe razing an ally's outer field goes on to the ally's base and to ours, as it does from a field of ours: both are at
+    /// stake there (v1a195 24:45: T3's falling base told 3,140, an empty stretch of T1's 34,389). What it can't reach within
+    /// the horizon is not, and the front it stands at isn't counted twice
+    #[test]
+    fn a_foe_in_an_allys_base_goes_on_from_there() {
+        let at = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+        let all = both_fronts(&[(at(3000.0), 5000.0)], &[at(0.0), at(1000.0)], [(1000.0, 0), (8000.0, 1), (2000.0, 1)].into_iter());
+        assert_eq!(all[2].1, 10000.0);
+        // 50 a second over 100 s: 5,000 is as far as it comes
+        let on = walks_on(at(0.0), Some(1), &all, 50.0, 100.0);
+        assert_eq!(on.iter().map(|x| x.1).collect::<Vec<_>>(), vec![2, 0]);
+        assert!((on[0].0 - 8000.0).abs() < 1.0 && (on[1].0 - 2000.0).abs() < 1.0);
+        // one too slow to get to either within the horizon threatens only what it stands at
+        assert!(walks_on(at(0.0), Some(1), &all, 5.0, 100.0).is_empty());
     }
 
     // The failure it holds off (v1a162): T3's body sent to the bottom base at 15:33 was turned to the far north at 15:43

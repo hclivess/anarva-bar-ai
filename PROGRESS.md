@@ -7,6 +7,32 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: an ally's razed base is worth what falls there next; v1a196 lost at 27:57
+
+**v1a196** (f3e2027, Angel Crossing 4v4, Cortex v Armada): LOST at 27:57. The joint reaction (the entry below) did not do what it was
+for: 21 finished constructors dead by 10:00 (v1a195 23, v1a194 20, v1a193 8, v1a192 20, v1a190 14, the same sides as this game).
+Of 22 enemy groups on our side to 10:00 ours came close with more than their metal to 36% (v1a195 53%), and 8% of the units of the
+small groups were killed there (v1a195 42%). One game each, and another faction than v1a195's.
+
+By 10:00, finished units, metal:
+- constructors made: ours 45 (6,340), theirs 18 (2,410); dead: ours 21, theirs 1. In the six games v1a190-196 theirs lost 0-3.
+- fighters: ours 7,110 made and 5,851 alive, theirs 11,815 and 10,746.
+- 12 of our 21 were team 2's Construction Aircraft, 5:51 to 9:02, one after another, beside their fighters and anti-air. Next fix.
+
+**An ally's razed base** (v1a195's largest fault). A front of ours counts what stands there and what the foe walks on to next; an
+ally's front that foes were in counted only the buildings nearest it. Told 1,050 to 2,400 (converted worth) for a field being razed,
+against up to 34,389 for a stretch nothing was coming to, the army stood at the empty stretch: 29 of 82 looks of v1a194 and 19 of 91
+of v1a195 in which an ally was being razed and the army defended a place of its own. Now there is one list of fronts, ours and our
+allies' (`both_fronts`), and a foe goes on from any of them to all others (`walks_on`); the foes in the ally's base count as met there.
+
+Replayed on v1a195 to 14:00, the four teams, looks with an ally's front broken into:
+- the ally's front chosen in 44 of 78 (before: 2 of 67);
+- enemy fighters truly within 900 of the chosen place: 71% (57%), within 40 s: 87% (73%); ours outweighed there 3 of 78 (3 of 67);
+- the place changed 127 times in 143 looks (108 of 137): more restless, to be watched.
+
+A replay doesn't show whether the base is saved: the next real game does. `a_foe_in_an_allys_base_goes_on_from_there` fails without the
+fix. Not run: the full tests, `gate.py`, `perf_check`.
+
 ## 2026-12-27: a raider is answered by our fighters and our allies' as one force; v1a195 lost at 25:44
 
 Owner: "you completely miss the concept of taking action all your behavior is probabilistic just like barb.. no planning no
