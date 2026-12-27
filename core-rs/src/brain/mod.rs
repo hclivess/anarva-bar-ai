@@ -2762,7 +2762,8 @@ impl Brain {
         }
     }
 
-    /// The planning horizon in seconds: what we own (at least the commander's value) over the metal income, plus the
+    /// The planning horizon in seconds: what we own (at least the commander's value) over the standing metal income
+    /// (`metal_flow`: what we reclaim is paid once and is no income to plan on), plus the
     /// map's diagonal at the speed of their fastest ground raider (or our commander's). Sets the wind forecast's reach
     /// (`wind_h`) to it
     pub fn horizon(&self, g: &Game) -> f32 {
@@ -2776,8 +2777,11 @@ impl Brain {
             .map(|d| d.value(self.defs.e_per_m))
             .sum::<f32>()
             .max(com.map(|d| d.value(self.defs.e_per_m)).unwrap_or(0.0));
-        let inc = g
-            .income(g.res_m)
+        // the engine's income counts what a builder reclaims. Read here, each wreck the commander took cut the plan's
+        // look-ahead from 473-733 s to 74-141 s, a Bot Lab was worth less than nothing on it, and none was built from
+        // 5:54 to 10:30 while 1,857 metal ran over a full store (v1a186 f=8700, 11250, 13500-14476, 15045)
+        let inc = self
+            .m_inc
             .max(com.map(|d| d.make_m).unwrap_or(0.0))
             .max(f32::EPSILON);
         let raid = self

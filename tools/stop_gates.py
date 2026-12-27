@@ -115,6 +115,8 @@ TOGETHER, EACH ONE OF THEM STOPS THE GAME").
              reach `perf_check.PART_MAX`. perf_check judged the two gate tapes only, and the rule's "read every real
              game's jobs against the same rates" stood ungated: v1a63 ran 71,028 calls a minute against 35,000 and was
              installed and played on
+    shortsight  the plan's look-ahead fell to under half and was back within a minute: one payment (a wreck reclaimed)
+             read as income to plan on (v1a186 7:30, no lab for 4.5 minutes with the metal store full)
     asking   questions in more than one frame of any 30 (owner, 2026-12-24: "did you already make it illegal to send
              questions every frame??? do that now,1 per 30 max gate"), our own look-ups and the engine's: `[ANV-ASKING]`
     dud      Junos' shots told to fire that killed nothing all game (owner, 2026-12-24: "youve never used juno"): the
@@ -226,7 +228,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "slowlab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "slowlab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "shortsight", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -859,6 +861,7 @@ def check(path, mapname=MAP, back=False):
     loner(w, text)
     lean(w, text)
     asking(w, text)
+    shortsight(w, text)
     dud(w, text, os.path.dirname(path))
     stuck(w, text)
     marched(w, text)
@@ -1164,6 +1167,22 @@ def asking(w, text):
                    f"f={f} {early} of {frames} asking frames came within 30 of another, {qs} questions: "
                    + ", ".join(f"{k}={n}" for k, n in top))
             return
+
+
+SIGHT = re.compile(r"\[ANV-SIM\] f=(\d+) .*? h=(\d+)\b")
+
+
+def shortsight(w, text):
+    """`shortsight`: the look-ahead of the plan (`h=`, what we own over our metal income) fell to under half of what it was and
+    stood within a tenth of it again inside a minute. An extractor built or lost moves it for good; a wreck reclaimed is
+    paid once. Read as income it cut v1a186's look-ahead from 501 to 79 s, six times, and a lab was worth nothing on it"""
+    seen = [(int(f), int(h)) for f, h in SIGHT.findall(text)]
+    fell = [(f, a, h) for (_, a), (f, h) in zip(seen, seen[1:])
+            if 2 * h < a and any(f < g <= f + 1800 and 10 * x >= 9 * a for g, x in seen)]
+    if fell:
+        f, a, h = fell[0]
+        w.fail("shortsight", f // 30, "the plan's look-ahead fell to under half and came back within a minute",
+               f"f={f} from {a} to {h} s, {len(fell)} times in the game: something paid once was read as income")
 
 
 def dud(w, text, g00=None):

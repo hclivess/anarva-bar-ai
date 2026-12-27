@@ -165,6 +165,28 @@ class Lean(unittest.TestCase):
         self.assertEqual(self.told("raid.front=3109/389 plans=40/122"), [])
 
 
+class ShortSight(unittest.TestCase):
+    """`shortsight` names a look-ahead cut by a wreck's metal (v1a186 f=13500-14250), and not one an extractor moved"""
+
+    @staticmethod
+    def told(rows):
+        class Fails(list):
+            def fail(self, *a):
+                self.append(a[0])
+        w = Fails()
+        stop_gates.shortsight(w, "".join(f"[ANV-SIM] f={f} m=1.0/1050 flows=0.0:1 h={h} x=1\n" for f, h in rows))
+        return list(w)
+
+    def test_a_reclaim_read_as_income_is_named(self):
+        self.assertEqual(self.told([(13680, 501), (13980, 79), (14115, 114), (14250, 501)]), ["shortsight"])
+
+    def test_an_extractor_that_stands_is_not(self):
+        self.assertEqual(self.told([(420, 1625), (495, 801), (765, 858), (2295, 1053)]), [])
+
+    def test_it_is_among_the_gates(self):
+        self.assertIn("shortsight", stop_gates.GATES)
+
+
 class Asking(unittest.TestCase):
     """`asking` and `calls_gate` refuse questions in more than one frame of any 30 (owner, 2026-12-24: "did you already make
     it illegal to send questions every frame??? do that now,1 per 30 max gate")"""

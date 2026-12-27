@@ -7,6 +7,37 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-27: a wreck reclaimed is no longer read as income to plan on
+
+**Found in v1a186** (Hooked, Cortex v Armada, lost 12:29). The plan's look-ahead is what we own over our metal income
+(`Brain::horizon`). It read the engine's income, which counts what a builder reclaims. Each wreck the Commander took cut it to
+between a half and a seventh: 727 to 96 s (f=8700), 552 to 74 (11250), 501 to 79 (13980), and back within a minute. A Bot Lab
+priced in such a dip was worth less than nothing (f=13351). The dips are one cause of the 4.5 minutes without a lab
+(5:54-10:30) while 1,857 metal ran over a full store, not shown to be the only one: energy was also read as not short.
+
+**Changed:** `horizon` reads the standing metal flow (`metal_flow`, `self.m_inc`), which leaves a mobile builder's reclaim out.
+One line of code replaced. Nearly every price reads the look-ahead, so all of them move with it.
+
+**Replays, old code against new** (dips = under half, and back within a tenth inside a minute):
+
+| game | dips before | after | builds ordered before | after |
+|---|---|---|---|---|
+| v1a186 | 6 | 0 | 40 | 53 |
+| v1a185 | 5 | 0 | 90 | 96 |
+| v1a184 (won) | 0 | 0 | 9 | 10 |
+| v1a183 (won) | 4 | 0 | 51 | 53 |
+| v1a165 (Salt Reef 4v4, team 0, to 12:00) | 0 | 0 | 157 | 159 |
+| v1a164 (4v4, team 0, to 12:00) | 0 | 0 | 168 | 168 |
+
+In v1a186's replay a Vehicle Plant is ordered at 7:30 (f=13502), where the game had an extractor and a Solar and its first lab
+order at 8:24 (f=15122). A replay's world doesn't follow the new orders, so this shows the choice, not what it would have brought.
+All orders in v1a165's replay rose from 1,659 to 1,937, unexplained.
+
+**New gate `shortsight`** (`tools/stop_gates.py`): the look-ahead falls to under half and is back inside a minute. It names the old
+code's replays of v1a186 and v1a183 and passes the new code's; an extractor that moves it for good is not named (tests `ShortSight`).
+
+**Not run:** the full tests, `gate.py`, `perf_check`. No real game has been played on it yet.
+
 ## 2026-12-27: v1a186 lost at 12:29 as Cortex; a Commander's fight is no longer held where it stands
 
 **The fix (installed for v1a187).** v1a185's Commander stood under a Sentry from f=26160 to its death at f=26590, for two
