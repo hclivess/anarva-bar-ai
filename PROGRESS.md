@@ -7,6 +7,23 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: v1a209 LOST at 53:46 (Legion x4 v Cortex x4, Angel Crossing 4v4, code 2384de3)
+
+Full report: [docs/spectator/v1a209.md](docs/spectator/v1a209.md). BARb hard_aggressive, `e2e` 10 of 10.
+
+- Army ours v theirs in metal: 10:00 6,545 v 9,892; 20:00 29,444 v 21,774; 39:00 101,189 v 60,496; 46:00 112,886 v 129,174;
+  52:00 61,347 v 247,630. From 46:00 to 52:00 we lost 181,763 and killed 76,724.
+- **T1's and T3's armies stood in the eastern strait from about 20:00 to 44:00 with 1% (30:00) and 0% (38:00) of their metal in
+  weapon reach of an enemy**, while T0 fought alone in the middle: about 80,000 lost for 40,600 (37:08-48:47). They were
+  aimed there from 42:00 and never arrived. `[ANV-FORM]` counted no foe in 81-95% of T1's looks, and about 40% of its places lay
+  on ground it can't walk. Cause not proven yet.
+- Constructors finished to 10:00: 37 made, 10 dead, 27 alive; theirs 30, 3, 27.
+- The upper left (true tracks, x 0-1024): 44 units, 2,354 metal, came through in the whole game and destroyed 14,625. To about 27:00
+  it was 8 units and 1,858. T0's army held the gap from about 15:00 to 28:00; before 10:00 nobody stood there. The corner isn't secured.
+- 74,009 metal of our dead raised by 470 Graverobbers; we raised three.
+- T0's base fell last to 73,633 metal against 7,233, and to a nuclear missile: we had no Aegis (anti-nuke).
+- Not flagged by any tool: an army out of reach of every enemy, raised units, an enemy silo without an Aegis of ours.
+
 ## 2026-12-28: why no large attack is ever sent (measured, not fixed yet)
 
 Owner, during v1a209: "So we don't have any complex offensive plans, just defensive and expensive."
