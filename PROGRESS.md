@@ -33,7 +33,7 @@ The larger cause behind the early Solar Collectors, and a fault of the model, no
 
 - Not better: six fewer extractors in v1a216, and Solars to 5:00 are 24 against 20 in v1a215. T3 of both opens with a Solar
   before its first extractor (the version before did so with T1 of v1a215): a near tie between whole opening plans, not looked into.
-- Code lines: 31 in (14 of them the test), 4 out. A replay to 14:00 takes no longer (22.6 and 22.2 s against 24.2 and 23.3).
+- Code lines: 31 in (16 of them the test), 4 out. A replay to 14:00 takes no longer (22.6 and 22.2 s against 24.2 and 23.3).
   Not run: `gate.py`, `perf_check`. A replay keeps the recorded income and stores: whether we now run out of energy is for the
   real game to show.
 
