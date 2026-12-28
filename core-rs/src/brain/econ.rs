@@ -1791,7 +1791,7 @@ pub struct Eco {
     pub m_upkept: f32,
 }
 
-/// one raider's way (`raid_tours`): its speed, the kinds it can be (def ids), and its stops as (where, the second it
+/// one raider's way (`raid_tour`): its speed, the kinds it can be (def ids), and its stops as (where, the second it
 /// leaves, its reach there, the line to the next)
 pub(crate) type Tour = (f32, Vec<i32>, Vec<Leg>);
 
@@ -5772,7 +5772,7 @@ impl Brain {
         self.foes_armed(g).into_iter().map(|(id, at, reach, speed)| (at, reach, speed, id)).collect()
     }
 
-    /// `foes_reaching` with each one's kind first (`raid_tours` asks what it can kill)
+    /// `foes_reaching` with each one's kind first (`raid_tour` asks what it can kill)
     fn foes_armed(&self, g: &Game) -> Vec<(i32, Vec3, f32, f32)> {
         let fastest = self
             .their_options()
@@ -5826,7 +5826,7 @@ impl Brain {
     }
 
     /// Seconds until a raider of theirs we see comes to `p`, going to what of ours stands nearest to it first and killing
-    /// each on its way (`raid_tours`): `p` is its turn once it is nearer than the next of our buildings. `foe_reach` is when
+    /// each on its way (`raid_tour`): `p` is its turn once it is nearer than the next of our buildings. `foe_reach` is when
     /// one could be there at the soonest, and one Grunt can be anywhere soonest but not everywhere: with a single one at
     /// (2907,3310) every open spot from (1968,3296) to (4928,1776) read `held=0.76-0.97 frame=0.00 kept=0`, so builders took
     /// Solars worth nothing and 3-4 extractors were ordered 3:40-7:00 (sim tw5 f=7081), 7-10 standing at 6:00 against the
@@ -5877,7 +5877,7 @@ impl Brain {
         self.turn_in(g, &ways, p, from, with)
     }
 
-    /// The armed raiders of theirs we saw moving and see no more, each on its tour (`raid_tours`) from where it was last
+    /// The armed raiders of theirs we saw moving and see no more, each on its tour (`raid_tour`) from where it was last
     /// seen, set out as many seconds ago as it has been unseen: it goes on the way a raider goes, to what of ours stands
     /// nearest first, as a player expects the raider that left the screen to turn up at the next extractor. Not where it
     /// could be soonest (`foes_armed` leaves those out, rs076: a disc that grows with the time since soon covers the base
@@ -6083,16 +6083,8 @@ impl Brain {
         None
     }
 
-    /// The way of each armed foe `foes` (kind, where, its reach, its speed, and the seconds until it sets out) through our buildings, nearest first, for `raid_turn`: its speed (0 for a tower,
-    /// which stays) and its stops as (where, seconds from now, its reach there, how far the next of ours is). A stop lasts
-    /// as long as the foe takes to kill what stands there. Followed until it could have crossed the whole map: past that a
-    /// raid from their base, which every spot is weighed against anyway, has come too
-    pub(crate) fn raid_tours(&self, g: &Game, foes: Vec<((i32, Vec3, f32, f32), f32)>) -> Vec<Tour> {
-        let blocks = &self.team_blocks();
-        self.foe_ways_of(g, blocks, foes).into_iter().map(|w| w.whole(|k, a, b, r, s| self.walk_kinds(k, a, b, r, s))).collect()
-    }
-
-    /// The ways `raid_tours` tells, each followed only as far as it is asked for (`FoeWay`)
+    /// The way of each armed foe `foes` (kind, where, its reach, its speed, and the seconds until it sets out) through our
+    /// buildings, nearest first, each followed only as far as it is asked for (`FoeWay`)
     fn foe_ways_of(&self, g: &Game, blocks: &[(Vec3, &Def)], foes: Vec<((i32, Vec3, f32, f32), f32)>) -> Vec<FoeWay> {
         foes.into_iter()
             .map(|((id, from, reach, speed), out)| {
@@ -6109,14 +6101,7 @@ impl Brain {
         self.world.own.values().filter_map(|o| self.def(o.def).filter(|d| !d.mobile).map(|d| (o.pos, d))).collect()
     }
 
-    /// Our allies' buildings beside ours: what a raider the army weighs hunting may go for (`hunt`)
-    fn team_blocks(&self) -> Vec<(Vec3, &Def)> {
-        let mut all = self.our_blocks();
-        all.extend(self.world.ally_bld.values().filter_map(|&(d, at)| self.def(d).map(|d| (at, d))));
-        all
-    }
-
-    /// The way of one raider (`raid_tours`): what it is as shares of the kinds it can be (one kind for a foe we see,
+    /// The way of one raider (`foe_ways_of`): what it is as shares of the kinds it can be (one kind for a foe we see,
     /// `raid_kinds` for one we don't), from where, its reach and its speed, its reach at each stop, and the seconds until it
     /// sets out. A stop lasts as long as those kinds take to kill it, each by its share
     fn raid_tour(

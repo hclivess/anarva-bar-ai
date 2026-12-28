@@ -203,7 +203,7 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
   our commander while it stands nearer our base than theirs (rs227).
 - `unseen` = the enemy force less the fighters seen.
 - `same`: the body is the one the last pass worked on (only a raider was skipped); the attack values, each raider's best
-  meeting place and the raids are then taken from the memo, not worked out again (rs266: once per skip, the square of the
+  hunt and the raids are then taken from the memo, not worked out again (rs266: once per skip, the square of the
   raiders).
 
 ### What can be there: `guard_in` (army.rs:3360)
@@ -237,7 +237,7 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
   last hit), its companions and the hunters' losses at the shares closed hunts really killed and lost of what they were told; with
   no record, all three are the chance to catch (v1a193: 4% of 1,851 chases caught, companions 5,116 of a told gain).
 - **A hunt fights what its way passes.** Its price counts the raider's pack and every known armed foe whose guns cover the
-  straight way of any hunter to the meeting (`way_gap`), walking or built, on either half; one out of sight counts by its
+  straight way of any hunter to the raider (`way_gap`), walking or built, on either half; one out of sight counts by its
   share (`in_pack`). A foe that could only come there is not counted.
 - The intercept's choice of a save counts the guard at the building with `guard_post(o, t, react)`, `react` =
   our walk there less the raider kind's sight (they walk toward it only once the raider sees ours coming, as the posts
@@ -605,7 +605,14 @@ Every slow update (mod.rs:2024), for each member:
 
 ## Hunt: detachments (army.rs:1263)
 
-Raiders the body cannot catch are run down by members faster than them (rs046: one Grunt killed 4 extractors alone).
+Raiders are hunted by members of the body (rs046: one Grunt killed 4 extractors alone).
+
+- **Hunters go for the raider itself** (`hunter_goes`), faster than it or not, for as long as it is in sight or on radar.
+  Without sight they go to where it was heard hitting us, an ally's hunters to where it was last seen, and the others guard our
+  building nearest to that place. Until v1a204 a slower hunter was sent to the building the raider was foreseen to come to
+  next; it came to 11-19% of them.
+- **How soon they are on it** (`on_it`): the hunter's walk to where the raider is, while it stays (a raider on our side, a
+  worker until its work is done). One that runs home counts only for a faster hunter that has it before it is there.
 
 - **Ends** when the hunter or raider is gone, the raider leaves sight and radar, or it is back on their side:
   `[ANV-HUNT] f= end #hunter on #raider <hunter dead|raider dead|raider gone from sight|raider lost|raider home>`
@@ -636,11 +643,12 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
   count: v1a12 at 17:00 asked `hunt.force` 14,239 times a minute with 38 members at home; replayed with halving, 1,316),
   and that set is weighed:
   ```
-  t     = farthest hunter's distance out of reach / (slowest hunter's speed - raider's speed)
-  skip if t > the raider's run to the midline           (rs050: t=689 s after an Instigator)
+  t     = the last hunter's seconds until it is on the raider (`on_it`)
+  skip if the raider is home first                      (rs050: t=689 s after an Instigator)
   them  = what of theirs can reach the raider by t (unseen: share of its disc)
   skip if our strength <= theirs
   loss  = hunters' metal x (1 - sqrt(1 - (b/a)^2)) + our units hurt by the hunters' blasts until it dies (rs084)
+          + each hunter's time away at what our fighters really earned a second (`time_away`), + the front and posts left
   saved = the raider's value + our buildings it would kill in t, nearest first (run + hp/dps each)
           + spots it denies: the metal each spot without an extractor in its reach (range + its run while our slowest builder raises one) would make x the time it has stayed (rs108)
   hunt when saved > loss

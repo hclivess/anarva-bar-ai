@@ -853,7 +853,7 @@ pub struct Brain {
     pub spacing_gen: u32,
     /// each kind's spacing from the look that saw the most of it, with how many it saw (`army_start`); one entry a kind
     pub spacing_kept: BTreeMap<i32, (f32, usize)>,
-    /// The way of each foe in sight through our buildings (`raid_tours`), one for all the spots weighed in an update
+    /// The way of each foe in sight through our buildings (`raid_tour`), one for all the spots weighed in an update
     pub tour_cache: memo::Memo<(u32, u32), std::rc::Rc<Vec<econ::Tour>>>,
     /// the way of each foe we see, or saw go, for those spots, each followed as far as a spot had to know (`FoeWay`)
     pub foe_ways: memo::Memo<(), std::rc::Rc<Vec<econ::FoeWay>>>,
@@ -7019,24 +7019,6 @@ impl Brain {
             && self.raid_visits.0.insert((attacker, u))
         {
             self.raid_visits.1 += 1.0;
-            // a hunted raider at a building of ours its hunt's forecast tour does not take it to - neither the meeting nor a
-            // stop before it - : the forecast was wrong, and it is weighed again with its hunters free (`Army::rehunt`). A
-            // hit at a stop before the meeting is the forecast itself: counted as wrong, the Pyro #4354 hitting its way
-            // toward a meeting 2,000 away was weighed again at every building, 64 times a minute (sim hd3 f=40267-40297).
-            // A hunt that runs it down from behind follows it wherever it goes: no hit of its is off that
-            let off = self.army.hunt.values().any(|h| *h == attacker)
-                && self.army.hunt_meet.get(&attacker).is_some_and(|m| {
-                    let reach = self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).map_or(0.0, |d| d.range_ground);
-                    let half = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| (d.xsize.max(d.zsize) * 4) as f32);
-                    self.world
-                        .own
-                        .get(&u)
-                        .is_some_and(|o| std::iter::once(&m.0).chain(&m.2).all(|s| o.pos.d2(s) > reach + half))
-                });
-            if off {
-                self.army.rehunt.insert(attacker);
-                self.army.raid_new = true;
-            }
         }
         self.range_grew(attacker);
         // the damage as metal: the victim's cost per hp of it

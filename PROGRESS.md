@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: hunters go for the raider where it is seen
+
+Owner's goal: "focus on decision making and stop being a passive probabilistic drone"; judged by whether groups that cross our
+line get killed. In v1a203 19 groups crossed and 15-29% of their units died.
+
+**Measured** (hunters' trips against the raiders' true tracks, which don't react to us; walks 1.25x the straight line; share
+within 500 of the raider in 60 s, for trips that began out of reach):
+
+| game | slower, told place | slower, the raider itself | faster, told place | faster, the raider itself |
+|---|---|---|---|---|
+| v1a201 | 27% | 46% | 26% | 74% |
+| v1a203 | 39% | 70% | 50% | 87% |
+| v1a204 (to 25:00) | 17% | 59% | 28% | 82% |
+
+The raider came to the building it was foreseen at in 11% (v1a204) and 19% (v1a203) of the stays. "It stays where it is" was the
+best forecast tried, and none held past about 20 s. Disproved with it: that a slower hunter shouldn't chase.
+
+**Changed.** A hunter attacks its raider while that is seen, faster than it or not (`hunter_goes`); the price takes the raider's
+place now and the walk to it (`on_it`); one that runs home is still only chased by a faster unit that gets there in time. The
+forecast meeting place, its repair (`rehunt`) and `raid_tours` are deleted. A hunter's time away is charged at what our fighters
+really earned (`time_away`), as goals already do.
+
+**Replayed** to 16:00 (v1a202 and v1a203, teams 0 and 2), before / hunters to the raider / and the time charge too: hunts sent
+211 / 174 / 203, hunters 446 / 316 / 394. So no more hunts are sent; what changes is where they go. A replay can't show whether
+more raiders die: the recorded raiders don't react. The real game judges.
+
+**Tests:** `on_it_tests` and `hunters_are_charged_what_fighters_earned`, seen failing with the old rules, each with its
+opposite case. Core code +215/-264 lines. Not run: the full tests, the gate, perf_check. Still open: hunts let go early for a
+newcomer elsewhere, and one answer by all four teams to a whole group.
+
 ## 2026-12-28: v1a203, Legion x4 v BARb hard_aggressive Armada x4, Angel Crossing: LOST at 51:38 (code 724a13b)
 
 The longest of the ten 4v4s of v1a194-203. Commanders fell at 38:00 (T0), 44:27 (T1), 46:07 (T2), 51:38 (T3). Report:
