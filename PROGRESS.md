@@ -7,6 +7,24 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: what stopped a second attack while we were ahead (counted before building one from two sides)
+
+Looks of `[ANV-RAIDP]`, all four players, v1a209 20:00-44:00 and v1a210 18:00-46:00:
+
+| what the look said | v1a209 | v1a210 |
+|---|---|---|
+| the largest goal priced below nothing (mostly the charge for time away, deleted in fa41e02) | 159 | 215 |
+| no goal known (a Juno, fixed in 1f9f899) | 32 | 154 |
+| that player's one goal already out | 24 | 54 |
+| loses to all who could come (median 1.27 and 1.15 times us) | 30 | 6 |
+| loses to what stands there | 19 | 0 |
+
+- An attack from two sides would mend the fourth row: every goal counts every foe that can reach it, so with two goals out the
+  same foes are counted twice. It is the smaller part. The first two rows are fixed and not yet played, so v1a211 comes first.
+- **Design kept for it:** two goals are priced by the enemy's best single answer, all at one or all at the other. A foe answers
+  both only where it covers the way between them in the time between the two arrivals. No constant in it.
+- v1a210 at 45:00: army 219,460 against 48,196, and all four armies on `defend` with no foe near them.
+
 ## 2026-12-28: a Juno of ours no longer ends every attack of the player who built it
 
 - **Cause:** a building of theirs in reach of any gun of ours was struck off the list of goals, as dying anyway. A Juno
