@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: what an attack is charged for the front it leaves is about right (checked, no code changed)
+
+- Behind, the largest target of theirs is mostly a fight told as won and refused on its price: the line's own number says so for 537
+  looks of v1a215 and 396 of v1a216 after 10:00, median worth 936 and 1,103, loss 972 and 1,906, `held` 5,974 and 7,851.
+- **Suspected: `held` is far too high. Disproved.** Over v1a213 to v1a216, 280 looks a minute or more apart: a front told to
+  hold less than half was to lose 20,108 in the next 240 s on average, and the team lost 21,653; held 0.80-0.95, 1,516 told and
+  15,668 lost; held above 0.95, 190 and 7,781. Told and lost agree in rank by 0.16 to 0.56 a game. Buildings counted at cost (energy at
+  1/60), an extractor 1,200 and an advanced one 4,800 on top for its income: my figures, not the game's.
+- First counted against the losses of the one player, 1,432 against 20,108: wrong, for a stretch of the line is worth all that lies
+  behind it, whichever of the four owns it.
+- Not settled: a loss is the whole team's here and the front one stretch, so the four fronts summed may tell more than is lost;
+  and an attack is worth the buildings at its target, where a front of ours is worth all behind it.
+- **So cutting that charge is not to be tried.** When we are behind these refusals are mostly fair: the fault lies earlier.
+
 ## 2026-12-28: why the army stays home: two different reasons (found, no code changed)
 
 - **The main army's choice has no attack in it to speak of.** Minutes by what it was mostly doing, our four players: v1a215 128 of
