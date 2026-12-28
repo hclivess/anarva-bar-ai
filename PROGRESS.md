@@ -7,6 +7,22 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: v1a210, Armada x4 against Cortex x4, Angel Crossing, code ceed2e9: stopped at 56:06, undecided, we far ahead
+
+Stopped at the owner's word, neither a win nor a loss. Report: [v1a210.md](docs/spectator/v1a210.md).
+
+- **At the end:** army 439,605 metal against 82,638; three of their four Commanders dead. The lead held from 14:00 on, unused.
+- **Energy fix (4ff8f6f):** thrown away by 10:00 49,297 (v1a209: 119,522). One game, another faction: the size isn't known. The waste
+  came back after 44:00, 7.43 million by 56:00.
+- **Attacks:** 38 sent, the last at 32:31, 20 of the first 37 with three fighters or fewer; no two armies struck together.
+- **Not fixed yet, next:** a party that never leaves its meeting place. T1's hung 13 minutes at one it didn't reach, T3's was still out
+  after 27 minutes behind a stuck Tick.
+- **Largest losses (metal lost/killed):** six piecemeal fights on their half 114,937/44,469; the left edge 36,022, 76 units met by 338
+  metal on average; the eastern strait at 40:19 24,598/8,600; a Commander's blast among 20 Janus about 12,700; raids by 8:00
+  9,093/2,360. Constructors by 10:00: 45 made, 17 dead (theirs 21 and 2).
+- **Slow:** 447 s of our AIs' work for game minute 55, 401 s of it for builders.
+- **Sight gaps:** no flag for a hung party or a stuck unit; 44,970 metal of deaths without a killer.
+
 ## 2026-12-28: a reactor is worth nothing beside an overflow
 
 Owner, during v1a210: "1200 metal per second and you cant even manage to spam titans" / "titan is not an answer to behemoths it is
