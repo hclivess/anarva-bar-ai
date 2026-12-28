@@ -13,8 +13,10 @@ and [TACTICS.md](TACTICS.md).
   Army 1,118 v 2,664 metal at 5:00, 7,013 v 9,784 at 10:00, 8,621 v 17,100 at 15:00, 11,851 v 94,585 at 35:00.
 - **The labs' doors:** no `[ANV-DOOR]`, 4 `wedged` lines; no lab was shut in as in v1a215, by the log.
 - **At 5:00** we had 24 constructors against their 16, and about 15 fighters against about 45, at the same income.
-- **10:00-13:00** cost 15,012 metal for 5,644: a T2 Advanced Aircraft Plant (2,900), a Commander (2,700), 23 Blitzes, 11 Januses.
-  Most to Decurions (6,260). 13:00-16:00 cost 12,934 for 4,381, a second Commander in it.
+- **10:00-13:00** cost 10,466 metal for 4,485 (the harness's count): a Commander at 11:15 (2,700), 23 Blitzes, 11 Januses, most to
+  Decurions. 13:00-15:00 cost 8,997 for 1,232, a second Commander at 14:25 in it. Counted by deaths at full price it reads 15,012,
+  as unfinished frames count whole there (an Advanced Aircraft Plant that never stood, 2,900).
+- **Advanced labs:** one before 17:00, T3's Advanced Bot Lab, 9:24 to 12:36.
 - **Extractors to 15:00** (`mex_life.py`): with a tower near in 54% of their minutes (39% over the six games before), 3.0 died for
   every 100 minutes; without one 17.0. Theirs 71%, 0.4 and 0.0. One game; the maps differ.
 - The cause of the early army deficit is not found yet; the spectator's report follows.
