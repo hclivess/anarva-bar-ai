@@ -7,6 +7,29 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: pricing a gap in the line by who comes there alone: tried, left out
+
+- **The fault it was for** (v1a216 T3, 26:09-29:09): the army stood at the gap (1320,4112) while T2's base fell. Two counts answer
+  "what comes here?" in that choice: the fight is priced by who comes (`met`, 0 there at 28:49), the worth by everyone who
+  could ever get there, the unseen too (`threat`, 12,927), so an empty gap read as worth 156,830.
+- **Tried:** the one count, who comes by the time we can stand there, for both. 10 lines in, 12 out.
+- **Back-tested** on v1a216 and v1a215 to 32:00, all four players, every look at which the army chose to defend, against
+  where enemy ground fighters really were within 1,200 of the place in the next 60 s:
+
+| | looks | enemies came | their metal there, mean | moved over 600 to another place |
+|---|---|---|---|---|
+| v1a216 before | 393 | 91 % | 4,151 | 100 |
+| v1a216 with it | 385 | 89 % | 3,930 | 169 |
+| v1a215 before | 382 | 89 % | 2,173 | 122 |
+| v1a215 with it | 393 | 85 % | 2,678 | 197 |
+
+- **Left out:** no better a place, and 61-69 % more moves. T3 left the empty gap but went between six places from 26:49
+  to 29:39. (The record favours the version before: the enemies answered where our army then stood.)
+- **What stands:** the two counts are a real fault, and an empty gap is over-valued. The count of who comes changes from look to
+  look, so a choice resting on it alone needs a reason to stay first (`kept_front`). Patch: `runs/kept/empty_gap/`.
+- An army on defend that nobody comes to is the exception, about one look in ten in both games: this is not where most of
+  our losses come from.
+
 ## 2026-12-28: the forecast counted the same metal as waiting for energy every second (fixed; played next, v1a217)
 
 The larger cause behind the early Solar Collectors, and a fault of the model, not of a price.
