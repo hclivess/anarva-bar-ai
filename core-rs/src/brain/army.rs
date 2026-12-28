@@ -5746,7 +5746,7 @@ impl Brain {
             .filter(|(_, e)| e.def < 0 && e.radar && !e.los && e.top <= 0.0)
             .filter_map(|(&id, e)| {
                 let s = self.spots.iter().find(|s| s.pos.d2(&e.pos) <= reach_m + crate::world::RADAR_ERROR)?;
-                Some((id, s.pos, Some(mex_x * s.metal), mex_v))
+                Some(dot_on_spot(id, s.pos, mex_x, mex_v))
             })
             .collect();
         let mut built = built;
@@ -6098,7 +6098,9 @@ impl Brain {
             .iter()
             .filter_map(|b| {
                 let x = b.2?;
-                let md = self.world.enemies.get(&b.0)?.def;
+                // (a dot read as an extractor has no def of its own: it is raided as the extractor it is read as. Priced
+                // with none, no dot was ever a goal: skipped at the weighing, 129 of v1a201's 316 looks named one as largest)
+                let md = Some(self.world.enemies.get(&b.0)?.def).filter(|&m| m >= 0).unwrap_or(mex_id);
                 // its spot: the one in its reach. BARb stands its extractors 82 off the engine's spot centre (vs104: all 7
                 // known at the spot + (40,72), e.g. #6163 at (5008,1776) for (4968,1704)), mining the same; matched within
                 // the footprint, none of them was ever a raid target
@@ -6161,15 +6163,21 @@ impl Brain {
         let secs = |i: usize| spots[i].1 / spots[i].3.max(f32::EPSILON) + spots_x[i].2;
         let mut seeds: Vec<usize> = (0..spots.len()).collect();
         seeds.sort_by(|&a, &b| (spots[b].1 / secs(b)).total_cmp(&(spots[a].1 / secs(a))).then(a.cmp(&b)));
-        let mut fields: Vec<(Vec3, f32, f32, f32, i32, i32, Vec<(i32, Vec3, f32, i32)>)> = Vec::new();
+        // what killing `them` is worth: each one's value, by the share of it that comes
+        let felled = |them: &[(i32, f32)]| felled_worth(them, |d| self.def(d).map_or(0.0, |d| d.value(ev)));
+        let mut fields: Vec<(Vec3, f32, f32, f32, i32, i32, Vec<(i32, Vec3, f32, i32)>, f32)> = Vec::new();
         for i in seeds {
             let s = spots[i];
             if s.5 >= 0 && !left[i] {
                 continue;
             }
             let (rest, worth, t) = if s.5 < 0 { (Vec::new(), s.1, secs(i)) } else { field_from(i, &mut left, &spots_x, secs(i), speed) };
-            let rest = rest.into_iter().map(|j| (spots[j].5, spots[j].0, spots[j].1, spots[j].4)).collect();
-            fields.push((s.0, worth, s.2, worth / t.max(1.0 / FPS), s.4, s.5, rest));
+            let rest: Vec<_> = rest.into_iter().map(|j| (spots[j].5, spots[j].0, spots[j].1, spots[j].4)).collect();
+            // the defenders who can be at any of its buildings while all of them fall: what a party that wins there kills
+            // besides. The searches' bounds count it, or a field worth its defenders is passed before it is weighed
+            let met: Vec<(Vec3, f32)> = std::iter::once((s.0, t)).chain(rest.iter().map(|r: &(i32, Vec3, f32, i32)| (r.1, t))).collect();
+            let fell = felled(&them_in(&met, &[]));
+            fields.push((s.0, worth, s.2, (worth + fell) / t.max(1.0 / FPS), s.4, s.5, rest, fell));
         }
         let mut spots = fields;
         let record = self.fought_record(f);
@@ -6188,7 +6196,8 @@ impl Brain {
             let books = [book_of(&book, found, false), book_of(&book, found, true)];
             let body = freed.iter().filter_map(|m| self.def(m.2)).map(|d| self.away_rate(d, record)).fold(f32::MAX, f32::min);
             spots.retain(|s| {
-                let worth_up = guess_worth(raid_worth(s.1, &books[usize::from(s.5 < 0)]).max(s.1), s.1, &s.0, s.5, found);
+                let gain = s.1 + s.7;
+                let worth_up = guess_worth(raid_worth(gain, &books[usize::from(s.5 < 0)]).max(gain), gain, &s.0, s.5, found);
                 std::iter::once(s.5).chain(s.6.iter().map(|r| r.0)).any(|e| seen.binary_search(&e).is_err())
                     || worth_up / quickest(&freed, s.0).max(1.0 / FPS) > body
                     || gone.iter().any(|x| free.iter().any(|m| seg_dist(x.1, m.1, s.0) <= x.2))
@@ -6208,7 +6217,7 @@ impl Brain {
         let us_all = super::econ::merge_kinds(&free.iter().map(|p| (p.2, 1.0)).collect::<Vec<_>>());
         self.time_part("raidp.setup", &mut t_setup);
         let mut t_loop = std::time::Instant::now();
-        for (at, worth, rate, bound, md, id, rest) in spots {
+        for (at, worth, rate, bound, md, id, rest, fell) in spots {
             let mut tq = std::time::Instant::now();
             let Some(mdef) = self.def(md) else { continue };
             let floor = best.as_ref().map_or(0.0, |b| b.v);
@@ -6223,8 +6232,9 @@ impl Brain {
             // costs. One at no more than nothing, or than the best found, is passed unweighed: 184 of 512 won with all and
             // went through 7 weighs each, every one coming out under nothing, 44 ms of a 53 ms search (g8v8b t0 replayed, 22:00)
             let book = books[usize::from(id < 0)];
-            let worth_up = guess_worth(raid_worth(worth, &book).max(worth), worth, &at, id, &found);
-            let t_least = (worth / bound.max(f32::EPSILON)).max(1.0 / FPS);
+            let gain = worth + fell;
+            let worth_up = guess_worth(raid_worth(gain, &book).max(gain), gain, &at, id, &found);
+            let t_least = (gain / bound.max(f32::EPSILON)).max(1.0 / FPS);
             if worth_up / t_least - least_body <= floor {
                 dear += 1;
                 if is_largest(id) {
@@ -6296,7 +6306,7 @@ impl Brain {
                     path.insert(0, c);
                 }
                 let t = (gather + walk) / hs.max(f32::EPSILON) + there;
-                (t, self.force_of(&us, &them).strength(), self.force_of(&them, &us).strength(), hit, path)
+                (t, self.force_of(&us, &them).strength(), self.force_of(&them, &us).strength(), hit, path, felled(&them))
             };
             // no more go than the field pays for: each away costs at least `least_body` a second
             let k_most = ((worth_up / t_least - floor) / least_body.max(f32::EPSILON)).ceil();
@@ -6332,8 +6342,12 @@ impl Brain {
                 w
             };
             // what `k` of them make of it a second: (value, worth and loss by the book, their time away, the loss forecast)
-            let value = |k: usize| -> (f32, f32, f32, f32, f32) {
-                let (t, a, b, hit, _) = ask(k);
+            let value = |k: usize| -> (f32, f32, f32, f32, f32, f32) {
+                let (t, a, b, hit, _, fell) = ask(k);
+                // the field's buildings, and those who come to hold it: a party that wins has killed them. Counted by the
+                // buildings alone, against our whole loss, the largest field was turned down on 57 of v1a201's looks though
+                // we won there (22:53: 18,496 strong against 9,289, `v` below nothing), and single units went to empty spots
+                let gain = worth_f + fell;
                 let party_m: f32 = cands[..k].iter().map(|p| p.4).sum();
                 let loss = party_m * (1.0 - (1.0 - (b / a).powi(2)).max(0.0).sqrt()) + hit;
                 // the forecast weighed by what the parties before it did: this one's forecast is one more outcome beside
@@ -6343,25 +6357,24 @@ impl Brain {
                 // Turret by their start on `loss=122` and `loss=98` and lost (v1a32 f=8077-12247; 2,438 metal lost for
                 // 238 by 9:00)
                 // - and one only guessed held by what the side's raids found at that very spot (`guess_worth`)
-                let worth_b = guess_worth(raid_worth(worth_f, &book), worth_f, &at, id, &found);
+                let worth_b = guess_worth(raid_worth(gain, &book), gain, &at, id, &found);
                 let loss_b = (loss * (book[3] + loss) / (book[2] + loss).max(f32::EPSILON)).min(party_m.max(loss));
                 // and what its members would have earned meanwhile (`away_rate`): free, a party
                 // of one went out on `v=0.1` for a worth of 16 (v1a32 replayed f=12187), 51% of the army away at the mean
                 let held: f32 = cands[..k].iter().filter_map(|p| self.def(p.2)).map(|d| self.away_rate(d, record)).sum::<f32>() * t;
-                let v = if a > b { (worth_b - loss_b - held) / t.max(1.0 / FPS) } else { f32::MIN };
-                (v, worth_b, loss_b, held, loss)
+                (goal_pays(a > b, worth_b, loss_b, held, t), worth_b, loss_b, held, loss, gain)
             };
             // as many go as make the most of it, from the fewest that win up. The fewest alone win by a hair and are
             // told to lose nearly all they are: most fields came out `worth under loss` by that count alone
             let k = hunters_sent(fewest_that_win(k_most, |k| { let w = ask(k); w.1 > w.2 }), k_most, |k| value(k).0);
             self.time_part("raidp.halve", &mut tq);
-            let (t, a, b, hit, path) = ask(k);
-            let (v, worth, loss, held, loss_f) = value(k);
+            let (t, a, b, hit, path, fell) = ask(k);
+            let (v, worth, loss, held, loss_f, gain) = value(k);
             if v <= 0.0 {
                 dear += 1;
             }
             if is_largest(id) {
-                verdict = format!("{k} for {} of it: v={v:.1} worth={worth:.0}/{worth_f:.0} loss={loss:.0} held={held:.0} t={t:.0} us={a:.0} them={b:.0}", n + 1);
+                verdict = format!("{k} for {} of it: v={v:.1} worth={worth:.0}/{gain:.0} fell={fell:.0} loss={loss:.0} held={held:.0} t={t:.0} us={a:.0} them={b:.0}", n + 1);
             }
             if v > floor {
                 let round = path.len() - 1 - usize::from(k > 1);
@@ -6370,12 +6383,12 @@ impl Brain {
                     at,
                     id,
                     party: cands[..k].iter().map(|p| (p.0, p.2, p.1, p.4)).collect(),
-                    weighed: (worth_f, loss_f),
+                    weighed: (gain, loss_f),
                     now,
                     field: rest[..n].iter().map(|r| (r.0, r.1, r.2)).collect(),
                     path,
                     note: format!(
-                        "{} worth={worth:.0}/{worth_f:.0} rate={rate:.2} t_c={:.0} loss={loss:.0}/{loss_f:.0} held={held:.0} walk_fire={hit:.0} round={round} t={t:.0} us={a:.0} them={b:.0} hp={:.0} field={}/{}",
+                        "{} worth={worth:.0}/{gain:.0} fell={fell:.0} rate={rate:.2} t_c={:.0} loss={loss:.0}/{loss_f:.0} held={held:.0} walk_fire={hit:.0} round={round} t={t:.0} us={a:.0} them={b:.0} hp={:.0} field={}/{}",
                         mdef.name,
                         t_c(at),
                         mdef.health,
@@ -12697,8 +12710,27 @@ fn fewest_that_win(top: usize, wins: impl Fn(usize) -> bool) -> usize {
     hi
 }
 
-/// What a party's count comes to at a field: (seconds to the end, our strength, theirs, worth lost to towers on the way, way)
-type Weighed = (f32, f32, f32, f32, Vec<Vec3>);
+/// What a party's count comes to at a field: (seconds to the end, our strength, theirs, worth lost to towers on the way, way,
+/// the worth of theirs who come to hold it, `felled_worth`)
+type Weighed = (f32, f32, f32, f32, Vec<Vec3>, f32);
+
+/// A radar dot `id` of theirs that stands still on the metal spot at `at`, read as their extractor there, as a seen one is
+/// told: (id, place, what it draws of its spot's metal, value). The draw is the kind's own (`mex_x`): it was given times the
+/// spot's metal, which the price multiplies in again, so one dot was priced at up to 1,649,303 (v1a201 f=28897)
+fn dot_on_spot(id: i32, at: Vec3, mex_x: f32, mex_v: f32) -> (i32, Vec3, Option<f32>, f32) {
+    (id, at, Some(mex_x), mex_v)
+}
+
+/// What killing `them` is worth (def, how many of it come): the `value` of each kind by its count
+fn felled_worth(them: &[(i32, f32)], value: impl Fn(i32) -> f32) -> f32 {
+    them.iter().map(|&(d, n)| n * value(d)).sum()
+}
+
+/// What a goal pays a second over its `t`: its gain (the buildings razed and the defenders killed) less what we lose and what
+/// its party would have earned meanwhile. One the party loses pays nothing at any gain: it isn't taken
+fn goal_pays(won: bool, gain: f32, loss: f32, held: f32, t: f32) -> f32 {
+    if won { (gain - loss - held) / t.max(1.0 / FPS) } else { f32::MIN }
+}
 
 /// The goal a search found best: its value a second, the first building and its id, who goes (id, def, place, worth), the
 /// worth and loss forecast, the first building's worth, the buildings after it, the way, and the words for the log
@@ -13198,6 +13230,15 @@ impl Army {
         }
     }
 
+    /// An armed one of theirs, worth `v`, dead at `at` while a goal's party is out: the party's, if one of it stood within its
+    /// reach of there (`stands`: each member's place and reach, an ally's too, whose hits aren't told us). The goal was
+    /// weighed with those who hold the field as gain (`felled_worth`), so what it took counts them as well
+    pub fn raid_killed(&mut self, at: Vec3, v: f32, stands: impl Iterator<Item = (Vec3, f32)>) {
+        if self.raid_open.is_some() && { stands }.any(|(p, reach)| p.d2(&at) <= reach) {
+            self.raid_razed += v;
+        }
+    }
+
     /// A unit of ours `u`, worth `v`, dead: if it was on a hunt, that hunt lost it
     pub fn hunt_lost(&mut self, u: i32, v: f32) {
         if let Some(h) = self.hunt.get(&u).and_then(|r| self.hunted.get_mut(r)) {
@@ -13434,6 +13475,47 @@ mod hunt_tests {
         assert_eq!(guess_worth(100.0, 240.0, &home, -1, &guesses(&raids_ended(1))), 100.0);
         forget();
         assert!(guesses(&raids_ended(0)).is_empty());
+    }
+
+    /// v1a201: a dot on a spot was priced by the spot's metal twice, up to 1,649,303. It draws of its spot what a seen
+    /// extractor of the same kind does, so both are worth the same
+    #[test]
+    fn a_dot_on_a_spot_is_priced_as_the_extractor_it_is() {
+        let (metal, draw) = (2.24, 0.8);
+        let at = Vec3::new(4096.0, 0.0, 4096.0);
+        let dot = dot_on_spot(9, at, draw, 110.0);
+        assert_eq!(dot.2.map(|x| x * metal), Some(draw * metal));
+        assert!(dot.0 == 9 && dot.1 == at && dot.3 == 110.0);
+    }
+
+    /// v1a201 f=41190: 50 of ours, 18,496 strong against 9,289, turned down a field whose buildings were worth less than
+    /// what we would lose, though we win there: its defenders killed count as well. A field we lose at stays refused
+    /// whatever it holds, and so does an empty one whose buildings don't pay for the way
+    #[test]
+    fn a_goal_counts_the_defenders_it_kills() {
+        let value = |d: i32| if d == 1 { 200.0 } else { 450.0 };
+        let holders = [(1, 20.0), (2, 4.5)];
+        let fell = felled_worth(&holders, value);
+        assert_eq!(fell, 6025.0);
+        let (razed, loss, held, t) = (2290.0, 4944.0, 2744.0, 60.0);
+        assert!(goal_pays(true, razed + fell, loss, held, t) > 0.0);
+        assert!(goal_pays(false, razed + fell, loss, held, t) == f32::MIN);
+        assert!(goal_pays(true, 50.0 + felled_worth(&[], value), 0.0, 90.0, t) < 0.0);
+    }
+
+    /// What a goal's party took counts the armed ones of theirs that fell within its reach, as its forecast does; one that
+    /// fell elsewhere, or with no party out, is not its kill
+    #[test]
+    fn a_goal_is_booked_the_defenders_that_fell_by_it() {
+        let at = |x: f32| Vec3::new(x, 0.0, 0.0);
+        let party = || [(at(0.0), 300.0), (at(900.0), 200.0)].into_iter();
+        let mut army = Army::default();
+        army.raid_killed(at(100.0), 80.0, party());
+        assert_eq!(army.raid_razed, 0.0);
+        army.raid_open = Some((500.0, 50.0, vec![(7, 60.0)]));
+        army.raid_killed(at(1050.0), 80.0, party());
+        army.raid_killed(at(500.0), 400.0, party());
+        assert_eq!(army.raid_razed, 80.0);
     }
 
     /// v1a150: hunters walked through a force we knew of and that no price held. A foe whose guns cover the way of any of them

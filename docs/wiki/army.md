@@ -719,6 +719,12 @@ again from there with the same members. It comes back to the body when what may 
 beat it (`beaten where it stands`): a kind expected once or more is there, less than once is a chance (`beaten_odds`). It
 turns back when that chance of what the party is worth is no less than the chance left of what its spot is worth
 (`turns_back`). Until 2026-12-23 a Commander 2% likely to be there turned a raider back for certain. A building of theirs killed while a party is out logs `[ANV-RAIDP] killed` with the nearest member's distance.
+**What a goal is worth (2026-12-28).** Its gain is the buildings razed and the armed units and towers of theirs that come to
+hold the field (`felled_worth`, by the share of each that can be there), against what the party loses (`loss`) and would have
+earned meanwhile (`held`); a field the party loses at is refused whatever it holds (`goal_pays`). What it took is booked the
+same way: a building as it falls (`raid_fell`), an armed unit that falls within a member's reach (`raid_killed`; an ally's
+members count, whoever fired). A still radar dot on a metal spot is priced as an extractor of their kind (`dot_on_spot`).
+
 **The side's goal (2026-12-28).** What a party is sent at is a field, not one extractor: from each building the search goes on to
 the next while that raises the worth taken a second (`field_from`). One goal is out at a time for the whole side: the free
 fighters of every allied army can be called to it (`Army::calls`, a goal told by `goal_mark`; the ally's side is `lent`), they

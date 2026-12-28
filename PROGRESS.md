@@ -7,6 +7,33 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: v1a201 lost at 41:00; a goal now counts the defenders it kills, and a radar dot is priced once
+
+v1a201: Angel Crossing 1.5.1 4v4, our Armada x4 v BARb hard_aggressive Cortex x4, code 9b88e51 (the side's one goal). LOST
+f=73806. Commanders of ours fell 18:48 T2, 21:19 T1, 22:39 T0. To 10:00: constructors made 38 / alive 15 (theirs 20 / 19);
+fighters' metal alive 9,008 (theirs 10,146).
+
+**The plan sent no real attack.** To 29:50: 316 looks, 38 parties, all but 4 of 1-3 units though 15-93 were free, most to
+guessed spots worth 9-50. Two faults in the price, both in `raid_party`:
+
+1. *A radar dot was priced by its spot's metal twice.* A dot on a metal spot is read as an extractor, but was given the draw
+   times the spot's metal, which the price multiplies in again: up to 1,649,303 for one extractor (f=28897). Such a dot was
+   the `largest` in 129 of the 316 looks, and could never be a goal, since its def is unknown and was skipped at the weighing.
+   (Disproved on the way: the forecast time until it is rebuilt, `t_c`, was 12-134 s and not the cause.)
+2. *The defenders killed counted for nothing*, while our whole loss and the time away were charged. The largest real field was
+   turned down on 57 looks, also where we were twice as strong (22:53: 18,496 against 9,289).
+
+Now the gain counts both, what falls near the party is booked to the goal as well, and the dot is an extractor of their kind.
+
+**Replayed over the recorded worlds of v1a199 and v1a201 to 16:00 (8 armies), old code / new:** parties sent 39 / 43, of 5 or
+more units 1 / 11, looks that found no goal 128 / 19. The new ones: 16 and 17 units at 8:53, 36 at 14:43, 56 at 15:53. A replay
+repeats the recorded game, so it shows what is chosen, not what the attack achieves: v1a202 judges that. Whether the defenders'
+worth is forecast right is closed by `razed=` against `worth=` in the same lines; not measured yet.
+
+Tests: `a_dot_on_a_spot_is_priced_as_the_extractor_it_is`, `a_goal_counts_the_defenders_it_kills` (opposite cases: a field we lose
+at, an empty one), `a_goal_is_booked_the_defenders_that_fell_by_it`; all three failed with the code mutated. Not run: the full
+Rust tests, gate.py, perf_check.
+
 ## 2026-12-28: a plant no longer opens onto a step its own units can't climb
 
 - **Fault:** in v1a200 (Angel Crossing 4v4, lost at 22:20) T1's Legion Vehicle Plant at (7600,2720) let out one Cetus and

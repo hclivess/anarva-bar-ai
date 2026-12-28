@@ -8790,6 +8790,15 @@ impl Brain {
         // the kill of a hunter, booked to its hunt (`hunt_shares`)
         let v = self.world.enemies.get(&e).and_then(|x| self.def(x.def)).map_or(0.0, |d| d.value(self.defs.e_per_m));
         self.army.hunt_killed(e, v);
+        // the kill of a goal's party, booked to the goal (its buildings are booked as they fall, `raid_fell`)
+        if let Some(at) = self.world.enemies.get(&e).filter(|x| self.def(x.def).is_some_and(|d| d.is_armed())).map(|x| x.pos) {
+            let own = self.army.raid.keys().filter_map(|u| self.world.own.get(u)).map(|o| (o.def, o.pos));
+            let all: Vec<(Vec3, f32)> = own
+                .chain(self.army.raid_allies.values().copied())
+                .filter_map(|(d, p)| Some((p, self.def(d)?.range_ground)))
+                .collect();
+            self.army.raid_killed(at, v, all.into_iter());
+        }
         // its metal destroyed, shared among our kinds by the damage each landed on it (`did`)
         if let Some(on) = self.landed.remove(&e) {
             let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
