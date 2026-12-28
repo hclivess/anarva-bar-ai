@@ -196,6 +196,7 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `unbound` | work is done that no event in the game asked for |
 | `reader` | a question to the game is asked outside the common reading step |
 | `noaa` | aircraft took more from a team than two anti-air towers cost, and it had finished no anti-air |
+| `overpaid` | a lab made a constructor told to be worth more than the jobs it is listed for |
 | `shortsight` | the plan's look-ahead collapses and comes back within a minute |
 | `asking` | the game is asked questions in more than 1 frame of 30 |
 | `lean` | too many calculations are made in a game minute |

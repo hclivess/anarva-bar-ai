@@ -229,7 +229,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("noaa", "opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "slowlab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "shortsight", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("noaa", "overpaid", "opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "slowlab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "shortsight", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -856,6 +856,7 @@ def check(path, mapname=MAP, back=False):
     raids_closed(w, text)
     bombed(w, text)
     noaa(w, text)
+    overpaid(w, text)
     unshared(w, text)
     deserted(w, text)
     slowlab(w, text)
@@ -1136,6 +1137,27 @@ def antiair():
 
 
 LOST_OR_BUILT = re.compile(r"\[ANV\] (lost|built) (\w+) t=(\d+)s(?: by=(\w+))?(?:[^\n]*@t(\d+))?")
+
+
+CREW_PICK = re.compile(r"\[ANV-FAC\] f=(\d+) next (\w+) constructor v=\S+ face=(-?[\d.]+)([^\n]*)")
+
+
+def overpaid(w, text):
+    """`overpaid`: a lab made a constructor told to be worth more than the best its own list of jobs gives it. Until v1a217
+    each was also paid the metal left unspent, for the whole horizon: 114 of 187 picks to 10:00 of six 4v4s replayed, and
+    from 7:00 on the armies of the five lost ones were the smaller. Read to a fiftieth: the line rounds its figures"""
+    over, first = [], None
+    for f, kind, face, rest in CREW_PICK.findall(text):
+        note = re.search(rf"[ \]]{kind}=[\d.-]+\[best=(-?\d+).*?cost=(\d+)", rest)
+        if note is None:
+            continue
+        told, jobs = float(face) * int(note[2]), int(note[1])
+        if told > jobs * 1.02 + 1.0:
+            over.append(f"{clock(int(f) // 30)} {kind} told {told:.0f} for jobs worth {jobs}")
+            first = int(f) // 30 if first is None else first
+    if over:
+        w.fail("overpaid", first, "a constructor made is told to be worth more than the jobs it is listed for",
+               f"{len(over)} of them: " + ", ".join(over[:3]))
 
 
 def noaa(w, text):

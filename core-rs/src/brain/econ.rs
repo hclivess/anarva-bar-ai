@@ -16631,66 +16631,6 @@ impl Brain {
             format!("h={h:.0} new={}", out.join("/"))
         };
         let top = jobs.len();
-        // and the build power it adds: metal our builders and labs leave unspent fills the storage and is lost; a
-        // constructor spends up to its build power's draw of it - the fastest metal per second among what it builds -
-        // and that metal becomes buildings at face (rs067: metal banked full 6:00-9:00 with one Construction Bot, armck
-        // 1.72 against armpw 2.76: its value was extractors alone)
-        let spend = cv
-            .options
-            .iter()
-            .filter_map(|&o| self.def(o))
-            .filter(|d| !d.mobile && d.build_time > 0.0)
-            .map(|d| d.cost_m * cv.build_speed / d.build_time)
-            .fold(0.0, f32::max);
-        // - unspent is what the forecast's jobs leave over (`Eco::unspent_m`, the builders' plans and the labs run), and
-        // the stock spread over the time the constructor works (rs072: banked 1000-1776 from 5:00 to 14:00, Pawns only,
-        // builders 4-8), as the turret reads it (`job_nano`)
-        // - a builder with neither a job nor a plan, and a constructor a lab is making, would spend of it first: the
-        // forecast has no draw for them. One that only ends its job soon is in the forecast already. Taken off at a full
-        // draw each on top of it, 3-5 of them left `power=0 unspent=0` from 3:21 to 4:56 with 12 metal/s unspent: four
-        // Shellshockers in a row, no constructor begun from 3:12 to 4:55, the store full at 5:15 and 391 metal thrown
-        // away (sim tw69; the same-map winners 5-7 builders at 5:00 and 7-8 at 6:00)
-        let work = (h - build).max(f32::EPSILON);
-        let queued = self
-            .fac_order
-            .iter()
-            .chain(self.fac_next.iter())
-            .filter(|&(&lab, &(_, u, _))| {
-                Some(lab) != without
-                    && self.lab_queued(g, lab)
-                    && self.def(u).is_some_and(|d| d.builder && d.mobile)
-            })
-            .count();
-        // - helping counts as jobless: a helper leaves its help for a job of its own, as a player takes a constructor
-        // off a plant's guard before making another. Counted busy, 28 Construction Vehicles guarded the plants at `spare=28` and each
-        // new one still read `power=2,954` (sim nw2 f=17536, after the energy share above)
-        // - but only for what it would spend beyond its help: the forecast holds its help's draw already (`sim_state`, every
-        // assisting builder at the rate of the job it helps), so `unspent_m` is left after it. Taken off again at a whole
-        // draw, three guards of Vehicle Plant 1063 read `power=0 unspent=0/9` from 4:20 while the store filled to 2,000
-        // and 19,671 metal was thrown away by 26:00; the plant made Blitzes over constructors and we lost at 30:07 (the
-        // gate's game at b8c47c8, f=7816-9811; the same-map winners 5-7 builders at 5:00, ours 4)
-        let helped = |t: i32| -> f32 {
-            let u = self.lab_gap.get(&t).filter(|e| e.1 < 0).map(|e| e.0).unwrap_or(t);
-            self.world.own.get(&u).filter(|q| !q.done).and_then(|q| self.def(q.def)).map_or(0.0, |ud| ud.cost_m / ud.build_time.max(f32::EPSILON))
-        };
-        let jobless: f32 = self
-            .world
-            .own
-            .values()
-            .filter(|o| o.done && matches!(o.job, Job::None | Job::Assist(_)) && !self.army.has(o.id) && !self.plans.contains_key(&o.id))
-            .filter_map(|o| self.def(o.def).filter(|d| d.builder && d.mobile).map(|d| (o, d)))
-            .map(|(o, d)| match o.job {
-                Job::Assist(t) => (spend - d.build_speed * helped(t)).max(0.0),
-                _ => spend,
-            })
-            .sum();
-        // - and only the share of it the energy can carry (`Eco::held`): what waits for energy is spent by a producer, not
-        // by build power. Counted whole, the gate's game at 4326248 made Construction Vehicles as the plant's helpers on `power` while
-        // every Construction Turret and plant waited for energy (`armnanotc@62s:93`, held 0.34-0.60 from 6:00): 30 and more
-        // guarded Vehicle Plant 1063, 40 died, and the army was 244 against 6,235 at 9:00 (sim nw1, runs/sim/gate)
-        let over = (eco.unspent_m + eco.m_cur / work).max(0.0) * (1.0 - eco.held).clamp(0.0, 1.0);
-        let unspent = (over - queued as f32 * spend - jobless).max(0.0);
-        let power = lives(build) * unspent.min(spend) * (h - build).max(0.0);
         // no job left for it (the builders out before it take them all, or it builds nothing: a Rector) is a job worth
         // nothing, not f32::MIN: rs168's lab line read `armrectr=-2.2e36`
         let passed_note = walk.passed.map_or("-".to_string(), |(v, si, p)| {
@@ -16710,22 +16650,18 @@ impl Brain {
         self.cv_note.borrow_mut().insert(
             (cv.id, eco.p_m == 1.0),
             format!(
-                "[best={best:.0} jobs={top} reclaim={reclaim:.0}/{} frees={} spare={spare} waiting={} power={power:.0} unspent={unspent:.0}/{over:.0} draw={spend:.1} want={:.1} room={:.0} life={life:.0} cost={:.0} spot={spot} mex={mex_note} {new_jobs}]",
+                "[best={best:.0} jobs={top} reclaim={reclaim:.0}/{} frees={} spare={spare} want={:.1} room={:.0} life={life:.0} cost={:.0} spot={spot} mex={mex_note} {new_jobs}]",
                 fills.len(),
                 frees.iter().map(|v| format!("{v:.0}")).collect::<Vec<_>>().join("/"),
-                // the constructors the lab has queued, and the metal a second the builders out of work would still take
-                format!("{queued}+{jobless:.1}"),
                 ask.want,
                 ask.room,
                 cv.value(ev)
             ),
         );
-        // gross: each constructor's metal is paid by the lab's metal (`lab_output_value`), the first's build power too
-        if let Some(f) = stream.first_mut() {
-            *f += power;
-        } else if power > 0.0 {
-            stream.push(power);
-        }
+        // gross: each constructor's metal is paid by the lab's metal (`lab_output_value`). It is worth the jobs it does and
+        // nothing on top: until v1a217 it was also paid all the metal left unspent now, for the whole horizon, though the
+        // jobs spend that metal and so would a fighter: 33 of the 59 constructors picked from 5:00 to 10:00 of five lost
+        // 4v4s beat the best fighter by it alone, and the armies were the smaller from 7:00 on
         std::rc::Rc::new(stream)
     }
 

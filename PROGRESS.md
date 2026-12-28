@@ -7,6 +7,23 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: a constructor is worth its jobs, and nothing on top (to be played in v1a217)
+
+- **Players.** 80 winners of 4v4s (none on our three maps, so of other maps), to 5:00: 4.8 constructors, 1,004 metal, and 886 metal of
+  fighters a player; ours in v1a211, 213 to 216: 4.5 to 7.5 constructors, 1,062 to 1,395, and 404 to 692. To 7:00 1,208 and 1,741
+  against 1,137 to 1,696 and 558 to 1,382. By side of four, constructors are 41 % of the two at 7:00 (the most of 20 sides 58 %);
+  ours 55 to 67 %.
+- **Cause.** On top of its jobs the lab paid a constructor all the metal left unspent at that moment, for the whole horizon
+  (`power`): v1a216 f=7275, 4 a second for 863 s, 3,701 beside jobs worth 2,880, `v=38`. The jobs spend that metal and so would a
+  fighter. Of the picks of those five games it alone put 8 of 34 before the best fighter from 3:00 to 5:00 and 33 of 59 from 5:00 to 10:00.
+- **Fix.** The term is gone, with the three corrections made to it since: 5 lines in, 69 out.
+- **Replayed to 10:00**, those five and v1a210: constructors picked 5:00 to 10:00 85 before, 21 now; 3:00 to 5:00 37 and 30. The replays
+  hold every constructor that was really made, so fewer jobs are left than there will be.
+- Gate `overpaid` (a constructor told to be worth more than its jobs): 114 of 187 picks fail before, 0 of 112 now.
+- **To watch:** the term was put in for metal piling up with too few constructors (rs067, tw69). If a store runs full in v1a217 the price of the jobs
+  is what to look at, not this. A job other than an extractor still counts on a constructor that never dies (`life=inf`).
+- Not run: `gate.py`, `perf_check`.
+
 ## 2026-12-28: the lost 4v4s are lost by 10:00, on what the metal is spent on (found; the next fix)
 
 v1a211, 213, 214, 215, 216, all lost, both sides counted the same way from the units standing every 5 s:

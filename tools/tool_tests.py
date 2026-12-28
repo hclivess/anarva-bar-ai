@@ -258,6 +258,27 @@ class NoAntiAir(unittest.TestCase):
         self.assertIn("noaa", stop_gates.GATES)
 
 
+class Overpaid(unittest.TestCase):
+    """`overpaid` names a constructor told to be worth more than its jobs (v1a216 f=7275), and none that is worth them"""
+
+    @staticmethod
+    def told(face, best):
+        class Fails(list):
+            def fail(self, *a):
+                self.append((a[0], a[1]))
+        w = Fails()
+        stop_gates.overpaid(w, f"[ANV-FAC] f=7275 next armcv constructor v=9.0 face={face} pM=1.00 [inc=30.1] "
+                               f"armcv=38.030[best={best} jobs=58 frees=191/775 life=inf cost=173 spot=-] armflash=5.1(n=1 cost=119) @t0\n")
+        return list(w)
+
+    def test_one_paid_beyond_its_jobs_is_named(self):
+        self.assertEqual(self.told(38.030, 2880), [("overpaid", 242)])
+
+    def test_one_worth_its_jobs_is_not(self):
+        self.assertEqual(self.told(16.647, 2880), [])
+        self.assertIn("overpaid", stop_gates.GATES)
+
+
 class ShortSight(unittest.TestCase):
     """`shortsight` names a look-ahead cut by a wreck's metal (v1a186 f=13500-14250), and not one an extractor moved"""
 
