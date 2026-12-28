@@ -734,11 +734,12 @@ def sensors(run):
 
 
 def reach_of(run, codes):
-    """{unit code: [radar, sonar, jammer, sonar jammer]} of the kinds in `codes` that have any of them, in elmos (0 where the
-    kind has none or it is unknown): what the page's map layers *Radar* and *Jammers* are drawn from (owner, 2026-12-27: "on
-    the site radar coverage and jammer coverage are not displayed")"""
+    """{unit code: [radar, sonar, jammer, sonar jammer, anti-nuke]} of the kinds in `codes` that have any of them, in elmos (0 where the
+    kind has none or it is unknown): what the page's map layers *Radar*, *Jammers* and *Anti-nuke* are drawn from (owner,
+    2026-12-27: "on the site radar coverage and jammer coverage are not displayed"; 2026-12-28: "add display of antinuke
+    coverage to the page")"""
     s = sensors(run)[0]
-    got = {c: [round((s.get(c) or {}).get(k) or 0) for k in ("radar", "sonar", "jam", "sjam")] for c in codes}
+    got = {c: [round((s.get(c) or {}).get(k) or 0) for k in ("radar", "sonar", "jam", "sjam", "anuke")] for c in codes}
     return {c: v for c, v in got.items() if any(v)}
 
 
@@ -991,7 +992,7 @@ def version(run):
 _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and the API answers from
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
-FORM = "v7"          # the form of the kept copies: an older one is worked out again
+FORM = "v8"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):

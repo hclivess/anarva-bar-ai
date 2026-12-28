@@ -746,20 +746,21 @@ class RadarOnTheMap(unittest.TestCase):
     displayed"): the map gets each kind's reach, and has a layer for both"""
 
     SENS = {"armrad": {"radar": 2100.0, "sonar": 0.0, "jam": 0.0, "sjam": 0.0}, "armjamt": {"radar": 0.0, "jam": 500.0},
-            "armpw": {"radar": 0.0, "sonar": 0.0, "jam": 0.0, "sjam": 0.0}, "corrad": {"radar": None, "sight": 800.0}}
+            "armamd": {"radar": 0.0, "anuke": 2000.0}, "armpw": {"radar": 0.0, "sonar": 0.0, "jam": 0.0, "sjam": 0.0}, "corrad": {"radar": None, "sight": 800.0}}
 
     def test_reach(self):
         import live
         self.addCleanup(setattr, live, "sensors", live.sensors)
         live.sensors = lambda run: (self.SENS, "")
         # a radar and a jammer are told; a kind with neither, or not known, is left out
-        self.assertEqual(live.reach_of("x", self.SENS), {"armrad": [2100, 0, 0, 0], "armjamt": [0, 0, 500, 0]})
+        self.assertEqual(live.reach_of("x", self.SENS), {"armrad": [2100, 0, 0, 0, 0], "armjamt": [0, 0, 500, 0, 0],
+                                                           "armamd": [0, 0, 0, 0, 2000]})
 
     def test_layers(self):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "live.html"), encoding="utf-8") as fh:
             page = fh.read()
         lay = page[page.index("const LAY="):].split("\n", 1)[0]
-        for k in ("['radar','Radar',1", "['jam','Jammers',1"):
+        for k in ("['radar','Radar',1", "['jam','Jammers',1", "['anuke','Anti-nuke',1"):
             self.assertIn(k, lay)
 
 
