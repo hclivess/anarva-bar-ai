@@ -5486,7 +5486,7 @@ impl Brain {
             Branch::Production
         } else if d.builder {
             Branch::Economy
-        } else if eyes::is_eye(d) || eyes::is_jam(d, self.defs.radar_cell) || eyes::pulse_weapon(d).is_some() {
+        } else if eyes::is_eye(d) || eyes::is_jam(d, self.defs.radar_cell) || eyes::pulse_weapon(d).is_some() || eyes::is_cannon(d) {
             Branch::Scouting
         } else if d.mobile && d.is_armed() {
             Branch::Army

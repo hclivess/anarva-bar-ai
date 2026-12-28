@@ -30,6 +30,12 @@ pub(crate) fn pulse_kills(d: &Def) -> bool {
     d.param("juno_kill").is_some() || d.param("mine").is_some()
 }
 
+/// A gun that stands and shoots further than it sees: it is told where to shoot (`cannon_fire`), and is worth what it
+/// razes of theirs (`job_cannon`)
+pub(crate) fn is_cannon(d: &Def) -> bool {
+    !d.mobile && d.is_armed() && d.range_ground > d.los
+}
+
 /// One shot of a pulse at a place, and the next one stocked: an attack order at the ground, as players fire it (replays
 /// 2195046b f=46098, f29a046b f=67439: `ATTACK` at a place, `STOCKPILE` after it, radars dead). It went as the D-gun's
 /// order until 2026-12-24, which the engine refuses from a Juno (`Game::attack_ground`): 85 shots told in 9 games as
@@ -615,6 +621,50 @@ impl Brain {
         }
     }
 
+    /// Each cannon of ours (`is_cannon`) whose target is down by its fire's reckoning, or seen gone, is given its next: the
+    /// building of theirs worth the most a second of its fire that no other of ours is at. What it was at counts as razed until
+    /// seen again (`pulsed`): a death out of our sight is told to nobody. With nothing in reach it waits for the count of
+    /// buildings known to change
+    fn cannon_fire(&mut self, g: &mut Game) {
+        let f = g.frame;
+        let known = self.world.enemies.values().filter(|e| e.building).count() as i32;
+        let guns: Vec<(i32, Vec3, i32)> =
+            self.world.own.values().filter(|o| o.done && self.def(o.def).is_some_and(is_cannon)).map(|o| (o.id, o.pos, o.def)).collect();
+        self.army.cannons.retain(|u, _| guns.iter().any(|x| x.0 == *u));
+        let h = self.horizon(g);
+        for (u, pos, def) in guns {
+            let was = self.army.cannons.get(&u).copied();
+            match was {
+                Some((-1, n)) if n == known => continue,
+                Some((t, until)) if t >= 0 && f < until && self.world.enemies.contains_key(&t) => continue,
+                Some((t, until)) if t >= 0 && f >= until => {
+                    if let Some(at) = self.world.enemies.get(&t).map(|e| e.pos) {
+                        self.army.pulsed.push((at, 0.0, f));
+                        let enemies = &self.world.enemies;
+                        self.army.pulsed.retain(|s| enemies.values().any(|e| pulsed(std::slice::from_ref(s), e.pos, e.seen)));
+                    }
+                }
+                _ => {}
+            }
+            let Some(d) = self.def(def) else { continue };
+            let next = self
+                .cannon_targets(d, pos, h)
+                .into_iter()
+                .filter(|t| !self.army.cannons.iter().any(|c| *c.0 != u && c.1.0 == t.0))
+                .max_by(|a, b| (a.2 / a.3.max(f32::EPSILON)).total_cmp(&(b.2 / b.3.max(f32::EPSILON))));
+            let Some((id, at, worth, secs)) = next.filter(|t| t.3.is_finite()) else {
+                self.army.cannons.insert(u, (-1, known));
+                continue;
+            };
+            if !self.chain(g, u, "eyes") {
+                continue;
+            }
+            g.attack_ground(u, at, 0);
+            self.army.cannons.insert(u, (id, f + (secs * FPS) as i32));
+            g.log(&format!("[ANV-CANNON] f={f} #{u} fires at #{id} ({:.0},{:.0}) worth={worth:.0} secs={secs:.0} known={known}", at.x, at.z));
+        }
+    }
+
     /// Each look: the eyes mark the ground they pass (each time one has moved a sight past its last mark), and a pulse
     /// whose stock is ready fires at the best blast worth its shot, then stocks the next. A ready pulse with nothing
     /// worth its shot waits for what it can kill to change (the count of killable units of theirs we know).
@@ -632,6 +682,7 @@ impl Brain {
                 Self::look_at(&mut self.army.looked, pos, los, f);
             }
         }
+        self.cannon_fire(g);
         let ready: Vec<i32> = self.army.pulses.iter().filter(|(_, &t)| f >= t).map(|(&u, _)| u).collect();
         if ready.is_empty() {
             return;

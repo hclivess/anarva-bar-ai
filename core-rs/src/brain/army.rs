@@ -386,6 +386,8 @@ pub struct Army {
     /// Weighed again only when one of them changes
     pub bomb_key: Option<(Vec<i32>, usize, usize)>,
     pub pulse_key: Option<usize>,
+    /// what each cannon of ours is at (`Brain::cannon_fire`): the building and the frame it is down by; (-1, buildings known) with none in reach
+    pub cannons: BTreeMap<i32, (i32, i32)>,
     /// the pulses' shots at what we still know of: place, radius and the frame each lands (`eyes::pulsed`)
     pub pulsed: Vec<(Vec3, f32, i32)>,
     /// the goal in hand: the one being followed or chosen (`Brain::each_goal`), blank between them

@@ -3,6 +3,7 @@
 //! it is taken out or added by its line here.
 
 pub(crate) mod antinuke;
+mod cannon;
 mod converter;
 mod energy;
 mod jammer;
@@ -32,8 +33,9 @@ pub(crate) enum Then {
 pub(crate) type JobKind = fn(&Brain, &Game, &Eco, &mut JobCtx<'_>, i32, &Def) -> Then;
 
 /// The kinds, in the order each option is weighed by them
-pub(crate) const JOB_KINDS: [(&str, JobKind); 11] = [
+pub(crate) const JOB_KINDS: [(&str, JobKind); 12] = [
     ("mex", Brain::job_mex),
+    ("cannon", Brain::job_cannon),
     ("tower", Brain::job_tower),
     ("pulse", Brain::job_pulse),
     ("antinuke", Brain::job_antinuke),

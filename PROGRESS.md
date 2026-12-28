@@ -7,6 +7,28 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: long-range cannons are worth what they raze of theirs (to be played in v1a217)
+
+Owner: "youve never built any long range weapons like basilicas, basiliscs, starlights or calamities despite large advantage".
+
+- **Counted** over the 214 recorded games, finished ones of ours: one Basilica (v1a77), never a Basilisk, Olympus, Calamity,
+  Ragnarok or Starfall; Starlights in 18 games.
+- **Cause.** The only price of such a gun was the tower's: the raids it keeps from our own ground. What it reaches of theirs
+  counted nothing.
+- **Now.** A job of its own (`jobs/cannon.rs`), for any gun that stands and shoots further than it sees: the buildings of theirs we know
+  within its reach, the most worth a second of its fire first, over the time left once it stands, after what those we have take;
+  less its cost and its shots' energy. Once up it is told what to shoot (`cannon_fire`, `[ANV-CANNON]`): the engine aims
+  only at what is seen.
+- **Replayed.** v1a210 to 46:00 (far ahead; none built then): 16 Basilicas ordered by our four, the first of each player at 24:47 to
+  29:51. A Ragnarok is refused: 5,353 s to build. v1a216 to 30:00 (losing): none. In a replay what is ordered never stands
+  and nothing is razed, so the number ordered is too high.
+- Of v1a210's 103 Gauntlets in the replay 7 come from this price, of 76 Rattlesnakes none; it was played with none and 4. The rest
+  come from the towers' price as changed since, and from the same repeat.
+- Test `a_cannon_is_worth_what_it_razes`. It tests a new function, so there is no old behaviour for it to fail on.
+- **Not modelled:** their shields and repairs; the gun's spread, until its kind's hits are measured; whether the gun lives. The
+  forecast (`razes=`) is not closed against what is razed yet: the first game with one is to do that.
+- Not run: `gate.py`, `perf_check`. Bombers, nukes and the choice between them and this are still to come.
+
 ## 2026-12-28: pricing a gap in the line by who comes there alone: tried, left out
 
 - **The fault it was for** (v1a216 T3, 26:09-29:09): the army stood at the gap (1320,4112) while T2's base fell. Two counts answer
