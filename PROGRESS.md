@@ -7,6 +7,22 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: metal held back from builders on low priority was counted as there (fixed; not installed, not played)
+
+- **Shown, v1a216 3:00-8:00:** metal under 60 in 57% of the looks, the energy store over 90% full in 98% of those (v1a214 48% and
+  67%, v1a215 26% and 50%). At 5:00 our four held 12 to 75 metal and 1,473 to 1,565 energy. Of the 92 builders' picks made with
+  metal under 60, 66 read no second of metal short, with 30 metal a second asked and 13.5 coming in.
+- **Cause:** a builder on low may build only from what the store holds beyond a margin (`low_margin`). The stores were forecast
+  with it, the shortage (`m_gap`, `e_gap`) without: a store resting at the margin covered every draw. Since 129a355.
+- **Fix:** `may_take` (`sim.rs`), for metal and energy. Test `metal_held_back_from_jobs_on_low_is_metal_short`, seen failing.
+- **Replayed (v1a216, four players to 10:00):** store empty and energy full, short seen in 42 of 115 picks (30 of 112 before); with
+  over 200 metal, falsely short in 0 of 51 (5 of 47). Still 73 of 115 missed: not explained yet.
+- **It does not stop the Solars:** ordered 3:00-5:00 6 and 6, 5:00-10:00 7 before and 6 after, the first three minutes 14 and 14.
+- **Disproved:** that the price of metal looks too few seconds ahead: the next jobs' seconds bind no more often (0.08 of them).
+- **Where the Solars come from:** 47 of 60 in v1a210, 214, 215, 216 were begun before 3:00; of those ordered to 4:00, 27 were the
+  opening plan's next job and 34 a pick. Our energy stores were near empty at 1:00-2:00 in v1a216 and full from 3:00 on.
+- 622 tests pass; not run: `gate.py`, `perf_check`.
+
 ## 2026-12-28: by 5:00 our metal goes into Solar Collectors and constructors, theirs into fighters (found, not fixed)
 
 - **Shown** (`tools/early_spend.py`, six 4v4s v1a210, 211, 213-216, metal spent to 5:00, ours v theirs):
@@ -24,7 +40,7 @@ and [TACTICS.md](TACTICS.md).
   in our stores. A Solar costs 155 metal for 20 energy a second, a Wind Turbine 40 metal and 175 energy for 11-17 there.
 - **How it is chosen** (v1a216 f=4518): Solar v=4,707 over Wind v=2,754, for a builder with room for one job; the 112 metal more
   count as 112 (metal price 1.00), while the same metal in a second Wind or a fighter is not in the comparison.
-- **Supposed:** the price of metal is too low while the store is empty (121 metal in four stores at 5:00). To be shown by replay.
+- **Supposed then, only partly borne out** (entry above): the price of metal is too low while the store is empty.
 - v1a216 to 8:00: fighters 6,302 v 8,720 metal, constructors 4,165 v 2,340. The counts "24 constructors v 16, about 15 fighters v
   45" below hold unfinished frames; finished to 5:00: 21 v 15 and 21 v 54.
 

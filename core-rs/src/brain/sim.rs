@@ -277,6 +277,15 @@ pub const STEP: f32 = 1.0;
 /// frames a game second (the engine's `GAME_SPEED`)
 const FPS: f32 = 30.0;
 
+/// What the jobs asking `high` and `low` of an input may take of the `avail` there is now: those on high all of it, those on
+/// low what is left beyond `margin`, which the game holds back from them (`State::low_margin`). With none on low, all of it
+fn may_take(avail: f32, high: f32, low: f32, margin: f32) -> f32 {
+    if low <= 0.0 {
+        return avail;
+    }
+    high.min(avail) + (avail - high - margin).max(0.0)
+}
+
 impl State {
     /// Play this state forward `secs` seconds, its planned jobs queued as its own `after` holds, and return the stores,
     /// when each flow was done, what each lab made and what was short or thrown away (`Out`)
@@ -752,19 +761,23 @@ impl State {
             // upkeep paid, so the extractors make their metal). Energy short with metal shorter buys nothing: read as
             // short at any pace below 1, the plans copied energy jobs while metal sat at 0 and energy full (sim ord1
             // 2:30-6:30)
-            let pace_m_full = if wm > 0.0 {
-                ((s.m + (s.m_make + rec_m) * dt) / wm).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            let e_binds = pace_e < pace_m_full;
+            // - of what the jobs may take, which for those on low leaves out what the game holds back from them (`may_take`):
+            // counted as there for them, a store kept at that rest covered every draw while they stood still for it. v1a216
+            // 3:00-8:00: our metal store under 60 in 57% of the looks with the energy store full, our jobs asking 30 metal a
+            // second of 13.5, and 66 of the 92 builders' picks made then read no second of metal short
+            let share = |has: f32, want: f32| if want > 0.0 { (has / want).clamp(0.0, 1.0) } else { 1.0 };
+            let has_e = may_take(e_avail0, we_h + up_want, we - we_h, margin.1);
+            let has_m = may_take(m_avail, wm_h, wm - wm_h, margin.0);
+            let gap_pace_e = share(has_e, we + up_want);
+            let pace_m_full = share(may_take(s.m + (s.m_make + rec_m) * dt, wm_h, wm - wm_h, margin.0), wm);
+            let e_binds = gap_pace_e < pace_m_full;
             let e_gap = if e_binds {
-                (pace_m_full * we + up_want - e_avail0).max(0.0) / dt.max(f32::EPSILON)
+                (pace_m_full * we + up_want - has_e).max(0.0) / dt.max(f32::EPSILON)
             } else {
                 0.0
             };
-            let m_gap = if pace_m < pace_e {
-                (pace_e * wm - m_avail).max(0.0) / dt.max(f32::EPSILON)
+            let m_gap = if share(has_m, wm) < gap_pace_e {
+                (gap_pace_e * wm - has_m).max(0.0) / dt.max(f32::EPSILON)
             } else {
                 0.0
             };
@@ -1679,6 +1692,25 @@ mod tests {
         assert!((o.done[0] - 22.2).abs() < 0.5, "the one on low after it: {:?}", o.done);
         let p = State::parse(&s.line()).unwrap();
         assert!(p.flows[0].low && !p.flows[1].low && p.flows[0].rank == 30.0);
+    }
+
+    /// v1a216 T1 at 5:13: 14 metal in a store of 1,400, making 17, the energy store full, jobs on low asking 41. They stand
+    /// still for metal, so metal is short in every second. The opposites: jobs on low that the income covers lack nothing, and
+    /// with every job on high what is short is what the whole store can't pay, as before
+    #[test]
+    fn metal_held_back_from_jobs_on_low_is_metal_short() {
+        let short = |low: bool, m: f32| {
+            let mut s = State { m: 14.0, m_sto: 1400.0, e: 1500.0, e_sto: 1500.0, m_make: 17.0, e_make: 200.0, gaps: true, ..Default::default() };
+            s.flows = (0..4).map(|i| Flow { m: m / 4.0, e: 0.0, left: 500.0, rank: i as f32, low, ..Default::default() }).collect();
+            let out = s.run(20.0);
+            out.m_gap.iter().filter(|g| **g > 0.0).count()
+        };
+        assert!(short(true, 25.0) >= 19, "{}", short(true, 25.0));
+        assert_eq!(short(true, 12.0), 0);
+        assert!(short(false, 41.0) >= 19);
+        assert_eq!(may_take(30.0, 10.0, 0.0, 15.0), 30.0);
+        assert_eq!(may_take(30.0, 10.0, 41.0, 15.0), 15.0);
+        assert_eq!(may_take(8.0, 10.0, 41.0, 15.0), 8.0);
     }
 
     /// The opposite: with enough for all a job on low builds at full, and alone on a short income it takes all of it but
