@@ -7,6 +7,26 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: energy is built when it is due, not for a shortage twelve minutes away
+
+Owner: "and you start losing after minute 2". In v1a208 (Cortex x4 v Armada x4, Angel Crossing) we had thrown
+39,723 energy away by 5:00 against their 8,444, had put 3,534 metal into energy buildings by 4:00 against 1,420, and had 932
+metal of fighters alive at 5:00 against 2,365. T3 alone threw 34,880 away by 7:00.
+
+- **Cause:** the choice of what to build added up the energy shortage over the whole forecast (about 17 minutes) and never
+  asked when it begins. T3's looks in the replay: from 755 s away at 2:59, 365 s at 3:42, 604 s at 3:53, the store full.
+  Suspected first and not the cause: planned jobs counted as drawing energy that metal can't feed.
+- **Fix (`energy_due`, econ.rs):** energy is short only when the makers it takes could no longer stand in time if the next
+  choice began them (build power of our constructors, metal held and made). Walks to the site are not counted.
+- **Replay of v1a208:** T3 to 5:20: choices that read energy short 14 to 4, Solar Collectors and Wind Turbines ordered 12 to
+  5. T1 to 5:00, really short at 2:33-3:15 (0-11 s away): still answered at once; Wind Turbines 8 to 6, Solar Collectors 3 to
+  3, Metal Extractors 6 to 13.
+- **Test:** `gap_tests::energy_is_short_only_when_it_can_t_wait`, seen failing without the rule; it holds both opposite
+  cases (17 s away; far off but too large to be paid for in time).
+- **Log:** `[ANV-DECIDE]` says `from N s for N s of N` with every energy shortage.
+- **Not checked:** a replay repeats the recorded world, so it can't show the energy really saved or a stall caused later.
+  v1a210 is the judge: energy thrown away and fighters alive at 5:00. Full tests, gate.py and perf_check not run.
+
 ## 2026-12-28: an army no longer forgets where it was sent (the open west gap, second cause)
 
 The owner: "you are getting leaked through that upper left corner again just as over the entire past week" / "idk why you even

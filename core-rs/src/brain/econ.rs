@@ -452,6 +452,31 @@ fn gap_answered(makes_energy: bool, makes_metal: bool, gap_e: f32, gap_m: f32, b
     }
 }
 
+/// Whether the energy the forecast lacks has to be answered by this choice: some short second comes before the makers it
+/// takes could stand if the next choice (`next` seconds on) began them. `makers` are (energy/s, metal, build time) of the
+/// kinds offered, `power` our constructors' build power together, `metal` what we hold and make a second; the quickest kind
+/// counts, held back by its building or by its metal, whichever takes longer. Walks are not counted.
+/// Without this any shortage in the 17 minutes ahead was answered at once: in v1a208 T3 built Solar Collectors for a
+/// shortage 755 s away at 2:59 and 604 s away at 3:53, and threw 34,880 energy away by 7:00 while its fighters waited on metal
+fn energy_due(gap: &[f32], next: f32, makers: &[(f32, f32, f32)], power: f32, metal: (f32, f32)) -> bool {
+    let stands = |peak: f32| {
+        makers
+            .iter()
+            .filter(|m| m.0 > 0.0)
+            .map(|&(rate, cost, time)| {
+                let n = peak / rate;
+                (n * time / power.max(f32::EPSILON)).max((n * cost - metal.0).max(0.0) / metal.1.max(f32::EPSILON))
+            })
+            .reduce(f32::min)
+            .unwrap_or(f32::INFINITY)
+    };
+    let mut peak = 0.0f32;
+    gap.iter().enumerate().any(|(t, &x)| {
+        peak = peak.max(x);
+        x > 0.0 && t as f32 <= next + stands(peak)
+    })
+}
+
 /// Whether a converter is weighed for a shortage: metal is short, alone or with energy (`both`), while the forecast throws energy
 /// away. Energy short later is not energy lacking now: weighed for metal short alone, 0 of the 272 looks at 12:00-20:00 of v1a165
 /// that read `energy and metal short` held a converter, and T2 threw 35,000 of its 152,000 energy away from 12:00 to 16:00 at 0
@@ -494,7 +519,20 @@ fn tier_due(theirs: f32, next: f32, spill: f32, ally: bool) -> bool {
 
 #[cfg(test)]
 mod gap_tests {
-    use super::{gap_answered, tier_due, weighs_converter};
+    use super::{energy_due, gap_answered, tier_due, weighs_converter};
+
+    /// A shortage twelve minutes away waits (v1a208 T3 at 2:59: from 755 s for 263 s, 7.5 metal/s); one 17 s away doesn't, nor
+    /// one far off that is so large that its makers take all the time until then to pay for.
+    #[test]
+    fn energy_is_short_only_when_it_can_t_wait() {
+        let gap = |from: usize, to: usize, x: f32| (0..1000).map(|t| if (from..to).contains(&t) { x } else { 0.0 }).collect::<Vec<f32>>();
+        let solar = [(20.0, 150.0, 2600.0)];
+        assert!(!energy_due(&gap(755, 1000, 60.0), 30.0, &solar, 400.0, (47.0, 7.5)));
+        assert!(!energy_due(&gap(0, 0, 0.0), 30.0, &solar, 400.0, (47.0, 7.5)));
+        assert!(energy_due(&gap(17, 700, 60.0), 30.0, &solar, 400.0, (47.0, 7.5)));
+        assert!(energy_due(&gap(755, 1000, 800.0), 30.0, &solar, 400.0, (47.0, 7.5)));
+        assert!(energy_due(&gap(755, 1000, 60.0), 30.0, &[], 400.0, (47.0, 7.5)));
+    }
 
     /// v1a165 T2 at 15:13 (f=27391): energy short by 5 later on, metal by 13,899, and energy thrown away now
     #[test]
@@ -6602,7 +6640,27 @@ impl Brain {
                 ));
             }
         }
-        let ge: f32 = eco.gap_e.iter().sum::<f32>() * eco.e_make;
+        let told_e: f32 = eco.gap_e.iter().sum::<f32>() * eco.e_make;
+        // energy counts as short only once it can't be left to the next choice (`energy_due`): added up over the whole
+        // forecast, a shortage twelve minutes off sent four builders to Solar Collectors beside a full store (v1a208 T3 3:42)
+        let ge = {
+            let makers: Vec<(f32, f32, f32)> =
+                opts.iter().filter(|d| is_energy(d)).map(|d| (energy_rate(d, g), d.cost_m, d.build_time)).collect();
+            let power: f32 = self
+                .world
+                .own
+                .values()
+                .filter(|q| q.done)
+                .filter_map(|q| self.def(q.def))
+                .filter(|d| d.builder && d.mobile)
+                .map(|d| d.build_speed)
+                .sum();
+            if energy_due(&eco.gap_e, eco.run_plan, &makers, power, (eco.m_cur, eco.m_inc)) {
+                told_e
+            } else {
+                0.0
+            }
+        };
         let gm: f32 = eco.gap_m.iter().sum();
         // the metal thrown away while the plans hold every builder (`spill_m_plan`, the turret's job reads the same):
         // weighed against the energy gap over the horizon, it is metal thrown over the plans' run, not over the jobs in
@@ -6617,6 +6675,15 @@ impl Brain {
         // - and while the jobs under way still run (`run_now`): past them nothing of the forecast draws, a lab's queue
         // ended among them
         let thrown_e: f32 = eco.e_thrown.iter().take(eco.run_plan.min(eco.run_now).ceil() as usize).sum();
+        // when the energy shortage begins, for how many seconds energy holds the jobs back, and how long the forecast is:
+        // told with every choice for energy, as the metal one's start is. In v1a208 T3 put up Solar Collectors for a gap of
+        // 2,497 at 3:52 with its store full and threw 5,801 energy away in the minute after; nothing said when it was due.
+        let e_when = format!(
+            "from {} s for {} s of {}",
+            eco.gap_e.iter().position(|&x| x > 0.0).unwrap_or(eco.gap_e.len()),
+            eco.gap_e.iter().filter(|&&x| x > 0.0).count(),
+            eco.gap_e.len()
+        );
         // short of both over the horizon: the plan search, which plays each job forward, weighs which goes first. The
         // two sums are not one measure (the energy gap at what making it costs, the metal gap as the metal itself), and
         // over the whole horizon the later shortage outweighs the one binding now: at 0:20 energy bound first (the lab's
@@ -6676,7 +6743,7 @@ impl Brain {
             if thrown_m > 0.0 {
                 v.extend(pick(&|d: &Def| d.builder && !d.factory && !d.mobile));
             }
-            (format!("energy and metal short (gap {ge:.0} metal-eq and metal {gm:.0}, metal thrown {:.0}, energy thrown {thrown_e:.0})", thrown_m), v)
+            (format!("energy and metal short (gap {ge:.0} metal-eq {e_when} and metal {gm:.0}, metal thrown {:.0}, energy thrown {thrown_e:.0})", thrown_m), v)
         } else if ge > gm && ge >= thrown_m {
             // the larger loss decides, both in metal: energy short over the whole horizon against the metal thrown while the
             // plans run (`thrown_m`). Set against the metal short alone, a gap of 36 late in the horizon outweighed 825 metal thrown now,
@@ -6694,7 +6761,7 @@ impl Brain {
             if thrown_m > 0.0 {
                 v.extend(pick(&|d: &Def| d.builder && !d.factory && !d.mobile));
             }
-            (format!("energy short (gap {ge:.0} metal-eq against metal {gm:.0}, metal thrown {:.0})", thrown_m), v)
+            (format!("energy short (gap {ge:.0} metal-eq {e_when} against metal {gm:.0}, metal thrown {:.0})", thrown_m), v)
         } else if gm > 0.0 {
             let mut v = pick(&|d: &Def| d.is_mex());
             v.extend(labs());
@@ -6732,7 +6799,7 @@ impl Brain {
                 v.extend(pick(&|d: &Def| d.builder && !d.factory && !d.mobile));
             }
             self.thrown_now.set((0.0, gm, 0.0, thrown_e));
-            (format!("metal short (gap {gm:.0} from {t0:.0} s against energy {ge:.0}, energy thrown {thrown_e:.0}, spare now {spare_now:.0})"), v)
+            (format!("metal short (gap {gm:.0} from {t0:.0} s against energy {told_e:.0} {e_when}, energy thrown {thrown_e:.0}, spare now {spare_now:.0})"), v)
         } else if thrown_m > 0.0 || thrown_e / self.defs.e_per_m >= spend_least() {
             let draw = opts.iter().map(|d| d.cost_m * b.build_speed / d.build_time.max(f32::EPSILON)).fold(0.0, f32::max);
             let outspent = draw > eco.m_inc;
