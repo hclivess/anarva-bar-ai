@@ -7,6 +7,23 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: why no large attack is ever sent (measured, not fixed yet)
+
+Owner, during v1a209: "So we don't have any complex offensive plans, just defensive and expensive."
+
+- v1a209 (Legion x4 v Cortex x4, Angel Crossing), to 28:00: 57 of 68 goals went out with four units or fewer, the median
+  with 2 of 29.5 free; 34 aimed at our own half; 6 counted allied fighters.
+- From 24:00 to 45:00 no goal or refusal logged a place within 1,500 of (7544,7656), the enemy's south-east base. By the true
+  places, all our ground fighters together were 32,085 metal at 24:00 and 80,417 at 39:00; its defenders within 1,800 were 1,415
+  and 12,465. Our lead of 101,189 v 60,496 at 39:00 was 112,886 v 129,174 at 46:00.
+- The charge for time away (`held=`: `away_rate` and `front_less`) is what refuses. Looks that sent nothing and priced their
+  largest target: v1a209 272 of 282 had a gain above the fight's loss and were refused with the charge (its median 2.13x
+  the gain); v1a207 192 of 248 (2.69x). Only the largest target of each look is logged, and looks repeat.
+- Not a reason to drop the charge alone: the goals' gain is told far too high. v1a209's booked goals by 38:42: told worth
+  207,726 and loss 48,901, really took 43,450 for 17,982 (converted worth, not metal).
+- Next: one attack for all four armies, its time away charged only for what the ground left behind really loses, and its gain
+  closed against what such goals really took.
+
 ## 2026-12-28: energy is built when it is due, not for a shortage twelve minutes away
 
 Owner: "and you start losing after minute 2". In v1a208 (Cortex x4 v Armada x4, Angel Crossing) we had thrown
