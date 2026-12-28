@@ -889,3 +889,7 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 ## bystand.py
 
 `python -P -X utf8 tools/bystand.py <run> ...`: of the fighters that died from 5:00 to 20:00, both sides, how much metal died outnumbered within 700, and how much of it those of the same player or its allies within 2,000 would have turned.
+
+## squads.py
+
+`python -P -X utf8 tools/squads.py <run> ...`: the size of each hunting squad and the enemy fighters truly there when it arrives, with what it lost.

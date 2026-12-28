@@ -7,6 +7,16 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: v1a214, Cortex x4 v Legion x4, Angel Crossing (281db57): LOST at 38:02; squads of two
+
+Game 3 of the ten: 0 won, 3 lost. Income ahead at 10:00 (89 v 67) and 15:00 (134 v 104), army behind (6,569 v 8,320, then 7,671
+v 16,870). Three Commanders fell at 15:50, 21:19, 27:03. About 90% of what we lost was lost on our half.
+
+- **Shown** (`tools/squads.py`, 5:00-25:00): 306 squads of 2 units (median), 83% of them of 1-3. 107 met over twice their own
+  metal in fighters at the target and lost about half of what was sent (17,541 of 33,894). v1a211: 48 of 210, 9,318 of 21,366;
+  v1a210: 79 of 354, 8,995 of 25,251.
+- **Open:** why the pricing takes them (each squad is weighed for one raider), and one group for foes that stand together.
+
 ## 2026-12-28: our fighters die outnumbered beside others of ours that stand by (measured in v1a209-v1a214, not fixed)
 
 Asked because BARb's 13,325 metal in towers by 15:00 (ours 4,550) looked like the reason we lose (v1a214, still running).
