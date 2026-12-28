@@ -524,6 +524,8 @@ impl State {
         let mut next_start = f32::INFINITY;
         // `read`: the pool positions a free builder has looked at, from the first on, each true once taken
         let mut taken = read.iter().filter(|&&x| x).count();
+        // of the metal and energy in store, what a shortage of the other told already would have spent (`e_gap`, `m_gap`)
+        let mut claimed = (0.0f32, 0.0f32);
         while t < secs {
             let dt = STEP.min(secs - t);
             lab_spent.clear();
@@ -769,15 +771,21 @@ impl State {
             let has_e = may_take(e_avail0, we_h + up_want, we - we_h, margin.1);
             let has_m = may_take(m_avail, wm_h, wm - wm_h, margin.0);
             let gap_pace_e = share(has_e, we + up_want);
-            let pace_m_full = share(may_take(s.m + (s.m_make + rec_m) * dt, wm_h, wm - wm_h, margin.0), wm);
+            // - and the same metal waits for energy once: what the seconds before would have spent of the store with the
+            // energy there (`claimed`) is not there again for this one, and energy waiting for metal likewise. Counted anew
+            // every second, 280 metal in store on 6 a second kept two plants and nine builders `short=217` energy a second
+            // for the whole horizon, at 110 made and the store full (v1a215 T0, 3:42: two Solars in 4 s)
+            let pace_m_full = share(may_take(s.m - claimed.0 + (s.m_make + rec_m) * dt, wm_h, wm - wm_h, margin.0), wm);
+            let pace_e_full = share(may_take(e_avail0 - claimed.1, we_h + up_want, we - we_h, margin.1), we + up_want);
+            let pace_m_now = share(has_m, wm);
             let e_binds = gap_pace_e < pace_m_full;
             let e_gap = if e_binds {
                 (pace_m_full * we + up_want - has_e).max(0.0) / dt.max(f32::EPSILON)
             } else {
                 0.0
             };
-            let m_gap = if share(has_m, wm) < gap_pace_e {
-                (gap_pace_e * wm - has_m).max(0.0) / dt.max(f32::EPSILON)
+            let m_gap = if pace_m_now < pace_e_full {
+                (pace_e_full * wm - has_m).max(0.0) / dt.max(f32::EPSILON)
             } else {
                 0.0
             };
@@ -899,6 +907,12 @@ impl State {
             let e_conv = (conv - conv_thrown).max(0.0) / dt.max(f32::EPSILON);
             s.m = m.clamp(0.0, s.m_sto);
             s.e = e.clamp(0.0, s.e_sto);
+            let was = claimed;
+            claimed.0 = (claimed.0 + (pace_m_full - gap_pace_e) * wm).clamp(0.0, s.m);
+            claimed.1 = (claimed.1 + (pace_e_full - pace_m_now) * we).clamp(0.0, s.e);
+            // the next second claims the same: nothing more was claimed, or what is left unclaimed stayed as it was
+            let free = (s.m - claimed.0, s.e - claimed.1);
+            let settled = (claimed.0 == was.0 || (free.0 - (m0 - was.0)).abs() < 1e-3) && (claimed.1 == was.1 || (free.1 - (e0 - was.1)).abs() < 1e-3);
             rebuild |= moved;
             t += dt;
             out.m_path.push(s.m);
@@ -920,6 +934,7 @@ impl State {
             // one, most of a plan's 1,641 seconds repeated the step before (gate14 f=1: 152 runs, 44 of the frame's 66 ms;
             // of them 92 stood still with their energy income at 0 or below, 11 of 81 jobs taken)
             let steady = dt == STEP
+                && settled
                 && !moved
                 && taken == taken0
                 && hands.len() == hands0
@@ -970,7 +985,7 @@ impl State {
                     out.e_conv.extend(std::iter::repeat_n(e_conv, n as usize));
                 }
                 t += STEP * n;
-            } else if let Some(ks) = (dt == STEP
+            } else if let Some(ks) = (settled && dt == STEP
                 && !moved
                 && taken == taken0
                 && hands.len() == hands0
@@ -1068,6 +1083,8 @@ impl State {
                     out.e_cap.extend(std::iter::repeat_n(s.e_sto, k as usize));
                     s.m = (m1 + dm * k).clamp(0.0, s.m_sto);
                     s.e = (e1 + de * k).clamp(0.0, s.e_sto);
+                    claimed.0 = if claimed.0 == was.0 { claimed.0.min(s.m) } else { (s.m - free.0).max(0.0) };
+                    claimed.1 = if claimed.1 == was.1 { claimed.1.min(s.e) } else { (s.e - free.1).max(0.0) };
                     if s.gaps {
                         out.e_gap.extend(std::iter::repeat_n(e_gap, k as usize));
                         out.m_gap.extend(std::iter::repeat_n(m_gap, k as usize));
@@ -1692,6 +1709,26 @@ mod tests {
         assert!((o.done[0] - 22.2).abs() < 0.5, "the one on low after it: {:?}", o.done);
         let p = State::parse(&s.line()).unwrap();
         assert!(p.flows[0].low && !p.flows[1].low && p.flows[0].rank == 30.0);
+    }
+
+    /// v1a215 T0 at 3:42: 300 metal in store on 6 a second, jobs asking 30 metal and 300 energy, 100 energy made. The energy
+    /// missing is what those 300 metal lack once, not every second they lie there. The opposite: with 30 metal a second
+    /// coming in the 200 energy are missing to the end. The mirror: 1,000 energy waits for metal once
+    #[test]
+    fn metal_waits_for_energy_once() {
+        let gaps = |m: f32, m_make: f32, e: f32, e_make: f32| {
+            let mut s = State { m, m_sto: 1000.0, e, e_sto: 1000.0, m_make, e_make, gaps: true, ..Default::default() };
+            s.flows = vec![Flow { m: 30.0, e: 300.0, left: f32::INFINITY, ..Default::default() }];
+            let o = s.run(300.0);
+            assert_eq!(o.e_gap.len(), 300);
+            (o.e_gap.iter().sum::<f32>(), o.m_gap.iter().sum::<f32>())
+        };
+        let (short, _) = gaps(300.0, 6.0, 0.0, 100.0);
+        assert!(short > 1500.0 && short < 4500.0, "{short}");
+        let (short, _) = gaps(300.0, 30.0, 0.0, 100.0);
+        assert!((short - 60000.0).abs() < 1000.0, "{short}");
+        let (_, short) = gaps(0.0, 10.0, 1000.0, 60.0);
+        assert!(short > 20.0 && short < 150.0, "{short}");
     }
 
     /// v1a216 T1 at 5:13: 14 metal in a store of 1,400, making 17, the energy store full, jobs on low asking 41. They stand

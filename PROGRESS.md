@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: the forecast counted the same metal as waiting for energy every second (fixed; played next, v1a217)
+
+The larger cause behind the early Solar Collectors, and a fault of the model, not of a price.
+
+- **Seen.** v1a215 T0 at 3:42 (Salt Reef, Legion): energy 1,401 of 1,401, 110 made a second, 6 metal a second coming in and 280
+  in store; the forecast told 217 energy a second short over the whole horizon, and two Solars went down within 4 s.
+- **Cause.** Energy is short only as far as metal would let the jobs run (`Out::e_gap`, `sim.rs`), and each second asked that of
+  the whole metal store. The metal energy held back was still there the next second and was counted again. The metal gap did the
+  same with the energy store.
+- **Fix.** What an earlier second's gap would have spent is claimed (`claimed`) and not there for the next. Readers: every price
+  of energy and metal, the generators, converters and labs.
+- **Test** `metal_waits_for_energy_once`: 300 metal on 6 a second lacked 14,400 energy in 300 s; now under 4,500. The opposite: with
+  30 metal a second coming in the 200 energy a second stay short to the end. Seen failing without the fix.
+- **Were the Solars wrong at all?** Six 4v4s (v1a210, 211, 213-216), 96 Solars ordered to 5:00. To 2:00 energy was under half
+  a store at 25 of 65, a real shortage. From 2:00 to 5:00, 28 of 31 came with the store over half full and it never ran low in the
+  90 s after. So the opening is mostly not the fault, as said before; 2:00-5:00 is. After 5:00 hardly any energy is
+  thrown away (v1a214).
+- **Replayed to 8:00, all four players, against the version of this morning** (with the entry below):
+
+| | metal in energy | Solars 2-8:00 with the store over half full | extractors |
+|---|---|---|---|
+| v1a215 | 8,481, now 6,315 | 17, now 12 | 62, now 75 |
+| v1a216 | 4,815, now 3,260 | 11, now 4 | 88, now 82 |
+
+- Not better: six fewer extractors in v1a216, and Solars to 5:00 are 24 against 20 in v1a215. T3 of both opens with a Solar
+  before its first extractor (the version before did so with T1 of v1a215): a near tie between whole opening plans, not looked into.
+- Code lines: 31 in (14 of them the test), 4 out. A replay to 14:00 takes no longer (22.6 and 22.2 s against 24.2 and 23.3).
+  Not run: `gate.py`, `perf_check`. A replay keeps the recorded income and stores: whether we now run out of energy is for the
+  real game to show.
+
 ## 2026-12-28: a generator is weighed by when its energy is needed (on main; not installed, not played)
 
 Owner, of the versions before this one: "so youre introducing bugs due to complexity of your game understanding" / "or
