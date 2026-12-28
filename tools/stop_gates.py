@@ -867,6 +867,8 @@ def check(path, mapname=MAP, back=False):
     dud(w, text, os.path.dirname(path))
     stuck(w, text)
     glut(w, text)
+    guard(w, text)
+    aimless(w, text)
     marched(w, text)
     army_gates(w, os.path.dirname(path), mapname)
     still(w, text, mapname)
@@ -1329,6 +1331,70 @@ def stuck(w, text):
         f, u, what = first
         w.fail("stuck", f // 30, "a builder left with no work while metal or energy is thrown away",
                f"f={f} u={u} `{what}`; {n} times in the game")
+
+
+# the longest trip told for a goal in v1a209 (`[ANV-RAIDP] sent … t=374`): an army that guarded an empty front for longer had
+# the time to take any of them and be back at it
+GUARD_SECS = 374
+
+
+def guards(text):
+    """each stretch in which a player's army stood guard with no foe to meet (`[ANV-FORM] … defend … foes=0`) while our side's
+    fighters outweighed theirs (`[HARNESS] stats army_m`, teams 0-3 against 4-7 in a 4v4):
+    (first second, last second, player). Another order, a foe that comes, or a side no stronger ends it"""
+    metal, sides = {}, {}
+    for m in re.finditer(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d+) [^\n]*? army_m=(\d+)", text):
+        metal.setdefault(int(m.group(1)) // 1800, {})[int(m.group(2))] = float(m.group(3))
+    for minute, by in metal.items():
+        half = (max(by) + 1) / 2
+        sides[minute] = sum(v if t < half else -v for t, v in by.items())
+    open_, out = {}, []
+    for m in re.finditer(r"\[ANV-FORM\] f=(\d+) (\w+) [^\n]*? foes=(-?\d+)[^\n]*? @t(\d+)", text):
+        t, team = int(m.group(1)) // 30, int(m.group(4))
+        if m.group(2) == "defend" and int(m.group(3)) <= 0 and sides.get(t // 60, 0) > 0:
+            open_.setdefault(team, [t, t])[1] = t
+        elif team in open_:
+            out.append((*open_.pop(team), team))
+    return sorted(out + [(*v, team) for team, v in open_.items()])
+
+
+def guard(w, text):
+    """`guard`: an army of ours stood guard over a front nobody came to for longer than an attack takes, while we were the
+    stronger side. Owner, 2026-12-28: "So we don't have any complex offensive plans, just defensive and expensive.": in
+    v1a209 two armies did so from 20:00 to 44:00, their attacks refused, while the lead was lost; no gate said a word"""
+    hits = [h for h in guards(text) if h[1] - h[0] > GUARD_SECS]
+    if hits:
+        a, b, team = hits[0]
+        w.fail("guard", a + GUARD_SECS, "an army stands guard where nobody comes while we are the stronger side",
+               f"player {team} from {a // 60}:{a % 60:02d} to {b // 60}:{b % 60:02d}; {len(hits)} times in the game, "
+               f"{sum(h[1] - h[0] for h in hits) // 60} minutes in all")
+
+
+def no_targets(text):
+    """each stretch in which a player had fighters free and buildings of theirs known, and not one of them on its list of
+    goals (`[ANV-RAIDP] none: free=N … buildings=N … largest=none`): (first second, last second, player, most free). A look
+    that names a goal, or sends a party, ends it"""
+    open_, out = {}, []
+    for m in re.finditer(r"\[ANV-RAIDP\] f=(\d+) (?:none: free=(\d+) towers=\d+ buildings=(\d+) ([^\n]*?)|sent [^\n]*?)@t(\d+)", text):
+        t, team = int(m.group(1)) // 30, int(m.group(5))
+        if m.group(2) and int(m.group(2)) and int(m.group(3)) and "largest=none" in m.group(4):
+            was = open_.setdefault(team, [t, t, 0])
+            was[1:] = t, max(was[2], int(m.group(2)))
+        elif team in open_:
+            a, b, free = open_.pop(team)
+            out.append((a, b, team, free))
+    return sorted(out + [(a, b, team, free) for team, (a, b, free) in open_.items()])
+
+
+def aimless(w, text):
+    """`aimless`: fighters free, their buildings known, and no goal among them two looks running. In v1a203,
+    v1a204, v1a209 and v1a210 a player's own Juno struck every building of theirs off its list, for up to 11 minutes, unseen.
+    No limit in seconds: every such stretch of v1a203-v1a210 was a Juno's, the other four games have none"""
+    hits = [h for h in no_targets(text) if h[1] > h[0]]
+    if hits:
+        a, b, team, free = hits[0]
+        w.fail("aimless", b, "fighters free and their buildings known, and none of them a goal",
+               f"player {team} from {a // 60}:{a % 60:02d} to {b // 60}:{b % 60:02d}, up to {free} free; {len(hits)} times")
 
 
 # what a building made only for its energy is called, its faction's three letters cut off

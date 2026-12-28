@@ -187,6 +187,8 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `idle` | a builder, lab or turret stands without an order |
 | `stuck` | a builder has no work while metal or energy is wasted |
 | `glut` | an energy maker is built while energy is thrown away |
+| `guard` | an army stands guard where nobody comes, longer than an attack takes, while we are the stronger side |
+| `aimless` | fighters are free and their buildings known, and none of them is a goal, two looks running |
 | `insub` | a unit gets an order from a part that does not command it |
 | `apart` | a unit acts outside the one shared plan, or is sent to two teams' goals at once |
 | `decider` | an order is given outside the common decision round |

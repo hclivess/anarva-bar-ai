@@ -770,6 +770,10 @@ wrong and are read from this game's record now:
   deleted), which refused 272 of the 282 priced goals of v1a209 that gained more than they lost. A party may be every free
   fighter of the side, and `home_calls` weighs the whole party, the allies lent too, against each base that falls
 
+A building of theirs is no goal when our own guns kill it before a party could walk there (`falls_first`: its health over the
+damage a second of those that reach it). Until v1a210 being in reach was enough, and a Juno, which reaches the whole map and
+harms no building, left its player with no goal from the second it stood.
+
 Raiding members count as away for the body's posts (`leave`, `away`). Before (guessed spots): `present` = the share of
 their spots they hold sent 46 of 48 vs104 parties to ground with nothing on it.
 

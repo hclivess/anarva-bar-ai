@@ -7,6 +7,30 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: a Juno of ours no longer ends every attack of the player who built it
+
+- **Cause:** a building of theirs in reach of any gun of ours was struck off the list of goals, as dying anyway. A Juno
+  reaches the whole map (32,000) and harms no building. Its player's list was empty from then on, whatever it had free:
+
+  | game | Juno stood | list empty |
+  |---|---|---|
+  | v1a203 T3 | 47:03 | 47:09-48:29 |
+  | v1a204 T3 | 30:57 | 32:44-43:37 (up to 190 free) |
+  | v1a209 T1 | 37:50 | 38:42-44:02 (up to 215 free; the lead was lost between 44:00 and 45:00) |
+  | v1a210 T2 | 32:10 | from 32:39 (up to 362 free) |
+  | v1a210 T0 | 34:43 | from 34:45 (up to 320 free) |
+
+- **Now:** struck off only when our guns kill it before a party could walk there (`falls_first`, health over damage a second).
+- **Test:** `a_target_only_a_juno_reaches_stays_a_goal` fails with the old rule; its opposite case: what a tank of ours kills
+  before a party comes is still no goal.
+- **Gates added:** `aimless` (fighters free, buildings known, no goal: fires on the four games above, not on v1a205-v1a208) and
+  `guard` (an army guards where nobody comes for over 374 s while we are stronger: fires on v1a209 and v1a210).
+- **A Juno's damage** in the game's files, all three factions: 1 a shot against anything but its own targets, so it never
+  outruns a walk.
+- **The replay proved nothing:** on this code v1a210's T2 already has a party out at 30:18 and holds it past 37:38, so it never
+  looks for a new goal in that stretch. The test and the game's files carry the fix until a real game does.
+- **Not checked:** a real game, the full Rust tests, `gate.py`, `perf_check`.
+
 ## 2026-12-28: one attack by all four armies is no longer refused for the time it takes
 
 Owner: "So we don't have any complex offensive plans, just defensive and expensive." / "how many offensive plans do you have
@@ -22,8 +46,9 @@ in the arsenal?" (two: the ground goal and the bombing run; none from two sides,
   of 13 or more 4 instead of 1. T1 to 37:00: 6 instead of 2, kept home 6 times instead of 1.
 - **Test:** `a_goal_takes_from_the_front_its_units_hold` fails with the old charge put back; its opposite case: a party whose
   fronts lose more than the goal gains stays. `a_lent_ally_holds_no_base`; the fronts told read back as told.
-- **Not checked:** a real game, the full Rust tests, `gate.py`, `perf_check`. A replay took 4:03 instead of 2:47 to 4:04 with
-  a game running beside it, so its cost isn't known: read `[ANV-TIME]` of the next game (the bound was there for cost, g8v8a).
+- **Not checked:** a real game, the full Rust tests, `gate.py`, `perf_check`. The replays were no
+  slower (T0 2:47 against 3:17 before, T1 4:02 against 4:04, a game running beside them); the bound was there for cost
+  (g8v8a), so read `[ANV-TIME]` of the next game too.
 - **v1a210 so far** (Armada against Cortex, Angel Crossing, the energy fix, still running): energy thrown away by 5:00 17,498
   (v1a209 40,918; theirs 4,053), army at 5:00 2,516 against 2,610, at 30:00 77,786 against 21,586. 38 goals sent, 18 of one unit.
 

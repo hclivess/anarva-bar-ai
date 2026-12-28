@@ -29,6 +29,46 @@ import share_close  # noqa: E402
 import stop_gates  # noqa: E402
 
 
+class Guard(unittest.TestCase):
+    """the stop gate `guard`: an army standing guard where nobody comes while we are stronger (v1a209 T1, T3)"""
+
+    @staticmethod
+    def log(foes=0, theirs=30, order="defend"):
+        """player 1's army ordered once a minute from 20:00 to 30:00, `foes` met at 25:00, our 40 fighters' metal to `theirs`"""
+        rows = []
+        for i in range(11):
+            f = (20 + i) * 1800
+            rows += [f"[HARNESS] stats f={f} dead=false team={t} units=5 army_m={m} static_m=0" for t, m in ((0, 40), (1, theirs))]
+            rows.append(f"[ANV-FORM] f={f} {order if i == 5 else 'defend'} n=65 waiting=0 foes={foes if i == 5 else '-0'} rows=5 @t1")
+        return "\n".join(rows) + "\n"
+
+    def test_an_army_that_guards_nothing_is_told(self):
+        self.assertEqual(stop_gates.guards(self.log()), [(1200, 1800, 1)])
+
+    def test_one_that_meets_a_foe_attacks_or_is_weaker_is_not(self):
+        for log in (self.log(foes=3), self.log(order="front")):
+            self.assertEqual(stop_gates.guards(log), [(1200, 1440, 1), (1560, 1800, 1)])
+        self.assertEqual(stop_gates.guards(self.log(theirs=50)), [])
+
+
+class Aimless(unittest.TestCase):
+    """the stop gate `aimless`: an empty list of goals beside known buildings (v1a210 T2's Juno)"""
+
+    @staticmethod
+    def look(second, buildings=160, largest="none", free=270):
+        return (f"[ANV-RAIDP] f={second * 30} none: free={free} towers=4 buildings={buildings} extractors=9 on spots=0 lost at=0 "
+                f"worth under loss=0 why: new=true; largest={largest} @t2\n")
+
+    def test_an_empty_list_is_told(self):
+        self.assertEqual(stop_gates.no_targets(self.look(1960) + self.look(2400, free=90)), [(1960, 2400, 2, 270)])
+
+    def test_nothing_known_a_goal_named_or_sent_is_not(self):
+        self.assertEqual(stop_gates.no_targets(self.look(60, buildings=0) + self.look(90, free=0)), [])
+        for other in (self.look(2000, largest="12153 in 12 at (7608,7768)"), "[ANV-RAIDP] f=60000 sent n=9 of 9 to (1,2) @t2\n"):
+            self.assertEqual(stop_gates.no_targets(self.look(1960) + other + self.look(2400)),
+                             [(1960, 1960, 2, 270), (2400, 2400, 2, 270)])
+
+
 class Glut(unittest.TestCase):
     """the stop gate `glut`: energy makers built while energy is thrown away (v1a208 T3)"""
 

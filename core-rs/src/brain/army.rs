@@ -6041,15 +6041,22 @@ impl Brain {
         }
         // ...none that already stands under our guns: it dies to what reaches it, sooner than a party walks there. With
         // the army in their base a party of one was sent 2,600 off to a Solar the army killed a second later, ended,
-        // and sent to the next: `sent / end: the target is gone` 11 times in minute 17 (v1a44, f=30487-30637)
-        let guns: Vec<(Vec3, f32)> = self
+        // and sent to the next: `sent / end: the target is gone` 11 times in minute 17 (v1a44, f=30487-30637).
+        // Judged by the damage they do it there, not by reach alone: a Juno reaches the whole map and harms no building,
+        // and from the second one stood its player had no goal left at all (v1a210 T2 from 32:39 and T0 from 34:45 with up
+        // to 320 fighters free, v1a209 T1 38:42-44:02 as the lead was lost, v1a204 T3 32:44-43:37)
+        let guns: Vec<(Vec3, f32, i32)> = self
             .world
             .own
             .values()
             .filter(|o| o.done)
-            .filter_map(|o| self.def(o.def).filter(|d| d.range_ground > 0.0 && !d.builder).map(|d| (o.pos, d.range_ground)))
+            .filter_map(|o| self.def(o.def).filter(|d| d.range_ground > 0.0 && !d.builder).map(|d| (o.pos, d.range_ground, d.id)))
             .collect();
-        spots.retain(|s| !guns.iter().any(|(p, r)| p.d2(&s.0) <= *r));
+        spots.retain(|s| {
+            let Some(md) = self.def(s.4) else { return true };
+            // (`s.3` is its worth over the quickest member's walk)
+            !falls_first(s.0, md.health, s.1 / s.3.max(f32::EPSILON), &guns, |g| self.def(g).map_or(0.0, |d| self.defs.dps_ours(d, md)))
+        });
         // ...each with the buildings by it, as one goal: the side razes a field, not one extractor and home. Taken one by one,
         // v1a198's 78 parties were told 33,000 of worth and took 5,385 (`field_from` says where a field ends)
         let speed = free.iter().map(|m| m.3).fold(0.0, f32::max);
@@ -11646,6 +11653,21 @@ mod home_first_tests {
         assert_eq!(home_first(&[(10.0, 4000.0)], 40.0, 200.0, 600.0), None);
     }
 
+    /// A Juno reaches everything and harms no building: what it reaches stays a goal (v1a210: T2 had none left from 32:39 to
+    /// the end, 29 s after its Juno stood). What our army kills before a party could come is still none (v1a44: 11 parties
+    /// in a minute sent to buildings already dying), and what it only scratches is one
+    #[test]
+    fn a_target_only_a_juno_reaches_stays_a_goal() {
+        let at = |x: f32| Vec3::new(x, 0.0, 0.0);
+        let dps = |kind: i32| if kind == 1 { 0.0 } else { 100.0 };
+        let juno = (at(0.0), 32000.0, 1);
+        let tank = (at(5800.0), 400.0, 2);
+        assert!(!falls_first(at(6000.0), 3000.0, 120.0, &[juno], dps));
+        assert!(falls_first(at(6000.0), 3000.0, 120.0, &[juno, tank], dps));
+        assert!(!falls_first(at(6000.0), 30000.0, 120.0, &[juno, tank], dps));
+        assert!(!falls_first(at(7000.0), 3000.0, 120.0, &[juno, tank], dps));
+    }
+
     /// Each front is charged for its own units only: an ally's for the ally lent (until v1a210 only ours was, so an ally's
     /// front could be emptied for nothing), and none for a unit that holds no front, however far it goes
     #[test]
@@ -11695,6 +11717,14 @@ fn goal_pays(won: bool, gain: f32, loss: f32, held: f32, t: f32) -> f32 {
 /// The kinds a party of `ids` takes from those who hold a front
 fn taken_from(front: &super::team::Front, ids: &[i32]) -> Vec<i32> {
     front.1.iter().filter(|u| ids.contains(&u.0)).map(|u| u.1).collect()
+}
+
+/// Whether a target at `at` with `health` dies to our `guns` (place, reach, kind) before a party gets there in `secs`: those
+/// that reach it, at the damage a second each kind does it (`dps`). A gun that reaches it and does it no harm (a Juno, an
+/// anti-nuke) leaves it a target
+fn falls_first(at: Vec3, health: f32, secs: f32, guns: &[(Vec3, f32, i32)], dps: impl Fn(i32) -> f32) -> bool {
+    let fire: f32 = guns.iter().filter(|g| g.0.d2(&at) <= g.1).map(|g| dps(g.2)).sum();
+    fire > 0.0 && health / fire <= secs
 }
 
 /// What a goal's party is charged for being away: what each front of the side loses without those it takes from it (`lost`,
