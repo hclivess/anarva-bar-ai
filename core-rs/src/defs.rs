@@ -287,6 +287,10 @@ pub struct Defs {
     pub landed_def: HashMap<(i32, i32), (f32, f32)>,
     /// shots measured into `landed` so far: what a cache of the damage it shapes is stamped with
     pub landed_n: u64,
+    /// moved when the groups' spacing does (`Brain::group_spacing`)
+    pub spacing_n: u32,
+    /// what each kind does to each other one, as last measured (`fire`)
+    fires: std::cell::RefCell<Fires>,
     /// every weapon by its id, once (a hit names its weapon)
     pub weapon: HashMap<i32, Weapon>,
 }
@@ -875,6 +879,8 @@ impl Defs {
             landed: HashMap::default(),
             landed_def: HashMap::default(),
             landed_n: 0,
+            spacing_n: 0,
+            fires: Default::default(),
         }
     }
 
@@ -989,6 +995,11 @@ impl Defs {
 
     /// `dps_paid` from the weapons that reach at least `reach`
     pub fn dps_reach(&self, a: &Def, t: &Def, n: f32, e: f32, store: f32, reach: f32) -> f32 {
+        if reach <= 0.0 {
+            if let Some(v) = self.fire(a, t, |f| f.volley.as_ref().map(|v| v.on(n))).flatten() {
+                return v;
+            }
+        }
         // the D-gun is kept apart from the weapons (`Def::dgun`, for our own manual fire), so it is added here: left in
         // `weapons` alone it never counted, and BARb's commander read as its lasers (rs182 8:54-10:54: it killed 17 Pawns
         // in two attacks on it, one-shot hits of 6000-108000 in the capture, the attacks reading `keep=0.33-0.75`)
@@ -1094,7 +1105,7 @@ impl Defs {
     }
     /// What `dps_n(a, t, n)` adds up for any `n`, weapon by weapon; none for one whose rate is no plain fire (a manual gun paid
     /// from the energy, a unit that dies to hit): those are asked in full. The numbers are the same to the last bit
-    pub fn volley(&self, a: &Def, t: &Def) -> Option<Volley> {
+    fn volley(&self, a: &Def, t: &Def) -> Option<Volley> {
         if a.kamikaze || a.commander && (a.dgun.is_some() || a.weapons.iter().any(|w| w.manual)) {
             return None;
         }
@@ -1125,7 +1136,38 @@ impl Defs {
     /// Thunderbird - its range is shorter than the bomb's - `f=9870 corcrash #24554 ... us=248 them=0`, and three
     /// Crashers killed both Thunderbirds, the Banshee and the Construction Aircraft by 6:00)
     pub fn range_vs(&self, a: &Def, t: &Def) -> f32 {
+        self.fire(a, t, |f| f.range).unwrap_or_else(|| self.longest(a, t))
+    }
+
+    /// `range_vs`, read off the weapons
+    fn longest(&self, a: &Def, t: &Def) -> f32 {
         self.can_hit(a, t).map(|w| w.range).fold(0.0, f32::max)
+    }
+
+    /// `read` of what `a` does to `t`, two of the loaded kinds (none for a def made elsewhere): worked out once until a shot is
+    /// measured or the groups' spacing moves. A hunt weighs some 120 pairs of kinds for each group it tries, no two groups
+    /// alike (v1a212's T3 to 30:00: 165,000 groups, 11 s), and labs, towers and attacks ask the same pairs
+    fn fire<R>(&self, a: &Def, t: &Def, read: impl FnOnce(&Fire) -> R) -> Option<R> {
+        let place = |d: &Def| {
+            let at = (d as *const Def as usize).checked_sub(self.all.as_ptr() as usize)? / std::mem::size_of::<Def>();
+            (at < self.all.len()).then_some(at)
+        };
+        let k = place(a)? * self.all.len() + place(t)?;
+        let mut fires = self.fires.borrow_mut();
+        let Fires { stamp, at, kept } = &mut *fires;
+        let now = (self.landed_n, self.spacing_n, self.all.len());
+        if *stamp != now {
+            *stamp = now;
+            at.resize(self.all.len() * self.all.len(), 0);
+            for (k, _) in kept.drain(..) {
+                at[k] = 0;
+            }
+        }
+        if at[k] == 0 {
+            kept.push((k, Fire { volley: self.volley(a, t), range: self.longest(a, t) }));
+            at[k] = kept.len() as u32;
+        }
+        Some(read(&kept[at[k] as usize - 1].1))
     }
 }
 
@@ -1217,13 +1259,27 @@ fn hits(room: f32, mean: f32, n: f32) -> f32 {
 /// A unit's plain fire on one kind (`Defs::volley`): each weapon's damage a second on one target, how many of them its blast
 /// has room for and the share it lands on each of those
 #[derive(Debug, Default)]
-pub struct Volley(Vec<(f32, f32, f32)>);
+struct Volley(Vec<(f32, f32, f32)>);
 
 impl Volley {
     /// The damage a second against `n` standing together (`Defs::dps_n`)
     pub fn on(&self, n: f32) -> f32 {
         self.0.iter().map(|&(one, room, mean)| one * hits(room, mean, n)).sum()
     }
+}
+
+/// What one kind does to another: its plain fire (`Defs::volley`) and its longest reach (`Defs::range_vs`)
+struct Fire {
+    volley: Option<Volley>,
+    range: f32,
+}
+
+/// The pairs of kinds asked about (`Defs::fire`): for each pair its place in `kept` (from 1), and what they hold for
+#[derive(Default)]
+struct Fires {
+    stamp: (u64, u32, usize),
+    at: Vec<u32>,
+    kept: Vec<(usize, Fire)>,
 }
 
 /// How many of `t` a blast of `w` has room for (0: it hits its target alone), and the share of its damage it lands on each
@@ -1425,6 +1481,8 @@ mod tests {
             landed: Default::default(),
             landed_def: Default::default(),
             landed_n: 0,
+            spacing_n: 0,
+            fires: Default::default(),
             weapon: Default::default(),
         };
         assert!((defs.dps(&com, &brute) - 187.5).abs() < 1e-3);
@@ -1478,6 +1536,8 @@ mod tests {
             landed: Default::default(),
             landed_def: Default::default(),
             landed_n: 0,
+            spacing_n: 0,
+            fires: Default::default(),
             weapon: Default::default(),
         };
         // (150 + 500/0.9)/500 = 1.41 shots a second, capped at one a reload: 370/0.9
@@ -1544,6 +1604,8 @@ mod tests {
             landed: Default::default(),
             landed_def: Default::default(),
             landed_n: 0,
+            spacing_n: 0,
+            fires: Default::default(),
             weapon: Default::default(),
         };
         assert!(defs.dps_ours(&com, &thud).abs() < 1e-6);

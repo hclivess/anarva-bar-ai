@@ -26,6 +26,11 @@ impl Rect2 {
         self.x0 == o.x0 && self.x1 == o.x1 && self.z0 == o.z0 && self.z1 == o.z1
     }
 
+    /// the smallest ground that holds both
+    pub fn with(&self, o: &Rect2) -> Rect2 {
+        Rect2 { x0: self.x0.min(o.x0), x1: self.x1.max(o.x1), z0: self.z0.min(o.z0), z1: self.z1.max(o.z1) }
+    }
+
     /// Whether the two rectangles share ground (edges that only touch do not).
     pub fn overlaps(&self, o: &Rect2) -> bool {
         self.x0 < o.x1 && o.x0 < self.x1 && self.z0 < o.z1 && o.z0 < self.z1
@@ -183,8 +188,7 @@ impl Chains {
         let of = wall_groups(blocks, w);
         let mut boxes: Vec<Rect2> = blocks.iter().map(|b| b.rect).collect();
         for (r, &k) in blocks.iter().zip(&of) {
-            let o = boxes[k];
-            boxes[k] = Rect2 { x0: o.x0.min(r.x0), x1: o.x1.max(r.x1), z0: o.z0.min(r.z0), z1: o.z1.max(r.z1) };
+            boxes[k] = boxes[k].with(r);
         }
         Chains { w, of, boxes }
     }
@@ -198,10 +202,7 @@ impl Chains {
             return chain_window(&rest, new, wf);
         }
         let g = Rect2 { x0: new.x0 - wf, x1: new.x1 + wf, z0: new.z0 - wf, z1: new.z1 + wf };
-        blocks.iter().zip(&self.of).filter(|(r, _)| r.overlaps(&g)).fold(new, |a, (_, &k)| {
-            let b = &self.boxes[k];
-            Rect2 { x0: a.x0.min(b.x0), x1: a.x1.max(b.x1), z0: a.z0.min(b.z0), z1: a.z1.max(b.z1) }
-        })
+        blocks.iter().zip(&self.of).filter(|(r, _)| r.overlaps(&g)).fold(new, |a, (_, &k)| a.with(&self.boxes[k]))
     }
 }
 
@@ -228,6 +229,10 @@ impl Walker {
 /// them can reach farther than they do. Only where the work begins, never the answer: `walls_read` doubles it while two
 /// sides of a building both get that far without meeting. (`shut_in` still takes it as the bound of a pocket)
 const LAND_SQUARES: i32 = 64;
+
+/// How far about a new building its sides are looked for first (squares of 8 elmos), before the whole window is laid out: a
+/// measure of the work alone, any other gives the same answers (`the_search_matches_the_plain_answer_among_cliffs`)
+const CLOSE_SQUARES: i32 = 32;
 
 /// Whether ground one of `walkers` can't stand on lies within a walker's width `w` (squares) of the footprint `new`: a cliff
 /// there can be the other side of a ring, so the full test is asked though the building joins no two of ours (`may_wall`)
@@ -464,6 +469,36 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
         Some(_) => about(wf + 8.0 + LAND_SQUARES as f32 * 8.0),
         None => about(wf + 8.0),
     };
+    // most sites are seen open close by, for every walker: laid out for each of 18 kinds, the whole base's ground was most of
+    // the check in a late one (v1a212's T0 to 56:00: 1.2 ms an ask). Only the kinds not seen through there are looked at further
+    let m = CLOSE_SQUARES as f32 * 8.0;
+    let near = Rect2 { x0: win.x0.max(new.x0 - m), x1: win.x1.min(new.x1 + m), z0: win.z0.max(new.z0 - m), z1: win.z1.min(new.z1 + m) };
+    let look = |walkers: &[Walker], win: Rect2, far: Far| walls_in_window(blocks, new, walkers, ground, (chain, wf), win, far, first);
+    let (_, close, left) = look(walkers, near, Far::Close);
+    if left.is_empty() {
+        return (false, close, left);
+    }
+    let (walled, read, unsure) = look(&left, win, if whole { Far::Whole } else { Far::Near });
+    // (what is shut in rests on the last look alone)
+    let read = read.zip(close).map(|(a, b)| if walled { a } else { WallRead { read: a.read.with(&b.read), ..a } });
+    (walled, read, unsure)
+}
+
+/// How far a look at a new building's sides goes
+#[derive(Clone, Copy, PartialEq)]
+enum Far {
+    /// `CLOSE_SQUARES` about it: the walkers whose sides don't meet there are named, and nothing is said of them
+    Close,
+    /// its chain of buildings and `LAND_SQUARES` of land beyond
+    Near,
+    /// the whole map
+    Whole,
+}
+
+/// `walls_within` in one window `win`, for a building whose chain takes `chain` at the joining distance `wf`
+#[allow(clippy::too_many_arguments)]
+fn walls_in_window(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>, (chain, wf): (Rect2, f32), win: Rect2, far: Far, first: bool) -> (bool, Option<WallRead>, Vec<Walker>) {
+    let whole = far == Far::Whole;
     let (gx0, gz0) = ((win.x0 / 8.0).floor() as i32, (win.z0 / 8.0).floor() as i32);
     let (nx, nz) = (((win.x1 / 8.0).ceil() as i32 - gx0).max(1) as usize, ((win.z1 / 8.0).ceil() as i32 - gz0).max(1) as usize);
     let near: Vec<&Block> = blocks.iter().filter(|r| r.overlaps(&win)).collect();
@@ -589,10 +624,10 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
         beside.dedup();
         // the sides are looked for close by first, and twice as far each time they don't all meet: most meet round the building
         // itself, and an answer that rests on little ground stands while the base grows elsewhere
-        let mut far = 32usize;
+        let mut out = CLOSE_SQUARES as usize;
         let n = loop {
-            let (bi0, bi1) = (ri0.saturating_sub(far), (ri1 + far).min(ie));
-            let box_j = (rj0.saturating_sub(far), (rj1 + far).min(je));
+            let (bi0, bi1) = (ri0.saturating_sub(out), (ri1 + out).min(ie));
+            let box_j = (rj0.saturating_sub(out), (rj1 + out).min(je));
             let all = bi0 == 0 && bi1 == ie && box_j == (0, je);
             let cols: Vec<u64> = (0..nw)
                 .map(|c| {
@@ -604,7 +639,7 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
             let mut n = 0;
             let mut left = beside.clone();
             while let Some(&(i, j)) = left.first() {
-                if n > 0 && !all {
+                if n > 0 && (!all || far == Far::Close) {
                     break;
                 }
                 if sides.len() == n {
@@ -620,10 +655,15 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
                 left.retain(|&(a, b)| !rows.has(on, a, b));
                 n += 1;
             }
-            if all || left.is_empty() {
+            if left.is_empty() || all && far != Far::Close {
                 break n;
             }
-            far *= 2;
+            if all {
+                done.push((w, 0, je, fit[..(je + 1) * nw].to_vec(), true));
+                unsure.push(k);
+                return false;
+            }
+            out *= 2;
         };
         let sides = &sides[..n];
         let mut bounds = (ri0, ri1, rj0, rj1);

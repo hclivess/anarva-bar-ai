@@ -866,15 +866,6 @@ pub struct MixSum {
     all: f32,
 }
 
-/// What two kinds of unit do to each other (`Brain::pair`)
-pub struct Pair {
-    /// how much further the second reaches than the first
-    gap: f32,
-    /// the first's fire on the second, and the second's on the first (`Defs::volley`)
-    ours: Option<crate::defs::Volley>,
-    theirs: Option<crate::defs::Volley>,
-}
-
 impl MixSum {
     /// `hpw` of health whose kind takes `dps` (whole shots) for the share `r` of its life it is reached
     fn add(&mut self, hpw: f32, dps: f32, r: f32) {
@@ -1597,14 +1588,13 @@ impl Brain {
         let n_all = mix.iter().map(|p| p.1).sum::<f32>().max(1.0);
         for &(t, w) in mix {
             if let Some(td) = self.def(t) {
-                let pair = self.pair(a, td);
-                let (hpw, dps) = (w * td.health, pair.ours.as_ref().map_or_else(|| self.defs.dps_n(a, td, n_all), |v| v.on(n_all)));
+                let (hpw, dps) = (w * td.health, self.defs.dps_n(a, td, n_all));
                 // a unit fires on what it can hurt: its damage spreads over those targets' health, not the whole mix's
                 // (`MixSum::add` counts none it can't hurt). Spread over all of ours, a Crasher (it hits aircraft only)
                 // read weak against our Banshees as our ground's health diluted it; Banshees ranked first at the
                 // Aircraft Plant from 3:31, and the army was 38% T1 air at 6:00 (sim mr3, the composition gate; the 3
                 // same-map 1v1 winners: none)
-                match self.reach_parts(&pair, a, td, w, gives) {
+                match self.reach_parts(a, td, w, gives) {
                     Ok(r) => flat.add(hpw, dps, r),
                     Err((life, close)) => walks.push((hpw, dps, life, close, t)),
                 }
@@ -1613,39 +1603,15 @@ impl Brain {
         (flat, walks.into())
     }
 
-    /// What `a` and `t` do to each other, worked out once until a shot is measured or the groups' spacing moves: a hunt weighs
-    /// some 120 pairs of kinds for each group it tries, no two groups alike (v1a212's T3 to 30:00: 165,000 groups, 12 s)
-    fn pair(&self, a: &Def, t: &Def) -> std::rc::Rc<Pair> {
-        let g = self.pair_gen.of((self.spacing_gen, self.defs.landed_n));
-        let mut kept = self.pairs.borrow_mut();
-        if kept.0 != g {
-            kept.0 = g;
-            kept.1.clear();
-        }
-        let make = || {
-            std::rc::Rc::new(Pair {
-                gap: (self.defs.range_vs(t, a) - self.defs.range_vs(a, t)).max(0.0),
-                ours: self.defs.volley(a, t),
-                theirs: self.defs.volley(t, a),
-            })
-        };
-        kept.1.entry((a.id, t.id)).or_insert_with(make).clone()
-    }
-
-    /// `Defs::dps_n` of the second of a pair, `t`, on `n` of the first, `a`
-    fn fire_of(&self, pair: &Pair, t: &Def, a: &Def, n: f32) -> f32 {
-        pair.theirs.as_ref().map_or_else(|| self.defs.dps_n(t, a, n), |v| v.on(n))
-    }
-
     /// The walk on a target that out-ranges `a`: Ok(the share of its life it fires) where no count of `a` changes it
     /// (1: not out-ranged or not hurt; 0: never reached), else the life of one `a` alone under all the shooters' fire
     /// and the time the gap takes to close
-    fn reach_parts(&self, pair: &Pair, a: &Def, t: &Def, shooters: f32, gives: bool) -> Result<f32, (f32, f32)> {
-        let gap = pair.gap;
+    fn reach_parts(&self, a: &Def, t: &Def, shooters: f32, gives: bool) -> Result<f32, (f32, f32)> {
+        let gap = (self.defs.range_vs(t, a) - self.defs.range_vs(a, t)).max(0.0);
         if gap <= 0.0 {
             return Ok(1.0);
         }
-        let incoming = self.fire_of(pair, t, a, 1.0) * shooters.max(1.0);
+        let incoming = self.defs.dps(t, a) * shooters.max(1.0);
         if incoming <= 0.0 {
             return Ok(1.0);
         }
@@ -1683,9 +1649,8 @@ impl Brain {
     /// killed 109 of ours, 32,704 metal, Hammers 49 of them for no Goliath (deep capture: 627 dps a shooting second on
     /// massed Hammers, 257 on one)
     pub fn fire_shares(&self, t: &Def, a: &Def, walkers: f32) -> f32 {
-        let pair = self.pair(a, t);
-        let one = self.fire_of(&pair, t, a, 1.0);
-        let all = self.fire_of(&pair, t, a, walkers.max(1.0));
+        let one = self.defs.dps(t, a);
+        let all = self.defs.dps_n(t, a, walkers.max(1.0));
         if one > 0.0 && all > one {
             walkers * one / all
         } else {
@@ -1716,7 +1681,7 @@ impl Brain {
     /// "banishers have a high reload time and the most effective method against them is spam"). A kind held as a
     /// share of one unit (their budget's mix) is one unit where it stands
     pub fn in_reach_n(&self, a: &Def, t: &Def, shooters: f32, walkers: f32) -> f32 {
-        match self.reach_parts(&self.pair(a, t), a, t, shooters, true) {
+        match self.reach_parts(a, t, shooters, true) {
             Ok(r) => r,
             Err((life, close)) => Self::walk_share(life, close, self.fire_shares(t, a, walkers)),
         }
@@ -8404,6 +8369,7 @@ impl Brain {
         if spacing != self.defs.spacing || spacing_of != self.defs.spacing_of {
             self.defs.spacing_of = spacing_of;
             self.spacing_gen = self.spacing_gen.wrapping_add(1);
+            self.defs.spacing_n = self.spacing_gen;
             // splash reads it: every dps changes, and the forces taken this frame with it (`force_ctx`, `our_force_met`).
             // Kept, the force values after it differed from the same values taken fresh (rs264 decide f=10950: a post's
             // `held=39` cached against 32 fresh)
