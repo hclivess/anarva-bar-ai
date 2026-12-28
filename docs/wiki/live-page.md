@@ -129,6 +129,12 @@ switched off still counts. Everything else is "not recorded"
 (never 0), and a side whose teams don't all have the stat shows "–" for it. `data.json` carries `statsrc` (each stat's source)
 and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
 
+A Decoy Commander is named as one and listed with the fighters (`live.decoy`): the game itself calls it "Commander".
+
+*Churn* begins with *Game speed* (owner, 2026-12-28: "add a new chart on the live page: game speed (a multiple of real time) to see
+the impact of churn"; `speed` in `data.json`, `/api/view/speed`: [minute's end, times real time, the same had only our AIs' work
+taken time, real seconds, our seconds], `live.pace`): from the clock each log line begins with. Builds and other programs on the
+computer slow the first line and hardly the second.
 *Churn* charts all the work Anarvā does over again, by game minute (owner, 2026-12-23: "Just like questions per minute, make
 sure that every other possible part of the churn is well charted on that site"; `/api/view/churn`, all from the log, so
 every game that logged a part shows it): the questions by kind and by who asks (`[ANV-TIME] jobs`; a question is any name

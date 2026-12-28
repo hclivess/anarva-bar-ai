@@ -220,6 +220,26 @@ class Own:
         return self.log.all(pat, *tags, own=self.team)
 
 
+def pace(L):
+    """How fast the game ran, by game minute: [its end (s), game seconds a real second, the same had only our AIs' work taken
+    time, real seconds the minute took, seconds of them our AIs worked (all of ours, one after another)]. From the clock each
+    log line begins with, at the first `[ANV-TIME] ms per minute` of each minute (owner, 2026-12-28: "add a new chart on the
+    live page: game speed (a multiple of real time) to see the impact of churn")"""
+    at, ours = {}, {}
+    for h, m, s, f, ms in getattr(L, "log", L).all(
+            r"\[t=(\d+):(\d+):([\d.]+)\][^\n]*?\[ANV-TIME\] f=(\d+) ms per minute: [^\n]*?total=(\d+)", "ANV-TIME"):
+        # (four AIs log it some frames apart, one on its own round: v1a212 5:00 came in five pieces, one of 0.0 s)
+        f = (int(f) + 900) // 1800 * 1800
+        at.setdefault(f, int(h) * 3600 + int(m) * 60 + float(s))
+        ours[f] = ours.get(f, 0) + int(ms) / 1000
+    out, fs = [], sorted(at)
+    for a, b in zip(fs, fs[1:]):
+        game, real = (b - a) / 30, at[b] - at[a]
+        if real > 0:
+            out.append([b / 30, round(game / real, 2), round(game / ours[b], 2) if ours[b] else None, round(real, 1), round(ours[b], 1)])
+    return out
+
+
 def as_log(x):
     """A view's log: the game's own, or one made from a text given whole (the tools and tests that hold one)."""
     return x if isinstance(x, (Log, Own)) else Log(text=x or "")
@@ -992,7 +1012,7 @@ def version(run):
 _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and the API answers from
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
-FORM = "v8"          # the form of the kept copies: an older one is worked out again
+FORM = "v9"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):
@@ -1392,6 +1412,14 @@ def tiers(run, sd):
 _GN = {"names": {}, "read": set()}   # in-game names by code, from the newest games' lists, and the lists read for them
 
 
+def decoy(code):
+    """The name of a Decoy Commander by its code, empty for any other unit. The game calls it "Commander" so that a foe is
+    fooled; the page isn't one (owner, 2026-12-28, of v1a212's *Commanders, 5*: "wtf is this , a decoy? should be marked
+    as one")"""
+    m = re.fullmatch(r"(arm|cor|leg)decom(lvl\d+)?", code or "")
+    return {"arm": "Armada", "cor": "Cortex", "leg": "Legion"}[m[1]] + " Decoy Commander" if m else ""
+
+
 def namelist(path):
     """Unit code -> in-game name, from a live_names.txt."""
     out = {}
@@ -1400,7 +1428,7 @@ def namelist(path):
             for ln in fh:
                 c = ln.rstrip("\n").split("\t")
                 if len(c) >= 2:
-                    out[c[0]] = c[1]
+                    out[c[0]] = decoy(c[0]) or c[1]
     except (OSError, TypeError):
         pass
     return out
@@ -1410,6 +1438,8 @@ def hum(code, human=""):
     """A unit's in-game name. A game played in memory writes the def's code where the harness writes the in-game name
     (the tapes answer `UnitDef_getHumanName` empty, as the engine does; only tapes from 2026-12-23 on hold the names file), so its rows are named from the newest real game's live_names.txt:
     the names are the game's, the same in every run (owner, 2026-12-09: "memory run units dont have proper naming")."""
+    if decoy(code):
+        return decoy(code)
     if human and human != code:
         return human
     if code not in _GN["names"]:
@@ -2786,6 +2816,7 @@ def decisions(run, text, cfg):
         if ps:
             c, k, ms = max(ps)
             busy.append([int(g[0]) / 30, k, c, ms, sum(x[0] for x in ps)])
+    speed = pace(L)
     # every question asked in a game minute, of the engine or of our own code (owner, 2026-12-23: "add the display of
     # questions per minute to the live website too, so I can track it on the replays"): the minute's start, all of them,
     # those about walking distance, then who asked most walks. `ask.walk@X` is `ask.walk` split by asker, never added to it
@@ -2830,7 +2861,7 @@ def decisions(run, text, cfg):
     if sm:
         plan["ms"] = {k: int(v.split("/")[0]) for k, v in re.findall(r"(start_\w+)=(\d+/\d+)", sm[0])}
     return {"names": names, **decided(L),
-            "flee": flee, "stand": stand, "think": think, "busy": busy, "plan": plan,
+            "flee": flee, "stand": stand, "think": think, "busy": busy, "speed": speed, "plan": plan,
             "rate": rate, "asks": asks, "churn": churn(run, L, os.path.dirname(os.path.dirname(cfg))), "euse": euse, "wind": wind, "turbines": tb[0] if tb else None}
 
 

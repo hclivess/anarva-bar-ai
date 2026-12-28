@@ -776,6 +776,36 @@ class RadarOnTheMap(unittest.TestCase):
             self.assertIn(".sw-%s{" % k, page)
 
 
+class DecoyCommander(unittest.TestCase):
+    """A Decoy Commander is named as one and not counted among the Commanders (v1a212: "Commanders, 5" of four players)"""
+
+    def test_named(self):
+        import live
+        self.assertEqual(live.hum("cordecom", "Commander"), "Cortex Decoy Commander")
+        self.assertEqual(live.decoy("corcom"), "")
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "n.txt")
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write("armdecom\tCommander\t700\narmcom\tArmada Commander\t2700\n")
+            self.assertEqual(live.namelist(p), {"armdecom": "Armada Decoy Commander", "armcom": "Armada Commander"})
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "live.html"), encoding="utf-8") as fh:
+            self.assertIn("!/Decoy/.test(name)?'com'", fh.read())
+
+
+class GameSpeed(unittest.TestCase):
+    """`live.pace`: how fast the game ran each game minute, and our own work's part in it"""
+
+    def test_pace(self):
+        import live
+        line = "[t=00:%s][f=%07d] Skirmish AI <Anarva>: [ANV-TIME] f=%d ms per minute: world=1 total=%d own=5 worst=3 @t%d"
+        text = "\n".join([line % ("01:00.000000", 1800, 1800, 500, 0), line % ("01:00.100000", 1808, 1808, 500, 1),
+                          line % ("01:30.000000", 3600, 3600, 5000, 0), line % ("01:30.500000", 3600, 3600, 10000, 1),
+                          line % ("03:30.000000", 5400, 5400, 60000, 0), line % ("03:31.000000", 5400, 5400, 60000, 1)])
+        # a minute in 30 s is twice real time, 15 s of it ours; one in 120 s is half, all of it ours
+        self.assertEqual(live.pace(live.as_log(text)), [[120.0, 2.0, 4.0, 30.0, 15.0], [180.0, 0.5, 0.5, 120.0, 120.0]])
+        self.assertEqual(live.pace(live.as_log("")), [])
+
+
 class LossGroups(unittest.TestCase):
     """*Largest problems* counts a lost plant as a building, not as a constructor (v1a187: 10,715 metal told for 7,545)"""
 

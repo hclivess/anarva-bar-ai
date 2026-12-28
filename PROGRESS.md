@@ -7,6 +7,16 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: the page charts the game's speed and names decoys
+
+- **Game speed** (owner: "add a new chart on the live page: game speed (a multiple of real time) to see the impact of churn"): first
+  chart of *Churn*, with the speed there would be if only our own work took time. v1a210's last minute (56:00) ran at 0.08 of real
+  time: 756 s for 60, 647 s of them our AIs' work. v1a212 at 36:00: 0.62, 97 s, 65 s ours. v1a211 never fell under 2.
+- **Decoys** (owner, of "Commanders, 5": "wtf is this , a decoy? should be marked as one"): BAR names a Decoy Commander "Commander".
+  The page now says "Cortex Decoy Commander" and lists it with the fighters. v1a212's was built by their T6 at 30:00 (750 metal).
+- **Covers told apart** on the map: radar plain, jammers striped, anti-nukes dotted.
+- Tests: `GameSpeed`, `DecoyCommander`, `test_each_cover_has_its_own_look`.
+
 ## 2026-12-28: an attack is priced by attacks of its size, and orders its units (after 0e34c91, not played yet)
 
 Owner: "also work on offensive planning", "youhave 10x larger economy than him and you just build units and let them stay in your
