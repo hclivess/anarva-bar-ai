@@ -204,8 +204,8 @@ pub unsafe fn event(id: c_int, topic: c_int, data: *const c_void) -> c_int {
     if frame % (60 * 30) == 0 {
         let c = ai.seat.told();
         let line = format!(
-            "[ANV-SEAT] f={frame} waited={:.0} behind={} asks={} late={} @t{}",
-            c.waited * 1e3, c.behind, c.asks, c.late, ai.team
+            "[ANV-SEAT] f={frame} waited={:.0} most={} behind={} asks={} late={} lost={} @t{}",
+            c.waited * 1e3, c.most, c.behind, c.asks, c.late, c.lost, ai.team
         );
         write(id, ai.cb, &line);
     }

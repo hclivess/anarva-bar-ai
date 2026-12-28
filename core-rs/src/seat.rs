@@ -52,6 +52,9 @@ pub struct Cost {
     /// questions asked and orders given, and those of them that came while it decided: each waits for the next frame
     pub asks: u32,
     pub late: u32,
+    /// the longest it stood in one update, ms, and the wakings lost (`Shared::lost`)
+    pub most: u32,
+    pub lost: u32,
 }
 
 struct Shared {
@@ -59,6 +62,8 @@ struct Shared {
     turn: Condvar,
     /// moved with every change of `state`: what a waiting thread looks at before it sleeps
     rev: AtomicU32,
+    /// sleeps that ran out although the other side had moved: wakings lost
+    lost: AtomicU32,
 }
 
 impl Shared {
@@ -68,7 +73,10 @@ impl Shared {
 
     /// The state changed: the other side looks again
     fn changed(&self) {
+        // under the lock: between a sleeper's last look and its sleep the waking would be lost
+        let s = self.lock();
         self.rev.fetch_add(1, Ordering::Release);
+        drop(s);
         self.turn.notify_all();
     }
 
@@ -82,7 +90,11 @@ impl Shared {
         }
         let s = self.lock();
         if self.rev.load(Ordering::Acquire) == rev {
-            drop(self.turn.wait_timeout(s, most));
+            let (s, end) = self.turn.wait_timeout(s, most).unwrap_or_else(|e| e.into_inner());
+            if end.timed_out() && self.rev.load(Ordering::Acquire) != rev {
+                self.lost.fetch_add(1, Ordering::Relaxed);
+            }
+            drop(s);
         }
     }
 }
@@ -187,7 +199,7 @@ fn think(on: bool) -> bool {
 impl Seat {
     /// A seat whose thread runs `start` and then hands each event to what it gives, until released
     pub fn new<H: FnMut(Event) + 'static>(name: String, start: impl FnOnce() -> H + Send + 'static) -> std::io::Result<Seat> {
-        let shared = Arc::new(Shared { state: Mutex::new(State { busy: true, ..State::default() }), turn: Condvar::new(), rev: AtomicU32::new(0) });
+        let shared = Arc::new(Shared { state: Mutex::new(State { busy: true, ..State::default() }), turn: Condvar::new(), rev: AtomicU32::new(0), lost: AtomicU32::new(0) });
         let mine = shared.clone();
         // (the engine's own main thread has 8 MB on Linux; only what is used is taken)
         let thread = std::thread::Builder::new().name(name).stack_size(64 << 20).spawn(move || {
@@ -284,11 +296,14 @@ impl Seat {
             }
             self.shared.wait(rev, most);
         }
-        self.cost.waited += came.elapsed().as_secs_f64();
+        let stood = came.elapsed();
+        self.cost.waited += stood.as_secs_f64();
+        self.cost.most = self.cost.most.max(stood.as_millis() as u32);
     }
 
     /// What it cost the game since last asked
     pub fn told(&mut self) -> Cost {
+        self.cost.lost = self.shared.lost.swap(0, Ordering::Relaxed);
         std::mem::take(&mut self.cost)
     }
 
@@ -440,6 +455,25 @@ mod tests {
         let t = Instant::now();
         (13..=25).for_each(|f| s.update(f, vec![(0, Vec::new())], &mut |_| {}));
         assert!(t.elapsed().as_secs_f64() < 0.2, "{:?}", t.elapsed());
+        s.leave(&mut |_| {});
+    }
+
+    /// No waking is lost, whenever the other side changes the state: each lost one is a second of standing still (e2e_v1a213b
+    /// 2:00: 41.6 s for 413 questions). The seat's work ends at every moment of the engine's thread falling asleep
+    #[test]
+    fn no_waking_is_lost() {
+        let mut s = seat(|e| {
+            let t = Instant::now();
+            while t.elapsed() < Duration::from_nanos(e.0 as u64 * 100) {
+                std::hint::spin_loop();
+            }
+            ask(|| ());
+        });
+        let t = Instant::now();
+        for i in 0..20_000 {
+            s.update(i, vec![(i % 2_000, Vec::new())], &mut |_| {});
+        }
+        assert!(t.elapsed() < Duration::from_secs(8), "{:?}", t.elapsed());
         s.leave(&mut |_| {});
     }
 

@@ -339,7 +339,9 @@ fn main() {
             // (the start searches' wall times, ours and theirs: `[ANV-THEIRSTART] ms: theirs=584 ...` parted e2e_4a6fdcd; and
             // a slow frame's line, the clock's and not a decision: the frame gate is perf_check's, e2e_4a6fdcd parted on
             // the replay's f=0 at 38 ms)
+            // (`[ANV-SEAT]` is the engine's thread telling what it waited: a replay has none)
             m.contains("[ANV-TIME]")
+                || m.contains("[ANV-SEAT]")
                 || m.contains("[ANV-PANIC]")
                 || m.contains("[ANV-SLOW]")
                 || m.contains("[ANV-START] ms ")
