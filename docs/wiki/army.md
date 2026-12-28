@@ -744,7 +744,8 @@ ends (`a base of ours needs them`), or is not begun. What falls before the party
 Who is at hand already: guns that reach the group where they stand, and every fighter of ours or an ally's whose own order
 brings it there by then: by way of the place it is sent to (`bound_for`, `comes_by`; allies tell theirs, `Anv_allyAims`). Until
 then each fighter that *could* walk there counted: at v1a206 24:10 T1's 103 units, 2,500 from T3's falling base and bound for
-an extractor across the map, silenced the call; the base fell at 24:53. Why nobody is called is logged (`stay`).
+an extractor across the map, silenced the call; the base fell at 24:53. An ally in reach that told its order counts once
+(`beyond`): it stood in the clumps as well, and was counted twice until 2026-12-28. Why nobody is called is logged (`stay`).
 A goal can also be a factory or a Commander, whose worth holds the side or game its fall ends (`com_prize`).
 **What a goal is worth (2026-12-28).** Its gain is the buildings razed and the armed units and towers of theirs that come to
 hold the field (`felled_worth`, by the share of each that can be there), against what the party loses (`loss`) and would have

@@ -7,6 +7,17 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: an ally in reach of a falling base counts once
+
+The call home (`home_calls`) added an ally's fighters in reach of the group twice: from the orders its team tells, and from
+the clumps of all allied units seen there. A base could read as held by twice the allies it had. Now, per kind, only those
+that no told order holds are added (`beyond`).
+
+**The effect is small.** v1a207 replayed for T0 to 25:30: 8 calls home (10 before), 13 looks read as won by those bound
+there (14 before); from 16:00 on every call is the same. It is a true error, but not why the calls come too late. The other
+three teams' replays were not waited for. Test `an_ally_in_reach_is_counted_once`, seen failing without the fix. Not run: the
+full test set, the gate, `perf_check`.
+
 ## 2026-12-28: an army starts with the allies who win the fight with it
 
 **Fault (v1a207):** the front is chosen with the allies who come counted, but the army then waited until its *own* units would win. Where

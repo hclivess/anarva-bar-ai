@@ -6556,12 +6556,12 @@ impl Brain {
             return Err(None);
         }
         let mut stays: Option<(f32, &'static str, String)> = None;
-        // every other fighter of the side with an order: where it stands and where it was sent
+        // every other fighter of the side with an order: where it stands, where it was sent, and whether it is an ally's
         let mine = self.army.members.iter().filter(|u| !party.iter().any(|m| m.0 == **u));
-        let sent: Vec<(Vec3, Option<Vec3>, &Def)> = mine
-            .filter_map(|u| self.world.own.get(u).map(|o| (o.pos, self.bound_for(*u), o.def)))
-            .chain(allies().into_iter().map(|(k, p, to)| (p, Some(to), k)))
-            .filter_map(|(p, to, k)| self.def(k).filter(|d| d.is_armed() && !d.commander).map(|d| (p, to, d)))
+        let sent: Vec<(Vec3, Option<Vec3>, &Def, bool)> = mine
+            .filter_map(|u| self.world.own.get(u).map(|o| (o.pos, self.bound_for(*u), o.def, false)))
+            .chain(allies().into_iter().map(|(k, p, to)| (p, Some(to), k, true)))
+            .filter_map(|(p, to, k, ally)| self.def(k).filter(|d| d.is_armed() && !d.commander).map(|d| (p, to, d, ally)))
             .collect();
         let ev = self.defs.e_per_m;
         let ours: Vec<(Vec3, &Def)> = self
@@ -6585,11 +6585,15 @@ impl Brain {
             let walk = |d: &Def, a: Vec3, b: Vec3, t: f32| {
                 if self.line_own(d, a, b, d.range_ground) > t { f32::INFINITY } else { self.walk_own(d, a, b, d.range_ground) }
             };
+            // (an ally's fighter in reach is in both lists when it has an order: counted in both, a base read as
+            // held by twice the allies it had, v1a207)
+            let told = sent.iter().filter(|(p, _, d, ally)| *ally && p.d2(&at) <= d.range_ground).map(|x| x.2.id);
+            let untold = beyond(&self.allies_by(at, 0.0), told);
             let near: Vec<(i32, f32)> = sent
                 .iter()
-                .filter(|(p, to, d)| comes_by(*p, *to, at, d.range_ground, now, |a, b, t| walk(d, a, b, t)))
-                .map(|(_, _, d)| (d.id, 1.0))
-                .chain(self.allies_by(at, 0.0))
+                .filter(|(p, to, d, _)| comes_by(*p, *to, at, d.range_ground, now, |a, b, t| walk(d, a, b, t)))
+                .map(|(_, _, d, _)| (d.id, 1.0))
+                .chain(untold)
                 .chain(ours.iter().filter(|(p, d)| d.is_armed() && p.d2(&at) <= d.range_ground).map(|(_, d)| (d.id, 1.0)))
                 .collect();
             let wins = |us: &[(i32, f32)]| {
@@ -11511,6 +11515,19 @@ fn joint_wave(
     ((joint.0, alone.1, joint.2), mates)
 }
 
+/// Of the fighters that stand somewhere (kind, count), those beyond the ones `told` (a kind each): an ally's without an
+/// order, or a human ally's, who tells no orders. Nobody is counted twice
+fn beyond(stand: &[(i32, f32)], told: impl Iterator<Item = i32>) -> Vec<(i32, f32)> {
+    let mut left: BTreeMap<i32, f32> = BTreeMap::new();
+    for &(k, n) in stand {
+        *left.entry(k).or_default() += n;
+    }
+    for k in told {
+        left.entry(k).and_modify(|n| *n -= 1.0);
+    }
+    left.into_iter().filter(|x| x.1 > 0.0).collect()
+}
+
 /// Whether a fighter at `from` whose order takes it to `to` has its guns (`reach`) on `at` within `t` seconds, `walk` being
 /// the seconds from one place to another or INFINITY past the time given: it reaches it already, or goes where it was sent
 /// and from there. One sent elsewhere is no help, however near it stands
@@ -11559,6 +11576,15 @@ mod home_first_tests {
         let (stands, base) = (p(6700.0, 3000.0), p(6700.0, 600.0));
         assert!(!comes_by(stands, Some(p(1168.0, 4880.0)), base, 300.0, 60.0, open));
         assert!(!comes_by(stands, None, base, 300.0, 60.0, open));
+    }
+
+    /// An ally's five Pawns in reach, all told, are five and not ten (v1a207: `near` held them twice), and the opposite:
+    /// those who told no order still count
+    #[test]
+    fn an_ally_in_reach_is_counted_once() {
+        assert!(beyond(&[(1, 3.0), (1, 2.0)], [1, 1, 1, 1, 1].into_iter()).is_empty());
+        assert_eq!(beyond(&[(1, 5.0), (2, 4.0)], [1, 1].into_iter()), vec![(1, 3.0), (2, 4.0)]);
+        assert_eq!(beyond(&[(2, 4.0)], [1].into_iter()), vec![(2, 4.0)]);
     }
 
     /// The opposite case: one ordered there comes, and one whose guns reach it is there whatever its order
