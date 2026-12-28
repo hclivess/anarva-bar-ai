@@ -1273,7 +1273,8 @@ def dud(w, text, g00=None):
 
 
 def marched(w, text):
-    """`marched`: an attack of the army's body, closed in its book (`[ANV-ATTB]`, `Brain::att_close`), weighed a gain
+    """`marched`: an attack closed in its book weighed a gain: a goal's party (`[ANV-RAIDB]`, `Brain::raid_close`), the
+    only attack there is since 2026-12-28, and in older games the army body's strike (`[ANV-ATTB]`). It fires on one
     (destroyed over loss) that lost more than it destroyed and more than its weighed loss: the body's own fights closed
     as the stance's are (`misjudged`), which read only squads and never the body. Sim ns_3 f=33367-36967: an attack
     weighed at 492 destroyed for 194 lost at a Heavy Light Laser Tower turned through 9 targets in 120 s along their
@@ -1286,6 +1287,13 @@ def marched(w, text):
             w.fail("marched", f // 30, "an attack of the army weighed a gain that lost more than it destroyed",
                    f"f={f} attack of {n}, {went}s out (walk {walk}s, fight {fight}s): weighed destroyed {wd} loss {wl}, "
                    f"happened destroyed {d} lost {lost}")
+            return
+    for m in re.finditer(r"\[ANV-RAIDB\] f=(\d+) party of (\d+) weighed worth=(-?\d+) loss=(-?\d+) spot=(\w+): "
+                         r"took=(-?\d+) lost=(-?\d+)", text):
+        f, n, wd, wl, spot, d, lost = (x if x.isalpha() else int(x) for x in m.groups())
+        if wd > wl and lost > d and lost > wl:
+            w.fail("marched", f // 30, "a goal's party weighed a gain and lost more than it took",
+                   f"f={f} party of {n} to a {spot} spot: weighed worth {wd} loss {wl}, took {d} lost {lost}")
             return
 
 

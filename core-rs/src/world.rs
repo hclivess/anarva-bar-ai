@@ -292,13 +292,6 @@ pub struct World {
     /// their jammers alive. v1a52: one Castro, seen at 22:33 and never attacked, hid the shooters of 81 of our losses,
     /// 14,310 metal, 22:00-32:00 (the deep capture: killer dark, inside its 450 circle)
     pub jam_hid: BTreeMap<i32, (f32, i32)>,
-    /// each unit of theirs that killed ours: the metal of ours it killed (`own_destroyed`, the killer named by the engine)
-    /// and the frame it was first known. Kept while it lives, through being forgotten and seen again (only its death ends
-    /// it), so bounded by their units alive. Sim shot43, 2026-12-17: three Tremors (range 1470) standing at (4300,2800)
-    /// on radar from 26:44, each read as a Tremor by its weapon, killed 21 Pawns, 10 Stumpies, 9 Pincers and 9 Lugers of
-    /// ours 27:00-33:00 and none of them died: an armed unit was never a target of the attack, and the intercept weighs
-    /// only what goes for our buildings
-    pub took: BTreeMap<i32, (f32, i32)>,
     /// Our own fire on ours, by the shooter's kind: the metal of ours its shots and blasts hit, and the metal of ours they
     /// killed (owner, 2026-12-19: "you tend to wreck your own army with a tremor"). Read as an unseen foe until then: a
     /// hit by ours went to `unseen_hits` and a death by ours was charged to their nearest jammer. One entry a kind
@@ -1074,7 +1067,6 @@ impl World {
         self.flank.remove(&id);
         self.hit_reach.remove(&id);
         self.jam_hid.remove(&id);
-        self.took.remove(&id);
         self.fired_on.remove(&id);
         if let Some(e) = self.enemies.remove(&id) {
             self.enemy_gen += 1;
@@ -1162,13 +1154,6 @@ impl World {
                     h.1 = h.1.min(e.since);
                     charged = Some(e.id);
                 }
-            }
-            // charged to the killer the engine named, where we know it
-            if let Some(e) = self.enemies.get(&attacker).filter(|_| o.done) {
-                let lost = defs.get(o.def).map_or(0.0, |d| d.value(defs.e_per_m));
-                let t = self.took.entry(e.id).or_insert((0.0, e.since));
-                t.0 += lost;
-                t.1 = t.1.min(e.since);
             }
             if self.enemies.contains_key(&attacker) {
                 self.fired_on.insert(attacker, g.frame);

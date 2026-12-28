@@ -252,8 +252,6 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
 The posts already out are judged first, each on the members at it and what stands there (rs191: re-picked from the body
 each tick, a post came and went every tick). Each post ends, and says why:
 
-- While posts stand, the army is first weighed whole (`[ANV-WHOLE] f= <mode> n= body= dps= hp= ours= att= n_att=
-  here=`), then the posts are kept and the rest decides.
 - Sending a post and keeping it read one place for the raider (`raider_at`): where it is seen, else where it was last
   seen, carried on by its speed for the time unseen.
 - Unseen fire on ours is kept for the look's span plus the shooter's reload (`world.unseen_keep`): a slow-reloading
@@ -542,12 +540,10 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   not use attack move, thats very noob").
 - Logs: `[ANV-FORM] f= <mode> n= sent= why=new/tgt/form/go waiting= slowest=<s>s <name>#id@x,z d= was= wave=a/b wave_t=<s>s off_ground=[ out_of_reach=]` (army.rs:5358), then every tick,
   kept or changed (rs091): `[ANV-ARMY] f= <mode>[ kept] (x,z) n= spacing= ours= enemy= unseen= unknown_m= here= hit=
-  <prior_note> meet= att= n_att= gs_min=<s>@x,z(g= way= more= t_fight= t=) <why>` (army.rs:5059). `why`: attack `[com= search= case= taken= killed=
-  loss= home_lost= raiders= home= raid_t= army_m= keep= approach= t= seen= t_fight= reinf= razed= t_hold= field= hold= gs= guard= way= route=
-  ours= mob= base_t=dps/hp ws= other= walk=round|short] [via=(x,z)] second=` (`seen=` is the walk's seconds before one of their sight or radar discs is entered, from when their units count as coming: v1a34; `home_lost=` and `raiders=` are against the
-  body staying home, since v1a33), and when the target changes `[ANV-ATT] f= <mode> of <n>: <name>#id@(x,z) v= t= on_way=
-  round|short taken= killed= loss= home_lost= raiders= | ...` (the eight best targets weighed), intercept `[raider= seen= v= save= t= t_kill= w= come= keep= second=]`, raid `[v= worth= share= since=
-  t_c= loss= t=] second=`, defend `[front ...] [held ...] best_att=[...]`.
+  <prior_note> meet= <why>`. `why`: intercept `[raider= seen= v= save= t= t_kill= w= come= keep= second=]`, defend
+  `[front ...] [held ...]`. Until 2026-12-28 the body also had modes `attack` and `raid` (`att= n_att= gs_min=`,
+  `best_att=`, `[ANV-ATT]`, `[ANV-ATTB]`, `[ANV-WHOLE]`): older games' logs hold them. Attacks are goals only now:
+  *One goal for a party*, above.
 
 ## The micro: each member to a clear shot (`micro`, mod.rs:3596)
 

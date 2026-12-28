@@ -21,7 +21,7 @@ It reads the game's own `[ANV-*]` lines (real or in-memory: the same record) and
   conflict   two decisions that undo each other: a building of ours reclaimed by us (`[ANV-EAT]`) while the same kind
              is ordered or searched a site within WINDOW seconds either side; any lab of ours reclaimed
   scout      a scout sent again to where the last went with nothing more seen (`seen=` unchanged), REPEAT in a row
-  attack     an attack begun on a forecast of losing more than it kills (`[ANV-ATT] attack of N: ... killed<loss`),
+  attack     an attack begun on a forecast of losing more than it kills (a goal, `[ANV-RAIDB] ... worth<loss`; older games `[ANV-ATT] ... killed<loss`),
              REPEAT times or more
   flip       the army's stance going A -> B -> A over three looks, FLIPS times or more in one game minute
 
@@ -258,6 +258,7 @@ def _faults(path):
     eat = re.compile(r"\[ANV-EAT\] f=(\d+) (\w+) #(\d+)")
     scout = re.compile(r"\[ANV-SCOUT\] f=(\d+) send (\w+)#\d+ to \((-?\d+),(-?\d+)\).* seen=(-?[\d.]+)")
     att = re.compile(r"\[ANV-ATT\] f=(\d+) attack of (\d+): (\S+).*? killed=(-?[\d.]+) loss=(-?[\d.]+)")
+    goal = re.compile(r"\[ANV-RAIDB\] f=(\d+) party of (\d+) weighed worth=(-?[\d.]+) loss=(-?[\d.]+) spot=(\w+)")
     army = re.compile(r"\[ANV-ARMY\] f=(\d+) (\w+) \(")
     jam = re.compile(r"\[ANV-JAM\] f=(\d+) (\w+)#(-?\d+)@\S+ hid \w+ killed by unseen #-?\d+: hid=(-?[\d.]+)")
     kind = re.compile(r"(\w+)@-?\d+,-?\d+ v=")
@@ -456,6 +457,10 @@ def _faults(path):
             m = att.search(line)
             if m:
                 attacks.append((int(m[1]), int(m[2]), m[3], float(m[4]), float(m[5])))
+                continue
+            m = goal.search(line)
+            if m:
+                attacks.append((int(m[1]), int(m[2]), f"a {m[5]} spot", float(m[3]), float(m[4])))
                 continue
             m = jam.search(line)
             if m:

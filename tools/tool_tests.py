@@ -292,6 +292,29 @@ class Dud(unittest.TestCase):
         self.assertIn("dud", stop_gates.GATES)
 
 
+class Marched(unittest.TestCase):
+    """`marched` judges the goals' parties: the army body's strike, all it read before, is gone since 2026-12-28, and the
+    gate would have passed every game with nothing to read"""
+
+    @staticmethod
+    def told(worth, loss, took, lost):
+        """The gates that fire on one goal closed with these figures"""
+        class Fails(list):
+            def fail(self, *a):
+                self.append(a[0])
+        w = Fails()
+        stop_gates.marched(w, f"[ANV-RAIDB] f=9697 party of 5 weighed worth={worth} loss={loss} spot=known: "
+                              f"took={took} lost={lost}; all so far worth=1 took=2 loss=3 lost=4 @t0\n")
+        return list(w)
+
+    def test_a_goal_told_to_pay_that_lost_more_is_refused(self):
+        self.assertEqual(self.told(900, 100, 50, 800), ["marched"])
+
+    def test_a_goal_that_paid_or_lost_what_it_said_passes(self):
+        self.assertEqual(self.told(900, 100, 850, 800), [])
+        self.assertEqual(self.told(900, 100, 0, 90), [])
+
+
 class Doors(unittest.TestCase):
     """The questions many parts ask are counted at their one door, so the gates see them: `raid_home` had no count, and
     892,130 of them in 11 minutes stood behind a part told as 390 calls a minute (v1a80 replayed; owner, 2026-12-22:

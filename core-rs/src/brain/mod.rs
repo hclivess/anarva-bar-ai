@@ -817,7 +817,7 @@ pub struct Brain {
     /// the army tick's run cut short, its passes taken this tick and in the last (and the tick), and the runs cut
     pub army_run: Option<crate::brain::army::ArmyRun>,
     pub army_passes: (i64, i64, i32),
-    /// the attack targets the army has weighed (`army_share` counts them)
+    /// the work the army has weighed, in shares of its time a round (`ARMY_MS`; est/walk.rs adds it, `army_loop` reads it)
     pub army_looks: std::cell::Cell<i64>,
     /// our finished ground fighters (the commander among them) and armed buildings, (place, def) in id order: every
     /// spot's hold walked all we own for them (rs266 39:00 replayed: 766 `spot_held`s on one builder's pick, each over
@@ -8266,20 +8266,6 @@ impl Brain {
             };
             if fire > 0.0 && spent < all && worth > loss {
                 tell("worth");
-                send(&mut strike, &mut steps, &mut free, &mut began);
-                taken.extend(group.iter().map(|&(u, w, _)| (u, (*eid, g.frame + held(u, w)))));
-                continue;
-            }
-            // - nor held off a foe that guards the army's attack, closed on by the army's own: that fight was weighed by
-            //   the attack, which priced its guard in its loss against all it takes behind it (one decision, the army's).
-            //   Held off by the foe's own worth alone, 52 at a Shiva (worth 2,383, loss 2,889) were sent to its edge at
-            //   each look while ours made 549 metal a second to their 82, and the attack never landed (sim gl_1 f=59655,
-            //   35:00, no end)
-            let guards = self.army.mode == "attack"
-                && self.army.target.is_some_and(|t| e.pos.d2(&t) <= ed.range_ground)
-                && group.iter().all(|&(u, _, _)| self.commander(u) == "army");
-            if fire > 0.0 && spent < all && guards {
-                tell("guards");
                 send(&mut strike, &mut steps, &mut free, &mut began);
                 taken.extend(group.iter().map(|&(u, w, _)| (u, (*eid, g.frame + held(u, w)))));
                 continue;

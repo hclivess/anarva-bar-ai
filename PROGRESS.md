@@ -7,6 +7,42 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: the army body's own strike and raid are deleted; an attack is a goal, or it isn't made
+
+Owner, 2026-12-27: "you completely miss the concept of taking action all your behavior is probabilistic just like barb".
+
+**Why.** The body's strike wasn't an action: its party was whatever the body had left at that look, its value turned on each
+look (10 s), and it walked about 7% of its way. Metal lost/killed by it: v1a203 44,447/11,119, v1a204 39,303/4,574, v1a205
+1,320/0, v1a206 12,631/4,407 (nine orders). A goal names its party, keeps it and says what ends it (`raid_party`).
+
+**What.** The body's modes are defend, intercept, front and retreat. Gone: the attack's pricing, its book, the raid block, the
+pass that weighed the army whole, their logs (`[ANV-ATT]`, `[ANV-ATTB]`, `[ANV-WHOLE]`) and tests. About 1,820 lines out of
+`core-rs`, 90 in. The boast after a big win now follows a goal.
+
+**The gates that read the strike read the goals now** (they would have had nothing to read): `marched` fires on 18 of 78 goals
+in v1a203, 10 of 26 in v1a205, 6 of 35 in v1a206, so it will refuse; the decision gate's `attack` finds none begun below its
+own loss. Test `Marched` (the gate without the edit passes a losing goal).
+
+**Checked:** v1a206 replayed to 26:00 with and without: T1 48 and 48 goal lines, T3 54 and 64; the body on defend in 123 of
+123 and 133 of 135 looks. Not run: the full tests, `gate.py`, `perf_check`.
+
+**v1a206** (Legion v Cortex, Angel Crossing 4v4, BARb hard_aggressive, code af59e11): **lost at 42:00**.
+[Spectator's report](docs/spectator/v1a206.md).
+
+| to 10:00 | ours | theirs |
+|---|---|---|
+| constructors made/dead/alive | 43/13/30 | 22/0/22 |
+| fighters' metal made/lost/alive | 11,441/3,961/7,480 | 12,845/1,418/11,427 |
+
+- Groups across our line: 3 small, 33% killed; 4 of 150 metal and more, 5% killed.
+- Metal lost/killed by errand: posts 33,809/13,740; hunts 28,256/15,853; strike 12,631/4,407; goals 3,765/2,655, then
+  8,543/1,256 after a goal ended.
+- Largest faults (spectator): hunts and posts in small lots; T1's army of 14,000-19,000 metal in the far east while T0's and
+  T3's bases fell, 34,150/3,323; T3's last base 24,604/5,344; T1 beaten alone 24,995/5,300; constructors 23,750.
+- The call home was silent when T3's base fell: `home_calls` counts every fighter that *could* walk there in time as at hand,
+  also one marching elsewhere (read in the code). Next fix.
+- 2,993 frames over 33 ms, 479 s; the worst 839 ms, `walls`.
+
 ## 2026-12-28: a goal can be a factory or a Commander, and is called off when a base needs its fighters
 
 **What the last two 4v4s showed** (Angel Crossing, v BARb hard_aggressive; reports in `docs/spectator/`):

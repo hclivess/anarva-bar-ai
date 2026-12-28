@@ -431,7 +431,7 @@ def report(game_dir, db_path, maps_json):
     if not checks:
         print("  no [ANV-CHECK] lines: the AI build predates the self-assessment")
         return
-    print("  min  metal        energy       army  enemy  top1v1  ratio  moving  atk/raid/def/none  killed lost  idleB  idleF")
+    print("  min  metal        energy       army  enemy  top1v1  ratio  moving  goal/none  killed lost  idleB  idleF")
     flags = {"metal waste": [], "metal stall": [], "energy waste": [], "energy stall": [], "army idle while stronger": [],
              "army did not move": [], "below top players' army": [], "builders idle while wasting": [], "factory idle": [],
              "micro: more units idle with a target in reach than firing": [],
@@ -475,12 +475,13 @@ def report(game_dir, db_path, maps_json):
         army = int(c.get("army", 0))
         mv = c.get("moving", "0/0").split("/")
         moving = frac(mv[0], mv[1])
-        atk, raid = int(c.get("attack", 0)), int(c.get("raid", 0))
+        # the fighters out on a goal (`goal=`); games before 2026-12-28 counted the army body's own strikes and raids instead
+        out = int(c.get("goal", 0)) + int(c.get("attack", 0)) + int(c.get("raid", 0))
         ib = c.get("idleBuilders", "0/0").split("/")
         ifac = c.get("idleFactories", "0/0").split("/")
         print(f"  {minute:3d}  {c.get('metal', '?')[:11]:11s}  {c.get('energy', '?')[:11]:11s}  {army:5d}  "
               f"{(enemy_true if enemy_true is not None else -1):5d}  {(int(top[0]) if top else -1):6d}  {c.get('ratio', '?'):>5s}  "
-              f"{c.get('moving', '?'):>6s}  {atk}/{raid}/{c.get('defend', 0)}/{c.get('none', 0):>4}  "
+              f"{c.get('moving', '?'):>6s}  {out:>4}/{c.get('none', 0):>4}  "
               f"{c.get('killed', 0):>6s} {c.get('lost', 0):>4s}  {c.get('idleBuilders', '?'):>5s}  {c.get('idleFactories', '?'):>5s}")
         if c.get("metal", "").startswith("WASTE"): flags["metal waste"].append(minute)
         if c.get("metal", "").startswith("STALL"): flags["metal stall"].append(minute)
@@ -490,7 +491,7 @@ def report(game_dir, db_path, maps_json):
             ratio = float(c.get("ratio", 0))
         except ValueError:
             ratio = 0.0
-        if army > 0 and enemy_true is not None and army > enemy_true and atk + raid == 0:
+        if army > 0 and enemy_true is not None and army > enemy_true and out == 0:
             flags["army idle while stronger"].append(minute)
         if int(mv[1] or 0) > 0 and int(mv[0] or 0) == 0:  # not one army unit moved a second's worth all minute
             flags["army did not move"].append(minute)

@@ -2,7 +2,7 @@
 //!
 //! The decisions are the plan's (`army.rs`); here they are only put into words and heard by whom `Brain::chat` says.
 //! They are a player's words, short and with no figures: what a fight was forecast to trade and what it did trade stand in
-//! the log (`[ANV-ATTB]`, `[ANV-BOMB]`, `[ANV-SENT]`). Owner, 2026-12-24, of "I expect to kill about 156 metal and lose
+//! the log (`[ANV-RAIDB]`, `[ANV-BOMB]`, `[ANV-SENT]`). Owner, 2026-12-24, of "I expect to kill about 156 metal and lose
 //! 191": "what are those comments? how much metal was traded? you are a fucking nerd, fix it".
 //! Nothing here runs on a timer: a remark is made where its event happens, and what is kept is bounded (`Remarks`).
 use crate::game::Vec3;
@@ -119,7 +119,7 @@ impl Remarks {
         })
     }
 
-    /// An attack closed: `did` killed for `dead` lost, where `worth` for `loss` was expected. A word only on a dunk: more
+    /// A goal closed: `did` killed for `dead` lost, where `worth` for `loss` was expected. A word only on a dunk: more
     /// killed than forecast and than lost, by no less than our own commander's worth (`com_value`, what counts as big in
     /// `killed`), and more left to us than by any told of before. One that went as planned or badly is closed in the log
     /// alone. The words are of the kind 1v1 winners say mid-game (`tools/chat_study.py winners`, 110 demos: "c00ked",
@@ -184,14 +184,6 @@ pub fn place(p: Vec3, map: (f32, f32)) -> String {
     }
 }
 
-/// Our attack as it goes: at what and where. `target` None: nothing known by kind there
-pub fn attack(target: Option<&str>, place: &str) -> String {
-    match target {
-        Some(t) => format!("attacking their {t}, {place}"),
-        None => format!("attacking {place}"),
-    }
-}
-
 /// A raid of ours as it goes: with whom and where to
 pub fn raid(units: &str, place: &str) -> String {
     format!("raiding {place} with {units}")
@@ -237,8 +229,6 @@ mod tests {
         let at = place(Vec3::new(2007.0, 0.0, 45.0), map);
         let mut r = Remarks::default();
         let lines = [
-            attack(Some("Construction Bot"), &at),
-            attack(None, &at),
             raid(&units(["Pawn", "Pawn", "Tick"]), &at),
             bombers("Radar Tower", &at),
             help(&units(["Grunt"; 4]), "mex", &at),
@@ -321,8 +311,6 @@ mod tests {
         assert_eq!(units(["Pawn", "Tick", "Pawn"]), "2 Pawns and a Tick");
         assert_eq!(units(["Incisor"]), "an Incisor");
         assert_eq!(units(["Pawn", "Tick", "Mace"]), "a mixed group");
-        assert_eq!(attack(Some("Bot Lab"), "top left"), "attacking their Bot Lab, top left");
-        assert_eq!(attack(None, "middle"), "attacking middle");
         assert_eq!(raid("2 Pawns", "bottom"), "raiding bottom with 2 Pawns");
         assert_eq!(bombers("Radar Tower", "right side"), "bombing their Radar Tower, right side");
         assert_eq!(help("3 Grunts", "mex", "top"), "help top! 3 Grunts on my mex");
