@@ -7,6 +7,26 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: one attack by all four armies is no longer refused for the time it takes
+
+Owner: "So we don't have any complex offensive plans, just defensive and expensive." / "how many offensive plans do you have
+in the arsenal?" (two: the ground goal and the bombing run; none from two sides, no feint, no landing, no siege).
+
+- **Cause:** a goal was charged what its members would have earned meanwhile, by unit and second. 272 of v1a209's 282 priced
+  goals that sent nobody gained more than they lost. The targets were known.
+- **Now:** that charge is deleted, with the bounds built on it. A goal pays for what every front of the side loses without the
+  fighters taken from it. Allies tell their front and who holds it (`Anv_allyFronts`); before, an ally's front was emptied
+  uncharged. The call home weighs the lent allies too, and doesn't count them as holding the base they leave.
+- **v1a209 replayed** (the recorded world, so no answer of the enemy; its tape has no allied fronts, so these cost nothing
+  there): T0 to 30:00: at 29:00 155 fighters, 135 of them allies', strength 42,846 against 31,380, where nobody went; parties
+  of 13 or more 4 instead of 1. T1 to 37:00: 6 instead of 2, kept home 6 times instead of 1.
+- **Test:** `a_goal_takes_from_the_front_its_units_hold` fails with the old charge put back; its opposite case: a party whose
+  fronts lose more than the goal gains stays. `a_lent_ally_holds_no_base`; the fronts told read back as told.
+- **Not checked:** a real game, the full Rust tests, `gate.py`, `perf_check`. A replay took 4:03 instead of 2:47 to 4:04 with
+  a game running beside it, so its cost isn't known: read `[ANV-TIME]` of the next game (the bound was there for cost, g8v8a).
+- **v1a210 so far** (Armada against Cortex, Angel Crossing, the energy fix, still running): energy thrown away by 5:00 17,498
+  (v1a209 40,918; theirs 4,053), army at 5:00 2,516 against 2,610, at 30:00 77,786 against 21,586. 38 goals sent, 18 of one unit.
+
 ## 2026-12-28: v1a209 LOST at 53:46 (Legion x4 v Cortex x4, Angel Crossing 4v4, code 2384de3)
 
 Full report: [docs/spectator/v1a209.md](docs/spectator/v1a209.md). BARb hard_aggressive, `e2e` 10 of 10.

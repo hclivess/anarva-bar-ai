@@ -764,10 +764,11 @@ there beats them, or when they are dead. As many go as make the most of it, from
 wrong and are read from this game's record now:
 - `book_of`: raids at buildings we saw took 62% of the worth they were sent for, raids at guessed spots 2% (v1a190, 193,
   196-199); one book priced both, so what we saw read worthless. Each has its own.
-- `away_rate`: a member's time away costs what our fighters really earned a second (`fought_record`), no longer its share of
-  the body's present aim, which is seldom carried out.
-A goal is told the moment it is sent (`tell_calls`), and a unit one goal calls is counted by no other (`called_to_goals`;
-v1a202 f=17287: three teams sent the same units to three goals in one frame).
+- What a goal's party is charged for being away (`fronts_lost`, logged `held=`): what each front of the side loses without
+  the fighters taken from it, our own front and each ally's (`Anv_allyFronts`: what is at stake, what comes, the towers, and
+  who holds it). Nothing else: until v1a210 each member was also charged what our fighters earned a second (`away_rate`,
+  deleted), which refused 272 of the 282 priced goals of v1a209 that gained more than they lost. A party may be every free
+  fighter of the side, and `home_calls` weighs the whole party, the allies lent too, against each base that falls
 
 Raiding members count as away for the body's posts (`leave`, `away`). Before (guessed spots): `present` = the share of
 their spots they hold sent 46 of 48 vs104 parties to ground with nothing on it.

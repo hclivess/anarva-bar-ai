@@ -40,6 +40,8 @@ thread_local! {
     static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// where each team's fighters stand, as last told: (ally, team, frame, kind/x/z/count of each clump in a row)
     static FIGHTERS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// each team's front and who holds it, as last told: (ally, team, frame, `front_row`)
+    static FRONTS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// each team's fighters its allies may call to a hunt, as last told: (ally, team, frame, rows of `FREE_ROW`)
     static FREE: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// the allied fighters each team's hunts call, as last told: (ally, team, frame, rows of `CALL_ROW`)
@@ -602,6 +604,40 @@ pub fn calls_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
     CALLS.with(|r| told_rows(r, ally, team, frame))
 }
 
+/// A team's front as it last weighed it (`Army::front`: at stake, what comes, the towers' damage and health), and the units
+/// that hold it (id, kind)
+pub type Front = ((f32, f32, f32, f32), Vec<(i32, i32)>);
+
+/// A front as numbers: how many hold it, the four of it, then each one's id and kind
+fn front_row(f: &Front) -> Vec<f64> {
+    let head = [f.1.len() as f64, f.0 .0 as f64, f.0 .1 as f64, f.0 .2 as f64, f.0 .3 as f64];
+    head.into_iter().chain(f.1.iter().flat_map(|u| [u.0 as f64, u.1 as f64])).collect()
+}
+
+/// The fronts told one after another (`front_row`)
+fn front_rows(mut told: &[f64]) -> Vec<Front> {
+    let mut out = Vec::new();
+    while let [n, stake, comes, dps, hp, rest @ ..] = told {
+        let (held, next) = rest.split_at((2 * *n as usize).min(rest.len()));
+        let units = held.as_chunks::<2>().0.iter().map(|u| (u[0] as i32, u[1] as i32)).collect();
+        out.push(((*stake as f32, *comes as f32, *dps as f32, *hp as f32), units));
+        told = next;
+    }
+    out
+}
+
+/// The fronts `team`'s allies hold (`Anv_allyFronts`)
+pub fn fronts_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+    FRONTS.with(|r| told_rows(r, ally, team, frame))
+}
+
+/// The fronts our allies hold: what a goal of ours that lends their fighters is charged for (`Brain::raid_party`)
+pub fn fronts_of_allies(g: &Game) -> Vec<Front> {
+    let _reader = crate::cause::Reader::new();
+    let (ally, team, frame) = (g.ally, g.team, g.frame);
+    front_rows(&crate::tape::shared(g.id, &format!("Anv_allyFronts {ally}"), || fronts_told(ally, team, frame)))
+}
+
 /// Where the fighters of `team`'s allies are ordered (`Anv_allyAims`)
 pub fn aims_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
     AIMS.with(|r| told_rows(r, ally, team, frame))
@@ -881,6 +917,8 @@ pub fn forget() {
     SENT_SCOUTS.with(|r| r.borrow_mut().clear());
     FIGHTERS.with(|r| r.borrow_mut().clear());
     FREE.with(|r| r.borrow_mut().clear());
+    AIMS.with(|r| r.borrow_mut().clear());
+    FRONTS.with(|r| r.borrow_mut().clear());
     CALLS.with(|r| r.borrow_mut().clear());
     SCOUTS.with(|r| r.borrow_mut().clear());
     LABS.with(|l| l.borrow_mut().clear());
@@ -1540,6 +1578,8 @@ impl Brain {
         let aims = a.members.iter().filter_map(|u| self.world.own.get(u).zip(self.bound_for(*u)));
         let aims = aims.flat_map(|(o, to)| [o.def as f64, o.pos.x as f64, o.pos.z as f64, to.x as f64, to.z as f64]);
         AIMS.with(|r| tell_rows(r, ally, team, frame, aims.collect()));
+        // and our front with who holds it: what an ally's goal that would lend them is charged (`front_without`)
+        FRONTS.with(|r| tell_rows(r, ally, team, frame, front_row(&(a.front.get(), self.front_body()))));
     }
 
     /// Tells our calls (`tell_calls`), and reads whom our allies call of ours.
@@ -1848,6 +1888,10 @@ mod team_tests {
     /// still call the one posted against the group it answers (`answers_to`)
     #[test]
     fn the_line_counts_only_on_free_allies() {
+        // the fronts of two allies told one after another read back as told, one that nobody holds too
+        let two: Vec<Front> = vec![((9.0, 3.0, 0.0, 0.0), vec![(7, 1), (8, 2)]), ((5.0, 1.0, 2.0, 4.0), Vec::new())];
+        assert_eq!(front_rows(&two.iter().flat_map(front_row).collect::<Vec<_>>()), two);
+        assert!(front_rows(&[]).is_empty());
         assert!(comes_free(bound_to(None, None)));
         assert!(!comes_free(bound_to(None, Some(0))) && !comes_free(bound_to(None, Some(7))));
         assert!(!comes_free(bound_to(Some(7), None)) && bound_to(Some(7), Some(9)) == 7);
