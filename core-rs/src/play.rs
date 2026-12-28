@@ -6301,7 +6301,7 @@ impl Play {
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
             }
             // each of those raids on its own
-            "shared" if key.starts_with("Anv_allyRaidsEach ") => {
+            "shared" if key.starts_with("Anv_allyParties ") => {
                 let v = crate::brain::team::raids_each(self.ally.get(t).copied().unwrap_or(-1));
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
             }

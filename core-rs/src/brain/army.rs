@@ -326,8 +326,9 @@ pub struct Army {
     /// gone at the end), loss forecast, loss in truth (the members dead at the end). The next party's forecast is
     /// weighed by them (`raid_party`). Of all our side's teams (`team::raids_ended`), read once a world read
     pub raid_book: [f32; 4],
-    /// the same party by party, the last `HUNT_BOOK`: worth and what it took, loss and what it lost, 1 when sent on a guess
-    pub raid_each: Vec<[f32; 5]>,
+    /// the same party by party, the last `HUNT_BOOK`: worth and what it took, loss and what it lost, 1 when sent on a guess, and
+    /// what the party itself was worth
+    pub raid_each: Vec<[f32; 6]>,
     /// the worth our own team's parties were weighed at, of `raid_book[0]`: what our labs bought for raids is known of our
     /// own team alone, and is set against this (`our_raid_takes`)
     pub raid_sent_worth: f32,
@@ -5630,7 +5631,7 @@ impl Brain {
         // told to the whole side, and into our own copy at once: the next party is weighed in this same look
         let did = [worth, took, loss, dead];
         super::team::raid_ended(g.ally, did);
-        let each = [worth, took, loss, dead, if self.army.raid_guess.is_some() { 1.0 } else { 0.0 }];
+        let each = [worth, took, loss, dead, if self.army.raid_guess.is_some() { 1.0 } else { 0.0 }, sent.iter().map(|m| m.1).sum()];
         super::team::raid_each(g.ally, each);
         self.army.raid_each.push(each);
         let held = self.army.raid_prey.is_some();
@@ -6332,13 +6333,13 @@ impl Brain {
                 }
                 break;
             }
-            // the most any party makes of the field a second: its worth by the book over the quickest trip there and the
+            // the most any party makes of the field a second: its worth as forecast over the quickest trip there and the
             // time all of them take to raze it (`bound`; fewer and slower ones take longer). One at no more than nothing, or than the best found, is passed unweighed: 184 of 512 won with all and
             // went through 7 weighs each, every one coming out under nothing, 44 ms of a 53 ms search (g8v8b t0 replayed, 22:00)
-            // what parties like this one did, by what they were sent for (`like_book`)
-            let book = |gain: f32| like_book(&self.army.raid_each, id < 0, gain);
+            // what parties like this one did, by what they were sent for and their own worth (`party_does`)
+            let takes = |gain: f32, party: f32| party_does(&self.army.raid_each, (0, 1), Some(id < 0), gain, gain, party);
             let gain = worth + fell;
-            let worth_up = guess_worth(raid_worth(gain, &book(gain)).max(gain), gain, &at, id, &found);
+            let worth_up = guess_worth(gain, gain, &at, id, &found);
             let t_least = (gain / bound.max(f32::EPSILON)).max(1.0 / FPS);
             if worth_up / t_least <= floor {
                 dear += 1;
@@ -6414,7 +6415,7 @@ impl Brain {
                 let fell = felled(&them, md);
                 if is_largest(id) && k == cands.len() && n == rest.len() {
                     let gain = worth + fell;
-                    let worth = guess_worth(raid_worth(gain, &book(gain)), gain, &at, id, &found);
+                    let worth = guess_worth(takes(gain, cands.iter().map(|p| p.4).sum()), gain, &at, id, &found);
                     *siege.borrow_mut() = Some(Siege { id, at, worth, them: them.clone(), us: us.clone() });
                 }
                 (t, self.force_of(&us, &them).strength(), self.force_of(&them, &us).strength(), hit, path, fell, them)
@@ -6467,9 +6468,8 @@ impl Brain {
                 // Turret by their start on `loss=122` and `loss=98` and lost (v1a32 f=8077-12247; 2,438 metal lost for
                 // 238 by 9:00)
                 // - and one only guessed held by what the side's raids found at that very spot (`guess_worth`)
-                let book = book(gain);
-                let worth_b = guess_worth(raid_worth(gain, &book), gain, &at, id, &found);
-                let loss_b = (loss * (book[3] + loss) / (book[2] + loss).max(f32::EPSILON)).min(party_m.max(loss));
+                let worth_b = guess_worth(takes(gain, party_m), gain, &at, id, &found);
+                let loss_b = party_does(&self.army.raid_each, (2, 3), None, loss, gain, party_m).min(party_m.max(loss));
                 // and what every front they leave loses without them, as a hunt is charged (v1a205 10:17: 25 fighters bound to
                 // a far goal for 379 s while two bases fell). What they would have earned meanwhile was charged as well
                 // until v1a210, by our fighters' record a second: it grew with each unit and second, so 272 of v1a209's
@@ -12311,19 +12311,31 @@ fn raid_worth(worth: f32, book: &[f32; 4]) -> f32 {
     worth * (book[1] + worth) / (book[0] + worth).max(f32::EPSILON)
 }
 
-/// What the side's ended parties (`Army::raid_each`) tell of one sent for `worth`, as `raid_worth` reads a book: each counts by
-/// its likeness in what it was sent for, the smaller over the larger. What they took is read from those sent at the same: a
-/// spot on a `guess`, or a building seen (v1a190, 193, 196 to 199: seen ones took 7,873 of 12,738, guesses 1,269 of 59,403);
-/// the losses are of both. One sum for all sizes priced an army by single units: over v1a200 to v1a212 parties sent for 8,000
-/// and more took 142,682 and lost 123,079, all the smaller ones together took 44,415 and lost 75,379
-fn like_book(each: &[[f32; 5]], guess: bool, worth: f32) -> [f32; 4] {
-    let mut b = [0.0; 4];
-    for e in each {
-        let w = e[0].min(worth).max(f32::EPSILON) / e[0].max(worth).max(f32::EPSILON);
-        let same = if (e[4] > 0.0) == guess { w } else { 0.0 };
-        [same, same, w, w].iter().enumerate().for_each(|(i, w)| b[i] += w * e[i]);
+/// What a party sent for `worth`, itself worth `party`, does of what it is told, by the side's ended parties
+/// (`Army::raid_each`, numbers `told` and `did` of each): `forecast` is one more outcome beside theirs, so with none ended
+/// it stands. Read in three steps, each the start of the next: all of them, by their likeness in what they were sent for,
+/// and by that and their own worth. What they took is read from those sent at the same: a spot on a `guess`, or a building
+/// seen (v1a190, 193, 196 to 199: seen ones took 7,873 of 12,738, guesses 1,269 of 59,403); the losses are of both.
+/// By the target alone each more unit changed nothing in what a party was told to take: over v1a205 to v1a214 single units
+/// took 0.05 of it, parties of 10 to 29 0.10, those of 30 and more 0.28, and 421 of the 430 had fewer than 30. By target and
+/// size at once, with nothing before it, few were like the next and its own forecast won: the 15 games of v1a200 to v1a214
+/// read in order missed by 1,383k where the target alone missed by 1,013k; in the three steps by 564k, nearer in 13 of 15
+fn party_does(each: &[[f32; 6]], (told, did): (usize, usize), guess: Option<bool>, forecast: f32, worth: f32, party: f32) -> f32 {
+    if forecast <= 0.0 {
+        return forecast;
     }
-    b
+    let like = |a: f32, b: f32| a.min(b).max(f32::EPSILON) / a.max(b).max(f32::EPSILON);
+    let step = |start: f32, by: &dyn Fn(&[f32; 6]) -> f32| {
+        let (mut t, mut d) = (forecast, start);
+        for e in each.iter().filter(|e| guess.is_none_or(|g| (e[4] > 0.0) == g)) {
+            let w = by(e);
+            (t, d) = (t + w * e[told], d + w * e[did]);
+        }
+        forecast * d / t
+    };
+    let all = step(forecast, &|_| 1.0);
+    let target = step(all, &|e| like(e[0], worth));
+    step(target, &|e| like(e[0], worth) * like(e[5], party))
 }
 
 /// What a raid at `at`, forecast to take `worth` and priced `priced` by the side's book, is worth once what the side's raids
@@ -12882,15 +12894,26 @@ mod hunt_tests {
     /// guesses that found nothing (v1a198) leave a building seen its worth
     #[test]
     fn a_party_is_priced_by_parties_of_its_size() {
-        let sent = |worth: f32, took: f32, guess: f32| [[worth, took, 50.0, 400.0, guess]; 8];
-        let priced = |each: &[[f32; 5]], worth: f32| raid_worth(worth, &like_book(each, false, worth)) / worth;
+        let sent = |worth: f32, took: f32, guess: f32| [[worth, took, 50.0, 400.0, guess, worth]; 8];
+        let takes = |each: &[[f32; 6]], guess: bool, worth: f32| party_does(each, (0, 1), Some(guess), worth, worth, worth) / worth;
         let small = sent(400.0, 0.0, 0.0);
-        assert!(priced(&small, 400.0) < 0.15 && priced(&small, 12_000.0) > 0.95);
-        assert!(priced(&sent(12_000.0, 0.0, 0.0), 12_000.0) < 0.15);
-        assert_eq!(priced(&sent(400.0, 0.0, 1.0), 400.0), 1.0);
-        assert!(raid_worth(400.0, &like_book(&sent(400.0, 0.0, 1.0), true, 400.0)) < 60.0);
-        let b = like_book(&small, false, 12_000.0);
-        assert!(b[3] < 120.0, "what small ones lost is little beside an army: {}", b[3]);
+        assert!(takes(&small, false, 400.0) < 0.05);
+        assert!(takes(&small, false, 12_000.0) > 5.0 * takes(&small, false, 400.0));
+        assert!(takes(&sent(12_000.0, 0.0, 0.0), false, 12_000.0) < 0.05);
+        // a guess says nothing of a building seen
+        assert_eq!(takes(&sent(400.0, 0.0, 1.0), false, 400.0), 1.0);
+        assert!(takes(&sent(400.0, 0.0, 1.0), true, 400.0) < 0.05);
+    }
+    /// v1a205 to v1a214: one Goblin sent at a base took nothing, thirty tanks sent at the same took a third of it. The more
+    /// that go, the more a party is told to take there; and with no party ended each size stands at its forecast
+    #[test]
+    fn a_party_is_priced_by_parties_as_strong_as_it() {
+        let base = 9000.0;
+        let ended: Vec<[f32; 6]> = (0..12).map(|_| [base, 0.0, 50.0, 60.0, 0.0, 60.0]).chain((0..2).map(|_| [base, 3000.0, 900.0, 900.0, 0.0, 9000.0])).collect();
+        let told = |each: &[[f32; 6]], party: f32| party_does(each, (0, 1), Some(false), base, base, party);
+        assert!(told(&ended, 9000.0) > 3.0 * told(&ended, 60.0), "{} {}", told(&ended, 9000.0), told(&ended, 60.0));
+        assert!(told(&ended, 9000.0) > told(&ended, 2000.0));
+        assert_eq!((told(&[], 60.0), told(&[], 9000.0)), (base, base));
     }
     /// v1a158: 51 of 55 raids went to a guessed spot on our own half, most where one had just found nothing. A spot a raid of
     /// the side found empty is worth less to the next; one found held is not, nor is another spot, nor the same spot once

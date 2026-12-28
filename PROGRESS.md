@@ -7,6 +7,35 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: an attack is priced by attacks as strong as it (installed for v1a215)
+
+Owner, 2026-12-28: "fix the attack too, then play v1a215".
+
+- **Fault** (`tools/attacks.py`, nine games from v1a205 to v1a214, 430 parties): of what they were sent for, single units took
+  0.05, parties of 2 to 9 0.03-0.07, of 10 to 29 0.10, of 30 and more 0.28. The record weighed a party by what it was sent for
+  and not by its own size, so one more unit changed nothing in what it was told to take. 421 of the 430 had fewer than 30.
+- **Fix:** `party_does` replaces `like_book`: all ended parties, then those sent at the like, then those as strong as it too.
+- **Tested on the record before a game** (`tools/party_backtest.py`, v1a200 to v1a214 in order): the misses fall from 1,013k to
+  564k, nearer in 13 of 15 games; for losses 414k to 387k.
+- **Disproved on the way:** likeness in target and size at once, with nothing before it: 1,383k, worse than before.
+- **Replayed** with both rules fed the parties v1a210 and v1a214 really sent: v1a210 T3 to 36:00 202 parties to 161, under 10 units
+  30 to 10, mean 60 to 69; v1a214 T3 to 28:00 41 to 8, mean 4 to 7; T1 9 to 3. Behind, it keeps small groups home; parties of 10
+  and more get no more frequent. (Replayed without that history the count rose: the tapes don't hold a party's own worth.)
+- Not solved by it: parties called home for a base of ours, helpers counted that don't come ("those bound there win").
+
+## 2026-12-28: the labs rank fighters upside down, and call metal free that isn't (found; not fixed)
+
+- **Shown** (`tools/unit_close.py`, v1a209, v1a210 and v1a214 from 18:00): told worth over cost 1.96 for basic kinds, 1.74 for
+  advanced, 0.82 for the gantry's; killed per metal lost 0.19, 0.61, 1.09. Counting buildings and constructors, v1a210 and v1a209
+  from 15:00: 0.25-0.29 for each metal of basic fighters made, 0.65-0.75 of advanced.
+- **Shown:** `Eco::left_m` is the forecast's store at the horizon's end, which holds the income of minutes no job is planned for.
+  With the store under a tenth full the labs read 52-67% of their fighters' metal as free.
+- **Tried and left out** (`runs/kept/free_metal/`): free is the least the store holds while the plan runs. Truer, but in v1a210
+  replayed basic metal didn't fall (T0 20:00-30:00: 2,408 to 6,148) and a Titan went from +0.22 to -0.47 a metal. What a unit is
+  worth once we are ahead has to come first.
+- **Disproved:** that losses to killers never seen go unbooked (`did_parts` spreads them); that basic picks were made below their
+  cost (`v` in `[ANV-FAC]` is already over the cost).
+
 ## 2026-12-28: v1a214, Cortex x4 v Legion x4, Angel Crossing (281db57): LOST at 38:02; squads of two
 
 Game 3 of the ten: 0 won, 3 lost. Income ahead at 10:00 (89 v 67) and 15:00 (134 v 104), army behind (6,569 v 8,320, then 7,671

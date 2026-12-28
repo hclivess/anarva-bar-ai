@@ -33,7 +33,7 @@ crate::books! {
     /// what each side's own raids were weighed at and what they did (`raid_ended`): ally, the sums of all its teams
     static SENT_RAIDS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// each party that ended, by side (`raid_each`)
-    static EACH_RAID: std::cell::RefCell<Vec<(i32, [f32; 5])>> = const { std::cell::RefCell::new(Vec::new()) };
+    static EACH_RAID: std::cell::RefCell<Vec<(i32, [f32; 6])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what the raids sent at a spot only guessed held found there, for each side: `RaidSpots`, one row a metal spot
     static GUESSED: std::cell::RefCell<Vec<(i32, RaidSpots)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// and its scouts' looks the same way (`scout_ended`)
@@ -445,8 +445,8 @@ pub fn raid_ended(ally: i32, did: [f32; 4]) {
     add_up(&SENT_RAIDS, ally, did);
 }
 
-/// The same party on its own, for the next to be priced by those of its size (`army::like_book`): the last `HUNT_BOOK` are kept
-pub fn raid_each(ally: i32, did: [f32; 5]) {
+/// The same party on its own, for the next to be priced by those of its size (`army::party_does`): the last `HUNT_BOOK` are kept
+pub fn raid_each(ally: i32, did: [f32; 6]) {
     EACH_RAID.with(|r| {
         let mut r = r.borrow_mut();
         r.push((ally, did));
@@ -457,7 +457,7 @@ pub fn raid_each(ally: i32, did: [f32; 5]) {
     });
 }
 
-/// The side's ended parties one by one, five numbers each (`raid_each`)
+/// The side's ended parties one by one, six numbers each (`raid_each`)
 pub fn raids_each(ally: i32) -> Vec<f64> {
     EACH_RAID.with(|r| r.borrow().iter().filter(|x| x.0 == ally).flat_map(|x| x.1.map(f64::from)).collect())
 }
@@ -1509,9 +1509,9 @@ impl Brain {
         // and each party on its own, so an army is priced by armies and not by the single units sent before it
         let each = {
             let _reader = crate::cause::Reader::new();
-            crate::tape::shared(g.id, &format!("Anv_allyRaidsEach {ally}"), || raids_each(ally))
+            crate::tape::shared(g.id, &format!("Anv_allyParties {ally}"), || raids_each(ally))
         };
-        self.army.raid_each = each.chunks_exact(5).map(|e| std::array::from_fn(|i| e[i] as f32)).collect();
+        self.army.raid_each = each.chunks_exact(6).map(|e| std::array::from_fn(|i| e[i] as f32)).collect();
         // and what our scouts' looks did: each team learned alone how long a scout lives there, so each sent its first as
         // one that can't die. In nine 4v4s (v1a148 to v1a156) 123 scouts went by 8:00 and 108 were dead within two
         // minutes, 6,425 of the 14,796 metal lost in fighters

@@ -897,3 +897,7 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 ## trades.py, tiers.py
 
 `python -P -X utf8 tools/trades.py <run> ...`: by kind and side, the fighters' metal lost and killed (last hits) and the share of it a longer gun took. `python -P -X utf8 tools/tiers.py <run> ...`: by five minutes, the metal of new fighters, the advanced share and the mean reach, ours v theirs.
+
+## attacks.py, party_backtest.py, unit_close.py
+
+`python -I -X utf8 tools/attacks.py <infolog> ...`: what the attack parties took of what they were sent for, by their size. `python -X utf8 tools/party_backtest.py`: how near each way of reading the ended parties comes to what the next one took. `python -P -X utf8 tools/unit_close.py <run> ... [--from MIN] [--to MIN]`: what the labs told each kind of fighter was worth, and by which part, beside what it killed per metal lost.

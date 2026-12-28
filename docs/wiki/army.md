@@ -233,7 +233,7 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
   can't win takes hunters (`called_off`) from hunts told to gain less than it saves, the least given up for their metal
   first; the first taken costs the hunt's whole gain (`Army::hunt_gain`), and that hunt ends for all its hunters (v1a149
   f=58657: a save of 8,078 refused with 2 weighed, a hunt gaining 235 went on).
-- **A goal's price follows parties of its size** (`like_book`): what the side's ended parties took and lost of what they were told,
+- **A goal's price follows parties of its size** (`party_does`: by all parties, then those sent at the like, then those as strong as it too): what the side's ended parties took and lost of what they were told,
   each by its likeness in worth, those sent on a guess apart. The front they leave is charged for what can still come at it: who
   of theirs is in the goal's fight can't (`tied_part`).
 - **The largest target we can't take yet is the labs' order** (`Army::siege`): a unit is worth how much nearer it brings that
