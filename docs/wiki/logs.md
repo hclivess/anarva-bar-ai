@@ -193,6 +193,7 @@ flowchart LR
 | `[ANV-GO]` | econ.rs (`issue_job_as`) | every job given: `u= <kind>@x,z v= [held]`. Read by `tools/decision_gate.py` (`decide`: a decision carried out and no job given for it) |
 | `[ANV-UNFINISHED]` | game.rs (`count_open`) | a 4th build order to one unit inside a game minute with none of its buildings finished meanwhile: `u= 4 builds ordered in N frames, none finished: <def>@x,z:f<frame> > ...`. A hard gate: it ends the game (`tools/stop_gates.py` unfinished) |
 | `[HARNESS] idle` | zz_ai_test_harness.lua (`watchIdle`), examples/play.rs | a unit that can work with nothing to do for 2 s, once a spell: `f= team= u= <def>@x,z since=<frame>`. Never a lab being reclaimed. A hard gate on ours: it ends the game (`tools/stop_gates.py` idle) |
+| `[HARNESS] spent f= team= ms= ai=` / `ms= part=` | once a game minute: what the engine's thread spent, by its own timers, on each AI (BARb's too) and on the 12 largest other parts. Ours think on their own threads: here is only the time the game stood for them, their thinking is `[ANV-TIME] total=`. Timers hold others inside them, so they are no sum |
 | `[ANV-FOES]` | army.rs:5539 | each minute: `n= [name#id@x,z:seen L R ...]`, every enemy fighter we keep, with its last sighting and whether it is in sight (L) or on radar (R) | [army.md](army.md) |
 
 The army's `[ANV-FORM]`, `[ANV-POST]` and `[ANV-SKIP]` lines are collected during a run and written when it ends.

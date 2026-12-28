@@ -1583,6 +1583,33 @@ pub(crate) fn span_union(mut s: Vec<(f32, f32)>) -> f32 {
     total + cur.map_or(0.0, |(a, b)| b - a)
 }
 
+/// The energy a second the forecast store `e_path` (a value a second, from now) can spare for cloaks, where those `worn`
+/// draw their part of it already. A store that runs empty spares nothing: the path ends at 0 and doesn't say how much was
+/// lacking, so with the draw given back on top a Commander's cloak that had emptied it read as paid for (v1a213, T3 from
+/// 13:20: 858 looks at a lab refused for energy to 18:20, nearly all at `store=0`). None is known to spare without a forecast
+fn cloak_spare(e_path: &[f32], worn: f32) -> f32 {
+    let least = e_path.iter().enumerate().skip(1).map(|(t, e)| e / t as f32).fold(f32::INFINITY, f32::min);
+    if least.is_finite() && least > 0.0 { least + worn } else { 0.0 }
+}
+
+#[cfg(test)]
+mod cloak_spare_tests {
+    use super::cloak_spare;
+
+    /// v1a213: a store the cloak itself runs dry pays for no cloak of 100 a second
+    #[test]
+    fn a_cloak_that_empties_the_store_is_not_paid_for() {
+        assert!(cloak_spare(&[300.0, 200.0, 100.0, 0.0, 0.0], 100.0) < 100.0);
+        assert_eq!(cloak_spare(&[], 100.0), 0.0);
+    }
+
+    /// The opposite: one worn on energy to spare stays on, its own draw not counted against it twice
+    #[test]
+    fn a_cloak_on_spare_energy_is_kept() {
+        assert!(cloak_spare(&[1000.0, 1010.0, 1020.0, 1030.0], 100.0) >= 100.0);
+    }
+}
+
 /// The energy a second a unit's cloak draws while it wears one by our order, standing or moving (BAR's `cloakCost`,
 /// `cloakCostMoving`): upkeep like any other, which the forecast counted only inside the engine's measured draw, read as
 /// building (memory clk2 seed 2: a Twilight's 12/s)
@@ -10267,11 +10294,13 @@ impl Brain {
         // a cloak put on for a walk out stays on until that walk is done: the energy was weighed for the whole of it. Taken
         // off at each look with no shot coming, a Spy cloaked and uncloaked five times in a minute on one walk, seen
         // again each time (the gate tape in memory, 26:00: `#6551 on ... t_go=15.6` / `off` 5 s later / `on ... t_go=12.0`)
+        // The walk is done as well once safety gave the unit back: it works elsewhere then and never gets to where it left
+        // for. v1a213's T3 put its Commander's on for walks of 0.5-1.2 s (`cost=9` to `20`) and it was worn 1,684 s
         let walking: Vec<i32> = self
             .leave_to
             .iter()
             .filter(|(id, l)| {
-                self.world.own.get(id).is_some_and(|o| {
+                self.commander(**id) == "safe" && self.world.own.get(id).is_some_and(|o| {
                     o.cloaked && self.def(o.def).is_some_and(|d| o.pos.d2(&l.0) > d.speed * SLOW as f32 / FPS)
                 })
             })
@@ -10330,14 +10359,11 @@ impl Brain {
         // (min over t of the store at t over t, `e_path`), every cloak held counted against it. Weighed on the store for
         // one look, the commander cloaked at 1,419 in store and its 100/s ran it to 110 in 15 s, off, on again at 187,
         // three times in a minute (memory, seed 1, f=18315-18945)
-        let spare = eco.e_path.iter().enumerate().skip(1).map(|(t, e)| e / t as f32).fold(f32::INFINITY, f32::min);
-        // (no forecast yet: nothing known to spare)
-        let spare = if spare.is_finite() { spare } else { 0.0 };
         // the forecast already pays every cloak worn (`cloak_draw` in the upkeep): what the keep below weighs them
         // against is the spare before them. Weighed after them, each cloak was paid twice and dropped on the next look:
         // a Twilight on at spare 14/s, off, on, off, 32 times a game (memory clk2 seed 2, #3856 f=25005-25965)
         let kept = |o: &&crate::world::Own| o.cloaked && !hide.contains(&o.id) && !walking.contains(&o.id);
-        let spare = spare + self.world.own.values().filter(kept).filter_map(|o| self.def(o.def).map(|d| cloak_draw(d, o))).sum::<f32>();
+        let spare = cloak_spare(&eco.e_path, self.world.own.values().filter(kept).filter_map(|o| self.def(o.def).map(|d| cloak_draw(d, o))).sum());
         let mut held = 0.0f32;
         let mut hiding: Vec<i32> = Vec::new();
         for o in self.world.own.values().filter(kept) {

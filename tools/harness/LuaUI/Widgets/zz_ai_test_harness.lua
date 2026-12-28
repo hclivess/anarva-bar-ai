@@ -663,7 +663,38 @@ local function writeTrack(n)
 	track = {}
 end
 
+-- What the engine's thread spent this minute, ms, by the engine's own timers: every AI's part, BARb's too, and the largest
+-- others (owner, 2026-12-28: "if we can do it in a leaner way than barb that's the real achievement"). An AI of ours thinks on
+-- a thread of its own: here it is the time the game stood for it, its thinking is [ANV-TIME] total=. Timers hold others inside
+-- them (Sim holds its parts), so they are no sum
+local spent = {}
+local function logSpent(n)
+	local now = {}
+	for _, name in ipairs(Spring.GetProfilerRecordNames() or {}) do
+		local total = Spring.GetProfilerTimeRecord(name)
+		if total then
+			now[#now + 1] = { name, total - (spent[name] or 0) }
+			spent[name] = total
+		end
+	end
+	table.sort(now, function(a, b) return a[2] > b[2] end)
+	local rest = 0
+	for i = 1, #now do
+		local name, ms = now[i][1], now[i][2]
+		local id = name:match("^AI::{id=(%d+)")  -- the engine writes the team's id under this name
+		if id then
+			Spring.Echo(string.format("[HARNESS] spent f=%d team=%s ms=%.0f ai=%s", n, id, ms, name:match("name=(.-) version") or "?"))
+		elseif rest < 12 and ms > 0 then
+			rest = rest + 1
+			Spring.Echo(string.format("[HARNESS] spent f=%d ms=%.0f part=%s", n, ms, name))
+		end
+	end
+end
+
 function widget:GameFrame(n)
+	-- (the engine keeps its timers only in its debug mode)
+	if n == 5 and Spring.GetProfilerRecordNames then Spring.SendCommands("debug") end
+	if n % 1800 == 0 and n > 0 and Spring.GetProfilerRecordNames then logSpent(n) end
 	if n % 60 == 0 and n > 0 and not decided then writeTrack(n) end
 	if n % 30 == 0 and n > 0 and not decided then sampleSecond() end
 	if n % 15 == 1 and n > 1 and not decided then watchStall(n) end

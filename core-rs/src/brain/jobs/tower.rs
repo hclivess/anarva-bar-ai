@@ -209,7 +209,22 @@ impl Brain {
                 // 13-24 drops a minute 6-12 the front's)
                 let front = self.front_lead(g, ready, raider);
                 let same = self.tower_inputs.borrow().as_ref().is_some_and(|i| i.2 == mix);
-                let keep = |_: &(i32, u32, u32), s: &mut std::rc::Rc<crate::brain::TowerSite>| if s.lead.1 { same && s.lead.0 >= front } else { s.lead.0 < front };
+                // a site at a stretch of the line meets the forecast whatever its lead (`line_behind`), and goes when their
+                // kinds change. What lies behind the stretch changes with every building of ours and isn't read by the
+                // forecast: it is put in its place. Let go for it, the sites' raids were asked 2,759 times against 1,336
+                // to 20:00 (v1a189's T3 replayed)
+                let keep = |k: &(i32, u32, u32), s: &mut std::rc::Rc<crate::brain::TowerSite>| {
+                    let at = Vec3 { x: f32::from_bits(k.1), y: 0.0, z: f32::from_bits(k.2) };
+                    let line = self.def(k.0).map_or(0.0, |d| self.line_behind(at, d.range_ground));
+                    if (s.line > 0.0) != (line > 0.0) {
+                        return false;
+                    }
+                    if s.line != line {
+                        let s = std::rc::Rc::make_mut(s);
+                        (s.line, s.line_worth) = (line, (line - s.worth).max(0.0));
+                    }
+                    if line > 0.0 { same } else if s.lead.1 { same && s.lead.0 >= front } else { s.lead.0 < front }
+                };
                 self.tower_site.borrow_mut().retain(keep);
                 self.tower_site_was.borrow_mut().1.retain(keep);
                 self.tower_seen.borrow_mut().clear();
@@ -227,7 +242,7 @@ impl Brain {
                 Some(x) => x,
                 None => {
             let them = self.enemy_mix();
-            let mut best: Option<(f32, Vec3, String, f32, f32)> = None;
+            let mut best: Option<(f32, Vec3, String, f32, f32, f32)> = None;
             // where it stands: at an extractor of ours, or on the ground their raiders cross to reach ours - a tower
             // in reach of that ground fights every raid on what lies behind it, as a player closes a gap with a line
             // of Sentries (owner, 2026-11-30: "an impenetrable line of combined llts and units ... catch the fish in
@@ -266,6 +281,16 @@ impl Brain {
             // apart: with the extractors alone, the base's Solars were never one (rs214 2:07-6:41: Incisors and a
             // Leveler killed 9 of them and then the commander, energy 0-2 stored; the only tower offered was at the
             // middle extractor (1984,1184), `tower:armllt` never at the Solar field (2536-2664,1368-1496))
+            // the front line's stretches: where their ways to all our side's buildings close, the ways round it among them
+            // (`line_up`). Without them a tower stood only at our own buildings or on the ways from one of their starts,
+            // and 118 of our 131 ground towers of v1a189 stood within 1,500 of our starts, 17 in one square of T3's base
+            // (owner, 2026-12-27: "you build like 15 inside of your base that were there for nothing"); the 4v4 winners'
+            // stand 2,843 from theirs in the median (327 towers, 9 replays, runs/replays.db built)
+            for s in &self.army.line {
+                if cands.iter().all(|c| c.d2(&s.at) >= d.range_ground / 2.0) {
+                    cands.push(s.at);
+                }
+            }
             for a in self.world.own.values().filter(|a| {
                 a.done
                     && self
@@ -421,7 +446,7 @@ impl Brain {
             // and 155,264 walks of our fighters in v1a80 replayed to 31:11
             let sites = by_most((0..n_sites).filter(|&c| here(cands[c])), |c| {
                 let kept = self.tower_site.borrow().get(&(opt, cands[c].x.to_bits(), cands[c].z.to_bits())).cloned()?;
-                Some(if quiet(&kept) { f32::NEG_INFINITY } else { kept.worth - price(c) })
+                Some(if quiet(&kept) { f32::NEG_INFINITY } else { kept.worth + kept.line_worth - price(c) })
             });
             let mut best_at = None::<(f32, usize)>;
             for (most, ci) in sites {
@@ -443,6 +468,7 @@ impl Brain {
                 let raid_at = self.raid_home(at, ready, raider)
                     .min(self.foe_reach(g, at));
                 let skey = (opt, at.x.to_bits(), at.z.to_bits());
+                let line = self.line_behind(at, d.range_ground);
                 let memo = self.tower_site.borrow().get(&skey).cloned();
                 let site = match memo {
                     Some(x) => x,
@@ -450,13 +476,15 @@ impl Brain {
                     let (lead, (raid, _, _)) = {
                         let _t = TimeOnDrop::new(self, "tower.raid");
                         // aimed: a tower behind our front meets the raid only once the front is past (Brain::raid_aimed)
-                        self.raid_aimed_lead(g, at, ready, raider, || {
+                        let first = || {
                             if tt + tb > raid_at {
                                 self.raid_then(g, at, tt + tb)
                             } else {
                                 self.raid_first_memo(g, at, ready, raider)
                             }
-                        })
+                        };
+                        // at a stretch of the line their force comes by, whichever building of ours has the greatest lead
+                        if line > 0.0 { ((0.0, true), first()) } else { self.raid_aimed_lead(g, at, ready, raider, first) }
                     };
                     // one entry per kind: force_of weighs each pair of kinds, so a raid of 40 Grunts listed one by one
                     // against 100 buildings one by one was 4000 pairs for what 2 kinds against 10 tell (rs228 f=48600)
@@ -564,7 +592,11 @@ impl Brain {
                     // a tower pays where the army can't be in time (rs062: both Dragon's Claws at the start, 250 out,
                     // where the army stood; all 21 extractors lost stood 400-1700 from them)
                     drop(_tb);
+                    // what lies behind the stretch and isn't counted above already
+                    let line_worth = (line - worth).max(0.0);
                     let x = std::rc::Rc::new(crate::brain::TowerSite {
+                        line,
+                        line_worth,
                         lead,
                         next,
                         r_raid,
@@ -597,7 +629,7 @@ impl Brain {
                     continue;
                 }
                 // (priced just now: what stands behind it is known from here on)
-                if !can_win(best_at, site.worth - price(ci), ci) {
+                if !can_win(best_at, site.worth + site.line_worth - price(ci), ci) {
                     continue;
                 }
                 let (raid, vs_raid, stands) = if now { (&behind, &behind, &site.stands) } else { (&site.raid, &site.vs_raid, &site.stands) };
@@ -610,7 +642,12 @@ impl Brain {
                 // the next raider may go elsewhere: what stands here is at stake at the chance that one of the visits to
                 // come, at the rate they came so far, is to a building behind this site, over the time the tower stands
                 let chance = if site.next { 1.0 - (-visit_rate * covered as f32 * (h - tt - tb).max(0.0)).exp() } else { 1.0 };
-                let worth = site.worth * chance;
+                // raiders already past the front raze the part of what they could that raiders have razed this game
+                // (`Razes::share`, as a hunt counts it): taken whole, a few of them put all 25 buildings of T0's base at
+                // stake at every look, 5,551 a site against 1,285 at the front (v1a192 to 14:00)
+                let razed = if now { self.army.razes.share(g.frame, site.worth) } else { 1.0 };
+                let worth = site.worth * chance * razed;
+                let line_worth = site.line_worth;
                 let kind_dps = std::cell::RefCell::new(if now { Default::default() } else { site.kind_dps.clone() });
                 let tower = |t: &Def| Force {
                     dps: *kind_dps
@@ -692,6 +729,16 @@ impl Brain {
                         };
                     }
                 }
+                // our allies at the stretch hold it with us: their fighters in reach of it now, and their towers
+                if site.line > 0.0 {
+                    let mates = self.force_of(&self.allies_by(at, 0.0), vs_raid);
+                    have = Force { dps: have.dps + mates.dps, hp: have.hp + mates.hp };
+                    for t in self.ally_towers.iter().filter(|t| t.0.d2(&at) <= d.range_ground).filter_map(|t| self.def(t.1)) {
+                        let t = tower(t);
+                        have = Force { dps: have.dps + t.dps, hp: have.hp + t.hp };
+                        fixed = Force { dps: fixed.dps + t.dps, hp: fixed.hp + t.hp };
+                    }
+                }
                 let f = tower(d);
                 // the frames in its reach go up as the job at their own site; here they stand as towers
                 let own_frame = frames.get(ci).map(|fr| fr.1);
@@ -721,10 +768,6 @@ impl Brain {
                         };
                     }
                 }
-                let with = Force {
-                    dps: have.dps + f.dps,
-                    hp: have.hp + f.hp,
-                };
                 // without the tower the raid fights what stands there - our fighters in time and the buildings, which
                 // don't shoot back - not a tower (rs138: Grunts read `en=0` against a Sentry that outranges them, and
                 // with nothing of ours there `share(0, 0)` held half; the Grunts killed 4 extractors and the lab 2:28-5:03)
@@ -749,54 +792,85 @@ impl Brain {
                 let share = crate::brain::army::share;
                 let en_fixed = if stands.is_empty() { en } else { self.force_of(&raid, stands).strength() };
                 let held_fixed = share(fixed.strength(), en_fixed);
-                let mut vs_fixed = stands.clone();
-                vs_fixed.push((opt, 1.0));
-                let en_with_fixed = self.force_of(&raid, &merge_kinds(&vs_fixed)).strength();
-                let won_fixed = share(Force { dps: fixed.dps + f.dps, hp: fixed.hp + f.hp }.strength(), en_with_fixed);
                 let held = q * share(have.strength(), en_bare) + (1.0 - q) * held_fixed;
-                // with the tower the raid fights the tower and all that stood there before, as `held` reads it without:
-                // measured against the tower alone, the gain was mostly the change of yardstick (rs185 decide:
-                // `have=2683 with=3033` - the tower's +13% - against `bare=4210 en=2588`, v=10986, and 37 Light Laser
-                // Towers went up)
-                let mut vs_with = vs.clone();
-                vs_with.push((opt, 1.0));
-                let en_with = self.force_of(&raid, &vs_with).strength();
-                let gain = (q * share(with.strength(), en_with) + (1.0 - q) * won_fixed - held).max(0.0);
                 // at the price the forecast gives its metal and energy (`Eco::cost`), as every other job's: at its fixed
                 // value a tower paid in full from a store throwing metal away, and a side whose army and lab were gone
                 // built nothing at all (sim self93 team 1 14:00-30:00, `banked=2000/2000`, no tower offered)
                 let cost = price(ci);
+                // As many towers are weighed together as pay best each (`tower_group`), and this is the next one of them: alone
+                // against all that can come, one adds next to nothing (v1a192 10:00-15:00, a Legion tower guarding 13,856:
+                // `fixed=0.01/0.03`, v=-757; 721 of 768 prices of 5:00-25:00 were below nothing, and a player of ours finished
+                // 1.0 ground towers in those five minutes where the 4v4 winners finished 7.9)
+                let more = |x: Force, n: f32| Force { dps: x.dps + n * f.dps, hp: x.hp + n * f.hp }.strength();
+                // with the tower the raid fights the tower and all that stood there before, as `held` reads it without:
+                // measured against the tower alone, the gain was mostly the change of yardstick (rs185 decide:
+                // `have=2683 with=3033` - the tower's +13% - against `bare=4210 en=2588`, v=10986, and 37 Light Laser
+                // Towers went up)
+                let en_vs = |x: &[(i32, f32)], n: f32| {
+                    let mut x = x.to_vec();
+                    x.push((opt, n));
+                    self.force_of(&raid, &merge_kinds(&x)).strength()
+                };
+                // a raid on its way to what lies behind a stretch may walk past the guns (`stopped`): how long it is in
+                // their reach, by the health of each kind, and all its health
+                let (secs, raid_hp) = vs_raid.iter().filter_map(|&(k, c)| self.def(k).map(|rd| (rd, c * rd.health))).fold((0.0, 0.0), |a, (rd, hp)| {
+                    // along: through the reach of a gun beside its way, on the ground it walks
+                    (a.0 + hp * 2.0 * d.range_ground / rd.speed.max(1.0), a.1 + hp)
+                });
+                let secs = secs / f32::max(raid_hp, f32::EPSILON);
+                let army = have.hp > fixed.hp;
+                let line_held = |a: f32, b: f32, n: f32| {
+                    let there = if army { a } else { stopped(a, have.dps + n * f.dps, secs, raid_hp) };
+                    q * there + (1.0 - q) * stopped(b, fixed.dps + n * f.dps, secs, raid_hp)
+                };
+                let line_was = line_held(share(have.strength(), en_bare), held_fixed, 0.0);
+                // what `n` of them hold there more than is held without, in value
+                let holds = |n: f32| {
+                    let fixed_n = share(more(fixed, n), en_vs(stands, n));
+                    let have_n = share(more(have, n), en_vs(&vs, n));
+                    worth * (q * have_n + (1.0 - q) * fixed_n - held).max(0.0)
+                        + line_worth * (line_held(have_n, fixed_n, n) - line_was).max(0.0)
+                };
                 // the same metal as the lab's fighters: out after their build at the lab's power, then the walk; they
                 // hold the site when there before the raid has killed what stands there (as the fighters above). Their
                 // net worth here (worth they hold less their metal, never below none) is what the tower must beat
-                let mut alt_in = (0.0f32, -1.0f32);
-                let alt = alt_lab.map_or(0.0, |(lp, lbp, fd)| {
+                let alt = |cost: f32| alt_lab.map_or((0.0, 0.0f32, -1.0f32), |(lp, lbp, fd)| {
                     let n = cost * displaced / fd.value(ev).max(f32::EPSILON);
                     let out = n * fd.build_time / lbp.max(f32::EPSILON) + reach(&(lp, fd), at);
-                    alt_in = (n, out);
                     // on the tower's clock: it holds nothing before it stands either (rs185 decide: `out20/by18`
                     // against a tower up in 70-125 s, every fighter alternative read too late)
                     if n <= 0.0 || out > (raid_at + t_kill).max(tt + tb) {
-                        return 0.0;
+                        return (0.0, n, out);
                     }
                     let f = self.force_of(&[(fd.id, n)], &vs_raid);
                     let mut vs_alt = vs.clone();
                     vs_alt.push((fd.id, n));
-                    let s_alt = crate::brain::army::share(
-                        Force {
-                            dps: have.dps + f.dps,
-                            hp: have.hp + f.hp,
-                        }
-                        .strength(),
+                    let s_alt = share(
+                        Force { dps: have.dps + f.dps, hp: have.hp + f.hp }.strength(),
                         self.force_of(&raid, &vs_alt).strength(),
                     );
                     // the lab's fighters in the tower's place are there as often as the rest of ours (`q`)
-                    (worth * (q * s_alt + (1.0 - q) * held_fixed - held).max(0.0) - cost * displaced).max(0.0)
+                    ((worth * (q * s_alt + (1.0 - q) * held_fixed - held).max(0.0) - cost * displaced).max(0.0), n, out)
                 });
-                let v = worth * gain - cost - alt;
+                // the group stands once this builder has put up each, no sooner than our income pays them, and holds for
+                // what is left of the horizon then: a wall that is up too late holds nothing
+                let step = tb.max(d.cost_m / eco.m_inc.max(f32::EPSILON));
+                let left = (h - tt - tb).max(f32::EPSILON);
+                let saves = |n: f32| holds(n) * (1.0 - (n - 1.0) * step / left).max(0.0);
+                let paid = |n: f32| cost + (n - 1.0) * eco.cost(d);
+                // two of them come to half the worth each at the most: where that can't win, only the one is weighed
+                let most_n = if can_win(best_at, (worth + line_worth) / 2.0 - paid(2.0) / 2.0, ci) && worth + line_worth > paid(2.0) {
+                    (worth + line_worth) / eco.cost(d).max(f32::EPSILON)
+                } else {
+                    1.0
+                };
+                let (n, v) = tower_group(most_n, |n| saves(n) - paid(n) - alt(paid(n)).0);
+                let alt_in = alt(paid(n));
+                let saved = saves(n) / n;
                 if can_win(best_at, v, ci) {
                     best_at = Some((v, ci));
-                    best = Some((v, at, format!("[worth={worth:.0} come={chance:.2} have={:.0} with={:.0} en={en:.0} bare={en_bare:.0} q={q:.2} fixed={held_fixed:.2}/{won_fixed:.2} guard={:.0} lab={lab_n:.1} covers={covered} frame={:.2} enw={en_with:.0} alt={alt:.0}/n{:.2}/out{:.0}/by{:.0} at={:.0},{:.0}", have.strength(), with.strength(), guard.map_or(-1.0, |x| x.1), own_frame.unwrap_or(-1.0), alt_in.0, alt_in.1, (raid_at + t_kill).max(tt + tb), at.x, at.z), worth * gain, held));
+                    let held_n = share(more(fixed, n), en_vs(stands, n));
+                    best = Some((v, at, format!("[group={n:.0} worth={worth:.0} line={line_worth:.0} come={chance:.2} have={:.0} with={:.0} en={en:.0} bare={en_bare:.0} q={q:.2} fixed={held_fixed:.2}/{held_n:.2} guard={:.0} lab={lab_n:.1} covers={covered} frame={:.2} enw={:.0} alt={:.0}/n{:.2}/out{:.0}/by{:.0} at={:.0},{:.0}", have.strength(), more(have, n), guard.map_or(-1.0, |x| x.1), own_frame.unwrap_or(-1.0), en_vs(&vs, n), alt_in.0, alt_in.1, alt_in.2, (raid_at + t_kill).max(tt + tb), at.x, at.z), saved, held, t_kill));
                 }
             }
             drop(_tl);
@@ -807,7 +881,7 @@ impl Brain {
                 }
             };
             let _tsite = TimeOnDrop::new(self, "tower.site");
-            let Some((v, at, note, guards, held)) = best else {
+            let Some((v, at, note, guards, held, t_kill)) = best else {
                 // no candidate place came through to a value (above): no raid comes to any, or nowhere to put it, no job
                 self.kind_why.borrow_mut().insert(opt, "no raid comes to any place".into());
                 return Then::NextOption;
@@ -835,14 +909,20 @@ impl Brain {
             };
             let tt = self.travel_secs(g, b, o.pos, pos);
             let tb = self.build_secs(eco, b.build_speed, d);
-            // a tower guards from when it stands: for the part of its build a raider can already be there it guards
-            // nothing, and the frame is lost at the share the guard already there loses (rs092: a Dragon's Claw,
+            // a tower guards from when it stands: what the raid razes before that it doesn't guard, and that is no more than
+            // it can raze in those seconds (`razed_before`). Taken for the part of the build a raider can be there, with
+            // raiders at hand (`exp=0.95`) a tower lost 95% of what it guards for ten minutes over 45 s of building: v1a213
+            // f=13112, a Sentry over 4,553 lifting the hold from 0.08 to 0.21 read `v=-458`, four bases had 4 Sentries at
+            // 13:00 against 31 armed buildings of theirs, and 13,150 metal died on our half with no tower in reach to 18:00.
+            // And the frame is lost at the share the guard already there loses (rs092: a Dragon's Claw,
             // `t=130`, chosen by three constructors at 3:14 against an Incisor in our base, stood at 6:33 - the
             // commander had killed the Incisor at 3:50 - while no extractor went up 2:53-4:35. The 1v1 Armada players
             // build Sentries, up in seconds, in 70 of 86 games before 6:00 and no Dragon's Claw: runs/replays.db built)
-            let exp = exposure(self.foe_reach(g, pos), tt + tb);
+            let foe = self.foe_reach(g, pos);
+            let exp = exposure(foe, tt + tb);
+            let early = razed_before(tt + tb - foe, t_kill);
             let lost = d.value(ev) * (1.0 - held) * exp;
-            let v = v - guards * exp - lost;
+            let v = v - guards * early - lost;
             // and it guards from when a raid can first stand there: before, what it covers is not under threat, and
             // a tower standing then holds no more than one put up just in time (rs151/rs153 0:49: a Light Laser Tower
             // at the corner extractor (2976,128), 2900 from their base, `v=7000 ... en=0` against the lab's 3171, no
@@ -850,7 +930,7 @@ impl Brain {
             // its first Sentry at the middle, on the raid's way, and its lab at 0:54)
             let from = self.raid_home(pos, ready, raider)
                 .min(self.foe_reach(g, pos));
-            let note = format!("{note} exp={exp:.2} lost={lost:.0} from={from:.0}]");
+            let note = format!("{note} exp={exp:.2} early={early:.2} lost={lost:.0} from={from:.0}]");
             towers.push(out.len());
             out.push(Pick {
                 def: opt,
@@ -863,7 +943,7 @@ impl Brain {
                 from,
                 // what their raid takes off it while it goes up, as every other job's risk: none was told, so a foe seen
                 // later was never read as adding any (`Brain::foe_undoes`)
-                pair: None, risk: guards * exp + lost,
+                pair: None, risk: guards * early + lost,
                 fight: None,
             });
             // an armed option with ground reach is weighed by this kind alone: its best place priced, the option is done with
@@ -1103,23 +1183,114 @@ fn air_group(have: Force, one: Force, them: f32, open: f32, failed: f32, cost: f
         let alone = Force { dps: n * one.dps, hp: n * one.hp };
         open * (share(with.strength(), them) - held).max(0.0) + failed * share(alone.strength(), them) - n * cost
     };
+    best_count(if cost > 0.0 { (open + failed) / cost } else { 1.0 }, net)
+}
+
+/// The part of a raid on its way past a stretch of the front line that is held there: what a fight with it holds (`fought`),
+/// or, where it walks on without a fight, no more than the health `dps` takes off its `raid_hp` in the `secs` it is in
+/// reach. The raid takes whichever is better for it, so the lesser counts. Credited with the whole of a fight, a lone
+/// Light Laser Tower in the middle of the map held an extractor 2,900 behind it, and the lab went unbuilt (v1a57 f=318)
+fn stopped(fought: f32, dps: f32, secs: f32, raid_hp: f32) -> f32 {
+    fought.min(dps * secs / raid_hp.max(f32::EPSILON))
+}
+
+/// How many of a tower to put up together against a raid, and what each of them comes to: the count under `most` whose
+/// value `net` is best per tower. Per tower and not in all, as one tower is what a builder takes: a lone one that pays is
+/// never worth less for the group it could be part of
+fn tower_group(most: f32, net: impl Fn(f32) -> f32) -> (f32, f32) {
+    best_count(most, |n| net(n) / n)
+}
+
+/// The count from one up to `most` at which `net` is best, and that best: strength counts squared, so the first tower of
+/// a group adds little and the worth is not read off it. The number doubles while it is under `most`, then the steps
+/// about the best are halved
+fn best_count(most: f32, net: impl Fn(f32) -> f32) -> (f32, f32) {
     let (mut best, mut n) = ((1.0f32, net(1.0)), 2.0f32);
-    while cost > 0.0 && n * cost < open + failed {
-        if net(n) > best.1 {
-            best = (n, net(n));
+    while n < most {
+        let v = net(n);
+        if v > best.1 {
+            best = (n, v);
         }
         n *= 2.0;
     }
     let mut step = (best.0 / 2.0).floor();
     while step >= 1.0 {
         for m in [best.0 - step, best.0 + step] {
-            if m >= 1.0 && net(m) > best.1 {
-                best = (m, net(m));
+            if m >= 1.0 {
+                let v = net(m);
+                if v > best.1 {
+                    best = (m, v);
+                }
             }
         }
         step = (step / 2.0).floor();
     }
     best
+}
+
+/// The part of what a tower guards that is razed before it stands: their raid has `open` seconds there until then and
+/// razes all of it in `t_kill`. None where it can't be there first; all of it where nothing is behind the tower to raze
+/// (`t_kill` 0: a stretch of the line, which the raid is past by then)
+fn razed_before(open: f32, t_kill: f32) -> f32 {
+    if open <= 0.0 { 0.0 } else { (open / t_kill.max(f32::EPSILON)).min(1.0) }
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::{razed_before, stopped, tower_group};
+    use crate::brain::army::share;
+
+    /// What `n` towers of strength 325 each save of `worth` against a raid of 5,690, less 300 each (v1a192 at 10:00-15:00:
+    /// `worth=13856 en=5690`, one tower `fixed=0.01/0.03`); each takes `step` of the time left to hold
+    fn net(worth: f32, raid: f32, stand: f32, step: f32) -> impl Fn(f32) -> f32 {
+        move |n| {
+            let held = share(stand * 325.0, raid);
+            let gain = (share((stand + n) * 325.0, raid) - held).max(0.0);
+            worth * gain * (1.0 - (n - 1.0) * step).max(0.0) - n * 300.0
+        }
+    }
+
+    /// v1a213 f=13112: raiders 3 s away, a Sentry up in 59 s, and a base they need 400 s to raze: most of it is still there to
+    /// guard. The opposite: a raid that razes all of it before the tower stands leaves it nothing, and one that can't be
+    /// there first takes nothing
+    #[test]
+    fn a_tower_still_guards_what_a_raid_cannot_raze_meanwhile() {
+        assert!(razed_before(59.0 - 3.0, 400.0) < 0.2);
+        assert_eq!(razed_before(130.0 - 3.0, 60.0), 1.0);
+        assert_eq!(razed_before(20.0 - 60.0, 60.0), 0.0);
+        assert_eq!(razed_before(10.0, 0.0), 1.0);
+    }
+
+    /// One tower against all that can come is worth less than its price, the group that holds is worth more
+    #[test]
+    fn a_place_one_tower_cannot_hold_is_held_by_a_group() {
+        let f = net(13856.0, 5690.0, 0.0, 0.01);
+        assert!(f(1.0) < 0.0);
+        let (n, v) = tower_group(13856.0 / 300.0, f);
+        assert!(n > 1.0 && v > 0.0, "{n} {v}");
+    }
+
+    /// A lone tower at mid-map stops of a raid walking past only what its fire kills on the way, not what it would win in
+    /// a fight to the end (v1a57 f=318: a tower 2,900 from the extractor it was priced on took a lab's place)
+    #[test]
+    fn a_raid_walking_past_is_not_stopped_by_the_fight_it_would_lose() {
+        // 60 dps for the 5 s a Pawn is in reach, against ten of 370 health
+        assert!((stopped(0.9, 60.0, 5.0, 3700.0) - 300.0 / 3700.0).abs() < 0.001);
+        // a line of twelve kills them all in that time: it holds what the fight says, and never more
+        assert_eq!(stopped(0.9, 720.0, 6.0, 3700.0), 0.9);
+        assert_eq!(stopped(0.9, 60.0, 5.0, 0.0), 0.9);
+    }
+
+    /// No group where nothing is guarded, where it would stand too late, or where the place is held already; and a lone
+    /// tower that pays is worth no less for the group
+    #[test]
+    fn no_wall_where_it_holds_nothing_more() {
+        assert!(tower_group(1.0, net(0.0, 5690.0, 0.0, 0.01)).1 < 0.0);
+        assert!(tower_group(46.0, net(13856.0, 5690.0, 0.0, 0.5)).1 < 0.0);
+        assert!(tower_group(46.0, net(13856.0, 5690.0, 60.0, 0.01)).1 < 0.0);
+        let easy = net(13856.0, 325.0, 0.0, 0.01);
+        assert!(tower_group(46.0, &easy).1 >= easy(1.0));
+    }
 }
 
 #[cfg(test)]

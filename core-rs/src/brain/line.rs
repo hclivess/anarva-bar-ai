@@ -352,6 +352,14 @@ impl Brain {
         ));
         self.army.line = line;
         self.army.line_key = key;
+        // the tower sites at its stretches are weighed again (`TowerSite::line`)
+        self.tower_gen += 1;
+    }
+
+    /// The worth behind the front line's stretch a gun of this `range` at `at` reaches, the most where it reaches several:
+    /// what a tower there helps hold (`job_tower`). None where no stretch is in its reach
+    pub(crate) fn line_behind(&self, at: Vec3, range: f32) -> f32 {
+        self.army.line.iter().filter(|s| s.at.d2(&at) <= range).map(|s| s.worth).fold(0.0, f32::max)
     }
 
     /// The allies' fighters whose guns reach `at` within `t` seconds from where they stand, as (kind, count). Commanders

@@ -7,6 +7,28 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: v1a213, Armada x4 v Legion x4, Pinewood Derby (eac08c5): LOST at 47:25; the Commander's cloak, and towers
+
+Game 2 of the ten: 0 won, 2 lost (v1a212 hung and doesn't count). Report: docs/spectator/v1a213.md.
+
+- **Speed:** 47 game minutes in 5.5 real ones, no minute over 10.6 s, `lost=0`. Armies were small (190 units), so a late game
+  like v1a212's is still to be shown.
+- **Why lost:** at 13:00 we had 6 towers for four bases against 31 armed buildings; 13,150 metal died on our half with no tower
+  in reach to 18:00; 46 constructors dead by 15:00, 29 to Hades; extractors 9 at 5:00, 6 at 10:00 (theirs 9, then 12); 5,215
+  metal in labs by 13:00 (theirs 2,040), T0's advanced plant of 2,600 begun at 4:51 among them.
+- **Cloak (fixed):** T3's Commander wore it 1,684 s, put on for walks of about 1 s. Two causes: "walking" lasted until it got
+  where it left for, also once given other work; and a store run dry read as one with the cloak's draw to spare, as the path
+  ends at 0. T3 replayed to 25:00: 310 s from 13:01 are 2 s, 125 s from 5:56 are 6.5 s. T3 had 2 units and 1-2 extractors
+  left by then: it kept T3 from rebuilding, it didn't lose the base.
+- **Towers (in, a small part of it):** weighed as the group that pays best and at the front line's stretches (kept since
+  2026-12-27), and what is razed before one stands is what their raid can raze in those seconds, no longer all it guards.
+  The four replayed to 15:00 order ground towers at 5 sites where they ordered at 2. STILL FAR TOO FEW: near all sites are
+  refused before that step, the raid there told several times as strong as the group, or the metal priced dear (up to 31) by
+  extractors in the middle that then die. Open.
+- **Measured, not claimed:** v1a212's 480 refusals by the front's charge are fewer with 229fb4e; replayed 24:00-33:00 the four
+  send parties of 100-246 where one of 100 went. Whether they win is not known: v1a213 was never ahead.
+- `[HARNESS] spent`: the engine's own timers once a minute, each AI's (BARb's too) and the largest others. First game: v1a214.
+
 ## 2026-12-28: each of our AIs thinks on its own thread, and the game goes on meanwhile (not played yet)
 
 - **Why:** of the 524 s that v1a212's minute 60 took, 412 were our four AIs deciding one after another while the engine stood

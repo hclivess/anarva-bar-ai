@@ -808,7 +808,7 @@ pub struct Brain {
     /// the tower sites a pick cut short already walked, by tower kind: its best site and the frames standing (cleared when
     /// the pick ends or another begins)
     pub tower_seen: std::cell::RefCell<
-        crate::det::HashMap<i32, (Option<(f32, Vec3, String, f32, f32)>, Vec<(Vec3, f32)>)>,
+        crate::det::HashMap<i32, (Option<(f32, Vec3, String, f32, f32, f32)>, Vec<(Vec3, f32)>)>,
     >,
     /// what the tower sites were weighed on: our base (`tower_gen`) and the enemy's fighters seen (`enemy_mix`). Where a
     /// tower pays is the base's decision, not the asking builder's: weighed again only when one of them changed, never
@@ -1609,6 +1609,7 @@ pub fn t1_of(defs: &Defs, com: i32) -> Vec<i32> {
 }
 
 /// A tower site's part that reads our buildings and their fighters seen, not our fighters (`Brain::tower_site`)
+#[derive(Clone)]
 pub struct TowerSite {
     /// their lead here when it was weighed, and whether the front was here (`raid_aimed_lead`)
     pub lead: (f32, bool),
@@ -1617,6 +1618,9 @@ pub struct TowerSite {
     /// the raid's reach, and the buildings behind the site (`behind_cache`): what lets it go (`patch_behind`)
     pub r_raid: f32,
     pub ids: std::rc::Rc<(f32, Vec<(i32, f32, f32)>)>,
+    /// what lies behind the stretch of the front line in its reach (`Brain::line_behind`), and the part of it not in `worth`
+    pub line: f32,
+    pub line_worth: f32,
     pub raid: Vec<(i32, f32)>,
     pub en: f32,
     pub vs_raid: Vec<(i32, f32)>,

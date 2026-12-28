@@ -73,7 +73,10 @@ alt     = the lab's best fighters for the same metal (n = cost x displaced / fig
           cost the metal store can't pay): out after their build at the lab's power plus the walk; if they are there by
           max(raid arrival + t_kill, travel + build), what they would hold: max(worth x (q x share_alt + (1 - q) x share(fixed) - held) - cost x
           displaced, 0); else 0     (rs185: 37 towers while the lab stood short of metal)
-v       = worth x gain - cost - alt
+group   = the count n of towers that pays best per tower (tower_group, v1a192): gain and alt are worked out for n of them,
+          gain x (1 - (n - 1) x step / time left), step = max(build, tower metal / metal income) as they go up one after
+          another; under n = worth / cost. One alone against all that can come adds next to nothing (v1a192: 0.01 to 0.03)
+v       = (worth x gain - n x cost - alt) / n, and the job is the next one of the group
 at the best point's site:
 exp     = exposure(foe_reach, travel + build)
 lost    = tower value x (1 - held) x exp
@@ -87,7 +90,7 @@ killed= live=` (mod.rs, `on_damaged` / `on_enemy_destroyed`) and counts as spot 
 v1a32 before: 1,121 tower sites weighed, 2 above 0 (`bare=0 held=1.000` behind the front while Grunt #19409 killed 4
 extractors, a Radar, a Solar and two constructors); replayed with this: 21 of 22 offers above 0.
 
-**Note:** `[worth= have= with= en= bare= q= fixed=held/won guard= covers= frame= enw= alt=/n/out/by at=x,z exp= lost= from=]`.
+**Note:** `[group= worth= have= with= en= bare= q= fixed=held/won guard= covers= frame= enw= alt=/n/out/by at=x,z exp= lost= from=]`.
 **Citations:** rs060, rs062, rs087, rs092, rs137, rs138, rs140, rs151, rs153, rs156, rs158, rs161, rs170, rs185, rs186,
 rs214, rs265.
 
