@@ -2061,14 +2061,17 @@ class Watch(unittest.TestCase):
 
     def test_the_recorder_writes_what_watch_reads(self):
         """No game may be played to see it (the owner is playing), so the widget's own text is held to: the rows, the last seconds,
-        and a killer known from the blow of that same frame only"""
+        and a killer known from the blow of that same frame, or from the blow that took the last health: a shot-down aircraft
+        crashes for up to 15 s and dies long after it (v1a200-202: 208 of 270 enemy aircraft lost had no killer
+        named, so "anti-air killed nothing" could not be told from "nobody looked")"""
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness", "LuaUI", "Widgets", "zz_ai_test_harness.lua"), encoding="utf-8") as fh:
             t = fh.read()
         over = t[t.index("function widget:GameOver("):]
         self.assertLess(over.index("writeTrack("), over.index("quitforce"))
         self.assertIn('came("G", unitID', t)
         self.assertIn('came("R", unitID', t)
-        self.assertIn("hit[4] == Spring.GetGameFrame()", t)
+        self.assertIn("hit[4] == Spring.GetGameFrame() or hit[5]", t)
+        self.assertIn("Spring.GetGameFrame(), hp <= 0 }", t)
         self.assertEqual(t.count("function widget:UnitGiven("), 1)
 
     def test_a_report_opens_with_its_conclusions(self):

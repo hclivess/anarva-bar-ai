@@ -75,7 +75,7 @@ end
 --   G frame id team kind x z from-team      it changed hands alive: given by an ally or captured
 --   R frame id team kind x z                it was raised from a wreck
 local track, trackLast = {}, {}   -- the rows of the 2 s in hand; unit -> its last row, cleared at its death
-local lastHit = {}   -- unit -> what last hurt it (id, team, kind, frame; the engine often names only the weapon), cleared at its death
+local lastHit = {}   -- unit -> what last hurt it (id, team, kind, frame, whether it took the last health; the engine often names only the weapon), cleared at its death. An aircraft shot down crashes for up to 15 s before it dies, so its killer is the blow that took its last health, not one of that frame
 local function came(row, unitID, unitDefID, unitTeam, from)
 	local ud = UnitDefs[unitDefID]
 	local x, _, z = Spring.GetUnitPosition(unitID)
@@ -100,7 +100,7 @@ function widget:UnitDestroyed(unitID, unitDefID, unitTeam, attackerID, attackerD
 		local kd = attackerDefID and UnitDefs[attackerDefID]
 		local by, bt, bk = attackerID, attackerTeam, kd and kd.name
 		local hit = lastHit[unitID]
-		if not by and hit and hit[4] == Spring.GetGameFrame() then by, bt, bk = hit[1], hit[2], "~" .. hit[3] end
+		if not by and hit and (hit[4] == Spring.GetGameFrame() or hit[5]) then by, bt, bk = hit[1], hit[2], "~" .. hit[3] end
 		track[#track + 1] = string.format("D\t%d\t%d\t%d\t%s\t%d\t%d\t%d\t%s\t%s\t%s\n", Spring.GetGameFrame(), unitID, unitTeam,
 			ud.name, dx, dz, math.floor(100 * (built or 1)), tostring(by or "-"), tostring(bt or "-"), bk or "-")
 	end
@@ -244,7 +244,7 @@ function widget:UnitDamaged(unitID, unitDefID, unitTeam, damage, paralyzer, weap
 	-- several foes and no attacker (every team game): shared evenly between the foes' teams like the totals below, so a side's
 	-- sum is right and one team's share is not known (until 2026-12-26 it was left out: no 4v4 had any damage by unit kind)
 	local kd = attackerDefID or (weaponDefID and weaponOwner[weaponDefID])
-	if kd and UnitDefs[kd] then lastHit[unitID] = { attackerID, attackerTeam, UnitDefs[kd].name, Spring.GetGameFrame() } end
+	if kd and UnitDefs[kd] then lastHit[unitID] = { attackerID, attackerTeam, UnitDefs[kd].name, Spring.GetGameFrame(), hp <= 0 } end
 	local by = attackerTeam and { attackerTeam } or foes
 	for _, at in ipairs(by) do
 		if at ~= gaia and not Spring.AreTeamsAllied(at, unitTeam) then

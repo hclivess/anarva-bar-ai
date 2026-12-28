@@ -610,7 +610,8 @@ and its killer, for either side. It works on a game still being played: run it a
 Fights, orders and killers come from `live_track.txt`, written by the harness widget: every 2 s each moving unit, by its id, that
 moved 16 or more, was hurt or got another order, and every death with its place and killer (rows explained at `track` in
 `zz_ai_test_harness.lua`). Older games have none, and say so. From v1a166 on it also has units given, captured or raised, and
-marks a killer known only by its weapon. What it can't see: what each side saw of the other, damage by one unit, shots that missed,
+marks a killer known only by its weapon; from v1a204 on an aircraft's killer is whoever took its last health, as it dies only when
+it hits the ground. What it can't see: what each side saw of the other, damage by one unit, shots that missed,
 orders queued behind the first, and which body, post or hunt a unit belongs to. "Near" is a straight distance: a fighter across a cliff counts as near.
 
 ### `reclaim_close.py`: how many builders were told to die at a wreck or a repair, and how many did

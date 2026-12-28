@@ -31,6 +31,7 @@ flowchart LR
 | `[ANV-SPOT]` | mod.rs:564, 477 | a metal spot that does not take an extractor: `moved to (x,z) d= of reach`, or `none fits in reach` | [init.md](init.md) |
 | `[ANV-TIDE]` | mod.rs:841 | `<tidal> can stand at N points` | [init.md](init.md) |
 | `[ANV-SPOTS]` | mod.rs:860 | every spot | [init.md](init.md) |
+| `[ANV-UPS]` | jobs/mex.rs | a pick with extractors of our side to raise: how many stand, have no way, were weighed, pay; open spots that pay | [builders.md](builders.md) |
 | `[ANV-REACH]` | mod.rs:919 | the move types with a path between the boxes | [init.md](init.md) |
 | `[ANV-SLOPE]` | mod.rs:1132 | `squares=WxH max= sloped= labs' least climb:` | [init.md](init.md) |
 | `[ANV-INIT]` | mod.rs:1140 | `core-rs <ver> defs= spots= map=WxH ourCom= theirCom= theirT1= ePerM= start= ourLabs=` | [init.md](init.md) |

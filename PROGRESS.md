@@ -7,6 +7,40 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: a bare spot no longer hides the upgrades of our own extractors
+
+**Why few extractors were ever raised.** 22 advanced constructors raised 7 extractors in v1a200, 27 raised 12 in v1a201. Of
+379 walks to an advanced extractor in seven lost games (v1a194, 195, 198-201 and 193), 130 went to a bare spot with foes near: 10
+were finished and 28 builders died. Upgrades of our own extractors clear of foes were finished in 66 of 121. The forecasts
+already said so (median converted worth 562 against 3,345), but in 69 of 87 bare-spot orders the pick named no upgrade.
+
+**The cause.** Spots are weighed from the nearest, and one "behind" a nearer spot worth taking is left for later when its metal
+is no richer (`in_line`, jobs/mex.rs). An upgrade was judged by the same rule, though it is another job with its own danger and
+worth: one bare spot among foes, barely worth taking, hid every upgrade past it. v1a200's four teams replayed to 20:00: of 389
+picks with extractors to raise, 130 offered no paying upgrade, and 127 of those offered a paying bare spot.
+
+**The fix.** Only an open spot can lie behind another. Replayed again: a paying upgrade is offered in 259 of 272 picks in v1a200
+(the replays drift apart, so the picks are not the same ones) and in 35 of 41 of v1a194's team 3. `[ANV-UPS]` now says for each
+pick how many upgrades stood, had no way, were weighed and paid; every one of these skips was silent. Test
+`a_bare_spot_hides_no_upgrade`: fails without the rule; a bare spot behind a bare spot still waits.
+
+**Not fixed, or not known.**
+- Five spots of Angel Crossing read "no way" for an advanced construction vehicle in every pick: (5952,1456), (5616,1808),
+  (7344,2976), (7696,3728), (7040,3216). That is true: they lie under water, and in four games only hovercraft, amphibious units,
+  Commanders and aircraft stood there. Only an advanced construction aircraft raises them; the choice of plant doesn't tell why.
+- The pick of v1a194's builder #30078 at 15:16 had two bare spots, both a loss, and was sent to one of them at v=-165, shown as
+  v=0. A job below nothing is still carried out by an advanced builder.
+- An extractor's forecast has no term for the building never being finished.
+- A first count called 224 of these orders "switched on the way". It read the plan's lines, not the walks: by the walks, 130 of
+  379 were switched on the way and 41 at the site.
+- Not run on this: the full tests, `gate.py`, `perf_check`. More upgrades are weighed a pick (2,192 in 272 picks, against 1,011
+  in 389 before).
+
+**The recorder names who shot an aircraft down.** BAR lets a shot aircraft crash, and it dies on impact with no attacker, so
+nearly every aircraft's killer was missing. The harness now keeps the blow that took its last health. This also withdraws a
+figure of v1a201's report: "19,790 metal of anti-air for 34 kills worth 1,965" counted only the named kills. The recorder's
+test failed before the change; that it works in a game is to be seen in v1a204.
+
 ## 2026-12-28: v1a202 lost at 25:49; a unit belongs to one goal, and a hunt stands while its hunters still win
 
 v1a202: Angel Crossing 1.5.1 4v4, our Cortex x4 v BARb hard_aggressive Armada x4, code 1a53915. LOST f=46469. Commanders

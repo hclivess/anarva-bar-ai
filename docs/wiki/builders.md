@@ -216,7 +216,9 @@ on the middle, the rest ~86-93 out toward their base (`tools/map_metal.py`, 2026
 tapes) the spot is the engine's.
 
 **Options:** every open metal spot and every spot of ours whose extractor extracts less than this one, not claimed (an
-upgrade); found once a frame per extractor def (`cv_open_spots`, econ.rs:5551). An upgrade is ordered at the old
+upgrade); found once a frame per extractor def (`cv_open_spots`, econ.rs:5551). An open spot behind a
+nearer one worth taking waits (`in_line`); an upgrade never does: a bare spot among foes hid them all (v1a200, 127 of 389 picks;
+`[ANV-UPS]`). An upgrade is ordered at the old
 extractor's exact position: BAR's `cmd_mex_denier` refuses an extractor order with an allied extractor within the
 spot's radius unless the order stands exactly on it, and the old extractor is rarely at the spot's centre (vs100: 58 of
 58 Moho orders `[ANV-DROP]`; vs101: 6 Moho frames in 41 minutes). Players' Mohos stand at distance 0 from the

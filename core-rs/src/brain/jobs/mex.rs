@@ -85,6 +85,8 @@ impl Brain {
             let free: Vec<Vec3> = self.spots.iter().zip(&open).filter(|(_, o)| **o).map(|(s, _)| s.pos).collect();
             let stands_for = self.mex_life(g);
             let guard_at = |p: Vec3| lists.fighters.iter().map(|f| f.0.d2(&p)).fold(f32::INFINITY, f32::min);
+            // the upgrades of our side's extractors met here: standing, no way there, weighed, worth taking (`[ANV-UPS]`)
+            let (mut ups, mut no_way, mut asked, mut pay) = (0, 0, 0, 0);
             for (si, away) in near {
                 let (s, is_open) = (&self.spots[si], open[si]);
                 if framed.is_some() && !is_open {
@@ -96,7 +98,7 @@ impl Brain {
                 // whether it is the one next in line behind a spot worth taking (`opening`, above)
                 let mut next = false;
                 if framed.is_none() && walked.is_none() {
-                    match in_line(&mut worth, &s.pos, away, s.metal, opening) {
+                    match in_line(&mut worth, &s.pos, away, s.metal, opening, is_open) {
                         Line::Behind => continue,
                         Line::Next => next = true,
                         Line::Free => {}
@@ -124,6 +126,7 @@ impl Brain {
                     else {
                         continue;
                     };
+                    ups += 1;
                     if self.claims.iter().any(|c| c.1.d2(&s.pos) < r) || self.ally_going(g, &s.pos) {
                         continue;
                     }
@@ -148,6 +151,7 @@ impl Brain {
                 let tt = self.travel_secs(g, b, o.pos, site);
                 drop(_m0);
                 if !tt.is_finite() {
+                    no_way += i32::from(!is_open);
                     continue;
                 }
                 // overflowing metal is answered by a spender (a lab, valued by what it makes), not by fewer
@@ -349,6 +353,10 @@ impl Brain {
                 // (its metal costs at the metal's price, as the pick's value has them: at 1, a spot that is a loss read worth
                 // taking and hid the ones behind it, `worth`)
                 let v = gain * kept + ge - (paid + rebuild + guard_m) * eco.p_m - risk - idle;
+                if !is_open && framed.is_none() {
+                    asked += 1;
+                    pay += i32::from(v > 0.0);
+                }
                 // (an extractor built over ours hides no open spot: it brings only the difference)
                 if v > 0.0 && is_open {
                     worth.push(Ahead { pos: s.pos, away, metal: s.metal, followed: next });
@@ -394,6 +402,11 @@ impl Brain {
                 });
             }
             // all a loss: the least bad, by the metal it keeps less its cost, stands for them until the spots' news (above)
+            // why no upgrade was offered was told nowhere: 87 orders of seven lost games went to a bare spot with foes near, and
+            // in 69 of them the pick named no upgrade though our side's extractors stood (v1a194-201)
+            if ups > 0 && framed.is_none() && walked.is_none() {
+                g.log(&format!("[ANV-UPS] f={} u={bid} stand={ups} noway={no_way} weighed={asked} pay={pay} open={}", g.frame, worth.len()));
+            }
             if framed.is_none() && walked.is_none() && worth.is_empty() && !out.iter().any(|p| p.def == opt && p.value > 0.0) {
                 let rows = &mexes[mexes.len() - spot_of.len()..];
                 let least = rows.iter().zip(&spot_of).filter(|(_, s)| open[s.1]).max_by(|a, b| (a.0.1 - a.0.3).total_cmp(&(b.0.1 - b.0.3)));
@@ -463,8 +476,14 @@ mod led_tests {
 
 /// Where a spot `away` from the builder lies among those worth taking (`worth`): behind one that is nearer to the builder,
 /// nearer to this spot than the builder is, and brings as much. In the `opening` the first one behind is told apart, one
-/// for each spot ahead and none behind that one, so the list at most doubles and never follows a line across the map
-fn in_line(worth: &mut [Ahead], pos: &Vec3, away: f32, metal: f32, opening: bool) -> Line {
+/// for each spot ahead and none behind that one, so the list at most doubles and never follows a line across the map.
+/// Only an `open` spot lies behind another: building over an extractor of ours is another job, with its own danger and
+/// worth. Told apart by the spot's metal alone, one bare spot among foes, barely worth taking, hid every upgrade past it:
+/// in v1a200 no paying upgrade was offered in 130 of 389 picks with extractors to raise, a paying bare spot in 127 of them
+fn in_line(worth: &mut [Ahead], pos: &Vec3, away: f32, metal: f32, opening: bool, open: bool) -> Line {
+    if !open {
+        return Line::Free;
+    }
     let ahead = |w: &Ahead| w.away < away && w.pos.d2(pos) < away && w.metal >= metal;
     if !worth.iter().any(ahead) {
         return Line::Free;
@@ -494,23 +513,31 @@ mod line_tests {
     // the second extractor of v1a88, 7 s past the first: left off the list, it was built at 3:27
     #[test]
     fn the_opening_sees_the_spot_next_to_the_first() {
-        assert_eq!(in_line(&mut first(), &at(2192.0, 544.0), 420.0, 2.3, true), Line::Next);
+        assert_eq!(in_line(&mut first(), &at(2192.0, 544.0), 420.0, 2.3, true, true), Line::Next);
     }
 
     // the opposites: one for each spot ahead, and none once a lab is begun
     #[test]
     fn one_spot_behind_each_and_only_in_the_opening() {
         let mut w = first();
-        assert_eq!(in_line(&mut w, &at(2192.0, 544.0), 420.0, 2.3, true), Line::Next);
-        assert_eq!(in_line(&mut w, &at(2500.0, 400.0), 760.0, 2.3, true), Line::Behind);
-        assert_eq!(in_line(&mut first(), &at(2192.0, 544.0), 420.0, 2.3, false), Line::Behind);
+        assert_eq!(in_line(&mut w, &at(2192.0, 544.0), 420.0, 2.3, true, true), Line::Next);
+        assert_eq!(in_line(&mut w, &at(2500.0, 400.0), 760.0, 2.3, true, true), Line::Behind);
+        assert_eq!(in_line(&mut first(), &at(2192.0, 544.0), 420.0, 2.3, false, true), Line::Behind);
     }
 
     // and a richer spot, or one the other way, is weighed on its own as before
     #[test]
     fn a_richer_spot_or_one_the_other_way_is_free() {
-        assert_eq!(in_line(&mut first(), &at(2192.0, 544.0), 420.0, 4.6, true), Line::Free);
-        assert_eq!(in_line(&mut first(), &at(1500.0, 784.0), 380.0, 2.3, true), Line::Free);
+        assert_eq!(in_line(&mut first(), &at(2192.0, 544.0), 420.0, 4.6, true, true), Line::Free);
+        assert_eq!(in_line(&mut first(), &at(1500.0, 784.0), 380.0, 2.3, true, true), Line::Free);
+    }
+
+    /// v1a200: in 127 picks a bare spot worth taking was offered and no paying upgrade, though extractors of our side stood.
+    /// An upgrade past such a spot is weighed; the opposite, another bare spot there, still waits its turn
+    #[test]
+    fn a_bare_spot_hides_no_upgrade() {
+        assert_eq!(in_line(&mut first(), &at(2192.0, 544.0), 420.0, 2.3, false, false), Line::Free);
+        assert_eq!(in_line(&mut first(), &at(2192.0, 544.0), 420.0, 2.3, false, true), Line::Behind);
     }
 }
 
