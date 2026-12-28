@@ -24,6 +24,8 @@ metal of fighters alive at 5:00 against 2,365. T3 alone threw 34,880 away by 7:0
 - **Test:** `gap_tests::energy_is_short_only_when_it_can_t_wait`, seen failing without the rule; it holds both opposite
   cases (17 s away; far off but too large to be paid for in time).
 - **Log:** `[ANV-DECIDE]` says `from N s for N s of N` with every energy shortage.
+- **New gate `glut`:** an energy maker built whose player threw energy away in its first whole minute. It counts, by 10:00,
+  74 in v1a206, 48 in v1a207, 45 in v1a208 and 71 in v1a209, all played without the fix.
 - **Not checked:** a replay repeats the recorded world, so it can't show the energy really saved or a stall caused later.
   v1a210 is the judge: energy thrown away and fighters alive at 5:00. Full tests, gate.py and perf_check not run.
 

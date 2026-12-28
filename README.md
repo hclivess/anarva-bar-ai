@@ -186,6 +186,7 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `outside` | a unit is sent off the map |
 | `idle` | a builder, lab or turret stands without an order |
 | `stuck` | a builder has no work while metal or energy is wasted |
+| `glut` | an energy maker is built while energy is thrown away |
 | `insub` | a unit gets an order from a part that does not command it |
 | `apart` | a unit acts outside the one shared plan, or is sent to two teams' goals at once |
 | `decider` | an order is given outside the common decision round |

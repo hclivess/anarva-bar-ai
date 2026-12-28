@@ -29,6 +29,27 @@ import share_close  # noqa: E402
 import stop_gates  # noqa: E402
 
 
+class Glut(unittest.TestCase):
+    """the stop gate `glut`: energy makers built while energy is thrown away (v1a208 T3)"""
+
+    @staticmethod
+    def log(*thrown):
+        """a Solar Collector of player 3 stood at 3:10, and what the players had thrown away by each minute from 3:00"""
+        rows = ["[ANV] built corsolar t=190s @t3", "[ANV] built corllt t=190s @t3"]
+        for i, x in enumerate(thrown):
+            rows += [f"[HARNESS] stats f={(3 + i) * 1800} dead=false team={t} units=5 e_excess={e} killed_n=0"
+                     for t, e in ((3, x), (2, 5000 * i))]
+        return "\n".join(rows) + "\n"
+
+    def test_a_maker_beside_a_full_store_is_told(self):
+        self.assertEqual(stop_gates.gluts(self.log(4752, 10553, 23457)), [(190, 3, "corsolar", 12904.0)])
+
+    def test_a_maker_whose_energy_is_used_is_not(self):
+        # thrown away before it stood, or by another player: not its fault. A game over within its minute can't say
+        self.assertEqual(stop_gates.gluts(self.log(4752, 10553, 10553)), [])
+        self.assertEqual(stop_gates.gluts(self.log(4752, 10553)), [])
+
+
 class Attack(unittest.TestCase):
     """`attack.py`: the recorded board as the puppet sets it (`placement`'s rows: team def nth x z health facing)"""
 

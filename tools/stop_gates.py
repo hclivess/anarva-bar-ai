@@ -866,6 +866,7 @@ def check(path, mapname=MAP, back=False):
     shortsight(w, text)
     dud(w, text, os.path.dirname(path))
     stuck(w, text)
+    glut(w, text)
     marched(w, text)
     army_gates(w, os.path.dirname(path), mapname)
     still(w, text, mapname)
@@ -1328,6 +1329,39 @@ def stuck(w, text):
         f, u, what = first
         w.fail("stuck", f // 30, "a builder left with no work while metal or energy is thrown away",
                f"f={f} u={u} `{what}`; {n} times in the game")
+
+
+# what a building made only for its energy is called, its faction's three letters cut off
+ENERGY_MAKERS = ("solar", "advsol", "win", "tide", "fus", "afus", "geo", "ageo")
+
+
+def gluts(text):
+    """each energy maker of ours that stood (`[ANV] built <kind> t= @tN`) and whose team threw energy away in the first whole
+    game minute after it (`[HARNESS] stats e_excess`, counted up): (second it stood, team, kind, energy thrown that minute).
+    The metal in it bought nothing then. A game that ends within that minute can't say, and is left out"""
+    thrown = {(int(m.group(2)), int(m.group(1)) // 1800): float(m.group(3)) for m in re.finditer(
+        r"\[HARNESS\] stats f=(\d+) dead=\w+ team=(\d+) [^\n]*? e_excess=([\d.]+)", text)}
+    out = []
+    for m in re.finditer(r"\[ANV\] built (\w+) t=(\d+)s @t(\d+)", text):
+        kind, t, team = m.group(1), int(m.group(2)), int(m.group(3))
+        a = -(-t // 60)
+        if kind[3:] in ENERGY_MAKERS and (team, a) in thrown and (team, a + 1) in thrown:
+            over = thrown[team, a + 1] - thrown[team, a]
+            if over > 0:
+                out.append((t, team, kind, over))
+    return out
+
+
+def glut(w, text):
+    """`glut`: an energy maker built whose team threw energy away in its first whole minute (`gluts`). Owner, 2026-12-28:
+    "and you start losing after minute 2": in v1a208 one player put up Solar Collectors for a shortage twelve minutes off
+    and threw 34,880 energy away by 7:00, while no gate said a word (`spill` reads metal only)"""
+    hits = gluts(text)
+    if hits:
+        t, team, kind, over = hits[0]
+        w.fail("glut", t, "an energy maker built while energy is thrown away",
+               f"{kind} of player {team}: {over:.0f} energy thrown in its first whole minute; {len(hits)} times in the game, "
+               f"{sum(h[0] < 600 for h in hits)} by 10:00")
 
 
 def against_gate(w, text):
