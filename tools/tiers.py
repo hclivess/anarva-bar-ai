@@ -1,61 +1,16 @@
-"""Tier advancement of one game, as text: when each side finished its first lab of tech 2 and 3 and its first unit of that
-tech, next to the players who won 1v1 on the same map (a line saying so when there are none; never BARb as the yardstick,
-CLAUDE.md). The same numbers as the live page's Tier advancement chart: both come from tools/live.py (tiers,
-winner_tiers), so they can't disagree.
+"""What each side's new fighters are: `python -P -X utf8 tools/tiers.py <run> [<run> ...]`.
 
-    python -I tools/tiers.py <run>
-"""
-import os
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import live  # noqa: E402
-
-
-NAMES = {}
-
-
-def nm(u):
-    """the unit's in-game name (the run's live_names.txt, else the newest run's: the defs are the game's), code if none"""
-    return NAMES.get(u, u)
-
-
-def load_names(run):
-    import glob
-    own = os.path.join(live.ROOT, "runs", run, "g00", "LuaUI", "Config", "live_names.txt")
-    got = sorted(glob.glob(os.path.join(live.ROOT, "runs", "*", "g00", "LuaUI", "Config", "live_names.txt")),
-                 key=os.path.getmtime)
-    p = own if os.path.exists(own) else (got[-1] if got else None)
-    if p:
-        for ln in open(p, encoding="utf-8", errors="replace"):
-            c = ln.rstrip("\n").split("\t")
-            if len(c) >= 2:
-                NAMES[c[0]] = c[1]
-
-
-def mm(s):
-    return "%d:%02d" % (s // 60, s % 60)
-
-
-def line(steps):
-    return "  ".join(f"T{tl} {'lab ' if st == 'lab' else 'unit'} {mm(t)} {nm(u)}" for tl, st, t, u in steps) or "T1 only"
-
-
-def main():
-    if len(sys.argv) < 2:
-        sys.exit(__doc__)
-    run = sys.argv[1]
-    load_names(run)
-    sd = live.sides(live.setup(run))
-    ours = live.tiers(run, sd)
-    for k in ("us", "them"):
-        names = ", ".join(sd.get(k, {}).get("names", [])) if isinstance(sd.get(k), dict) else ""
-        print(f"{'ours' if k == 'us' else 'opponent'}{' (' + names + ')' if names else ''}: {line(ours.get(k, []))}")
-    w, which = live.winner_tiers(live.mapname(run))
-    print(f"\n{which}" + (":" if w else ""))
-    for rid, name, end, steps in w:
-        print(f"  {name} ({rid[:8]}, won at {mm(end)}): {line(steps)}")
-
-
-if __name__ == "__main__":
-    main()
+By five minutes, ours v theirs: the metal of the fighters that first stood then, the share of it in advanced kinds (tech
+level 2 and up), and the mean reach by metal, aircraft left out and one gun counted to 1,300 at most."""
+import sys,collections,sqlite3; sys.path.insert(0,'tools')
+import watch
+c=sqlite3.connect('file:runs/replays_deep.db?mode=ro',uri=True)
+u={n:(m,r or 0,s,b,t or 1,a) for n,m,r,s,b,t,a in c.execute('select name,cost_m,range,static,builder,tl,air from unitdefs')}
+F=lambda n:n in u and u[n][1]>0 and not u[n][2] and not u[n][3]
+for run in sys.argv[1:]:
+    T,D,_,_=watch.track(run); A=collections.defaultdict(lambda:[0,0,0,0.0])
+    for v in T.values():
+        if F(v[2]) and v[3]:
+            m,r,_,_,t,air=u[v[2]]; q=A[(v[3][0][0]//9000*5,bool(v[0]))]
+            q[0]+=m; q[1]+=m*(t>=2); q[2]+=m*bool(air); q[3]+=m*min(r,1300)*(not air)
+    print(run,' '.join('%d: %s'%(k,' v '.join('%dk %d%%adv r%d'%(A[(k,o)][0]/1000,100*A[(k,o)][1]/max(1,A[(k,o)][0]),A[(k,o)][3]/max(1,A[(k,o)][0]-A[(k,o)][2])) for o in (True,False)))+' |' for k in sorted({k for k,_ in A}) if k<45))

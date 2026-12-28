@@ -12,10 +12,20 @@ and [TACTICS.md](TACTICS.md).
 Game 3 of the ten: 0 won, 3 lost. Income ahead at 10:00 (89 v 67) and 15:00 (134 v 104), army behind (6,569 v 8,320, then 7,671
 v 16,870). Three Commanders fell at 15:50, 21:19, 27:03. About 90% of what we lost was lost on our half.
 
-- **Shown** (`tools/squads.py`, 5:00-25:00): 306 squads of 2 units (median), 83% of them of 1-3. 107 met over twice their own
-  metal in fighters at the target and lost about half of what was sent (17,541 of 33,894). v1a211: 48 of 210, 9,318 of 21,366;
-  v1a210: 79 of 354, 8,995 of 25,251.
-- **Open:** why the pricing takes them (each squad is weighed for one raider), and one group for foes that stand together.
+- **Corrected:** "squads of two": `n` in `[ANV-STANCE]` is one player's own part, allies and those already there left out. All
+  of ours truly there counted, a hunt met over twice its metal in 30% (v1a214), 16% (v1a211), 11% (v1a210).
+- **Disproved:** hunts sent too boldly. `fight_close`, five games, each player apart: every distance lost 0.41-0.62 of what it was
+  told. Units turned round on the way to somewhere else: 139 in v1a214, 17 in v1a213 and v1a211, 40 in v1a210: not the
+  common cause.
+
+## 2026-12-28: half of what we build is basic and short-ranged to the end (v1a209-v1a214, `trades.py`, `tiers.py`; not fixed)
+
+- **Shown:** fighters against fighters we lose 1.4-1.5 metal for one in all five games, ahead or behind.
+- **Shown:** of most kinds of ours 64-95% of the metal died to a longer gun. Killed for each metal lost: Blitz 0.22, Rocketeer
+  0.10, Janus 0.32, Pounder 0.41, Bull 0.94; theirs: Tzar 3.38, Shiva 2.39, Banisher 1.30.
+- **Shown:** from 25:00 theirs is 70-99% advanced (v1a211 36%), mean reach 560-950 where they were strong; ours stays at 17-61%
+  advanced, reach 370-660. v1a210, with the far larger economy: 190,000 metal of fighters from 25:00 to 40:00, about half basic.
+- **Next:** why the basic labs keep the metal once an advanced one stands.
 
 ## 2026-12-28: our fighters die outnumbered beside others of ours that stand by (measured in v1a209-v1a214, not fixed)
 

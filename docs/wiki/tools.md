@@ -893,3 +893,7 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 ## squads.py
 
 `python -P -X utf8 tools/squads.py <run> ...`: the size of each hunting squad and the enemy fighters truly there when it arrives, with what it lost.
+
+## trades.py, tiers.py
+
+`python -P -X utf8 tools/trades.py <run> ...`: by kind and side, the fighters' metal lost and killed (last hits) and the share of it a longer gun took. `python -P -X utf8 tools/tiers.py <run> ...`: by five minutes, the metal of new fighters, the advanced share and the mean reach, ours v theirs.
