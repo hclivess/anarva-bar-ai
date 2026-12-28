@@ -7,6 +7,32 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: a long walk of ours adds nothing to what an army saves
+
+**Fault (v1a206, lost at 42:00):** at 23:56-24:55, while T3's base fell, T1's army (90 to 130 units) was sent to an extractor in the
+far west. What a foe razes was counted over our own walk to the place, and what it walks on to over ten minutes, so the farther the place,
+the more there was to "save". That second part was larger than the place's own worth in 415 of 799 defend looks of v1a204, 150 of 208 of
+v1a205 and 341 of 523 of v1a206.
+
+**Fix:** both are counted over one time, the same for every place: the mean of the army's walks to them (`answer_time`).
+Test `a_long_walk_of_ours_adds_nothing_to_save`: fails with the ten minutes put back, passes with the fix; the opposite case in it (many
+foes at a far base still draw the army) holds.
+
+**Replayed on recorded games, old against new.** True enemy fighter metal within 1,200 of the place defended, at its highest in the next 60 s
+(median), and how often the aim moved more than 1,000:
+
+| game, team | metal at the aim | aim moved |
+|---|---|---|
+| v1a204 T0 | 1,200 to 1,596 | 30 to 24 |
+| v1a204 T1 | 1,019 to 1,518 | 49 to 37 |
+| v1a205 T1 | 1,700 to 1,375 (mean 1,975 to 1,957) | 27 to 23 |
+| v1a206 T1 | 1,050 to 1,175 | 27 to 19 |
+| v1a206 T3 | **1,918 to 1,530** | 38 to 36 |
+
+T3 in v1a206 is worse, and why isn't known. v1a206 T1 goes west once instead of twice, for one look (24:40), and never to the far extractor.
+v1a205 T0 had no defend look to compare. A replay repeats the recorded enemy, so it can't say whether the bases would have held.
+Not run: the full test set, `gate.py`, `perf_check`. First played in v1a208.
+
 ## 2026-12-28: only fighters ordered to a base count as its help
 
 - **Fault (v1a206 24:10-24:53):** T3's base fell, 22,756 metal lost for 1,760, to attackers of 2,726-4,486, while a goal held
