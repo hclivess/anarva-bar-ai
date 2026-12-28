@@ -10019,6 +10019,8 @@ impl Brain {
                         let free = super::team::free_of_allies(g).0;
                         super::clumps(&free.iter().filter(|m| super::team::comes_free(m.3)).map(|m| (m.2, m.1)).collect::<Vec<_>>())
                     };
+                    // and where each of our allies' fighters is sent: a stretch the nearest goes to is not walked to by all four
+                    let aims = if mates.is_empty() { Vec::new() } else { super::team::aims_of_allies(g) };
                     for &(p, stands_for, which, t) in &stands {
                         let here = |q: Vec3| match which {
                             Ok(i) => comes_to(q) == Some(i),
@@ -10026,8 +10028,14 @@ impl Brain {
                         };
                         let threat = guard_in(p, span.max(t), 0.0, None, false, &here, here(self.enemy_home), 0.0);
                         // the allies there now, whatever they are bound to (in `st`), and the free ones who can be there as soon as we
-                        let standing = self.force_of(&self.allies_by(p, 0.0), &mix);
-                        let coming = self.force_of(&self.come_by(&mates, p, t), &mix);
+                        // Those sent there who are there as soon as we count as standing there, and we add what they lack: only
+                        // those free to come share the worth with us. The nearest is told of nobody sooner, so it goes
+                        let bound = self.come_by(&super::clumps(&bound_there(&aims, p, our_range)), p, t);
+                        let told = bound.iter().flat_map(|&(k, n)| std::iter::repeat_n(k, n as usize));
+                        let free = beyond(&self.come_by(&mates, p, t), told);
+                        let add = |a: Force, b: Force| Force { dps: a.dps + b.dps, hp: a.hp + b.hp };
+                        let standing = add(self.force_of(&self.allies_by(p, 0.0), &mix), self.force_of(&bound, &mix));
+                        let coming = self.force_of(&free, &mix);
                         let allies = Force { dps: standing.dps + coming.dps, hp: standing.hp + coming.hp };
                         let mut st = armed
                             .iter()
@@ -10077,13 +10085,17 @@ impl Brain {
                         (stake * gain * stay - cost, (*p, stake, *threat, *dps, *hp))
                     };
                     let best = best_first(&front.iter().map(|x| x.1).collect::<Vec<_>>(), |k| (weigh(k).0, k));
-                    // a body on its way to a front ends that walk while the front still pays, unless more comes elsewhere
+                    // a body on its way to a front ends that walk while the front still pays and is not lost, unless more comes
+                    // elsewhere than could come there
                     let to = self.army.front_to.get();
-                    let met: Vec<(Vec3, f32)> = front.iter().map(|x| (x.0, x.7)).collect();
-                    let kept = best.map(|b| kept_front(to, c, our_range, &met, b, |k| weigh(k).0 > 0.0));
+                    let met: Vec<(Vec3, f32, f32)> = front.iter().map(|x| (x.0, x.7, x.4)).collect();
+                    let most: Vec<f32> = front.iter().map(|x| x.1).collect();
+                    let walk = best.map(|b| kept_front(to, c, our_range, &met, b, |k| most[k] > 0.0 && weigh(k).0 > 0.0));
+                    let kept = walk.map(|w| w.0);
                     let front = kept.map(|k| weigh(k).1);
-                    if kept != best {
-                        held_log.push("walks on".to_string());
+                    // why the walk was ended or goes on: the turns of a body could not be told from its log (v1a208: 37 turns)
+                    if let Some(said) = walk.map(|w| w.1).filter(|s| !s.is_empty()) {
+                        held_log.push(format!("walk={said}@{:.0}", to.map_or(0.0, |q| q.d2(&c))));
                     }
                     self.army.front.set(front.map_or((0.0, 0.0, 0.0, 0.0), |x| (x.1, x.2, x.3, x.4)));
                     bare = front.is_none();
@@ -10192,7 +10204,8 @@ impl Brain {
                 if !hold_on {
                     self.army.held_raider.set(icpt.filter(|_| mode == "intercept").map_or(0, |i| i.0));
                 }
-                self.army.front_to.set((mode == "defend" && !bare).then_some(target));
+                // the front the body is on its way to: those picked for a raider leave it, the rest walk on (`walk_after`)
+                self.army.front_to.set(walk_after(self.army.front_to.get(), mode, (!bare).then_some(target)));
                 if sub && mode != "intercept" {
                     fresh = true;
                     continue 'pass;
@@ -11581,8 +11594,8 @@ mod home_first_tests {
         let at = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
         let (here, places) = (at(0.0), [at(0.0), at(5000.0)]);
         let foe = |x: f32| Foe { pos: at(x), gone: 0.0, range: 300.0, speed: 60.0 };
-        // thirty of ours, the last there at 150 s: enough time for all of theirs to reach either place
-        let ours: Vec<(f32, i32, f32)> = (0..30).map(|i| (5.0 * (i + 1) as f32, 1, 1.0)).collect();
+        // thirty of ours, the last there at 300 s: they beat the near ones at 90 s, when all of theirs have reached either place
+        let ours: Vec<(f32, i32, f32)> = (0..30).map(|i| (10.0 * (i + 1) as f32, 1, 1.0)).collect();
         let begins = |foes: &[Foe]| {
             let fight = |w: &[(i32, f32)], t: f32| {
                 let there = foes.iter().filter(|e| headed(here, &places, e) && gets_to(here, e, t)).count();
@@ -12003,23 +12016,51 @@ fn walks_on(p: Vec3, but: Option<usize>, all: &[(Vec3, f32)], pace: f32, h: f32)
     on
 }
 
-/// The front a body at `at` goes on to, of `fronts` (each its place and what is met there), `best` the one worth the most
-/// now: the one it was sent to (`to`, or the front that a stand there covers, within `reach`) until it is there, while that
-/// still pays, unless more of theirs is met at the best. A walk turned round has defended nothing: the best changed with
-/// each look's sightings and the teams' bodies were turned to a front over 1,000 away 225 times from 5:00 to 30:00, half of
-/// them within 20 s (v1a162: T3's 13 units sent to the falling bottom base at 15:33 and to the
-/// far north at 15:43). An attack or an intercept under way was kept so already (`Army::held`)
-fn kept_front(to: Option<Vec3>, at: Vec3, reach: f32, fronts: &[(Vec3, f32)], best: usize, mut pays: impl FnMut(usize) -> bool) -> usize {
-    let Some(q) = to.filter(|q| q.d2(&at) > reach) else {
-        return best;
+/// The front a body at `at` goes on to, of `fronts` (each its place, what is met there and what could come there), `best` the
+/// one worth the most now: the one it was sent to (`to`) until it is there (`reach`), while that still pays, unless more of
+/// theirs is met at the best than could come where it goes. A walk turned round has defended nothing: T3's 13 units were sent
+/// to the falling bottom base at 15:33 and to the far north at 15:43 (v1a162).
+///
+/// What is met was weighed against what is met: nobody is met at an open gap, so one foe anywhere turned the walk round. The
+/// line is drawn anew with what is seen, and the place it was sent to moved off the list: the front nearest to it is the same
+/// one, while it lies nearer than the walk is long. v1a208 replayed to 13:30: 40 of 95 looks turned a body round, 14 of them
+/// for a place moved, and the gap in the west was walked to from 9:57 to 13:07 and never held. Told with its reason, for the log
+fn kept_front(to: Option<Vec3>, at: Vec3, reach: f32, fronts: &[(Vec3, f32, f32)], best: usize, mut pays: impl FnMut(usize) -> bool) -> (usize, &'static str) {
+    let Some(q) = to else {
+        return (best, "");
     };
-    let own = (0..fronts.len())
-        .filter(|&k| fronts[k].0.d2(&q) <= reach)
-        .min_by(|&a, &b| fronts[a].0.d2(&q).total_cmp(&fronts[b].0.d2(&q)));
-    match own {
-        Some(k) if k != best && fronts[best].1 <= fronts[k].1 && pays(k) => k,
-        _ => best,
+    if q.d2(&at) <= reach {
+        return (best, "there");
     }
+    let own = (0..fronts.len())
+        .min_by(|&a, &b| fronts[a].0.d2(&q).total_cmp(&fronts[b].0.d2(&q)))
+        // along: how far the place moved against how far it was, both straight, on ground the body walks anyway
+        .filter(|&k| fronts[k].0.d2(&q) < q.d2(&at));
+    match own {
+        None => (best, "gone"),
+        Some(k) if k == best => (best, "best"),
+        Some(k) if fronts[best].1 > fronts[k].2 => (best, "elsewhere"),
+        Some(k) if pays(k) => (k, "on"),
+        Some(_) => (best, "unpaid"),
+    }
+}
+
+/// The front the body is on its way to (`to`) once one choice of a look is made: the one it defends (`front`, none when it
+/// has no front), and still the same after a choice that sends some of it after a raider. Those are picked first and the
+/// rest chooses again in the same look: the first choice wiped the walk of them all, and 27 of the 37 turns of more than
+/// 1,200 in v1a208 replayed to 13:30 were bodies that no longer knew where they had been sent
+fn walk_after(to: Option<Vec3>, mode: &str, front: Option<Vec3>) -> Option<Vec3> {
+    match mode {
+        "intercept" => to,
+        "defend" => front,
+        _ => None,
+    }
+}
+
+/// Of our allies' fighters told with their aims (kind, place, aim), those ordered to `at`: where they are sent, their guns
+/// or ours (`reach`) are on it. They hold it once they are there, so we add only what they lack
+fn bound_there(aims: &[(i32, Vec3, Vec3)], at: Vec3, reach: f32) -> Vec<(Vec3, i32)> {
+    aims.iter().filter(|a| a.2.d2(&at) <= reach).map(|a| (a.1, a.0)).collect()
 }
 
 /// What a raider finds at a building of ours on its tour (`tour_takes`)
@@ -12803,17 +12844,47 @@ mod hunt_tests {
         let at = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
         let (bottom, north) = (at(2648.0, 6728.0), at(2680.0, 632.0));
         let from = at(3200.0, 2400.0);
-        let go = |to, at, met: (f32, f32), pays| kept_front(to, at, 400.0, &[(bottom, met.0), (north, met.1)], 1, |_| pays);
-        assert_eq!(go(Some(bottom), from, (3000.0, 1000.0), true), 0);
-        // the line's stretch is worked out again a little beside where it was
-        assert_eq!(go(Some(at(2632.0, 6700.0)), from, (3000.0, 1000.0), true), 0);
-        // the opposite cases: more of theirs comes elsewhere, it no longer pays, it is there already, it is no front any
-        // more, and one sent nowhere
-        assert_eq!(go(Some(bottom), from, (1000.0, 3000.0), true), 1);
-        assert_eq!(go(Some(bottom), from, (3000.0, 1000.0), false), 1);
-        assert_eq!(go(Some(bottom), at(2700.0, 6500.0), (3000.0, 1000.0), true), 1);
-        assert_eq!(go(Some(at(700.0, 2900.0)), from, (3000.0, 1000.0), true), 1);
-        assert_eq!(go(None, from, (3000.0, 1000.0), true), 1);
+        // each front: what is met there now, and what could come to the bottom one
+        let go = |to, at, met: (f32, f32), could: f32, pays| kept_front(to, at, 400.0, &[(bottom, met.0, could), (north, met.1, met.1)], 1, |_| pays).0;
+        assert_eq!(go(Some(bottom), from, (3000.0, 1000.0), 3000.0, true), 0);
+        // an open gap: nobody is met there yet, and one foe seen elsewhere (v1a208 10:17)
+        assert_eq!(go(Some(bottom), from, (0.0, 160.0), 3000.0, true), 0);
+        // the line's stretch is worked out again beside where it was, a little or 1,200 off
+        assert_eq!(go(Some(at(2632.0, 6700.0)), from, (0.0, 1000.0), 3000.0, true), 0);
+        assert_eq!(go(Some(at(3800.0, 6300.0)), from, (0.0, 1000.0), 3000.0, true), 0);
+        // the opposite cases: more of theirs comes elsewhere than could come there, it no longer pays, it is there already,
+        // it is no front any more (the nearest is as far as the walk was), and one sent nowhere
+        assert_eq!(go(Some(bottom), from, (1000.0, 3500.0), 3000.0, true), 1);
+        assert_eq!(go(Some(bottom), from, (3000.0, 1000.0), 3000.0, false), 1);
+        assert_eq!(go(Some(bottom), at(2700.0, 6500.0), (3000.0, 1000.0), 3000.0, true), 1);
+        assert_eq!(kept_front(Some(at(700.0, 2900.0)), from, 400.0, &[(bottom, 0.0, 9.0), (at(7000.0, 800.0), 0.0, 9.0)], 1, |_| true), (1, "gone"));
+        assert_eq!(go(None, from, (3000.0, 1000.0), 3000.0, true), 1);
+    }
+
+    // The failure it holds off (v1a208 11:26): two of T1's ten sent after a raider, and the other eight turned from the gap
+    #[test]
+    fn a_raider_ends_no_walk_of_the_rest() {
+        let (gap, east) = (Vec3 { x: 1352.0, y: 0.0, z: 4264.0 }, Vec3 { x: 5568.0, y: 0.0, z: 1904.0 });
+        assert_eq!(walk_after(Some(gap), "intercept", Some(east)), Some(gap));
+        // the opposite: a front chosen anew is the walk from then on, and no front or a retreat ends it
+        assert_eq!(walk_after(Some(gap), "defend", Some(east)), Some(east));
+        assert_eq!(walk_after(Some(gap), "defend", None), None);
+        assert_eq!(walk_after(Some(gap), "retreat", Some(east)), None);
+    }
+
+    // The failure it holds off (v1a208 10:00-13:00): the armies of T1 and T3, 6,000 away, walked to the gap beside T0's base
+    #[test]
+    fn a_front_an_ally_goes_to_needs_only_the_rest() {
+        let at = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
+        let (gap, east) = (at(1352.0, 4264.0), at(7024.0, 3200.0));
+        let aims = [(1, at(1793.0, 2302.0), gap), (1, at(1800.0, 2300.0), at(1376.0, 4100.0)), (2, at(1300.0, 4000.0), east)];
+        // the two sent there, not the one that stands beside it and is sent away
+        assert_eq!(bound_there(&aims, gap, 400.0).len(), 2);
+        assert_eq!(bound_there(&aims, east, 400.0), vec![(at(1300.0, 4000.0), 2)]);
+        // so a gap they hold draws no more of us, and one they can't hold does
+        let share = |us: f32, them: f32| us * us / (us * us + them * them);
+        let part = |bound: f32, them: f32| crate::brain::line::part(bound, bound + 1000.0, 1000.0, 0.0, them, &share);
+        assert!(part(3000.0, 500.0) < 0.02 && part(300.0, 1500.0) > 0.25, "{} {}", part(3000.0, 500.0), part(300.0, 1500.0));
     }
 
     // The failure it holds off (v1a80 replayed to 31:11): each front of ours walked to every other front, those that could

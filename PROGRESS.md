@@ -7,6 +7,43 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: an army no longer forgets where it was sent (the open west gap, second cause)
+
+The owner: "you are getting leaked through that upper left corner again just as over the entire past week" / "idk why you even
+playing without this addressed". In v1a208 the armies turned round on the way to the gap at (1360,3900) and it was never held.
+
+**Cause.** A look first picks who goes after a raider, then the rest choose again. The first choice wiped the front the whole body
+was walking to (`front_to`), so the rule that ends a walk had nothing to act on: 27 of 37 turns of more than 1,200 had no walk.
+
+**Changed** (`army.rs`): `walk_after` (a raider ends no walk of the rest); `kept_front` compares what is met at the best front with
+what could come to the one walked to, and follows a front redrawn a little further on; `bound_there` (allies ordered to a stretch
+count as holding it, each army adds what is missing); the log says `walk=<why>`.
+
+**Replay of v1a208 to 13:30, T0, T1 and T3** (positions stay the recorded ones, so it shows decisions, not whether the gap holds):
+
+| | before | `kept_front` and `bound_there` | with `walk_after` |
+|---|---|---|---|
+| turns of more than 1,200 | 36 | 37 | 14 |
+| 20 s slots with two or more armies aimed at the gap | 6 | 4 | 1 |
+| slots with any army aimed at it | 13 | 14 | 13 |
+| units told to wait at the form-up | 68 | 94 | 98 |
+
+The second column was first taken for the fix: its tests passed and nothing changed in the replay. The rise in waiting units isn't
+explained yet. Tests: `a_raider_ends_no_walk_of_the_rest`, `a_body_ends_its_walk_to_a_front`,
+`a_front_an_ally_goes_to_needs_only_the_rest`, `a_wave_waits_only_for_foes_headed_there`, each seen failing without its part. Not
+run: the full test set, gate.py, perf_check. Open: T0 has 1-2 fighters until about 9:57, too few to hold the gap alone.
+
+## 2026-12-28: v1a208 lost at 19:53 (Angel Crossing 4v4, Cortex against Armada, 6d5bfdc)
+
+The fastest 4v4 loss so far ([spectator's report](docs/spectator/v1a208.md)). At 19:00: metal income 18.0 against 59.3, army 1,570
+against 4,021, extractors 5 against 27.
+
+- Metal put in was equal by 8:00 (23,251 against 23,122), but fighters got 2,407 against 8,016. Fighters alive at 4:05: 518 against
+  1,821 metal; at 8:05: 1,592 against 6,549.
+- Constructors to about 12:00: 32 made, 17 dead; theirs 22 made, none dead.
+- T2's hill fell from 5:31 and its only plant was never replaced: three teams from then on.
+- Armies went elsewhere while bases fell. All four Commanders died; T1's and T2's to Banshees, before enough anti-air stood.
+
 ## 2026-12-28: the choice of front and the form-up count the same enemy (the open west gap)
 
 Owner, during v1a208: "you are getting leaked through that upper left corner again just as over the entire past week", "you

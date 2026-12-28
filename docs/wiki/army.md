@@ -819,8 +819,11 @@ rs251-rs253, rs255, rs257-rs259, rs264, rs266.
 ## A walk to a front is ended
 
 A body sent to defend a front goes on to it (`kept_front`, `Army::front_to`) while that front still pays, unless more of theirs is
-met at the front worth the most now. It chooses anew once it is there (within its reach), when the front is gone or pays no more,
-and after any order that is not a defence. Before, each look's sightings changed the best front, and the teams' bodies turned round
+met at the front worth the most now than could come to the one it walks to: a gap nobody has reached yet is what it goes to hold. A
+front redrawn a little further on is still the same front. It chooses anew once it is there (within its reach), when the front is
+gone or pays no more, and after a retreat. A few of its units sent after a raider don't end the walk of the rest (`walk_after`):
+those are picked first and the rest choose again in the same look, and until 2026-12-28 that first choice wiped the walk of them all.
+The log says why a walk goes on or ends (`walk=`, [logs.md](logs.md)). Before, each look's sightings changed the best front, and the teams' bodies turned round
 on the way: v1a162's four teams moved their place to defend more than 1,000 away 41 to 64 times each from 5:00 to 30:00.
 
 ## A post held together with allies
