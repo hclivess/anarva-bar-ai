@@ -7,6 +7,27 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: by 5:00 our metal goes into Solar Collectors and constructors, theirs into fighters (found, not fixed)
+
+- **Shown** (`tools/early_spend.py`, six 4v4s v1a210, 211, 213-216, metal spent to 5:00, ours v theirs):
+
+  | Game | Energy, stores, radar | of it Solars | Constructors | Fighters |
+  |---|---|---|---|---|
+  | v1a210 | 4,533 v 2,265 | 2,635 v 279 | 2,305 v 2,270 | 2,609 v 2,756 |
+  | v1a211 | 3,293 v 2,112 | 1,644 v 310 | 2,975 v 1,510 | 2,335 v 2,175 |
+  | v1a213 | 3,096 v 2,677 | 2,170 v 1,200 | 1,830 v 1,725 | 1,619 v 1,790 |
+  | v1a214 | 3,453 v 1,581 | 1,950 v 0 | 2,925 v 1,555 | 2,771 v 3,618 |
+  | v1a215 | 3,334 v 2,629 | 2,001 v 577 | 2,900 v 2,095 | 2,129 v 2,735 |
+  | v1a216 | 3,851 v 2,409 | 2,621 v 900 | 2,660 v 1,650 | 1,872 v 3,095 |
+
+- Energy income at 5:00 was about the same (v1a216 859 v 812, v1a214 878 v 765, v1a215 668 v 766), while 4,758 to 6,259 energy lay
+  in our stores. A Solar costs 155 metal for 20 energy a second, a Wind Turbine 40 metal and 175 energy for 11-17 there.
+- **How it is chosen** (v1a216 f=4518): Solar v=4,707 over Wind v=2,754, for a builder with room for one job; the 112 metal more
+  count as 112 (metal price 1.00), while the same metal in a second Wind or a fighter is not in the comparison.
+- **Supposed:** the price of metal is too low while the store is empty (121 metal in four stores at 5:00). To be shown by replay.
+- v1a216 to 8:00: fighters 6,302 v 8,720 metal, constructors 4,165 v 2,340. The counts "24 constructors v 16, about 15 fighters v
+  45" below hold unfinished frames; finished to 5:00: 21 v 15 and 21 v 54.
+
 ## 2026-12-28: v1a216 lost at 36:35 (Angel Crossing, Armada x4 v Legion x4 hard_aggressive, 2d5550c)
 
 - **Result:** income level to 10:00 (52 v 58 at 5:00, 69 v 68 at 8:00, 78 v 80 at 10:00), 91 v 140 at 15:00, 136 v 409 at 35:00.

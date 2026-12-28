@@ -905,3 +905,7 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 ## early_dead.py, mex_life.py
 
 `python -P -X utf8 tools/early_dead.py [--to MIN] <run> ...`: what died early by class and to what, both sides. `python -P -X utf8 tools/mex_life.py [--to MIN] <run> ...`: how long extractors live with and without an armed building of their side near, also in the minutes a raider was near.
+
+## early_spend.py
+
+`python -I -X utf8 tools/early_spend.py [--to MIN] <run> ...`: where each side's metal went to MIN (5:00) by class, dead or alive, frames at the share built; Commanders left out.
