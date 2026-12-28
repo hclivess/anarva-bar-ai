@@ -28,8 +28,9 @@ count as holding it, each army adds what is missing); the log says `walk=<why>`.
 | slots with any army aimed at it | 13 | 14 | 13 |
 | units told to wait at the form-up | 68 | 94 | 98 |
 
-The second column was first taken for the fix: its tests passed and nothing changed in the replay. The rise in waiting units isn't
-explained yet. Tests: `a_raider_ends_no_walk_of_the_rest`, `a_body_ends_its_walk_to_a_front`,
+The second column was first taken for the fix: its tests passed and nothing changed in the replay. The rise in waiting units is
+not at the gap (6 of 100 units sent there wait, 10 of 152 before) but at the other fronts (58 to 92 units), mostly armies that
+would lose the fight there alone. Tests: `a_raider_ends_no_walk_of_the_rest`, `a_body_ends_its_walk_to_a_front`,
 `a_front_an_ally_goes_to_needs_only_the_rest`, `a_wave_waits_only_for_foes_headed_there`, each seen failing without its part. Not
 run: the full test set, gate.py, perf_check. Open: T0 has 1-2 fighters until about 9:57, too few to hold the gap alone.
 
