@@ -854,6 +854,33 @@ mod one_of_both_tests {
     }
 }
 
+/// Whether a stay stops the unit: safety commands it, no order is on its way to it, and the order it holds (`first`, asked
+/// only then) is a walk. Of 22 such walks of v1a217 replayed to 17:30, 10 had no record left and went on under `stay`
+fn stay_ends_walk(by_safety: bool, on_way: bool, first: impl Fn() -> Option<i32>) -> bool {
+    by_safety && !on_way && first() == Some(crate::game::CMD_MOVE)
+}
+
+#[cfg(test)]
+mod stay_ends_walk_tests {
+    use super::stay_ends_walk;
+    use crate::game::CMD_MOVE;
+
+    /// The walk safety sent a unit on ends at its stay, record or none
+    #[test]
+    fn a_walk_of_safetys_ends_at_a_stay() {
+        assert!(stay_ends_walk(true, false, || Some(CMD_MOVE)));
+    }
+
+    /// The opposite: another part's order, another order than a walk, and a stop already sent are left alone
+    #[test]
+    fn a_job_and_a_stop_on_its_way_are_left_alone() {
+        assert!(!stay_ends_walk(false, false, || Some(CMD_MOVE)));
+        assert!(!stay_ends_walk(true, false, || Some(-1)));
+        assert!(!stay_ends_walk(true, false, || None));
+        assert!(!stay_ends_walk(true, true, || Some(CMD_MOVE)));
+    }
+}
+
 /// The fire of a foe as fast as we are, of `h` damage a second and in reach of us in `comes` seconds: on a walk of `t_go`
 /// seconds, and in the `after` seconds that follow at its end. Until v1a217 each fired from the first step, from however far:
 /// of 485 looks at a Commander in six 4v4s that called the walk to cover deadly, 12 cost it its life in that time and
@@ -10041,12 +10068,15 @@ impl Brain {
                         g.frame, d.name, id, o.pos.x, o.pos.z, line_why.trim_start(), foes.len()
                     ));
                 }
-                // a walk out it was on ends here: the pick gives it its work again instead of the move it carried. Only
-                // the walk is stopped: a job it holds is not the walk's order
+                // a walk safety sent it on ends here: a stay is a stand. Read off the order the unit really holds: by its
+                // record (`leave_to`), gone as soon as anything else was sent to it, no stop went out and the Commander #4434
+                // walked on 800 under `stay` into 28 of theirs, dead at (861,1815) (v1a217 f=30570-31236)
+                if stay_ends_walk(self.commander(id) == "safe", g.order_on_way(id), || g.unit_orders(id).first().map(|q| q.0)) {
+                    // (`kept`: whether the walk's record still stood)
+                    g.log(&format!("[ANV-SAFE] f={} {} #{id} walk stopped kept={}", g.frame, d.name, self.leave_to.contains_key(&id) as i32));
+                    self.stop_unit(g, id, "safe");
+                }
                 if self.leave_to.contains_key(&id) {
-                    if o.job == Job::None && self.commander(id) == "safe" {
-                        self.stop_unit(g, id, "safe");
-                    }
                     left.push((id, None));
                 }
                 // a cloak it wears is kept where it stands while what it hides from is still there: the weighing that

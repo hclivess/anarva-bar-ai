@@ -7,6 +7,16 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: a stay stops the walk (for v1a218)
+
+- **v1a217's Commander #4434** (player 2) was sent to cover at 16:52, read `stay` on each look from f=30570 and still walked 800 on, into 28 of theirs, dead at
+  17:21. The engine held the walk's order all the while (`[ANV-FOREIGN] f=30600 4434:cmd10(802)`).
+- **Cause.** A stay stopped the walk only while its record (`leave_to`) stood and the unit had no job; the record goes as soon as anything else is sent to the unit.
+- **Fix** (`stay_ends_walk`): where safety commands the unit and the order it holds is a walk, the stay stops it. Replayed to 17:30: #4434 is stopped at f=30570;
+  of 22 walks stopped 10 had no record left (`[ANV-SAFE] ... walk stopped kept=0`), which the old rule let go on.
+- **How often:** in v1a211 and 213 to 217, 71 units walked over 100 under `stay`, 19 of them Commanders, up to 695.
+- Tests `stay_ends_walk_tests`, both ways. Not run: memory games, `gate.py`, `perf_check`.
+
 ## 2026-12-29: v1a217 lost at 22:07; the first lab is chosen among every kind (for v1a218)
 
 - **v1a217** (Cortex x4 v Armada x4, Pinewood Derby, be84d06): lost at 22:07, the earliest loss of the ten-game series (0 won, 6 lost). Metal income 27 against 35 at
