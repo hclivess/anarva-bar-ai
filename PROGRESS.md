@@ -7,6 +7,32 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: why the army stays home: two different reasons (found, no code changed)
+
+- **The main army's choice has no attack in it to speak of.** Minutes by what it was mostly doing, our four players: v1a215 128 of
+  132 on defend (killed 89,211, lost 278,848), v1a216 114 of 119 (43,303 and 189,898). Attacks leave it as parties.
+- **Far ahead (v1a210, 39:28: ground fighters of 172,159 metal against 39,580):** 4 parties in the last 31 minutes. T2's
+  search found no target at all among 146 known buildings: a Juno counted as a gun already on every one of them, which has been
+  fixed since. Today's code, replayed to 41:00, sends T0 and T2 out with a median of 76 and 86 units from 25:00 on. In a
+  replay the targets never fall, so a player had 32-50 parties out at once and the number of attacks says nothing.
+- **Behind (v1a215, v1a216):** parties go, and are tiny: a median of 2-6 units in every stretch of ten minutes after the first, of 22-29
+  free, and 95 parties in v1a215 from 20:00 to 30:00. Most end as beaten, as a base of ours attacked, or with the target gone.
+- **To do:** few parties, each large enough to take a base, set out together. Not known yet: how much of the army is not
+  free, and why.
+
+## 2026-12-28: Ragnarok, Calamity, Starfall: weighed, refused, and why that matters little for now
+
+Owner: "only basilicas? or the heavier calibers too?".
+
+- They are priced by the same rule as built by one constructor: 1,400,000 build time at 261 a second is 5,353 s. Construction Turrets in
+  reach are counted; the most in one reach in v1a210 was 800 to 1,000 build power, 1,400 s and more. Mobile constructors aren't
+  counted, for they don't come (`spare_bp`: the gantry of the owner's game, 16 % built after 11 minutes): counting them needs them bound
+  to the project first.
+- **Against Basilicas:** a Ragnarok fires 1,625 every 0.6 s, a Basilica every 13.2: 22 times the fire for 15.6 times the metal, some 40 %
+  more a metal, and 1,100 further. It takes 25,000 energy a second to fire; our four made 28,307 at 40:00 of v1a210. Fifteen Basilicas
+  fire one after another from the first 4,500 metal on. So it is a late choice with energy to burn, not what decides
+  these games; the crew bound to one dear building stays on the list for the gantry's and the silo's sake too.
+
 ## 2026-12-28: long-range cannons are worth what they raze of theirs (to be played in v1a217)
 
 Owner: "youve never built any long range weapons like basilicas, basiliscs, starlights or calamities despite large advantage".
