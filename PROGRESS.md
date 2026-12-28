@@ -7,6 +7,32 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: v1a203, Legion x4 v BARb hard_aggressive Armada x4, Angel Crossing: LOST at 51:38 (code 724a13b)
+
+The longest of the ten 4v4s of v1a194-203. Commanders fell at 38:00 (T0), 44:27 (T1), 46:07 (T2), 51:38 (T3). Report:
+[docs/spectator/v1a203.md](docs/spectator/v1a203.md). One game, so no verdict on the version.
+
+- **To 10:00:** constructors 39 made, 11 dead, 28 alive (theirs 24/1/23); fighters' metal alive 7,023 v 8,601.
+- **Groups that crossed our line:** 19. Ten small ones met with more in half the cases, 17% of their units dead; six of
+  150+ 15% dead; three of 500+ 29% dead. Most were not killed. In reach we had 2,526 v 228 and 1,725 v 573 (medians).
+- **Fighters alive, ours v theirs:** 17,653 v 11,479 at 15:00, 25,119 v 12,924 at 21:00, 34,281 v 30,156 at 30:00, 46,159 v 69,224
+  at 36:00, 46,785 v 173,325 at 45:00. The lead of 12:00-28:00 was not used: 313 of 396 army orders were "defend".
+- **What our fighters lost 18:00-33:00 died to** (93,442 metal): fighters 56,901, towers 17,496, killer not named 15,025. Of it
+  56,008 fell where they had more fighters within 1,000 than we did, 33,844 where we had more.
+- **Two bases, 93,801 lost for 15,544** (spectator): T3's army got 14 places in 21 orders 33:29-36:49 and never arrived whole.
+- **Goals:** gain told 357,013 worth, taken 97,877 (0.27x); loss told 56,990, lost 62,326.
+- **They raised 70,791 metal of our dead** by 51:00, we raised 500.
+- **Hunts:** 22% of those seen through had the raider killed by a hunter (v1a202 20%, v1a200 37%): 724a13b's two hunt changes show
+  no gain here.
+- **Upgrades:** 45 extractors upgraded, the first at 9:10.
+- **Our own time:** 10,140 frames over 33 ms, 2,497 s in all, 2,112 of it after 25:00; the worst frame 38,847 ms at f=86400 (walled-in
+  check in it, cut since in 13a901f, not played yet).
+
+**Jobs valued below nothing** (v1a199-202): 659 carried out, the builder dead within 60 s in 319 (48%), against 179 of 893 (20%) for
+paying jobs set out on by the same team in the same minutes. Counting each death once, for the last job told before it: 116 deaths,
+89 of them where the builder stood when told, 25 between, 2 at the site. So most die of standing where the enemy already is, not of
+the site picked: a fix to the pick alone would save few.
+
 ## 2026-12-28: the walled-in check takes about a third of the time it took
 
 **What was wrong.** Our own check whether a new building shuts ground in (5049f07, 27 December) froze the late game: in v1a201
