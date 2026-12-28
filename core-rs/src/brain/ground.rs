@@ -122,6 +122,8 @@ pub struct Ground {
     /// the ground's own facts folded to one number (slope, depth, rise, water damage): what a move type's pieces rest on
     /// beside where it stands, so another AI of the process on the same map takes them as made (`SHARED`)
     print: std::cell::Cell<Option<u64>>,
+    /// every kind of ground the move types ask for (`stand_key`), and per square a bit for each that can stand there
+    stand_bits: std::cell::OnceCell<(Vec<[u32; 3]>, Vec<u64>)>,
 }
 
 /// One fold step of a fingerprint (FNV-1a over 64-bit words)
@@ -202,6 +204,7 @@ impl Ground {
             parts: Default::default(),
             made: Default::default(),
             print: Default::default(),
+            stand_bits: std::cell::OnceCell::new(),
         }
     }
 
@@ -272,6 +275,27 @@ impl Ground {
     pub fn stand_key(&self, pt: i32) -> Option<[u32; 3]> {
         let m = self.movers.get(&self.canon(pt))?;
         Some([m.max_slope, m.max_depth, m.min_water].map(f32::to_bits))
+    }
+
+    /// Which kinds of mover can stand on each square, as bits, and the bit of move type `pt`: one look at a square answers for
+    /// all of them, so a search for one kind can tell which others it answered too (`site::walls_within`). None for a type not
+    /// known, or past the 64th kind (BAR has fewer than 20 on the maps played)
+    pub fn stand_bit(&self, pt: i32) -> Option<(impl Fn(i32, i32) -> u64 + '_, u32)> {
+        let key = self.stand_key(pt)?;
+        let (keys, bits) = self.stand_bits.get_or_init(|| {
+            let mut keys: Vec<[u32; 3]> = self.movers.keys().filter_map(|&p| self.stand_key(p)).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            keys.truncate(64);
+            let lim: Vec<[f32; 3]> = keys.iter().map(|k| k.map(f32::from_bits)).collect();
+            let can = |s: f32, d: f32| lim.iter().enumerate().filter(|(_, l)| s <= l[0] && d <= l[1] && d >= l[2]).fold(0u64, |a, (i, _)| a | 1 << i);
+            let bits = self.slope.iter().zip(&self.depth).map(|(&s, &d)| can(s, d)).collect();
+            (keys, bits)
+        });
+        let bit = keys.binary_search(&key).ok()? as u32;
+        let (w, h) = (2 * self.w as i32, 2 * self.h as i32);
+        // (off the map nothing stands)
+        Some((move |x: i32, z: i32| if x < 0 || z < 0 || x >= w || z >= h { 0 } else { bits[(z as usize / 2) * self.w + x as usize / 2] }, bit))
     }
 
     /// The map's width and height in elmos
