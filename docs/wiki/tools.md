@@ -885,3 +885,7 @@ Builds `docs/wiki/*.md` into one page with a sidebar, back-links, each decision 
 Which units winners build each minute, metal killed per unit type, and where winners place extractors, energy and
 defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png`, `winners_vs_losers.png` and
 `heatmap_<map>.gif`).
+
+## bystand.py
+
+`python -P -X utf8 tools/bystand.py <run> ...`: of the fighters that died from 5:00 to 20:00, both sides, how much metal died outnumbered within 700, and how much of it those of the same player or its allies within 2,000 would have turned.

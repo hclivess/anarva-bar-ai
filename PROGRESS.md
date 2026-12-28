@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: our fighters die outnumbered beside others of ours that stand by (measured in v1a209-v1a214, not fixed)
+
+Asked because BARb's 13,325 metal in towers by 15:00 (ours 4,550) looked like the reason we lose (v1a214, still running).
+
+- **Disproved:** towers as the main fault. Killed per metal put in, to 25:00: towers 0.02-0.32 ours, 0.16-0.36 theirs; fighters
+  0.28-0.48 ours, 0.79-1.43 theirs (v1a209, 211, 213, 214; last hits only).
+- **Shown:** of our fighters' metal, 39-63% died with over twice its side's metal against it within 700 in the lost games, 27% in
+  v1a210, where we led; theirs 10-18% in v1a211, 213 and 214.
+- **Shown:** `tools/bystand.py`, 5:00-20:00: what those standing within 2,000 would have turned, the player's own / an ally's /
+  both: v1a214 23/22/6%, v1a211 27/16/5%, v1a213 10/16/4%, v1a210 32/6/1%, v1a209 34/13/2%.
+- **Disproved:** that they die standing idle: `[ANV-REST] idle` came 5 s (median) before the death and marks a combat step's end.
+- **Leaner than BARb: no.** `[HARNESS] spent`: BARb's four take 0.1 to 1.0 s a game minute (3:00-27:00), ours compute 1.5 to
+  9.6 s (`[ANV-TIME]`), of which the game stood 1.3-5.0 s. The engine's timers themselves cost 9.5 s a minute over all threads,
+  so a run that carries them is no measure of the game's speed.
+
 ## 2026-12-28: v1a213, Armada x4 v Legion x4, Pinewood Derby (eac08c5): LOST at 47:25; the Commander's cloak, and towers
 
 Game 2 of the ten: 0 won, 2 lost (v1a212 hung and doesn't count). Report: docs/spectator/v1a213.md.
