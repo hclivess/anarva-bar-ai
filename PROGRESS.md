@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: an army starts with the allies who win the fight with it
+
+**Fault (v1a207):** the front is chosen with the allies who come counted, but the army then waited until its *own* units would win. Where
+they never would, it waited for its last unit: T1's 16 stood 175 s (25:13), T3's 24 of 25 stood 168 s while T0's base fell (24:45).
+
+**Fix:** where ours alone lose, the allies ordered to the same fight count from when they get there (`joint_wave`). Once the start told is
+past, only those already there count. Test `a_wave_starts_with_the_allies_who_win_it`: fails with the allies left out, passes with the
+fix; its opposite cases (ours win alone; too few allies) hold.
+
+**Replayed on v1a207 to 25:30**, looks with at least 80% of the army waiting (bodies of 5 or more):
+
+| team | before | after |
+|---|---|---|
+| T0 | 5 of 73 | **7 of 75** |
+| T1 | 66 of 111 | 35 of 111 |
+| T2 | 1 of 2 | 1 of 2 |
+| T3 | 51 of 92 | 42 of 92 |
+
+**Still open:** a body that loses even with its allies still waits for its last unit. Not run: the full tests, the gate, `perf_check`.
+
+## 2026-12-28: v1a207, Armada x4 v BARb hard_aggressive Cortex x4, Angel Crossing: LOST at 28:31 (code f1063a4)
+
+- **Constructors at 10:00:** 24 of 37 alive (theirs 28 of 32). **Groups that crossed our line:** small ones (8) lost 71%, the one large one 8%.
+  Not achieved. Fighters made by 10:00: 11,719 metal (theirs 12,927).
+- **Metal lost/killed by errand:** hunts 25,734/20,487 (v1a206 28,256/15,853); posts 7,542/4,279 (33,809/13,740); no strikes any more; goals
+  small (the spectator: 43 goals, 2,108 lost for 2,051).
+- **Commanders fell** 15:12 T1, 16:35 T2, 24:21 T3, 28:19 T0. Frames over 33 ms: 3,458 (642 s), worst 9.3 s at 23:00, in the tower search.
+- **Calls home:** ten, and 2 of the 47 fighters called came. One cause read in the code: an ally's fighter already in reach is counted twice.
+- The spectator's five faults, its sight gaps and what to fix first: [v1a207.md](docs/spectator/v1a207.md).
+
 ## 2026-12-28: a long walk of ours adds nothing to what an army saves
 
 **Fault (v1a206, lost at 42:00):** at 23:56-24:55, while T3's base fell, T1's army (90 to 130 units) was sent to an extractor in the

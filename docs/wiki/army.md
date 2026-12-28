@@ -516,6 +516,11 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   403 attack lines against 256 (median wait 28 s against 66). One already holding keeps its first hold (rs229), unless
   that spot is in reach of their armed buildings: `hold_at` steps it out of each tower's ground range plus its own radius
   (vs100 16:27-21:30: 60 held at the LLT/HLLT belt, 59 dead, `killed=0`); `out_of_reach=` counts those stepped.
+- **With the allies who come** (`joint_wave`): where all of ours together lose, the allies' fighters ordered to the same
+  fight (`team::aims_of_allies`) are counted with ours, each from when it gets there, and the start is when the two win it
+  together. The start told is kept (`army.joint_by`): once it is past, only the allies already there count, so an ally that
+  doesn't come holds nobody. By our own alone T1's 16 waited 175 s for a wave of 6,487 against 50,118 (v1a207 25:13).
+  Where all lose it together too, everybody still waits for the last of ours: open.
 - **Into a tower's reach together:** a member whose place is in the reach of a known armed building that outranges it
   holds at the edge until the last member so bound is within a tick of its own edge (`together=`). All towers are one
   front, each member timed to the first reach it enters: held by tower, a member last for one tower and not for another

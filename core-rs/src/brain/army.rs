@@ -314,6 +314,9 @@ pub struct Army {
     pub lent: BTreeMap<i32, (i32, Vec3)>,
     /// why nobody of the goal was called home at the last asking, told when it changes (`Brain::home_asked`)
     pub home_why: std::cell::Cell<&'static str>,
+    /// The fight the body waits for allies to start, and the frame it was told to start by (`form_up`): past it, only the
+    /// allies already there are counted
+    pub joint_by: std::cell::Cell<Option<(Vec3, i32)>>,
     pub lent_new: bool,
     /// the eyes: units made to see (`eyes::is_eye`), each sent where we have looked least lately per second of its
     /// flight (`Brain::eye_send`), with where and when it was sent, and where eyes died and when
@@ -7485,7 +7488,9 @@ impl Brain {
         target: Vec3,
         line: bool,
         tick: f32,
+        f: i32,
         need: &dyn Fn(f32) -> (Force, Vec<(i32, f32)>),
+        aims: &dyn Fn() -> Vec<(i32, Vec3, Vec3)>,
     ) -> (Places, f32, String) {
         let us: Vec<(i32, Vec3, &Def)> = units
             .iter()
@@ -7805,8 +7810,6 @@ impl Brain {
         // Hammer walking out from the lab, 1500-2000 away (rs230 f=9900-15240: `slowest=37-52s`, 3-6 of 4-8 holding for
         // three minutes). None enough: all of them, as the fight was taken on the whole body
         let mix = self.enemy_mix();
-        let mut wave: Vec<(i32, f32)> = Vec::new();
-        let mut slowest = (0.0f32, None);
         // the wave ends where the fight it starts is over before the next member arrives: one that arrives while the
         // fight still runs is in that fight, so it goes with the wave instead of after it. Cut at the first force that
         // barely beats the guard, the wave kept nothing (square law: a strength just over theirs keeps ~0 of itself) and
@@ -7817,28 +7820,56 @@ impl Brain {
         // whole front waited 74-107 s for a Hammer walking out from our lab with a wave of 55-61 (vs100 replayed, 18:00-22:30:
         // `wave=55/55 slowest=74s`, `wave=61/61 slowest=107s`, a fight against their base long enough for every member to
         // arrive in it)
-        let mut fight_end: Option<f32> = None;
-        let mut start: Option<(f32, Option<(&(i32, Vec3, &Def), &Vec3)>)> = None;
-        for &(ti, x, p) in &coming {
-            if fight_end.is_some_and(|e| ti > e) {
-                break;
-            }
-            wave.push((x.2.id, 1.0));
-            slowest = (ti, Some((x, p)));
+        let fight = |wave: &[(i32, f32)], ti: f32| {
             // the wave's fire on what stands there, closing on what outranges it (`force_of`): weighed against their
             // army's mix, Blitzes read as beating two Light Laser Towers and the commander between them, went alone
             // ahead of the Stouts, and six died for one tower (sim hh1 f=12127-12542: `wave=13/15 beats=5106/2027`,
             // the towers' reach 435 against the Blitz's 172); their mix only where nothing is known to stand there
             let (g, there) = need(ti);
-            let w = self.force_of(&wave, if there.is_empty() { &mix } else { &there });
-            if w.strength() > g.strength() {
-                fight_end = Some(ti + g.hp / w.dps.max(f32::EPSILON));
-                start.get_or_insert((ti, Some((x, p))));
+            let w = self.force_of(&super::econ::merge_kinds(wave), if there.is_empty() { &mix } else { &there });
+            (w.strength() > g.strength()).then(|| g.hp / w.dps.max(f32::EPSILON))
+        };
+        let own: Vec<(f32, i32, f32)> = coming.iter().map(|c| (c.0, c.1.2.id, 1.0)).collect();
+        // ours alone never win it: the allies whose orders take them to the same fight are in it too, each from when it gets
+        // there. The front was chosen with them counted (`come_by`), and what stands there is all of theirs: by our own alone
+        // T1's 16 waited 175 s for a wave of 6,487 against 50,118 (v1a207 25:13), as did every body no wave of its own would
+        // do for. An ally that doesn't come holds nobody: the start told is a forecast, and once it is past, only those
+        // already there count, until the body's place is decided anew
+        let far = us.iter().map(|x| x.2.range_ground).fold(0.0f32, f32::max);
+        let told = self.army.joint_by.get().filter(|j| j.0.d2(&target) <= far && self.army.order_frame <= j.1);
+        let late = told.is_some_and(|j| f > j.1);
+        let come = || {
+            // those of a kind within a gun's reach of each other get there together: one walk for them all
+            let mut near: std::collections::BTreeMap<(i32, i32, i32), (Vec3, f32)> = Default::default();
+            for (kind, at, aim) in aims() {
+                let Some(d) = self.def(kind).filter(|d| d.speed > 0.0 && !d.commander && d.is_armed()) else { continue };
+                // the same fight: a foe between the two bodies is under the guns of both
+                if aim.d2(&target) > d.range_ground + far {
+                    continue;
+                }
+                let cell = d.range_ground.max(1.0);
+                near.entry((kind, (at.x / cell) as i32, (at.z / cell) as i32)).or_insert((at, 0.0)).1 += 1.0;
             }
-        }
+            near.into_iter()
+                .filter_map(|((kind, ..), (at, n))| {
+                    let d = self.def(kind)?;
+                    if at.d2(&target) <= d.range_ground + far {
+                        return Some((0.0, kind, n));
+                    }
+                    (!late).then(|| (self.walk_own(d, at, target, d.range_ground), kind, n))
+                })
+                .collect()
+        };
+        let ((wave, reached, begins), mates) = joint_wave(&own, come, &fight);
+        let mut slowest = reached.checked_sub(1).map_or((0.0f32, None), |i| (coming[i].0, Some((coming[i].1, coming[i].2))));
         let wave_t = slowest.0;
-        if let Some(s0) = start {
-            slowest = s0;
+        self.army.joint_by.set(match begins {
+            Some(ti) if mates > 0.0 => told.or(Some((target, f + (ti * FPS) as i32))),
+            _ => told.filter(|_| mates > 0.0),
+        });
+        if let Some(t0) = begins {
+            // (who the start waits for: one of ours, or an ally that arrives then)
+            slowest = (t0, coming.iter().find(|c| c.0 == t0).map(|c| (c.1, c.2)));
         }
         let who = slowest.1.map_or(String::new(), |(x, p)| {
             format!(
@@ -7858,13 +7889,13 @@ impl Brain {
             .filter(|&&i| place[i].d2(&target) > reach(us[i].2) + us[i].2.radius)
             .count();
         let who = format!(
-            "{who} wave={}/{} beats={:.0}/{:.0} wave_t={wave_t:.0}s off_ground={off_ground} rows={rows} spread={spread_to} behind={behind}",
-            wave.len(),
+            "{who} wave={}/{} beats={:.0}/{:.0} wave_t={wave_t:.0}s off_ground={off_ground} rows={rows} spread={spread_to} behind={behind} allies={mates:.0}",
+            reached,
             coming.len(),
             // (the wave's strength over what it must beat by the time the fight starts)
             {
                 let there = need(slowest).1;
-                self.force_of(&wave, if there.is_empty() { &mix } else { &there }).strength()
+                self.force_of(&super::econ::merge_kinds(&wave), if there.is_empty() { &mix } else { &there }).strength()
             },
             need(slowest).0.strength()
         );
@@ -10518,7 +10549,7 @@ impl Brain {
                 } else {
                     // the wave waits until it beats what stands where it fights
                     let need = |t: f32| guard_ink(target, t, 0.0, None, false, &|_| true, true, 0.0);
-                    self.form_up(&alive, target, mode == "defend", tick, &need)
+                    self.form_up(&alive, target, mode == "defend", tick, f, &need, &|| super::team::aims_of_allies(g))
                 };
                 if mode == "retreat" {
                     self.ctr.pulled_back += 1;
@@ -11435,6 +11466,51 @@ fn home_first(falls: &[(f32, f32)], now: f32, after: f32, to_take: f32) -> Optio
     (saved > to_take).then_some(saved)
 }
 
+/// The wave that starts a fight, of those `coming` (seconds, kind, how many; soonest first): the first to arrive until together
+/// they win it (`fight`: how long it then lasts, None while they lose it), and those who arrive while it lasts. Told are the wave,
+/// how many of `coming` it reached, and when it can start: None where all of them together lose it
+#[allow(clippy::type_complexity)]
+fn wave_of(coming: &[(f32, i32, f32)], fight: &dyn Fn(&[(i32, f32)], f32) -> Option<f32>) -> (Vec<(i32, f32)>, usize, Option<f32>) {
+    let mut wave: Vec<(i32, f32)> = Vec::new();
+    let (mut ends, mut begins) = (None::<f32>, None::<f32>);
+    for &(t, kind, n) in coming {
+        if ends.is_some_and(|e| t > e) {
+            break;
+        }
+        wave.push((kind, n));
+        if let Some(lasts) = fight(&wave, t) {
+            ends = Some(t + lasts);
+            begins.get_or_insert(t);
+        }
+    }
+    let reached = wave.len();
+    (wave, reached, begins)
+}
+
+/// The wave of `ours` that starts a fight (`wave_of`), or, where all of ours together lose it, the one with the allies who
+/// `come` to it as well (asked only then); how many of ours it reached, and how many allies were counted. Where all lose it
+/// together too, the wave is ours alone
+#[allow(clippy::type_complexity)]
+fn joint_wave(
+    ours: &[(f32, i32, f32)],
+    come: impl FnOnce() -> Vec<(f32, i32, f32)>,
+    fight: &dyn Fn(&[(i32, f32)], f32) -> Option<f32>,
+) -> ((Vec<(i32, f32)>, usize, Option<f32>), f32) {
+    let alone = wave_of(ours, fight);
+    if alone.2.is_some() {
+        return (alone, 0.0);
+    }
+    let mut all = come();
+    let mates = all.iter().map(|x| x.2).sum();
+    all.extend_from_slice(ours);
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let joint = wave_of(&all, fight);
+    if joint.2.is_none() {
+        return (alone, mates);
+    }
+    ((joint.0, alone.1, joint.2), mates)
+}
+
 /// Whether a fighter at `from` whose order takes it to `to` has its guns (`reach`) on `at` within `t` seconds, `walk` being
 /// the seconds from one place to another or INFINITY past the time given: it reaches it already, or goes where it was sent
 /// and from there. One sent elsewhere is no help, however near it stands
@@ -11455,6 +11531,24 @@ mod home_first_tests {
     /// The seconds of a straight walk at 50 a second to within 300: open ground
     fn open(a: Vec3, b: Vec3, _: f32) -> f32 {
         (a.d2(&b) - 300.0).max(0.0) / 50.0
+    }
+
+    /// Sixteen of ours that lose alone start with the allies who win it with them, when those arrive (v1a207 25:13), and
+    /// where we win alone nobody waits for an ally farther off
+    #[test]
+    fn a_wave_starts_with_the_allies_who_win_it() {
+        // thirty win it, in 5 s
+        let fight = |w: &[(i32, f32)], _: f32| (w.iter().map(|x| x.1).sum::<f32>() >= 30.0).then_some(5.0);
+        let ours: Vec<(f32, i32, f32)> = (0..16).map(|i| (i as f32, 1, 1.0)).collect();
+        let ((wave, _, begins), _) = joint_wave(&ours, || vec![(20.0, 2, 20.0), (300.0, 2, 9.0)], &fight);
+        assert_eq!(begins, Some(20.0));
+        assert_eq!(wave.iter().map(|x| x.1).sum::<f32>(), 36.0);
+        // too few allies change nothing
+        assert_eq!(joint_wave(&ours, || vec![(20.0, 2, 3.0)], &fight).0 .2, None);
+        // the opposite: forty of ours, the thirtieth there at 29 s, start then
+        let many: Vec<(f32, i32, f32)> = (0..40).map(|i| (i as f32, 1, 1.0)).collect();
+        let ((_, _, begins), mates) = joint_wave(&many, || vec![(0.0, 2, 20.0)], &fight);
+        assert_eq!((begins, mates), (Some(29.0), 0.0));
     }
 
     /// An army beside the falling base but bound across the map is no help to it (v1a206 24:10: T1's 103 units at 2,500
