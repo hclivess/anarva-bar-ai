@@ -909,8 +909,8 @@ impl Brain {
                 .map(|e| (e.def, 1.0))
                 .collect::<Vec<_>>(),
         );
-        // what they can take: our buildings and Commander, each kind of them with its number, and the seconds all they
-        // have takes to raze it
+        // what they can take: our buildings and Commander and our allies' buildings, each kind of them with its number, and
+        // the seconds all they have takes to raze it (`team_stands`)
         let stand: Vec<(&Def, Vec3)> = self
             .world
             .own
@@ -918,13 +918,26 @@ impl Brain {
             .filter_map(|q| self.def(q.def).filter(|k| !k.mobile || k.commander).map(|k| (k, q.pos)))
             .collect();
         let mut takes: Vec<(i32, f32, f32)> = Vec::new();
-        for (k, n) in merge_kinds(&stand.iter().map(|x| (x.0.id, 1.0)).collect::<Vec<_>>()) {
+        for (k, n) in team_stands(stand.iter().map(|x| x.0.id), self.world.ally_bld.values().map(|x| x.0)) {
             let Some(k) = self.def(k) else { continue };
             let fire: f32 = kinds.iter().filter_map(|&(e, m)| Some(m * self.defs.dps(self.def(e)?, k))).sum();
             if fire > 0.0 {
                 takes.push((k.id, n * k.value(ev), n * k.health / fire));
             }
         }
+        // what they took of ours so far over what they were told to take since they came, by the mean time we know them
+        // (`taken_share`): the rest of the game is told at it
+        let ages: Vec<f32> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| kinds.iter().any(|k| k.0 == e.def))
+            .map(|e| ((now - e.since) as f32 / fps).max(0.0))
+            .collect();
+        let known = ages.iter().sum::<f32>() / ages.len().max(1) as f32;
+        let all: f32 = stand.iter().filter(|x| takes.iter().any(|t| t.0 == x.0.id)).map(|x| x.0.value(ev)).sum();
+        let took: f32 = self.world.deaths.iter().filter(|x| self.def(x.3).is_some_and(|k| k.flies)).filter_map(|x| Some(self.def(x.0)?.value(ev))).sum();
+        let real = taken_share(took, air_raze(&takes, all, known), all / stand.len().max(1) as f32);
         // only what hurts what stands, or has killed, is fought: v1a188 9:18, 14 Shurikens (they stun, and kill nothing)
         // and 5 Construction Aircraft were read as strength to beat beside 3 Whirlwinds, so a group of 12 was asked for
         let hurts = |k: i32| {
@@ -992,7 +1005,7 @@ impl Brain {
             }
             // what those seen can take by then, of it the part that stands here; what they already took here is in it
             let here: f32 = stand.iter().filter(|x| at_risk(x.0) && x.1.d2(&at) <= reach).map(|x| x.0.value(ev)).sum();
-            let sight = air_raze(&takes, here, left);
+            let sight = air_raze(&takes, here, left) * real;
             open += (sight - open - failed).max(0.0);
             let have: Vec<(i32, f32)> =
                 merge_kinds(&aa.iter().filter(|x| x.1.d2(&at) <= x.2).map(|x| (x.0, 1.0)).collect::<Vec<_>>());
@@ -1050,6 +1063,22 @@ fn fought(k: i32, mut killed: impl Iterator<Item = i32>, hurts: impl Fn(i32) -> 
     killed.any(|x| x == k) || hurts(k)
 }
 
+/// All that stands for their aircraft to take, by kind with its number: ours and our allies' alike, for the same aircraft are
+/// over one base of the team at a time. Counted over our own alone, each of four players awaited all of them the whole
+/// time. It halves what is told to 3:00 (v1a211 replayed); later there are enough of them to raze it all by their fire
+/// alone, and `taken_share` tells
+fn team_stands(own: impl Iterator<Item = i32>, allies: impl Iterator<Item = i32>) -> Vec<(i32, f32)> {
+    merge_kinds(&own.chain(allies).map(|k| (k, 1.0)).collect::<Vec<_>>())
+}
+
+/// How much of what their aircraft can take by their fire they do take: what they `took` over what was `told` for the time
+/// we know them, with `one` building beside each, so little is said while little was told. They fly in, turn and are shot
+/// at. v1a211 at 5:00: 18,300 told by four players and 2,400 taken, and 5,430 metal of anti-air towers by 10:00 beside an
+/// army of 5,882; v1a208: 5,361 told to one player and 4,822 taken
+fn taken_share(took: f32, told: f32, one: f32) -> f32 {
+    if told + one > 0.0 { ((took + one) / (told + one)).min(1.0) } else { 1.0 }
+}
+
 /// The metal aircraft seen can take within `left` seconds from a place where `here` of what they can hurt stands. `takes`
 /// is all of ours they can hurt: (kind, its value, the seconds their fire takes to raze it). They are at one place at a
 /// time, so a place's part of what they take is its part of the value, and no more is taken than stands
@@ -1100,6 +1129,26 @@ mod air_tests {
     /// The Dragon of the owner's Pinewood Derby game against Hailstorms, as weighed at 20:49: one alone holds 0.08
     const ONE: Force = Force { dps: 100.0, hp: 100.0 };
     const DRAGON: f32 = 339.0;
+
+    /// Aircraft that took little of what they were told to are told little on; those that took it, all; those just seen, all
+    #[test]
+    fn aircraft_are_told_by_what_they_took() {
+        assert!(taken_share(100.0, 5000.0, 150.0) < 0.1);
+        assert!(taken_share(4822.0, 5361.0, 150.0) > 0.85);
+        assert_eq!(taken_share(0.0, 0.0, 150.0), 1.0);
+        assert_eq!(taken_share(9000.0, 5000.0, 150.0), 1.0);
+    }
+
+    /// Four players with the same base each await a quarter of what the aircraft seen can take, and one player alone all of it
+    #[test]
+    fn aircraft_are_over_one_base_of_the_team_at_a_time() {
+        let told = |allies: usize| {
+            let takes: Vec<_> = team_stands([7; 10].into_iter(), std::iter::repeat_n(7, allies)).into_iter().map(|(k, n)| (k, n * 100.0, n * 50.0)).collect();
+            air_raze(&takes, 1000.0, 400.0)
+        };
+        assert_eq!(told(0), 800.0);
+        assert_eq!(told(30), 200.0);
+    }
 
     /// A Dragon that can take 9,000 metal is met by the group that beats it, though one tower alone is not worth its price
     #[test]

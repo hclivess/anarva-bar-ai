@@ -6171,9 +6171,6 @@ impl Brain {
     pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {
         self.walk_over(g, u, true);
         self.turret_base.remove(&u);
-        // a hunter lost, booked to its hunt (`hunt_shares`)
-        let v = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.value(self.defs.e_per_m));
-        self.army.hunt_lost(u, v);
         // our commander dead where that ends the game for our side: "gg", once (`Remarks::lost`). Not while an ally of ours
         // plays on, nor when it only turned into its next form (another commander of ours stands, or it can turn and nobody
         // killed it)

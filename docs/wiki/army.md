@@ -233,9 +233,11 @@ waves into their base read it absent (sim self118 f=9007 `corcom#-1 meet=47`, 5 
   can't win takes hunters (`called_off`) from hunts told to gain less than it saves, the least given up for their metal
   first; the first taken costs the hunt's whole gain (`Army::hunt_gain`), and that hunt ends for all its hunters (v1a149
   f=58657: a save of 8,078 refused with 2 weighed, a hunt gaining 235 went on).
-- **A hunt's price follows the hunts' own record** (`hunt_shares`). The raider counts at the share caught by its own hunters (the
-  last hit), its companions and the hunters' losses at the shares closed hunts really killed and lost of what they were told; with
-  no record, all three are the chance to catch (v1a193: 4% of 1,851 chases caught, companions 5,116 of a told gain).
+- **A hunt's price follows the hunts' own record.** The raider counts at the share caught by its own hunters (`catch_share`).
+  Its companions count at the share hunts of packs like them killed (`pack_share`: like in walk, strength and size, beside one
+  that kills all), and the fight's cost at the same two, each for its part of what is fought. Small chases (v1a193: 1,016 told,
+  107 killed) keep small packs cheap and say little of an army: weighed alike until v1a211, they put a group worth 7,868 in our
+  half at 5% of its worth, and it was let be.
 - **A hunt fights what its way passes.** Its price counts the raider's pack and every known armed foe whose guns cover the
   straight way of any hunter to the raider (`way_gap`), walking or built, on either half; one out of sight counts by its
   share (`in_pack`). A foe that could only come there is not counted.
@@ -656,7 +658,7 @@ Raiders are hunted by members of the body (rs046: one Grunt killed 4 extractors 
   them  = what of theirs can reach the raider by t (unseen: share of its disc)
   skip if our strength <= theirs
   loss  = hunters' metal x (1 - sqrt(1 - (b/a)^2)) + our units hurt by the hunters' blasts until it dies (rs084)
-          + each hunter's time away at what our fighters really earned a second (`time_away`), + the front and posts left
+          + a lent hunter's time away at what our fighters really earned a second (`time_away`), + the front and posts ours leave
   saved = the raider's value + our buildings it would kill in t, nearest first (run + hp/dps each)
           + spots it denies: the metal each spot without an extractor in its reach (range + its run while our slowest builder raises one) would make x the time it has stayed (rs108)
   hunt when saved > loss
@@ -861,9 +863,8 @@ we answer with ours alone when those win.
 
 `Brain::hunt` refuses a raider when what stopping it saves is less than the hunt's fight and the hunters' time away (`away=`).
 Its hunters are only fighters that can hurt the raider (`that_hurt`). A hunter's time away is its walk out, the kill and the
-walk back, never longer than the walk out (`way_back`). A second of it costs the hunter's share of what the body at home holds
-off (`body_share`, over the larger of the two armies), nothing where there is no body. Before (v1a110) the emptier the base,
-the dearer each hunter, and 2,796 hunts were priced over 100,000.
+walk back, never longer than the walk out (`way_back`). It is charged only to fighters an
+ally lends; ours pay what the front loses without them (`front_less`). Until v1a211 ours paid both for one absence.
 
 ## One price for a fighter off the line
 

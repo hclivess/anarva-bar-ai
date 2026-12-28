@@ -7,6 +7,32 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: large groups on our half are met; anti-air by what aircraft took (after v1a211, not played yet)
+
+**Large groups.** In v1a211, one look a minute at the largest group on our half (1,500 metal and more): 13 of 16 had less than half its
+metal of ours within 1,500. Where ours were the stronger (v1a209, 11 looks) 59,921 of theirs died against 48,565 in the groups.
+The hunts had refused them: 253 looks (10 s, a player) at a group worth 2,000 and more that we would have beaten.
+- Cause 1: its worth counted at the share all past hunts killed (0.06 at the median), whatever their size. Now `pack_share`: hunts of
+  packs like it. The fight's cost is at the same share, so both sides of a fight count alike.
+- Cause 2: our hunters' absence was charged twice, as time away (1,966) and as the front's loss (1,260). Now the front only; an
+  ally's, whose front we don't read, by time away.
+- Removed: `hunt_shares`, the book of hunters lost (`Hunted::cost`, `lost`, `hunt_lost`).
+- Tests: `a_pack_counts_at_what_hunters_killed_of_packs_like_it` (fails with every pack weighed alike). The double charge has no test.
+- Replay of v1a211 to 20:00, three players: hunts on groups over 2,000 from 10 to 60, their units from 79 to 297; units walking over
+  60 s from 31 to 218. Who would be sent, not whether they win.
+- **To watch:** long walks to small raiders; an army drawn from the front.
+
+**Anti-air.** 5,430 metal of anti-air towers by 10:00 in v1a211 beside an army of 5,882 (v1a210: 80, v1a209: 0). Four players told 18,300
+of losses to aircraft at 5:00 and 2,400 came.
+- `team_stands`: the same aircraft were awaited whole by each player. This alone helped to 3:00 only; from then their fire on paper
+  razes all the team has.
+- `taken_share`: what they took over what was told since we know them. Told at 5:00 in v1a211 (player 1) 5,700 to 660.
+- Replayed to 12:00, two players: anti-air places ordered 5,570 metal to 500 in v1a211. In v1a208, where aircraft took 8,900 by
+  12:00, from 6 towers to 4: **the opposite case, to watch.**
+- Tests: `aircraft_are_over_one_base_of_the_team_at_a_time`, `aircraft_are_told_by_what_they_took`, each seen failing.
+
+Not checked: a real game, `gate.py`, `perf_check`, the full Rust tests.
+
 ## 2026-12-28: v1a211, Cortex x4 against Armada x4, Angel Crossing, code b6ef0df: LOST 26:17
 
 The first game with the joint attack, the Juno fix, several goals at once and the reactor price.
