@@ -7,6 +7,18 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: v1a216 lost at 36:35 (Angel Crossing, Armada x4 v Legion x4 hard_aggressive, 2d5550c)
+
+- **Result:** income level to 10:00 (52 v 58 at 5:00, 69 v 68 at 8:00, 78 v 80 at 10:00), 91 v 140 at 15:00, 136 v 409 at 35:00.
+  Army 1,118 v 2,664 metal at 5:00, 7,013 v 9,784 at 10:00, 8,621 v 17,100 at 15:00, 11,851 v 94,585 at 35:00.
+- **The labs' doors:** no `[ANV-DOOR]`, 4 `wedged` lines; no lab was shut in as in v1a215, by the log.
+- **At 5:00** we had 24 constructors against their 16, and about 15 fighters against about 45, at the same income.
+- **10:00-13:00** cost 15,012 metal for 5,644: a T2 Advanced Aircraft Plant (2,900), a Commander (2,700), 23 Blitzes, 11 Januses.
+  Most to Decurions (6,260). 13:00-16:00 cost 12,934 for 4,381, a second Commander in it.
+- **Extractors to 15:00** (`mex_life.py`): with a tower near in 54% of their minutes (39% over the six games before), 3.0 died for
+  every 100 minutes; without one 17.0. Theirs 71%, 0.4 and 0.0. One game; the maps differ.
+- The cause of the early army deficit is not found yet; the spectator's report follows.
+
 ## 2026-12-28: a lab's door opened onto a metal spot, and our own extractor shut it (fixed); a tower's risk while it is built
 
 - **Shown, v1a215 (found by the spectator):** T3's Bot Lab at (1888,3200) was faced east at 0:00, onto the free metal spot at
