@@ -7,6 +7,40 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: an attack is priced by attacks of its size, and orders its units (after 0e34c91, not played yet)
+
+Owner: "also work on offensive planning", "youhave 10x larger economy than him and you just build units and let them stay in your
+territory lol". The largest target was refused in 159 looks of v1a210 from 20:00 to 30:00, nearly all fights it would have won.
+
+**1. Priced by parties of its size** (`like_book`, `Army::raid_each`). One sum of all our parties judged every new one. By what they
+were sent for (converted worth, `[ANV-RAIDB]`, v1a200 to v1a212, the last up to 29:00):
+
+| sent for | parties | took of what was told | took less lost |
+|---|---|---|---|
+| under 500 | 33 | 0.08-0.14 | -4,233 |
+| 500-2,000 | 45 | 0.00-0.13 | -8,007 |
+| 2,000-8,000 | 41 | 0.06-0.22 | -18,724 |
+| 8,000 and more | 28 | 0.22-0.41 | +19,603 |
+
+Each ended party now counts by its likeness in size: small ones that failed price small ones down and say little of an army.
+Replaces `book_of`. Test `a_party_is_priced_by_parties_of_its_size`.
+
+**2. The attack orders its units** (`Army::siege`, `siege_in`). The largest target no party can be sent at is kept with what it is worth,
+who holds it and who of ours was free, and each lab values a unit by how much nearer it brings that fight: the larger of this and the
+raid's own worth, never both. Log: `siege=` in `[ANV-FAC]`. Ground units only: no party takes aircraft along, so **bombers and nukes
+are not in it yet**. Test `a_siege_is_worth_what_brings_it_nearer`. Replay of v1a210, two players to 26:00: median 216-532 from 5:00
+to 15:00, about 10 from 20:00, when there were units enough.
+
+**3. Who defends their base doesn't come at our front** (`tied_part` in `front_lost`), for attacks and hunts. Test
+`who_defends_their_base_does_not_come_at_our_front`. **I expected this to be what held the late attacks back, and it isn't:** replayed,
+the largest target of v1a210's T2 was refused 114 times with it and 113 without. Of those 114, 39 would go without the front's charge
+and 57 at their full worth, which led to 1. Kept, as the double count was real.
+
+Tests seen failing without each. Not checked: a real game; 1 has no replay (old tapes don't hold the parties one by one); `gate.py`,
+`perf_check`, the full Rust tests.
+**The disk was full at 12:22** (84 MB, the page file at 23 GB) during v1a212 and a build: six old build folders of helpers and 115
+practice games deleted (`tools/prune_sims.py --gb 2`), 24 GB free after.
+
 ## 2026-12-28: large groups on our half are met; anti-air by what aircraft took (after v1a211, not played yet)
 
 **Large groups.** In v1a211, one look a minute at the largest group on our half (1,500 metal and more): 13 of 16 had less than half its

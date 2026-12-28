@@ -348,7 +348,7 @@ impl Brain {
             let own: f32 = picked.iter().filter_map(|p| self.def(p.1).map(|d| self.in_body(d) * (left + p.2))).sum();
             let long = picked.iter().map(|p| left + p.2).fold(0.0, f32::max);
             let gone: Vec<i32> = picked.iter().map(|p| p.1).collect();
-            let front = self.front_less(&whole, &gone, &mix, long);
+            let front = self.front_less(&whole, &gone, &mix, &[], long);
             net(danger, stake, &met, m, own + front)
         });
         let Some((n, v)) = best else {

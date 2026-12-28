@@ -17279,7 +17279,9 @@ impl Brain {
                     let c = d.value(self.defs.e_per_m);
                     let rv = self.raid_value(d, k);
                     let pv = self.our_raid_value(d, k);
-                    let fv = self.force_value(d, k, k * c) - rv - pv;
+                    // (and toward the target the attack can't take yet, `siege_value`: the larger of the two is in the value)
+                    let sv = self.siege_value(d, k);
+                    let fv = self.force_value(d, k, k * c) - rv - pv.max(sv);
                     // the record with the three pairings that weigh most in it, each `kind:weight:factor:destroyed/lost@forecast`
                     let (did, mut parts) = self.did_parts(d);
                     parts.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -17289,7 +17291,7 @@ impl Brain {
                         .map(|x| format!("{}:{:.2}:{:.2}:{:.0}/{:.0}@{:.2}", self.def(x.0).map_or("?", |t| t.name.as_str()), x.1, x.2.exp(), x.3, x.4, x.5))
                         .collect();
                     format!(
-                        "{}={:.3}(n={k:.0} r={r:.2} did={:.2}[{}] dps={:.0} hp={:.0} c={c:.0} cost={:.0} fight={fv:.0} raid={rv:.0} prey={pv:.0})",
+                        "{}={:.3}(n={k:.0} r={r:.2} did={:.2}[{}] dps={:.0} hp={:.0} c={c:.0} cost={:.0} fight={fv:.0} raid={rv:.0} prey={pv:.0} siege={sv:.0})",
                         d.name,
                         p.0,
                         did,
