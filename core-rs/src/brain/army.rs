@@ -5342,12 +5342,12 @@ impl Brain {
     }
 
     /// The party's next leg (`None`: the building itself), and the frame by which the slowest of it, ours and our allies',
-    /// is there by its own walk over the ground from where it stands now
+    /// is there by its own walk over the ground from where it stands now (`longest_walk`)
     fn raid_leg_to(&mut self, f: i32, leg: Option<Vec3>) {
         let to = leg.or(self.army.raid.values().next().copied());
         let ours = self.army.raid.keys().filter_map(|u| self.world.own.get(u)).map(|o| (o.def, o.pos));
         let walks = ours.chain(self.army.raid_allies.values().copied()).filter_map(|(def, at)| Some((self.def(def)?, at)));
-        let secs = to.map_or(0.0, |to| walks.map(|(d, at)| self.walk_own(d, at, to, 0.0)).fold(0.0, f32::max));
+        let secs = to.map_or(0.0, |to| longest_walk(walks.map(|(d, at)| self.walk_own(d, at, to, 0.0))));
         self.army.raid_leg = leg;
         self.army.raid_until = f.saturating_add((secs * FPS) as i32);
         self.army.raid_met = false;
@@ -5444,6 +5444,8 @@ impl Brain {
             self.army.raid_wait.remove(u);
         }
         let mut walking: Vec<i32> = busy.into_iter().filter(|u| !self.army.raid_wait.contains(u)).collect();
+        // (none is waited for past the time the slowest was told to need: one held up on its way held the party for good)
+        let waits = g.frame < self.army.raid_until;
         // the members the raid commands now: one in contact is micro's till it ends (`Brain::commander`)
         // told the leg and led off it since (a target, a guard of another that then died) is not at it: sent there again.
         // Counted as there, the Tick #7909, 1,560 from its leg when the Sharpshooter #5795 it guarded died, ended the leg
@@ -5454,7 +5456,7 @@ impl Brain {
             })
         };
         let (late, there): (Vec<i32>, Vec<i32>) =
-            free.into_iter().filter(|&u| self.commander(u) == "raid").partition(|&u| !self.raid_told(u, leg) || !at_leg(u));
+            free.into_iter().filter(|&u| self.commander(u) == "raid").partition(|&u| told_again(waits, self.raid_told(u, leg), at_leg(u)));
         for u in late {
             if self.army_move(g, u, leg, "raid") {
                 walking.push(u);
@@ -5463,9 +5465,7 @@ impl Brain {
         let left = |u: i32| {
             self.world.own.get(&u).map_or(0.0, |o| self.def(o.def).map_or(0.0, |d| self.walk_own(d, o.pos, leg, 0.0)))
         };
-        // (none is waited for past the time the slowest was told to need: one held up on its way held the party for good)
-        let waits = g.frame < self.army.raid_until;
-        if let Some(last) = walking.iter().copied().max_by(|&a, &b| left(a).total_cmp(&left(b)).then(b.cmp(&a))).filter(|_| waits || there.is_empty()) {
+        if let Some(last) = walking.iter().copied().max_by(|&a, &b| left(a).total_cmp(&left(b)).then(b.cmp(&a))).filter(|_| waits) {
             for u in there {
                 if self.chain(g, u, "raid") {
                     g.guard(u, last, 0);
@@ -5479,8 +5479,9 @@ impl Brain {
             }
             return;
         }
-        // the time is over with the last of them still held up: those that guard it there walk on without it
-        let there = if there.is_empty() && !waits { std::mem::take(&mut self.army.raid_wait).into_iter().collect() } else { there };
+        // the time is over with the last of them still held up: those that guard it there walk on without it. Asked only once
+        // none was walking, it never came to that: a stuck Tick held T3's 22 fighters to the end, 27 minutes (v1a210)
+        let there: Vec<i32> = if waits { there } else { there.into_iter().chain(std::mem::take(&mut self.army.raid_wait)).collect() };
         if there.is_empty() {
             return;
         }
@@ -11748,6 +11749,16 @@ mod home_first_tests {
         assert_eq!(home_first(&[(10.0, 4000.0)], 40.0, 200.0, 600.0), None);
     }
 
+    /// A party's wait has an end: one member with no way to the leg sets none, and with the time over whoever stands short of
+    /// it is not sent there again. Before that it is, and one that has a way is waited for (v1a210: 13 and 27 minutes)
+    #[test]
+    fn a_party_waits_no_longer_than_its_slowest_walk() {
+        assert_eq!(longest_walk([12.0, f32::MAX, 30.0, f32::INFINITY].into_iter()), 30.0);
+        assert_eq!(longest_walk([f32::MAX].into_iter()), 0.0);
+        assert!(told_again(true, true, false) && told_again(true, false, true) && !told_again(true, true, true));
+        assert!(!told_again(false, true, false) && !told_again(false, false, false));
+    }
+
     /// Two goals out, each with its own fighters: all of them are away and known by the place they go to, the allies of both
     /// are called, one lost leaves only its own party, and what either is out for is no third goal. A building nobody is
     /// sent at still is one, and a goal over is let go (v1a210: a player held one goal, 600 fighters at home)
@@ -11855,6 +11866,18 @@ fn taken_from(front: &super::team::Front, ids: &[i32]) -> Vec<i32> {
 /// army has nothing to look at. One in a fight it joined is looked at each time: its hold ends with its order
 fn still_theirs(stood: Option<&str>, now: &str, joined: bool) -> bool {
     !joined && now != "army" && stood == Some(now)
+}
+
+/// The longest of a party's walks to its leg, in seconds, of those that have a way there: one with none is not waited for.
+/// Counted, its endless walk set no end to the wait
+fn longest_walk(walks: impl Iterator<Item = f32>) -> f32 {
+    walks.filter(|&s| s.is_finite() && s < f32::MAX).fold(0.0, f32::max)
+}
+
+/// Whether a party member with no order is told its leg again: never `told` it or not `at` it, while the party still `waits`.
+/// The time over, it goes on with the rest: T1's party was sent to a leg it couldn't reach for 13 minutes (v1a210)
+fn told_again(waits: bool, told: bool, at: bool) -> bool {
+    waits && !(told && at)
 }
 
 /// Whether a goal out is already for the target `id` at `at`: one of `ours`, by its building, its field, the Commander it

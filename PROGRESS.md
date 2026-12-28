@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: an attack no longer waits for good at its meeting place
+
+- **Seen in v1a210:** T3's party of 22 was out from about 29:00 to the end behind a stuck Tick; T1's stood 13 minutes short of a
+  place it couldn't reach.
+- **Cause, both in `raid_gather`:** those who arrive guard the last one walking, and the line that lets them go on when the time is
+  over was reached only once nobody was walking. A member that stopped short was sent to the same place again without end. In
+  `raid_leg_to` one member with no way there would also set no end to the wait (`walk_own` answers with an endless walk); found by
+  reading, not seen in the log.
+- **Now** the time over, all free and guarding members go on, and whoever has no way isn't waited for (`longest_walk`,
+  `told_again`). Test `a_party_waits_no_longer_than_its_slowest_walk` fails without it; the other army tests pass (112).
+- **Not in v1a211** (code b6ef0df, installed before it). Not checked: a real game, the order of the calls inside `raid_gather` by a
+  test of its own, `gate.py`, `perf_check`, the full Rust tests.
+- **The reactor price replayed on v1a210's T2, 10:00-34:00:** 37 energy buildings ordered instead of 57, two gantries instead of one,
+  nothing changed before 10:00. The mechanism only, no gain shown.
+
 ## 2026-12-28: v1a210, Armada x4 against Cortex x4, Angel Crossing, code ceed2e9: stopped at 56:06, undecided, we far ahead
 
 Stopped at the owner's word, neither a win nor a loss. Report: [v1a210.md](docs/spectator/v1a210.md).
