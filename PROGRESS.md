@@ -7,6 +7,25 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a217 lost at 22:07; the first lab is chosen among every kind (for v1a218)
+
+- **v1a217** (Cortex x4 v Armada x4, Pinewood Derby, be84d06): lost at 22:07, the earliest loss of the ten-game series (0 won, 6 lost). Metal income 27 against 35 at
+  10:00, 27 against 40 at 15:00, 13 against 80 at 18:00; army 610 against 1,954 at 5:00, 1,779 against 4,014 at 10:00, 979 against 9,440 at 15:00.
+- **The three changes it played.** Constructors: 6 lost by 10:00, but still 5,380 metal of them against 4,277 of fighters. Cannons: none was
+  weighed (`[ANV-CANNON]` has no line); we were never ahead. Commanders: died at 16:57, 17:21 and 21:42, with the bases already falling.
+- **Labs take twice BARb's metal.** To 10:00 in v1a211 and 213 to 217 together 27,096 of ours against 13,664 (unfinished ones by their built share).
+  The 80 players of 20 winning 4v4 sides (all on other maps): 923 a player, 7% of what they finished; ours about 1,130.
+- **Aircraft first.** 2 of the 76 of those players with a lab opened with aircraft; ours did in v1a207, 210, 213 (one each) and v1a217 (two). v1a210 was far
+  ahead when it was stopped, so this is not what loses every game.
+- **Cause.** Two first labs were alternatives only where their sites overlapped. With a site of its own the Aircraft Plant went into the plan beside
+  the ground lab, each valued as if it had all the metal, and the nearer went first: v1a217 player 1 `lab@968,320(v=12695 w=0)`
+  before `lab@1152,432(v=14532 w=32)`, its `lab kinds` naming `corap` alone.
+- **Fix** (`one_of_both`): until a lab of ours stands, all labs are alternatives, wherever they go up; one is planned. Replayed (v1a210, 213, 216, 217, 16
+  openings): every kind is in each comparison and the Vehicle Plant leads all 16; v1a217 player 3 ends with a Bot Lab. Tests `one_of_both_tests`, both ways.
+- **Not modelled:** another kind is weighed at the kept lab's site and walk, not its own. **Not run:** memory games, `gate.py`, `perf_check`.
+- **Open:** v1a217 player 3 began an Advanced Aircraft Plant at 4:08, told 774 s to build and worth 3,329 net; 56% done at 10:00. None of the 80 had one by then.
+- Withdrawn: "4,800 metal less was built by 10:00": that count left the labs out. Used by 10:00: 18,445 against 19,774.
+
 ## 2026-12-29: the Commander stood till dead, for it feared the walk to cover (to be played in v1a217)
 
 - **Seen first in a memory game lost with three times their army** (before, seed 1: 41,390 against 13,510): the Commander left a Shiva at 27:10, was

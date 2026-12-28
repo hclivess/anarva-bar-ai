@@ -826,6 +826,34 @@ fn news_due(was: Option<u64>, key: u64, last: Option<(i32, u64)>, crew: u64, now
     last.is_none_or(|(at, c)| c != crew || (was != Some(key) && now - at >= crate::brain::army::REDECIDE_FRAMES))
 }
 
+/// Whether two jobs are alternatives, of which a plan holds one: two on the same ground, and two labs until a lab of ours
+/// stands, wherever each would go up. Told apart by their ground alone, an Aircraft Plant with a site of its own was never
+/// weighed against the Vehicle Plant: the plan held both, each valued as if it had all the metal, and the nearer went up
+/// first. All three aircraft openings read (v1a210, v1a213, v1a217 at 0:19) had no Vehicle Plant among their `lab kinds`, and
+/// where it was among them it won each time. Of 76 players of 4v4 winning sides 2 opened with aircraft
+fn one_of_both(one_ground: bool, both_labs: bool, lab_stands: bool) -> bool {
+    one_ground || (both_labs && !lab_stands)
+}
+
+#[cfg(test)]
+mod one_of_both_tests {
+    use super::one_of_both;
+
+    /// Two first labs on two sites are weighed against each other
+    #[test]
+    fn first_labs_are_alternatives_wherever_they_go() {
+        assert!(one_of_both(false, true, false));
+    }
+
+    /// The opposite: with a lab standing a second is a job of its own, and so is any other job on other ground
+    #[test]
+    fn a_second_lab_and_other_jobs_stay_their_own() {
+        assert!(!one_of_both(false, true, true));
+        assert!(!one_of_both(false, false, false));
+        assert!(one_of_both(true, false, true));
+    }
+}
+
 /// The fire of a foe as fast as we are, of `h` damage a second and in reach of us in `comes` seconds: on a walk of `t_go`
 /// seconds, and in the `after` seconds that follow at its end. Until v1a217 each fired from the first step, from however far:
 /// of 485 looks at a Commander in six 4v4s that called the walk to cover deadly, 12 cost it its life in that time and
@@ -12228,6 +12256,8 @@ impl Brain {
             // cannot move, only the one worth most is in the order (below). Taken all, every order put up three labs on one site and two energy buildings on one
             // spot, and the labs' draw buried what energy first does (rs148 f=0: `lab@2384,1408` x3, `energy@2536,1368`
             // x2; the plans within 3% of each other)
+            // a lab of ours that stands: from then a second one is a decision of its own (`one_of_both`)
+            let lab_stands = self.world.own.values().any(|q| q.done && self.def(q.def).is_some_and(|d| d.factory));
             let mut live: Vec<usize> = Vec::new();
             // the labs left out for another job on their ground, logged with the order: which lab kind a site holds is the
             // opening's shape, and the order line showed only the kept one (vs108 f=1: `lab@1488,3664` the Bot Lab, the
@@ -12255,8 +12285,9 @@ impl Brain {
                 // 1312,2640, kept `energy@1256,2552` and built an extractor first)
                 let free = |x: &Pick| self.def(x.def).is_some_and(|d| d.extracts <= 0.0 && !d.need_geo);
                 match live.iter().position(|&k| {
-                    (jobs[k].what == jobs[i].what || !(free(&jobs[k]) || free(&jobs[i])))
-                        && jobs[k].pos.d2(&jobs[i].pos) < (foot(&jobs[k]) + foot(&jobs[i])) / 2.0
+                    let one_ground = (jobs[k].what == jobs[i].what || !(free(&jobs[k]) || free(&jobs[i])))
+                        && jobs[k].pos.d2(&jobs[i].pos) < (foot(&jobs[k]) + foot(&jobs[i])) / 2.0;
+                    one_of_both(one_ground, jobs[k].what == "lab" && jobs[i].what == "lab", lab_stands)
                 }) {
                     None => live.push(i),
                     Some(at) => {
