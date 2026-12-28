@@ -90,9 +90,13 @@ pub fn wall_groups(blocks: &[Block], w: i32) -> Vec<usize> {
         }
         i
     }
-    for i in 0..blocks.len() {
+    // from west to east: each is asked only of those that begin before it and its reach end. Asked of every other, a late base
+    // took 6.5 ms for each site looked for (v1a212 53:00: 4,084 a game minute)
+    let mut order: Vec<usize> = (0..blocks.len()).collect();
+    order.sort_by(|&i, &j| blocks[i].x0.total_cmp(&blocks[j].x0).then(i.cmp(&j)));
+    for (n, &i) in order.iter().enumerate() {
         let g = Rect2 { x0: blocks[i].x0 - wf, x1: blocks[i].x1 + wf, z0: blocks[i].z0 - wf, z1: blocks[i].z1 + wf };
-        for j in i + 1..blocks.len() {
+        for &j in order[n + 1..].iter().take_while(|&&j| blocks[j].x0 <= g.x1) {
             if blocks[j].overlaps(&g) {
                 let (a, b) = (top(&mut up, i), top(&mut up, j));
                 up[a] = b;
@@ -164,6 +168,43 @@ pub fn chain_window(blocks: &[Block], new: Rect2, wf: f32) -> Rect2 {
     win
 }
 
+/// The chains of buildings that stand (`wall_groups`) and the box each takes, so a new building's window is read off those it
+/// meets. Followed building by building for each site, it was most of the wall check left in a late base
+#[derive(Default)]
+pub struct Chains {
+    w: i32,
+    of: Vec<usize>,
+    boxes: Vec<Rect2>,
+}
+
+impl Chains {
+    /// The chains of `blocks` for walkers `w` squares wide
+    pub fn new(blocks: &[Block], w: i32) -> Chains {
+        let of = wall_groups(blocks, w);
+        let mut boxes: Vec<Rect2> = blocks.iter().map(|b| b.rect).collect();
+        for (r, &k) in blocks.iter().zip(&of) {
+            let o = boxes[k];
+            boxes[k] = Rect2 { x0: o.x0.min(r.x0), x1: o.x1.max(r.x1), z0: o.z0.min(r.z0), z1: o.z1.max(r.z1) };
+        }
+        Chains { w, of, boxes }
+    }
+
+    /// `chain_window` of `new` among `blocks`, those these chains were made of; the ones on its own ground are left out
+    pub fn window(&self, blocks: &[Block], new: Rect2) -> Rect2 {
+        let wf = self.w as f32 * 8.0;
+        if blocks.iter().any(|r| new.holds_centre(r)) {
+            // (one left out can have been the link)
+            let rest: Vec<Block> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
+            return chain_window(&rest, new, wf);
+        }
+        let g = Rect2 { x0: new.x0 - wf, x1: new.x1 + wf, z0: new.z0 - wf, z1: new.z1 + wf };
+        blocks.iter().zip(&self.of).filter(|(r, _)| r.overlaps(&g)).fold(new, |a, (_, &k)| {
+            let b = &self.boxes[k];
+            Rect2 { x0: a.x0.min(b.x0), x1: a.x1.max(b.x1), z0: a.z0.min(b.z0), z1: a.z1.max(b.z1) }
+        })
+    }
+}
+
 /// A walker as the pocket test takes it: the squares its footprint is wide and its move type (`Ground::canon`), whose slope
 /// and water limits say what ground is a wall to it
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -228,7 +269,7 @@ pub struct WallRead {
 /// Whether an answer about `new` that read `rd` still stands with the grounds `added` laid among `blocks` (all of them,
 /// those added too): none of them on a square it read, and the chain's window where it was. Then the flood's walk is the
 /// same step for step, and its answer too (`kept_answers_hold`)
-pub fn read_holds(rd: &WallRead, new: Rect2, blocks: &[Block], added: &[Block]) -> bool {
+pub fn read_holds(rd: &WallRead, new: Rect2, blocks: &[Block], added: &[Block], chains: &Chains) -> bool {
     if added.iter().any(|c| c.overlaps(&rd.read)) {
         return false;
     }
@@ -237,8 +278,9 @@ pub fn read_holds(rd: &WallRead, new: Rect2, blocks: &[Block], added: &[Block]) 
     if !added.iter().any(|c| c.overlaps(&g)) {
         return true;
     }
-    let rest: Vec<Block> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
-    let w = chain_window(&rest, new, rd.wf);
+    // (an answer for walkers of another width has chains of its own)
+    let own = (chains.w as f32 * 8.0 != rd.wf).then(|| Chains::new(blocks, (rd.wf / 8.0) as i32));
+    let w = own.as_ref().unwrap_or(chains).window(blocks, new);
     [w.x0, w.x1, w.z0, w.z1].map(f32::to_bits) == [rd.win.x0, rd.win.x1, rd.win.z0, rd.win.z1].map(f32::to_bits)
 }
 
@@ -248,15 +290,20 @@ pub fn read_holds(rd: &WallRead, new: Rect2, blocks: &[Block], added: &[Block]) 
 /// the owner's Pinewood Derby game (2026-12-24, about (5300,2480)): the ground alone was open there, and so were the
 /// buildings alone
 pub fn walls_read(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>) -> (bool, Option<WallRead>) {
+    walls_asked(blocks, new, walkers, ground, None)
+}
+
+/// `walls_read` with the chain's window known (`Chains::window`)
+fn walls_asked(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>, chain: Option<Rect2>) -> (bool, Option<WallRead>) {
     // the ground is followed as far as it takes to say: a side that got 512 elmos away read as open, and T1's start on
     // Angel Crossing is a pocket about 1,000 deep, so our Wind Turbine at (8008,2584) shut 3,828 squares with the Vehicle
     // Plant inside and was let (v1a195 6:35: 57 units worth 6,516 metal never left). Where the near look can't tell for a
     // kind, the whole map does, for that kind alone: asked for all 20 again it took 158 ms an ask (v1a203 to 14:40)
-    let (walled, read, unsure) = walls_within(blocks, new, walkers, ground, false, false);
+    let (walled, read, unsure) = walls_within(blocks, new, walkers, ground, chain, false, false);
     if walled || unsure.is_empty() {
         return (walled, read);
     }
-    let (walled, far, _) = walls_within(blocks, new, &unsure, ground, true, false);
+    let (walled, far, _) = walls_within(blocks, new, &unsure, ground, chain, true, false);
     // both looks were read, so the answer stands only while neither's ground changed
     let read = read.zip(far).map(|(a, b)| WallRead {
         read: Rect2 { x0: a.read.x0.min(b.read.x0), x1: a.read.x1.max(b.read.x1), z0: a.read.z0.min(b.read.z0), z1: a.read.z1.max(b.read.z1) },
@@ -271,8 +318,8 @@ pub fn walls_read(blocks: &[Block], new: Block, walkers: &[Walker], ground: Opti
 /// search has others. Asked over the whole map, 883 of 996 were walled in all the same, at 38 ms each and up to 175: 38 s
 /// of the 48 s the walls took in v1a210's T2 to 25:00, and by minute 47 the game ran at 0.2 of real speed. A place that can't
 /// be moved (an extractor's, a plan's) is still asked in full
-pub fn walls_near(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>) -> (bool, Option<WallRead>) {
-    let (walled, read, unsure) = walls_within(blocks, new, walkers, ground, false, true);
+pub fn walls_near(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>, chain: Option<Rect2>) -> (bool, Option<WallRead>) {
+    let (walled, read, unsure) = walls_within(blocks, new, walkers, ground, chain, false, true);
     (walled || !unsure.is_empty(), read)
 }
 
@@ -386,7 +433,7 @@ impl Rows {
 /// `walls_read` with the ground followed `LAND_SQUARES` beyond the buildings, or over the `whole` map; the last answer names
 /// the walkers the near look was too short to tell for: two sides of the new building got that far and did not meet on the
 /// way. With `first` the search ends at the first of them, for a site refused by it (`walls_near`)
-fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>, whole: bool, first: bool) -> (bool, Option<WallRead>, Vec<Walker>) {
+fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>, chain: Option<Rect2>, whole: bool, first: bool) -> (bool, Option<WallRead>, Vec<Walker>) {
     let Some(wmax) = walkers.iter().map(|k| k.w).filter(|&w| w > 0).max() else {
         return (false, None, Vec::new());
     };
@@ -404,7 +451,7 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
     // pocket of 7 squares about (1356,2644) shut by the second)
     let blocks: Vec<Block> = blocks.iter().copied().filter(|r| !new.holds_centre(r)).collect();
     let blocks = &blocks[..];
-    let chain = chain_window(blocks, new.rect, wf);
+    let chain = chain.unwrap_or_else(|| chain_window(blocks, new.rect, wf));
     let about = |m: f32| Rect2 { x0: chain.x0 - m, x1: chain.x1 + m, z0: chain.z0 - m, z1: chain.z1 + m };
     // the ground is part of the ring only where the chain meets a cliff: elsewhere the window is the buildings' alone
     let ground = ground.filter(|gr| whole || cliff_in(gr, &about(wf + 8.0), walkers));
@@ -1431,12 +1478,15 @@ impl Brain {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         (walkers, one_of_many).hash(&mut h);
         let k = (h.finish(), new.bits());
-        {
+        let w = walkers.iter().map(|k| k.w).max().unwrap_or(0);
+        let chain = {
             let mut books = self.wall_seen.borrow_mut();
             let seen = &mut books[book];
             if seen.0 != key {
                 let old: crate::det::HashSet<BlockBits> = seen.1.iter().map(Block::bits).collect();
                 let now: crate::det::HashSet<BlockBits> = blocks.iter().map(Block::bits).collect();
+                seen.3 = Chains::new(blocks, w);
+                let chains = &seen.3;
                 let gone: Vec<Block> = seen.1.iter().filter(|r| !now.contains(&r.bits())).copied().collect();
                 let added: Vec<Block> = blocks.iter().filter(|r| !old.contains(&r.bits())).copied().collect();
                 seen.2.retain(|k, (_, reach, read)| {
@@ -1444,7 +1494,7 @@ impl Brain {
                         return false;
                     }
                     let [x0, x1, z0, z1] = k.1.0.map(f32::from_bits);
-                    read.as_ref().is_none_or(|rd| read_holds(rd, Rect2 { x0, x1, z0, z1 }, blocks, &added))
+                    read.as_ref().is_none_or(|rd| read_holds(rd, Rect2 { x0, x1, z0, z1 }, blocks, &added, chains))
                 });
                 seen.0 = key;
                 seen.1 = blocks.to_vec();
@@ -1452,10 +1502,15 @@ impl Brain {
             if let Some(&(w, reach, _)) = seen.2.get(&k) {
                 return (w, reach);
             }
-        }
+            // (a kind of walker wider than the last asked for)
+            if seen.3.w != w {
+                seen.3 = Chains::new(blocks, w);
+            }
+            (w > 0).then(|| seen.3.window(blocks, new.rect))
+        };
         let _t = super::econ::TimeOnDrop::new(self, "walls");
-        let ask = if one_of_many { walls_near } else { walls_read };
-        let (w, read) = ask(blocks, new, walkers, self.ground.get());
+        let ask = if one_of_many { walls_near } else { walls_asked };
+        let (w, read) = ask(blocks, new, walkers, self.ground.get(), chain);
         // the reach for a ground gone: the chain, its window's margin and the joining distance beyond it
         let reach = read.map_or(new.rect, |rd| {
             // (and every square it read: by a cliff the flood goes on past the chain's window)
@@ -2746,7 +2801,12 @@ mod walls_tests {
             let Some(rd) = read else { continue };
             let added: Vec<Block> = (0..1 + step() % 4).map(|_| rect(&mut step)).collect();
             let after: Vec<Block> = blocks.iter().chain(added.iter()).copied().collect();
-            if read_holds(&rd, new.rect, &after, &added) {
+            // the window read off the chains is the one followed building by building, for any width
+            for w in [3, 7] {
+                let rest: Vec<Block> = after.iter().copied().filter(|r| !new.holds_centre(r)).collect();
+                assert_eq!(format!("{:?}", Chains::new(&after, w).window(&after, new.rect)), format!("{:?}", chain_window(&rest, new.rect, w as f32 * 8.0)));
+            }
+            if read_holds(&rd, new.rect, &after, &added, &Chains::new(&after, 7)) {
                 assert_eq!(walls_any(&after, new, &ws), w, "new={new:?} blocks={blocks:?} added={added:?}");
                 kept += 1;
                 kept_walled += usize::from(w);
@@ -2862,10 +2922,10 @@ mod land_walls_tests {
         let sides = [b(624.0, 736.0, 480.0, 560.0), b(864.0, 976.0, 480.0, 560.0)];
         let g = land(&valley);
         let (whole, half) = (b(736.0, 864.0, 480.0, 560.0), b(800.0, 864.0, 480.0, 560.0));
-        let (near, read) = walls_near(&sides, whole, &CAR, Some(&g));
+        let (near, read) = walls_near(&sides, whole, &CAR, Some(&g), None);
         assert!(near && !walls_read(&sides, whole, &CAR, Some(&g)).0, "{read:?}");
         assert!(read.unwrap().read.z1 < 1800.0, "the valley was followed to its south end");
-        assert!(!walls_near(&sides, half, &CAR, Some(&g)).0);
+        assert!(!walls_near(&sides, half, &CAR, Some(&g), None).0);
     }
 
     /// Finding a deep pocket shut takes work of the pocket's size, not of the map's: the open land was flooded to its end,

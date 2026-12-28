@@ -622,7 +622,7 @@ pub struct Brain {
     /// replayed 11:00-16:00: 1,026 ms of site searches at 15:00, `found=Some((1672, 3768))` every time). Bounded by the
     /// sites tried about the grounds we hold
     /// (two books: among all our grounds, and among what stands alone: `shuts`)
-    pub wall_seen: std::cell::RefCell<[(u64, Vec<site::Block>, crate::det::HashMap<(u64, site::BlockBits), (bool, site::Rect2, Option<site::WallRead>)>); 2]>,
+    pub wall_seen: std::cell::RefCell<[(u64, Vec<site::Block>, crate::det::HashMap<(u64, site::BlockBits), (bool, site::Rect2, Option<site::WallRead>)>, site::Chains); 2]>,
     /// per (def, x, z, facing), with the radius it was searched to (`build_site`)
     pub site_cache: memo::Memo<SiteKey, (f32, Option<Vec3>)>,
     /// the engine's closest build sites kept past their frame, each with the frame it was found: valid while nothing
