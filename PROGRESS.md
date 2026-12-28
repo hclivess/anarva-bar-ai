@@ -35,7 +35,8 @@ won later and was taken out; it had one army, single extractors and the one book
 
 Tests, each seen failing without its code: `a_goal_goes_on_to_its_next_building`, `a_field_is_what_stands_together`,
 `a_goal_calls_the_allies_units`, `guesses_dont_price_what_we_see`, `time_away_costs_what_fighters_earned`. Not run: the
-full tests, `gate.py`, `perf_check`.
+full Rust tests, `gate.py`, `perf_check`. `tool_tests.py` failed 1 of 172: d1b4091 had made the memory games' world read the
+Brain's `defs::salvo`, so an older version could not be played in it; the rule stands in `world.rs` now.
 
 **v1a200** (Angel Crossing 4v4, Legion x4 against BARb hard_aggressive Armada x4, code a47dd27): lost at 22:20. Alive at
 10:00: 25 constructors of 40 made (theirs 23 of 23), fighters' metal 5,453 of 6,941 (theirs 9,787 of 13,198). Of 10 groups that

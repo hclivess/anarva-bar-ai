@@ -5,6 +5,12 @@ use std::collections::BTreeMap;
 use crate::defs::Defs;
 use crate::game::{Game, Vec3};
 
+/// The projectiles of one shot: `size` steps of a burst, `each` fired at every step; a weapon fires at least one.
+/// Here and not in `defs.rs`: the memory games lay this file over any version's own `defs.rs` (`mem_of.py`)
+pub fn salvo(size: i32, each: i32) -> f32 {
+    (size.max(1) * each.max(1)) as f32
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Job {
     None,

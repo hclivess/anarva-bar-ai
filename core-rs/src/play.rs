@@ -499,7 +499,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
                 def: w,
                 range,
                 reload: ((f.n(&format!("WeaponDef_getReload {w}")) as f32) * FPS).round().max(1.0) as i32,
-                salvo: crate::defs::salvo(
+                salvo: crate::world::salvo(
                     f.n(&format!("WeaponDef_getSalvoSize {w}")) as i32,
                     f.n(&format!("WeaponDef_getProjectilesPerShot {w}")) as i32,
                 ),

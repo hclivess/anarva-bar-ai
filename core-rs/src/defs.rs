@@ -7,6 +7,7 @@ use std::os::raw::{c_char, c_int};
 
 use crate::cb;
 use crate::game::{cstr, Game};
+use crate::world::salvo;
 
 
 #[derive(Debug, Clone, Default)]
@@ -1219,11 +1220,6 @@ fn unmasked(all: &[Def], seen: i32, weapon: i32) -> Option<i32> {
     all.iter().find(|d| d.decoy == seen && fires(d)).map(|d| d.id)
 }
 
-/// The projectiles of one shot: `size` steps of a burst, `each` fired at every step; a weapon fires at least one
-pub fn salvo(size: i32, each: i32) -> f32 {
-    (size.max(1) * each.max(1)) as f32
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1305,10 +1301,10 @@ mod tests {
     /// A Prowler's shot is its 14 pellets at once; a gun of one projectile, or a burst of three, is as before
     #[test]
     fn a_shotgun_counts_every_pellet() {
-        assert_eq!(crate::defs::salvo(1, 14), 14.0);
-        assert_eq!(crate::defs::salvo(1, 1), 1.0);
-        assert_eq!(crate::defs::salvo(3, 1), 3.0);
-        assert_eq!(crate::defs::salvo(0, 0), 1.0);
+        assert_eq!(salvo(1, 14), 14.0);
+        assert_eq!(salvo(1, 1), 1.0);
+        assert_eq!(salvo(3, 1), 3.0);
+        assert_eq!(salvo(0, 0), 1.0);
     }
     #[test]
     fn underwater_gun_only_in_water() {
