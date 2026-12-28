@@ -901,3 +901,7 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 ## attacks.py, party_backtest.py, unit_close.py
 
 `python -I -X utf8 tools/attacks.py <infolog> ...`: what the attack parties took of what they were sent for, by their size. `python -X utf8 tools/party_backtest.py`: how near each way of reading the ended parties comes to what the next one took. `python -P -X utf8 tools/unit_close.py <run> ... [--from MIN] [--to MIN]`: what the labs told each kind of fighter was worth, and by which part, beside what it killed per metal lost.
+
+## early_dead.py, mex_life.py
+
+`python -P -X utf8 tools/early_dead.py [--to MIN] <run> ...`: what died early by class and to what, both sides. `python -P -X utf8 tools/mex_life.py [--to MIN] <run> ...`: how long extractors live with and without an armed building of their side near, also in the minutes a raider was near.

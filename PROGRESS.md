@@ -7,6 +7,18 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: our extractors stand without a tower and die of it (found; the next fix)
+
+- **Shown** (`tools/early_dead.py`, v1a210, 211, 213, 214, 215, to 10:00): 101 extractors of ours lost, 4 of theirs; 63
+  constructors of ours, 6 of theirs.
+- **Shown** (`tools/mex_life.py`, those and v1a209, to 15:00): an armed building within 450 stood by ours in 39% of their minutes,
+  by theirs in 74%. Without one 9.6 of ours died for every 100 minutes stood, with one 2.7; theirs 2.2 and 0.3. In the minutes a
+  raider stood near: ours 212 and 116 for every 100, theirs 93 and 28, so it isn't only that covered ones stand in safer places;
+  how much of it is the place is not separated further.
+- **Corrects** "towers are not the main fault" (earlier today): that was read from the metal they kill for the metal they cost.
+  What they keep standing was not in it.
+- **Next:** what `job_tower` tells of an extractor it would cover, against these rates.
+
 ## 2026-12-28: v1a215, Legion x4 v Armada x4, Salt Reef, 7dc5625: lost at 39:03
 
 - Income 82 v 87 a second at 10:00, 96 v 158 at 15:00, 183 v 470 at 25:00. Army 6,990 v 12,806 at 10:00, 13,038 v 23,383 at
