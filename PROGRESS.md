@@ -7,6 +7,28 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: the choice of front and the form-up count the same enemy (the open west gap)
+
+Owner, during v1a208: "you are getting leaked through that upper left corner again just as over the entire past week", "you
+start losing after minute 2", "you told me about this defect 16 hours ago". It was measured for a week and put off each time.
+
+- **Found (v1a208, Angel Crossing 4v4, Cortex v BARb hard_aggressive Armada):** from 9:57 to 12:30 the armies of T0, T1 and T3
+  were aimed at the west gap (1352,4264 / 1376,3568) and no fighter was seen there at any half minute: they stood at x 2,300-3,200.
+  The choice counted the foes headed to the gap (`m=0`); the form-up counted every foe that could ever walk there
+  (`beats=2523/8668`, 10:27), read the wave as lost and called the units back to wait. Hunts took others.
+- **Changed:** `line::meets` is split into `gets_to` and `headed`, and the form-up's `need` asks the same two of the same
+  foes. `[ANV-FORM]` shows them as `foes=`.
+- **Replayed on v1a208 to 13:30, T0, T1, T3:** units told to wait while aimed at the gap 83 of 154 before, 10 of 151 after;
+  waves read as lost 71 before, 7 after.
+- **Not better:** units turned back 59 before, 89 after. The aim changes as often as before (12, 19, 14 times in about 100
+  looks); those who stood waiting now walk when it does. Next: the aim itself, and the west side's one fighter until 10:00.
+- **Test:** `a_wave_waits_only_for_foes_headed_there`; with `headed` always true `a_foe_comes_to_one_stretch` fails.
+- Not run: the full tests, the gate, `perf_check`. A replay repeats the recorded world, so whether the gap holds is for v1a209.
+- **Early:** fighters alive ours v theirs 350/540 metal at 2:30, 518/1,632 at 4:00, 1,198/3,631 at 6:00. Metal put in to 6:00
+  16,983 v 15,718, into fighters 9% v 26%, constructors 23% v 14%, energy 28% v 11%, labs 20% v 15%.
+- **Alone where it counts:** to 10:00 in v1a205-208, 60-65% of what we lost fell where theirs within 1,500 outweighed ours;
+  52%, 61%, 49% and 26% of it while all four of our armies together outweighed that group.
+
 ## 2026-12-28: an ally in reach of a falling base counts once
 
 The call home (`home_calls`) added an ally's fighters in reach of the group twice: from the orders its team tells, and from

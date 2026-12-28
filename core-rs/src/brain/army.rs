@@ -7893,7 +7893,7 @@ impl Brain {
             .filter(|&&i| place[i].d2(&target) > reach(us[i].2) + us[i].2.radius)
             .count();
         let who = format!(
-            "{who} wave={}/{} beats={:.0}/{:.0} wave_t={wave_t:.0}s off_ground={off_ground} rows={rows} spread={spread_to} behind={behind} allies={mates:.0}",
+            "{who} wave={}/{} beats={:.0}/{:.0} wave_t={wave_t:.0}s foes={:.0} off_ground={off_ground} rows={rows} spread={spread_to} behind={behind} allies={mates:.0}",
             reached,
             coming.len(),
             // (the wave's strength over what it must beat by the time the fight starts)
@@ -7901,7 +7901,8 @@ impl Brain {
                 let there = need(slowest).1;
                 self.force_of(&super::econ::merge_kinds(&wave), if there.is_empty() { &mix } else { &there }).strength()
             },
-            need(slowest).0.strength()
+            need(slowest).0.strength(),
+            need(slowest).1.iter().map(|k| k.1).sum::<f32>()
         );
         let places = us
             .iter()
@@ -8587,9 +8588,7 @@ impl Brain {
                 let r = ((dir[0] * dir[0] + dir[1] * dir[1]).sqrt() / dir[2]).min(1.0);
                 fl_avg - fl_dif * r
             };
-            // (the kinds as well as their force: the wave that starts the fight is weighed against the kinds that stand
-            // there, `form_up`)
-            let guard_ink = |p: Vec3,
+            let guard_in = |p: Vec3,
                             t_arrive: f32,
                             react: f32,
                             from: Option<Vec3>,
@@ -8597,7 +8596,7 @@ impl Brain {
                             mine: &dyn Fn(Vec3) -> bool,
                             unseen_here: bool,
                             body: f32|
-             -> (Force, Vec<(i32, f32)>) {
+             -> Force {
                 let (kinds, mut dir, lacks) = guard_kinds(p, t_arrive, react, army, mine, body);
                 let mut fg = force_us(&kinds);
                 fg.hp = (fg.hp - lacks).max(0.0);
@@ -8643,23 +8642,26 @@ impl Brain {
                 dir[2] += unseen.dps * part;
                 // and all of it at the flanking bonus its sides give it on our body
                 fg.dps *= flank_of(dir);
-                (fg, kinds)
+                fg
             };
-            let guard_in = |p: Vec3,
-                            t_arrive: f32,
-                            react: f32,
-                            from: Option<Vec3>,
-                            army: bool,
-                            mine: &dyn Fn(Vec3) -> bool,
-                            unseen_here: bool,
-                            body: f32|
-             -> Force { guard_ink(p, t_arrive, react, from, army, mine, unseen_here, body).0 };
             let guard_kind = |p: Vec3, t_arrive: f32, from: Option<Vec3>, army: bool| {
                 guard_in(p, t_arrive, 0.0, from, army, &|_| true, true, 0.0)
             };
             let guard_from =
                 |p: Vec3, t_arrive: f32, from: Option<Vec3>| guard_kind(p, t_arrive, from, false);
             let guard = |p: Vec3, t_arrive: f32| guard_from(p, t_arrive, None);
+            // those of theirs that fight, for who comes to a place (`line::meets`): their Commander builds and doesn't walk
+            // to our line. Read by the front choice and by the wave that forms up there, so that both weigh the same foes
+            let (foe_kinds, foes): (Vec<(i32, f32)>, Vec<crate::brain::line::Foe>) = groups
+                .iter()
+                .filter_map(|e| self.def(e.def).filter(|d| d.is_armed() && (!d.builder || d.commander)).map(|d| (e, d)))
+                .map(|(e, d)| {
+                    let speed = if d.commander { 0.0 } else { d.speed };
+                    ((e.def, e.n), crate::brain::line::Foe { pos: e.pos, gone: e.u, range: d.range_ground, speed })
+                })
+                .unzip();
+            // the places the front choice weighed this look, one of which a foe walks to
+            let weighed_at: std::cell::RefCell<Vec<Vec3>> = Default::default();
             // what a post at `p` fights besides its raider within `t` seconds: the same for the rule that sends a post, the
             // ones that keep and trim it, and the raider's worth at a building
             let guard_post = |p: Vec3, t: f32, react: f32| -> Force {
@@ -10007,16 +10009,9 @@ impl Brain {
                     // our part of what we and those who can come win together over what stands there (`line::part`), so a
                     // stretch held already draws nobody, and one that none can hold alone is held where the four can. v1a141: 63 of 151 foes through the one gap of
                     // Pinewood met nobody, the four armies each at its own extractors
-                    // where a foe may be going, and the foes: their Commander builds and doesn't walk to our line
+                    // where a foe may be going
                     let places: Vec<Vec3> = fronts.iter().copied().chain(line.iter().map(|s| s.at)).chain(broke.iter().map(|&k| ally_fronts[k])).collect();
-                    let (foe_kinds, foes): (Vec<(i32, f32)>, Vec<crate::brain::line::Foe>) = groups
-                        .iter()
-                        .filter_map(|e| self.def(e.def).map(|d| (e, d)))
-                        .map(|(e, d)| {
-                            let speed = if d.commander { 0.0 } else { d.speed };
-                            ((e.def, e.n), crate::brain::line::Foe { pos: e.pos, gone: e.u, range: d.range_ground, speed })
-                        })
-                        .unzip();
+                    *weighed_at.borrow_mut() = places.clone();
                     // our allies' fighters that go where their body goes, those at posts and on hunts left out (`comes_free`)
                     let mates: Vec<(Vec3, i32, u32)> = if line.is_empty() || self.world.ally_home.is_empty() {
                         Vec::new()
@@ -10551,8 +10546,18 @@ impl Brain {
                         String::new(),
                     )
                 } else {
-                    // the wave waits until it beats what stands where it fights
-                    let need = |t: f32| guard_ink(target, t, 0.0, None, false, &|_| true, true, 0.0);
+                    // the wave waits until it beats what comes to where it fights, by the count that sent it there
+                    // (`line::meets`). Counted as all that could get there by the last arrival, T1's 34 waited 169 s at a
+                    // stretch the choice read 7,154 to 5,560 and the form-up 6,609 to 57,664 (v1a207 20:03): the longer the
+                    // wait, the more of the map could reach it, and nobody started
+                    let places = weighed_at.borrow();
+                    let bound: std::cell::OnceCell<Vec<usize>> = Default::default();
+                    let need = |t: f32| {
+                        let bound = bound.get_or_init(|| (0..foes.len()).filter(|&i| crate::brain::line::headed(target, &places, &foes[i])).collect());
+                        let kinds: Vec<(i32, f32)> =
+                            bound.iter().filter(|&&i| crate::brain::line::gets_to(target, &foes[i], t)).map(|&i| foe_kinds[i]).collect();
+                        (force_us(&kinds), kinds)
+                    };
                     self.form_up(&alive, target, mode == "defend", tick, f, &need, &|| super::team::aims_of_allies(g))
                 };
                 if mode == "retreat" {
@@ -11566,6 +11571,31 @@ mod home_first_tests {
         let many: Vec<(f32, i32, f32)> = (0..40).map(|i| (i as f32, 1, 1.0)).collect();
         let ((_, _, begins), mates) = joint_wave(&many, || vec![(0.0, 2, 20.0)], &fight);
         assert_eq!((begins, mates), (Some(29.0), 0.0));
+    }
+
+    /// A wave is weighed against the foes headed to where it fights: a hundred nearer to another place of ours don't keep
+    /// it waiting, however long its last one walks (v1a207 20:03: 33 of 34 waited 169 s). The opposite: headed here, they do
+    #[test]
+    fn a_wave_waits_only_for_foes_headed_there() {
+        use crate::brain::line::{gets_to, headed, Foe};
+        let at = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+        let (here, places) = (at(0.0), [at(0.0), at(5000.0)]);
+        let foe = |x: f32| Foe { pos: at(x), gone: 0.0, range: 300.0, speed: 60.0 };
+        // thirty of ours, the last there at 150 s: enough time for all of theirs to reach either place
+        let ours: Vec<(f32, i32, f32)> = (0..30).map(|i| (5.0 * (i + 1) as f32, 1, 1.0)).collect();
+        let begins = |foes: &[Foe]| {
+            let fight = |w: &[(i32, f32)], t: f32| {
+                let there = foes.iter().filter(|e| headed(here, &places, e) && gets_to(here, e, t)).count();
+                (w.iter().map(|x| x.1).sum::<f32>() > there as f32).then_some(5.0)
+            };
+            joint_wave(&ours, Vec::new, &fight).0 .2
+        };
+        let near: Vec<Foe> = (0..8).map(|_| foe(500.0)).collect();
+        let others: Vec<Foe> = near.iter().map(|e| foe(e.pos.x)).chain((0..100).map(|_| foe(4000.0))).collect();
+        assert_eq!(begins(&others), begins(&near));
+        assert!(begins(&others).is_some());
+        let push: Vec<Foe> = (0..100).map(|_| foe(500.0)).collect();
+        assert_eq!(begins(&push), None);
     }
 
     /// An army beside the falling base but bound across the map is no help to it (v1a206 24:10: T1's 103 units at 2,500

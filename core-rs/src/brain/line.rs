@@ -172,13 +172,21 @@ pub struct Foe {
 /// the mean, came 3,034 and 2,387). By this rule 10 are, told 2,027 and 1,645; held though what came was stronger: 70, 12
 /// before
 pub fn meets(at: Vec3, places: &[Vec3], foes: &[Foe], t: f32) -> Vec<bool> {
-    foes.iter()
-        .map(|e| {
-            // along: straight, to say who is near; a walk each would be asked for every foe at every stretch
-            let d = e.pos.d2(&at);
-            d <= e.range + e.speed * t && e.gone <= d + e.range && places.iter().all(|q| q.d2(&e.pos) >= d)
-        })
-        .collect()
+    foes.iter().map(|e| gets_to(at, e, t) && headed(at, places, e)).collect()
+}
+
+/// Whether `e` can walk to where it shoots at `at` within `t` seconds, and wouldn't be there already had it been coming
+pub fn gets_to(at: Vec3, e: &Foe, t: f32) -> bool {
+    // along: straight, to say who is near; a walk each would be asked for every foe at every stretch
+    let d = e.pos.d2(&at);
+    d <= e.range + e.speed * t && e.gone <= d + e.range
+}
+
+/// Whether none of the `places` we may stand at is nearer to `e` than `at`: it walks to one of them, not to all. Apart
+/// from the time, so that a wave weighed at each arrival asks it once a foe (`form_up`'s `need`)
+pub fn headed(at: Vec3, places: &[Vec3], e: &Foe) -> bool {
+    let d = e.pos.d2(&at);
+    places.iter().all(|q| q.d2(&e.pos) >= d)
 }
 
 /// Whether a foe at `q` is past the stretch: on our side of it, along the way it comes. It is then the buildings' front

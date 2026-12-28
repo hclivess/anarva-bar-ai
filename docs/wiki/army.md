@@ -507,7 +507,9 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
 - **Waited for:** only members getting nearer their place and not wedged (rs229: a Pawn parked in their base held three
   others 31 s), and the members already holding (they stand still by order, so "getting nearer" never held for them:
   vs100 18:00-22:30, `waiting=58 wave=34/34` of 60, the attack's `t` held at 218 s, `killed=0`).
-- **The wave:** the first to arrive, until together they beat `need(t) = guard(target, t)`; then every member arriving
+- **The wave:** the first to arrive, until together they beat `need(t)`, the foes the choice of front
+  counted there (`line::headed`: no other place chosen from is nearer to them) that can walk into range by `t`
+  (`line::gets_to`); then every member arriving
   before that fight is over (`fight_end` = arrival + guard hp / wave dps) joins it (rs230, rs236). The rest stream in.
 - **Hold:** a member that would arrive a tick or more before the fight can start (the first arrival at which those come
   so far beat `need`; `slowest=` in the log) holds; the wave's later members join the fight as they arrive (`wave_t=`, the
