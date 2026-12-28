@@ -7,6 +7,23 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: v1a211, Cortex x4 against Armada x4, Angel Crossing, code b6ef0df: LOST 26:17
+
+The first game with the joint attack, the Juno fix, several goals at once and the reactor price.
+
+| ours/theirs | 5:00 | 10:00 | 15:00 | 20:00 | 25:00 |
+|---|---|---|---|---|---|
+| army, metal | 1,761/2,154 | 5,882/8,360 | 12,060/22,493 | 8,795/36,546 | 610/43,431 |
+| metal income | 74/53 | 102/76 | 72/130 | 52/199 | 12/244 |
+| killed | 42/599 | 2,489/8,216 | 7,726/28,449 | 15,202/56,588 | 26,760/90,796 |
+
+- **The attacks were not what lost it:** 55 parties, 28 of one unit; of their units 7,896 metal died within two minutes of setting out
+  (single units 1,482), of 48,020 metal of fighters lost in all. I said in chat, before measuring, that they throw units away.
+- **Constructors:** 105 dead, 28,090 metal, 65 of them in our own quarter and 73 where we were outweighed within 900: they fell with the
+  bases, after the fights were lost. By 10:00 10 were dead (v1a210: 17-20).
+- **The lead in income at 10:00 (102 against 76) was not an army:** 5,882 against 8,360, and 8,216 lost for 2,489 killed by then.
+- Speed: about 25 s for a game minute from 8:00 to the end; no large armies, so it says nothing of the late game.
+
 ## 2026-12-28: an attack no longer waits for good at its meeting place
 
 - **Seen in v1a210:** T3's party of 22 was out from about 29:00 to the end behind a stuck Tick; T1's stood 13 minutes short of a
