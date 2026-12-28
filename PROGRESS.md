@@ -7,6 +7,31 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: a tower guards from the raids after this one too (to be played in v1a217)
+
+**What was measured** (v1a211, 213 to 216, all lost):
+
+- Of 58 extractors lost to 10:00, the median one had 3 units of 136 metal within 1,000 of it, and fighters of ours of 1,192 metal within 2,500: more
+  than the attackers' in 53. Of 54 constructors lost, 19 died to aircraft; 8 attackers of 536 metal by the median one.
+- **Hunting more is not the answer.** 576 raiders passed as not worth a hunt (one a raider each 30 s) were told to save 512 on
+  average; they razed 44 at cost in the next 60 s, and nothing in 399 cases. Income lost is not in the 44.
+- **A ground gun within 500 is.** Deaths for 100 minutes an extractor stood, 3:00 to 15:00, by how far out it lies between the two starts:
+  below 0.2 3.9 without and 0 with, 0.2-0.3 19.4 and 0.6, 0.3-0.4 18.6 and 1.6, further 16.3 and 0. 101 deaths in 674 minutes
+  against 4 in 580. Anti-air alone: 5.9, 8.8, 8.0 and 38.7 (3 deaths in 7 minutes).
+- **Players:** 20 winning sides of 4v4s on other maps lost 0.85 extractors and 0.69 constructors a player to 10:00; ours 2.9 and 2.7. They put up some 4.9
+  light ground towers a player, ours 2.3, and theirs stand further out: 29 % of their metal past 0.4 of the way, ours 5 %. (Their total of 1,796 metal is
+  not to be quoted: half of it is `cfarm*`, buildings of 30,000 range in one replay, no towers of the plain game. The shares by distance have them in too.)
+
+**The fault.** With a raid on our ground, a tower was paid only for what that raid takes; the later ones were counted only while there was
+none. Two buildings by a lone extractor were told to lose 411 (v1a215 f=16292).
+
+**The fix.** One number for all cases, `falls_in_time`: to the raid there now, or at the chance of a later one. 15 lines of code and comment
+in, 8 out, its test aside. Replayed to 10:00 (v1a214 to 216): at stake a building 205 to 348 before, 402 to 443 now, ground towers ordered 51 and
+59 for the three games together. A small step: what keeps most towers from being built is that builders have dearer jobs. A replay can't show
+more, for nothing ordered in it ever stands. My estimate of the real loss for an extractor without a gun is some 860 over the horizon.
+
+Test `a_tower_guards_from_the_raids_after_this_one_too` (seen failing without). Not run: `gate.py`, `perf_check`.
+
 ## 2026-12-28: a constructor is worth its jobs, and nothing on top (to be played in v1a217)
 
 - **Players.** 80 winners of 4v4s (none on our three maps, so of other maps), to 5:00: 4.8 constructors, 1,004 metal, and 886 metal of

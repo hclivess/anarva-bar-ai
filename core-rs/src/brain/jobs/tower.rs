@@ -639,14 +639,13 @@ impl Brain {
                     site.en
                 };
                 let (hp, covered) = (site.hp, site.covered);
-                // the next raider may go elsewhere: what stands here is at stake at the chance that one of the visits to
-                // come, at the rate they came so far, is to a building behind this site, over the time the tower stands
-                let chance = if site.next { 1.0 - (-visit_rate * covered as f32 * (h - tt - tb).max(0.0)).exp() } else { 1.0 };
-                // raiders already past the front raze the part of what they could that raiders have razed this game
-                // (`Razes::share`, as a hunt counts it): taken whole, a few of them put all 25 buildings of T0's base at
-                // stake at every look, 5,551 a site against 1,285 at the front (v1a192 to 14:00)
-                let razed = if now { self.army.razes.share(g.frame, site.worth) } else { 1.0 };
-                let worth = site.worth * chance * razed;
+                // what stands here falls to the raid there now or to a later one (`falls_in_time`). Raiders already past the front
+                // raze the part of what they could that raiders have razed this game (`Razes::share`, as a hunt counts it): taken
+                // whole, a few of them put all 25 buildings of T0's base at stake at every look, 5,551 a site against 1,285 at the
+                // front (v1a192 to 14:00). Later ones come at the rate they came so far, to any building behind this site
+                let first = if now { self.army.razes.share(g.frame, site.worth) } else if site.next { 0.0 } else { 1.0 };
+                let chance = falls_in_time(first, visit_rate * covered as f32 * (h - tt - tb).max(0.0));
+                let worth = site.worth * chance;
                 let line_worth = site.line_worth;
                 let kind_dps = std::cell::RefCell::new(if now { Default::default() } else { site.kind_dps.clone() });
                 let tower = |t: &Def| Force {
@@ -1243,6 +1242,15 @@ fn razed_before(open: f32, t_kill: f32) -> f32 {
     if open <= 0.0 { 0.0 } else { (open / t_kill.max(f32::EPSILON)).min(1.0) }
 }
 
+/// The part of what stands at a site that falls there while a tower would stand: the part `first` to the raid there now, and
+/// what that leaves at the chance that one of the `later` visits forecast comes to it. Until v1a217 a raid on our ground
+/// was the only one counted, though the tower outlives it: two buildings by a lone extractor
+/// were told to lose 411 (v1a215 f=16292), where of the extractors with no gun by them 101 died in 674 minutes, 3:00 to 15:00
+/// of five lost 4v4s, and 4 in 580 of those with one
+fn falls_in_time(first: f32, later: f32) -> f32 {
+    first + (1.0 - first) * (1.0 - (-later).exp())
+}
+
 /// What falls of a site while we build there, when a raid that stands there takes `part` of it: it comes with chance `came`,
 /// and where it does not the site stands as often as raids not seen leave it (`else_stands`, `Raids::stands`)
 fn falls_while(part: f32, came: f32, else_stands: f32) -> f32 {
@@ -1251,7 +1259,7 @@ fn falls_while(part: f32, came: f32, else_stands: f32) -> f32 {
 
 #[cfg(test)]
 mod group_tests {
-    use super::{falls_while, razed_before, stopped, tower_group};
+    use super::{falls_in_time, falls_while, razed_before, stopped, tower_group};
     use crate::brain::est::hold::Raids;
 
     // v1a214 and v1a215 to 10:00: a raider 1 s off could raze an extractor long before a tower of 40 s stands. Few such came,
@@ -1284,6 +1292,17 @@ mod group_tests {
             let gain = (share((stand + n) * 325.0, raid) - held).max(0.0);
             worth * gain * (1.0 - (n - 1.0) * step).max(0.0) - n * 300.0
         }
+    }
+
+    /// A tower outlives the raid it is ordered against: what stands by it falls to that raid or to a later one
+    #[test]
+    fn a_tower_guards_from_the_raids_after_this_one_too() {
+        // a raid there now that takes a sixth, and two more to come: most of it falls
+        assert!(falls_in_time(0.16, 2.0) > 0.8);
+        // the opposite: with none to come it is this raid alone, with none there the ones to come, and never more than all
+        assert_eq!(falls_in_time(0.16, 0.0), 0.16);
+        assert_eq!(falls_in_time(0.0, 0.0), 0.0);
+        assert_eq!(falls_in_time(1.0, 5.0), 1.0);
     }
 
     /// v1a213 f=13112: raiders 3 s away, a Sentry up in 59 s, and a base they need 400 s to raze: most of it is still there to
