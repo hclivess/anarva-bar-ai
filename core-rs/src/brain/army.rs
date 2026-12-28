@@ -4072,7 +4072,20 @@ impl Brain {
                         })
                         .collect();
                     let gaps: Vec<(f32, f32)> = news.iter().map(|n| (n.0, n.1)).collect();
-                    if hunt_stands(f - at, *secs, &gaps, lost.contains(&e)) {
+                    // whether its own hunters still beat the raider with all that is in its fight now, those it was
+                    // weighed with and the newcomers, each a whole one as the hunt was priced
+                    let wins = || {
+                        let us: Vec<(i32, f32)> =
+                            self.army.hunt.iter().filter(|(_, r)| **r == e).filter_map(|(u, _)| Some((self.world.own.get(u)?.def, 1.0))).collect();
+                        let them: Vec<(i32, f32)> = (seen_now.union(saw).filter(|&&n| n != e).filter_map(|n| self.world.enemies.get(n)))
+                            .filter_map(|n| Some((n, self.def(n.def).filter(|d| d.is_armed())?)))
+                            .filter(|(n, d)| in_pack(n.pos.d2(&fight).min(n.pos.d2(&x.pos)), self.world.reach(n.id, d) + ours, 0.0) > 0.0)
+                            .map(|(n, _)| (n.def, 1.0))
+                            .chain([(x.def, 1.0)])
+                            .collect();
+                        self.force_of(&us, &them).strength() > self.force_of(&them, &us).strength()
+                    };
+                    if hunt_stands(f - at, *secs, &gaps, lost.contains(&e), wins) {
                         return None;
                     }
                     let met: Vec<bool> = news.iter().filter(|n| in_pack(n.0, n.1, 0.0) > 0.0).map(|n| n.2).collect();
@@ -4948,7 +4961,13 @@ impl Brain {
             let net = |k: usize| price(cands, k).map_or(f32::NEG_INFINITY, |p| p.0 - loss_parts.get().iter().sum::<f32>());
             // ... what the front loses with each gone is in `net` (`front_less`); the check here before that, whether the rest
             // still beat their whole army, changed 4 of 416 hunters of v1a193 replayed to 22:00
-            let n = if want == 0 || pass == 0 { want } else { hunters_sent(want, top, net) };
+            // The first look sends the fewest where they pay, so the other raiders keep the rest; where they don't, it asks
+            // the count worth most before it leaves the raider (`first_sent`)
+            let n = match (want, pass) {
+                (0, _) => 0,
+                (_, 0) => first_sent(want, top, || price(cands, want).is_some_and(|p| p.0 > p.1), net),
+                _ => hunters_sent(want, top, net),
+            };
             if let Some((saved, loss, t, a, b, at, until)) = (n > 0).then(|| price(cands, n)).flatten() {
                 if saved <= loss {
                     let lp = loss_parts.get();
@@ -5948,14 +5967,16 @@ impl Brain {
         // each free member: id, place, def, speed, value, hp, half width
         // - and our allies' that are bound to nothing: the goal is the side's, not one army's. No second goal calls them
         //   while an ally has one out, so the side's armies take one field together (`goal_mark`)
+        // - and none of ours an ally's goal called a moment ago: it is that goal's before our own army has read it
         let (told, led) = super::team::free_of_allies(g);
+        let asked = super::team::called_to_goals(g);
         let one_out = led.iter().any(|&e| goal_of(e).is_some());
         let lent = told.into_iter().filter(|r| !one_out && super::team::comes_free(r.3)).map(|r| (r.0, r.1, r.2));
         let free: Vec<(i32, Vec3, i32, f32, f32, f32, f32)> = self
             .army
             .members
             .iter()
-            .filter(|u| !self.army.away(u))
+            .filter(|u| !self.army.away(u) && !asked.contains(u))
             .filter_map(|u| self.world.own.get(u))
             .map(|o| (o.id, o.def, o.pos))
             .chain(lent)
@@ -6407,7 +6428,7 @@ impl Brain {
                 let pc = party.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, p| s.add(&p.2)).scale(1.0 / party.len().max(1) as f32);
                 let (ours, allies): (Vec<_>, Vec<_>) = party.iter().copied().partition(|p| self.world.own.contains_key(&p.0));
                 g.log(&format!(
-                    "[ANV-RAIDP] f={f} sent n={} of {} to ({:.0},{:.0}) v={v:.1} {note} allies={} from=({:.0},{:.0}) here=[{}] largest={largest}",
+                    "[ANV-RAIDP] f={f} sent n={} of {} to ({:.0},{:.0}) v={v:.1} {note} allies={} from=({:.0},{:.0}) here=[{}] largest={largest} units={:?}",
                     party.len(),
                     free.len(),
                     at.x,
@@ -6419,7 +6440,9 @@ impl Brain {
                         .iter()
                         .map(|&(k, w)| format!("{}:{w:.2}", self.def(k).map_or("?", |d| d.name.as_str())))
                         .collect::<Vec<_>>()
-                        .join(",")
+                        .join(","),
+                    // who goes, allies' too: `stop_gates.raids_closed` tells one sent to two goals
+                    party.iter().map(|p| p.0).collect::<Vec<_>>()
                 ));
                 {
                     // the raid in chat, by its kinds (in-game names, `Def::human`)
@@ -6458,6 +6481,8 @@ impl Brain {
                 self.army.raid_sent = f;
                 self.army.raid_dared = 0.0;
                 self.army.raid_key = None;
+                // told at once: an ally that weighs its goal in this same frame counts none of these too
+                self.tell_calls(g);
             }
             None => {
                 g.log(&format!(
@@ -12811,6 +12836,14 @@ fn hunters_sent(want: usize, top: usize, net: impl Fn(usize) -> f32) -> usize {
     if net(lo) >= net(want) { lo } else { want }
 }
 
+/// How many go at a raider's first look: the fewest that win where they pay, else the count worth most. The second look asks
+/// for more only of raiders the first gave a hunt, so one refused at the fewest, an even fight that costs most of them, was
+/// never asked with more: of v1a201's 67,725 hunts left as `not worth it` against a strength over 500, 91% were priced at
+/// under 1.1 of it (T1 17:00: 32 at a Thug's group on `us=7463 them=7417`)
+fn first_sent(want: usize, top: usize, pays: impl Fn() -> bool, net: impl Fn(usize) -> f32) -> usize {
+    if pays() { want } else { hunters_sent(want, top, net) }
+}
+
 /// Whom a hunt was weighed against in full, of the foes `(id, gap, near, unsure)` (`in_pack`): they are no news to it when
 /// they come into sight or step over to our side. Only those in sight on our side were remembered until 2026-12-26: of 221
 /// hunts of v1a123 (replayed) weighed again for one "new in its fight", 189 had only foes in it that were known before they were
@@ -12844,9 +12877,13 @@ fn waits_for(us: &[Hunter], stand: f32) -> Option<(i32, Vec<i32>)> {
 /// Until 2026-12-27 any foe crossing our line anywhere opened every hunt older than ten seconds: of the 189 opened so in
 /// v1a194 to v1a196, 169 had not had the time they were told to need, and most hunters got nothing in their place. A
 /// larger raid elsewhere still gets its hunters: the defence takes them for its posts (`called off for the defence`)
-/// `news`: each such foe's distance to the fight, and how near it is in it
-fn hunt_stands(age: i32, secs: f32, news: &[(f32, f32)], lost: bool) -> bool {
-    !lost && (news.is_empty() || age < REDECIDE_FRAMES.max((secs * FPS) as i32) && news.iter().all(|&(d, near)| in_pack(d, near, 0.0) == 0.0))
+/// A foe new in the fight ends the hunt only when its hunters no longer beat all that is there (`wins`): let go for any one
+/// newcomer and priced from the start again, with the walk behind them for nothing, 840 of 1,207 such hunts of v1a198 to
+/// v1a202 got no work in its place, and of 332 dropped by our own round 2% killed their raider against 24% of those seen
+/// through. `news`: each such foe's distance to the fight, and how near it is in it
+fn hunt_stands(age: i32, secs: f32, news: &[(f32, f32)], lost: bool, wins: impl Fn() -> bool) -> bool {
+    let in_time = age < REDECIDE_FRAMES.max((secs * FPS) as i32);
+    !lost && (news.is_empty() || in_time && (news.iter().all(|&(d, near)| in_pack(d, near, 0.0) == 0.0) || wins()))
 }
 
 /// Whether one of theirs is hunted wherever it stands: a constructor out in the open, and their Commander while a hunt of
@@ -13758,6 +13795,8 @@ mod hunt_tests {
         assert_eq!(hunters_sent(3, 12, best_at(8)), 8, "the count worth most");
         assert_eq!(hunters_sent(3, 12, best_at(20)), 12, "no more than there are");
         assert_eq!(hunters_sent(3, 12, best_at(1)), 3, "each one more costs more than it saves");
+        assert_eq!(first_sent(3, 12, || false, best_at(8)), 8, "the fewest don't pay: more are asked before it is left");
+        assert_eq!(first_sent(3, 12, || true, best_at(8)), 3, "the fewest pay: the rest stay free for the other raiders");
     }
 
     /// v1a125: a pack razing a base is hunted though few raiders are caught; a fight that costs more than all it saves,
@@ -13781,7 +13820,7 @@ mod hunt_tests {
         // the opposite cases: too far off to be counted then, or counted in part, its place unsure
         assert!(!saw.contains(&2));
         assert!(!saw.contains(&3));
-        assert!(!hunt_stands(90, 47.0, &[(300.0, 600.0)], false), "one not counted, now in the fight, is news");
+        assert!(!hunt_stands(90, 47.0, &[(300.0, 600.0)], false, || false), "one not counted, now in the fight, is news");
     }
 
     /// v1a123 f=40657: only lent units are left on the raider, so our call for it is over; with one of our own on it, it stands
@@ -13986,21 +14025,32 @@ mod hunt_tests {
     // (v1a196: 46 of the 58 hunts so opened were still on their way)
     #[test]
     fn a_far_newcomer_waits_for_the_hunts_own_time() {
-        assert!(hunt_stands(2 * REDECIDE_FRAMES, 47.0, &[(4000.0, 900.0)], false));
-        assert!(hunt_stands(90, 0.0, &[(4000.0, 900.0)], false), "and never sooner than ten seconds");
+        assert!(hunt_stands(2 * REDECIDE_FRAMES, 47.0, &[(4000.0, 900.0)], false, || false));
+        assert!(hunt_stands(90, 0.0, &[(4000.0, 900.0)], false, || false), "and never sooner than ten seconds");
     }
 
     // Time alone is no news: nothing changed, so nothing is decided again, however old the hunt is
     #[test]
     fn a_hunt_with_no_news_stands() {
-        assert!(hunt_stands(5 * REDECIDE_FRAMES, 10.0, &[], false));
+        assert!(hunt_stands(5 * REDECIDE_FRAMES, 10.0, &[], false, || false));
+    }
+
+    /// v1a198 to v1a202: 613 hunts were let go for one foe new in their fight. One the hunters still beat with it stands;
+    /// the opposite cases: it no longer wins, a hunter of it died, or its told time is over
+    #[test]
+    fn a_newcomer_the_hunters_still_beat_ends_no_hunt() {
+        let near = [(300.0, 600.0)];
+        assert!(hunt_stands(90, 47.0, &near, false, || true));
+        assert!(!hunt_stands(90, 47.0, &near, false, || false));
+        assert!(!hunt_stands(90, 47.0, &near, true, || true));
+        assert!(!hunt_stands(5 * REDECIDE_FRAMES, 47.0, &near, false, || true));
     }
 
     // the opposite case (sim jh3: 30 raiders in our base unmet, 48 of our 56 fighters held on hunts)
     #[test]
     fn a_larger_raid_is_weighed_at_once_near_and_when_the_hunt_is_over_far() {
-        assert!(!hunt_stands(90, 47.0, &[(700.0, 900.0)], false));
-        assert!(!hunt_stands(5 * REDECIDE_FRAMES, 47.0, &[(4000.0, 900.0)], false));
+        assert!(!hunt_stands(90, 47.0, &[(700.0, 900.0)], false, || false));
+        assert!(!hunt_stands(5 * REDECIDE_FRAMES, 47.0, &[(4000.0, 900.0)], false, || false));
     }
 
     /// v1a165: their army is held in part by our allies'. The opposite cases: alone (a 1v1, allies fallen) all of it is
@@ -14055,7 +14105,7 @@ mod hunt_tests {
     // The opposite case: a hunter lost changes what the hunt can win, so it is weighed at once
     #[test]
     fn a_dead_hunter_is_news() {
-        assert!(!hunt_stands(90, 47.0, &[], true));
+        assert!(!hunt_stands(90, 47.0, &[], true, || true));
     }
 }
 

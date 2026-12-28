@@ -7,6 +7,49 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: v1a202 lost at 25:49; a unit belongs to one goal, and a hunt stands while its hunters still win
+
+v1a202: Angel Crossing 1.5.1 4v4, our Cortex x4 v BARb hard_aggressive Armada x4, code 1a53915. LOST f=46469. Commanders
+of ours fell 13:07 T1, 14:06 T2, 18:03 T0, 25:44 T3. The owner's two measures: constructors to 10:00 made 37, alive 20
+(theirs 28 / 24); 9 groups crossed our line, most not killed (6 small ones: 1 in 6 met with more, none killed). Fighters'
+metal alive at 10:00 6,446 (theirs 11,078). The spectator's report: `docs/spectator/v1a202.md` (its figures are its own).
+
+**Three teams sent "the side's one goal" in one frame** (f=17287: T0 25 units, T1 22, T3 21, to three fields, each counting
+the same units; again f=22687, and v1a201 f=18997). A team told its goal only at its next world read. Now it is told the
+moment it is sent (`Brain::tell_calls`), and a unit an ally's goal calls is counted by no other (`called_to_goals`,
+`free_of_allies`). `[ANV-RAIDP] sent` lists its `units=`; the gate `apart` tells a unit in two parties at once. The gate
+`unclosed` read all teams' parties as one, so it failed any 4v4 with two parties out: each team is now read alone.
+
+**Our hunts are called off before they arrive.** v1a196-202, by how each hunt ended:
+
+| ended | hunts | raider killed by a hunter | metal killed / lost, each |
+|---|---|---|---|
+| dropped by our own round | 332 | 2% | 24 / 31 |
+| moved to another raider | 97 | 0% | 20 / 8 |
+| seen through | 404 | 24% | 55 / 23 |
+
+Against groups (strength over 500) at odds under 1.5, 284 of 385 never got in gun range: 10 s walked of the 29 told. One foe
+new in the fight let the hunt go (613 of 1,207 in v1a198-202), and 840 got no work in its place. Now such a hunt stands
+while its own hunters still beat the raider with all that is in its fight (`hunt_stands`, `wins`); it is let go as before
+when they don't, when a hunter died, or when its told time is over. That a hunt seen through does better is no proof that
+those dropped would have: the real game is the judge.
+
+**A raid refused at an even fight is asked for with more** (`first_sent`): the first look priced only the fewest that win
+(refused 67,725 times in v1a201, median odds 1.02) and left the raider when those didn't pay; now it asks the count worth
+most first.
+
+Offline, the recorded v1a199, 201 and 202 to 16:00, old code v new: hunts let go for a newcomer 263 -> 174, for far news
+after their time 160 -> 191. `first_sent` alone on v1a199 and 201: refusals at odds under 1.1 65% -> 40% and 84% -> 29%, but
+hunts sent only 75 -> 74 and 62 -> 65: the measured shares still refuse most. A replay can't show one team's goal reaching
+another: what allies told is part of the recording.
+
+**Disproved:** the army's body bound to the foes it set out against: that covers 13-14% of the metal razed, the game itself
+32%.
+
+Tests, each seen failing without its rule: `a_newcomer_the_hunters_still_beat_ends_no_hunt`,
+`a_unit_a_goal_calls_is_that_goals_in_the_same_frame`, `more_than_the_fewest_go_where_they_are_worth_it`, `RaidsAreClosed`
+(2 new). Not run: the full Rust tests, `gate.py`, `perf_check`.
+
 ## 2026-12-28: v1a201 lost at 41:00; a goal now counts the defenders it kills, and a radar dot is priced once
 
 v1a201: Angel Crossing 1.5.1 4v4, our Armada x4 v BARb hard_aggressive Cortex x4, code 9b88e51 (the side's one goal). LOST

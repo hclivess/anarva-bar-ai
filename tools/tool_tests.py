@@ -1526,6 +1526,18 @@ class RaidsAreClosed(unittest.TestCase):
                                     "[ANV-RAIDB] f=600 party of 2 weighed", "[ANV-RAIDP] f=700 none: free=1",
                                     "[ANV-RAIDP] f=900 sent n=1 of 9 to (3,4)"), [])
 
+    def test_a_unit_sent_to_two_teams_goals_is_told(self):
+        """v1a202 f=17287: three teams sent the same units to the side's one goal in one frame."""
+        a, b = "[ANV-RAIDP] f=300 sent n=2 of 9 to (1,2) units=[7, 8] @t0", "[ANV-RAIDP] f=300 sent n=2 of 9 to (3,4) units=[8, 9] @t1"
+        self.assertEqual(self.fails(a, b), [("apart", 10)])
+
+    def test_two_teams_parties_of_their_own_pass(self):
+        """The opposite cases: other units, and a unit sent on once the first goal is over."""
+        a = "[ANV-RAIDP] f=300 sent n=2 of 9 to (1,2) units=[7, 8] @t0"
+        self.assertEqual(self.fails(a, "[ANV-RAIDP] f=300 sent n=1 of 9 to (3,4) units=[9] @t1"), [])
+        self.assertEqual(self.fails(a, "[ANV-RAIDB] f=600 party of 2 weighed @t0",
+                                    "[ANV-RAIDP] f=700 sent n=1 of 9 to (3,4) units=[8] @t1"), [])
+
 
 class BombersLearn(unittest.TestCase):
     """The gate `bombed` on v1a96's runs: bombers sent one after another into guns the forecast never learned of."""

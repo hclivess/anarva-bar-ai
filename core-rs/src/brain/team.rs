@@ -622,16 +622,29 @@ pub fn comes_free(on: i32) -> bool {
     on == FREE_OF_ALL
 }
 
-/// Our allies' free fighters (unit, kind, place, what it is bound to: `FREE_OF_ALL`), and the raiders an ally
+/// The units the goals among these calls ask for (`army::goal_of`)
+fn goal_calls(calls: &[f64]) -> std::collections::BTreeSet<i32> {
+    calls.as_chunks::<CALL_ROW>().0.iter().filter(|r| army::goal_of(r[1] as i32).is_some()).map(|r| r[0] as i32).collect()
+}
+
+/// The units our allies' goals call at this moment, ours among them: read when a goal of our own is weighed (`raid_party`)
+pub fn called_to_goals(g: &Game) -> std::collections::BTreeSet<i32> {
+    let _reader = crate::cause::Reader::new();
+    let (ally, team, frame) = (g.ally, g.team, g.frame);
+    goal_calls(&crate::tape::shared(g.id, &format!("Anv_allyCalls {ally}"), || calls_told(ally, team, frame)))
+}
+
+/// Our allies' free fighters that no other ally's goal has called (unit, kind, place, what it is bound to: `FREE_OF_ALL`), and the raiders an ally
 /// already leads a joint hunt on: read when a raider of ours is won by no set of our own (`Brain::hunt`)
 pub fn free_of_allies(g: &Game) -> (Vec<(i32, i32, Vec3, i32)>, std::collections::BTreeSet<i32>) {
     let _reader = crate::cause::Reader::new();
     let (ally, team, frame) = (g.ally, g.team, g.frame);
     let free = crate::tape::shared(g.id, &format!("Anv_allyFree {ally}"), || free_told(ally, team, frame));
     let calls = crate::tape::shared(g.id, &format!("Anv_allyCalls {ally}"), || calls_told(ally, team, frame));
+    let asked = goal_calls(&calls);
     let at = |x: f64, z: f64| Vec3 { x: x as f32, y: 0.0, z: z as f32 };
     (
-        free.as_chunks::<FREE_ROW>().0.iter().map(|r| (r[0] as i32, r[1] as i32, at(r[2], r[3]), r[4] as i32)).collect(),
+        free.as_chunks::<FREE_ROW>().0.iter().filter(|r| !asked.contains(&(r[0] as i32))).map(|r| (r[0] as i32, r[1] as i32, at(r[2], r[3]), r[4] as i32)).collect(),
         calls.as_chunks::<CALL_ROW>().0.iter().map(|r| r[1] as i32).collect(),
     )
 }
@@ -1489,14 +1502,12 @@ impl Brain {
         }
     }
 
-    /// Tells our allies which of our fighters are free and which of theirs our hunts and posts call, and reads whom they call of ours.
-    /// A call that is new, changed or over opens a hunt round at once (`raid_new`), which sends the units or frees them
-    pub(super) fn read_calls(&mut self, g: &Game) {
-        if self.world.ally_home.is_empty() {
-            return;
-        }
+    /// Tells our allies which of our fighters are free and which of theirs our hunts, posts and goal call: at each world read,
+    /// and the moment a goal is sent (`raid_party`). Told only at the next read, the goal of one army was unknown to the
+    /// others weighing theirs in the same frame: T0, T1 and T3 each sent "the side's one goal" with the same 25 units
+    /// (v1a202 f=17287: 25, 22 and 21 units, 2,775 metal lost, no building razed)
+    pub(super) fn tell_calls(&self, g: &Game) {
         let (ally, team, frame) = (g.ally, g.team, g.frame);
-        self.goal_allies(g);
         let a = &self.army;
         let free = a.members.iter().filter(|u| !a.away(u) || a.joined.contains_key(u) || a.lent.contains_key(u)).filter_map(|u| self.world.own.get(u));
         let free = free.flat_map(|o| {
@@ -1505,6 +1516,17 @@ impl Brain {
         });
         FREE.with(|r| tell_rows(r, ally, team, frame, free.collect()));
         CALLS.with(|r| tell_rows(r, ally, team, frame, a.calls()));
+    }
+
+    /// Tells our calls (`tell_calls`), and reads whom our allies call of ours.
+    /// A call that is new, changed or over opens a hunt round at once (`raid_new`), which sends the units or frees them
+    pub(super) fn read_calls(&mut self, g: &Game) {
+        if self.world.ally_home.is_empty() {
+            return;
+        }
+        let (ally, team, frame) = (g.ally, g.team, g.frame);
+        self.goal_allies(g);
+        self.tell_calls(g);
         let told = {
             let _reader = crate::cause::Reader::new();
             crate::tape::shared(g.id, &format!("Anv_allyCalls {ally}"), || calls_told(ally, team, frame))
@@ -1691,6 +1713,20 @@ mod team_tests {
         assert!(calls_told(0, 2, 901 + army::REDECIDE_FRAMES).is_empty(), "a team that tells no more");
         CALLS.with(|r| tell_rows(r, 0, 1, 960, Vec::new()));
         assert!(calls_told(0, 2, 960).is_empty(), "the hunt is over");
+        forget();
+    }
+
+    /// v1a202 f=17287: a unit one army's goal calls is asked for at once, by the frame it was told in. The opposite cases: a
+    /// hunt's call is no goal's, and once the goal is over the unit is asked for no more
+    #[test]
+    fn a_unit_a_goal_calls_is_that_goals_in_the_same_frame() {
+        forget();
+        let goal = -1.0 - 31.0;
+        CALLS.with(|r| tell_rows(r, 0, 1, 900, vec![7.0, goal, 100.0, 200.0, 1500.0, 8.0, 55.0, 100.0, 200.0, 1500.0]));
+        assert_eq!(goal_calls(&calls_told(0, 2, 900)), [7].into());
+        assert!(goal_calls(&calls_told(0, 1, 900)).is_empty(), "its own goal keeps its hands");
+        CALLS.with(|r| tell_rows(r, 0, 1, 930, Vec::new()));
+        assert!(goal_calls(&calls_told(0, 2, 930)).is_empty(), "the goal is over");
         forget();
     }
 

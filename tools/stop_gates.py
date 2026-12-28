@@ -981,17 +981,30 @@ def raids_closed(w, text):
     """`unclosed`, the raids' half: a raid party sent (`[ANV-RAIDP] sent`) while the one before it was never set against
     what it did (`[ANV-RAIDB]`). One party is out at a time, so a second `sent` with no closing between them is a
     forecast dropped: 51 of 178 parties, those whose members all died (sims cor_n59_0-7), and the raids' record counted
-    neither their loss nor their empty hands. The last party of a game may still be out."""
-    out = None
-    for m in re.finditer(r"\[ANV-RAID(?:P\] f=(\d+) (sent [^\n]{0,90})|B\])", text):
+    neither their loss nor their empty hands. The last party of a game may still be out. Each team's party is its own
+    (`@tN`): read as one, any 4v4 failed as soon as two teams had one out.
+    `apart`, the goals' half: a unit in two teams' parties at once. Three teams each sent the same 25 units to "the side's
+    one goal" in one frame (v1a202 f=17287, T0, T1 and T3)."""
+    out, told = {}, set()
+    for m in re.finditer(r"\[ANV-RAID(?:P\] f=(\d+) (sent [^\n]*)|B\][^\n]*)", text):
+        team = re.search(r"@t(\d+)\s*$", m.group(0))
+        team = team and team.group(1)
+        was = out.pop(team, None)
         if m.group(1) is None:
-            out = None
             continue
-        if out:
-            w.fail("unclosed", int(m.group(1)) // 30, "a raid party never set against what it did",
-                   f"f={out[0]} {out[1]}: no [ANV-RAIDB] before the next was sent at f={m.group(1)}")
-            return
-        out = m.group(1, 2)
+        f, line = int(m.group(1)), m.group(2)
+        if was and "unclosed" not in told:
+            told.add("unclosed")
+            w.fail("unclosed", f // 30, "a raid party never set against what it did",
+                   f"f={was[0]} {was[1][:90]}: no [ANV-RAIDB] before the next was sent at f={f}")
+        ids = re.search(r"units=\[([\d, ]*)\]", line)
+        ids = set(re.findall(r"\d+", ids.group(1))) if ids else set()
+        for t, x in out.items():
+            if ids & x[2] and "apart" not in told:
+                told.add("apart")
+                w.fail("apart", f // 30, "a unit was sent to two goals at once",
+                       f"f={f} team {team} and f={x[0]} team {t} both send {len(ids & x[2])} units: {', '.join(sorted(ids & x[2])[:8])}")
+        out[team] = (f, line, ids)
 
 
 def unshared(w, text):

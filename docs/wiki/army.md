@@ -619,6 +619,9 @@ Raiders the body cannot catch are run down by members faster than them (rs046: o
   against 474).
 - **Held for its own time:** a foe that crosses our line elsewhere opens a hunt only when the time the hunt was told to take is
   over, never under ten seconds (`hunt_stands`; v1a194-196: 169 of the 189 hunts opened so were still on their way).
+- **A newcomer in its fight** ends a hunt only when its own hunters no longer beat the raider with all that is there now
+  (`hunt_stands`, `wins`; since v1a203). Let go for any newcomer, 840 of 1,207 such hunts (v1a198-202) got no work instead.
+- **The first look** sends the fewest that win; where those don't pay it asks the count worth most (`first_sent`).
 - **Weighed again** (news in its fight, `hunt_stands`): it has the first claim on its own hunters (`claimed`). Another
   raider takes them only if what came to its pack on our side since that hunt was weighed (`came_since`) is worth more
   than the pack they hunt, or if both stand in one fight (`one_fight`). Before, raiders went by the armed worth around
@@ -736,6 +739,8 @@ wrong and are read from this game's record now:
   196-199); one book priced both, so what we saw read worthless. Each has its own.
 - `away_rate`: a member's time away costs what our fighters really earned a second (`fought_record`), no longer its share of
   the body's present aim, which is seldom carried out.
+A goal is told the moment it is sent (`tell_calls`), and a unit one goal calls is counted by no other (`called_to_goals`;
+v1a202 f=17287: three teams sent the same units to three goals in one frame).
 
 Raiding members count as away for the body's posts (`leave`, `away`). Before (guessed spots): `present` = the share of
 their spots they hold sent 46 of 48 vs104 parties to ground with nothing on it.
