@@ -1193,6 +1193,15 @@ class LivePage(unittest.TestCase):
                  "ask.walk@econ.rs:1=3/200 ask.walk@army.rs:2=1/100 ask.def=0/40\n", "a")
         self.assertEqual(self.seen("v3")["asks"], [[60.0, 340, 300, [["econ.rs:1", 200], ["army.rs:2", 100]]]])
 
+    def test_our_players_questions_are_added_up(self):
+        """Each of our AIs logs its own line, some frames apart: the chart drew them as minutes of their own (v1a212: worst
+        minute 771,555, a zigzag). The opposite case: another minute stays apart."""
+        self.play("v3b")
+        self.put(self.path("v3b", "infolog.txt"), "[ANV-TIME] f=3600 jobs ms/calls: ask.walk=4/300\n"
+                 "[ANV-TIME] f=3608 jobs ms/calls: ask.walk=4/100 ask.def=0/40\n"
+                 "[ANV-TIME] f=5400 jobs ms/calls: ask.walk=4/7\n", "a")
+        self.assertEqual([a[:3] for a in self.seen("v3b")["asks"]], [[60.0, 440, 400], [120.0, 7, 7]])
+
     def test_churn_is_charted_by_the_minute_it_happened_in(self):
         """The owner's charts (2026-12-23). A minute's `[ANV-TIME]` line is written at its end (f=3600 is minute 1), a round
         is written in several lines, and the opposite cases: a second place, a first decision and a part under 390 count

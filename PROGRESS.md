@@ -14,6 +14,8 @@ and [TACTICS.md](TACTICS.md).
   time: 756 s for 60, 647 s of them our AIs' work. v1a212 at 36:00: 0.62, 97 s, 65 s ours. v1a211 never fell under 2.
 - **Decoys** (owner, of "Commanders, 5": "wtf is this , a decoy? should be marked as one"): BAR names a Decoy Commander "Commander".
   The page now says "Cortex Decoy Commander" and lists it with the fighters. v1a212's was built by their T6 at 30:00 (750 metal).
+- *Questions per minute* adds our four players up; each was drawn as a minute of its own. v1a212's worst minute is 2,172,961 at
+  36:00, not 771,555 (limit 35,000 a player).
 - **Covers told apart** on the map: radar plain, jammers striped, anti-nukes dotted.
 - Tests: `GameSpeed`, `DecoyCommander`, `test_each_cover_has_its_own_look`.
 

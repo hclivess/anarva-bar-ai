@@ -1012,7 +1012,7 @@ def version(run):
 _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and the API answers from
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
-FORM = "v9"          # the form of the kept copies: an older one is worked out again
+FORM = "v10"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):
@@ -2820,9 +2820,15 @@ def decisions(run, text, cfg):
     # every question asked in a game minute, of the engine or of our own code (owner, 2026-12-23: "add the display of
     # questions per minute to the live website too, so I can track it on the replays"): the minute's start, all of them,
     # those about walking distance, then who asked most walks. `ask.walk@X` is `ask.walk` split by asker, never added to it
-    asks = []
+    asks, minute = [], {}
+    # our players' lines of one minute are added up: drawn one by one they zigzagged, and v1a212's worst minute read 771,555
     for f, ps, asked in asked_by(L):
-        ps = [(k, c) for k, c in ps if k in asked]
+        row = minute.setdefault((f + 900) // 1800 * 1800, {})
+        for k, c in ps:
+            if k in asked:
+                row[k] = row.get(k, 0) + c
+    for f, row in sorted(minute.items()):
+        ps = list(row.items())
         if ps:
             who = sorted(((c, k.split("@", 1)[1]) for k, c in ps if k.startswith("ask.walk@")), reverse=True)[:3]
             asks.append([f / 30 - 60, sum(c for k, c in ps if "@" not in k), dict(ps).get("ask.walk", 0),

@@ -250,7 +250,7 @@ function secs(s){const m=String(s).match(/^(\d+):(\d\d)$/);return m?m[1]*60+ +m[
 const at=()=>T==null?END:T;
 const mm=t=>`${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`;
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const fmt=(v,u='')=>v==null?'–':(Math.abs(v)>=100?Math.round(v).toLocaleString('en'):(+v).toFixed(Math.abs(v)%1<.05?0:1))+u;
+const fmt=(v,u='')=>v==null?'–':(u==='×'&&v<1?v.toFixed(2):Math.abs(v)>=100?Math.round(v).toLocaleString('en'):(+v).toFixed(Math.abs(v)%1<.05?0:1))+u;
 const kf=v=>{const a=Math.abs(v);return a>=1e6?+(v/1e6).toFixed(a>=1e7?0:1)+'M':a>=1e3?+(v/1e3).toFixed(a>=1e4?0:1)+'k':String(+v.toFixed(v%1?1:0))};
 // ticks on a nice top (1, 2 or 5 x 10^n): five steps (20 -> 4s, 50 -> 10s, never 12.5 shown as 13); a small whole top, one a unit
 const TK=m=>m>=1&&m<5?Math.round(m):5,TL=v=>v<10&&v%1?v.toFixed(1):v>=1e4?kf(v):Math.round(v).toLocaleString('en');
@@ -444,12 +444,21 @@ function line(title,sub,series,unit='',o={}){
  // the axis follows the truth; a wild guess is clipped at the top, not allowed to flatten both sides (rs226 19:46: 88424448000)
  let top=1;for(const s of series)if(!s.wild)for(const p of s.pts)if(p[1]>top)top=p[1];
  const ymax=o.max||(unit==='%'?Math.min(100,nice(top*1.05)):nice(top*1.05)),x=t=>L+w*t/tmax,y=v=>T0+h-h*Math.max(0,Math.min(v,ymax))/ymax;
+ if(o.log)return lineLog(title,sub,series,unit,{W,Hh,L,R,T0,h,w,x,tmax,key});
  let g=grid(ymax,y,L,W-R,o.small?2:TK(ymax)>4?ymax/10**Math.floor(Math.log10(ymax))===2?4:5:TK(ymax))+timeTicks(x,tmax,Hh-4,o.small?4:5);
  // the first named lies on top
  for(const s of [...series].reverse())g+=path(s.pts,x,y,s.c,(s.dash?'stroke-dasharray="5 4" ':'')+(s.thin?'stroke-opacity=.75 style="stroke-width:1.3"':''));
  const c={series,unit};CH.set(key,c);
  const lg=o.nokey||series.length<2?'':`<div class=lg>${series.filter((s,i,a)=>a.findIndex(q=>(q.group||q.n)===(s.group||s.n))===i).map(s=>sw(s.c,s.group||s.n)).join('')}</div>`;
  return `<div class=card><div class=ct><h3>${esc(title)}</h3><span class=rd data-r="${esc(key)}">${readout(c,at())}</span></div>${sub?`<p>${sub}</p>`:''}${lg}${inTime(W,Hh,L,w,tmax,T0,h,g,title,key)}</div>`}
+// a chart whose steps are each four times the last, for a multiple: twice as fast and half as fast stand equally far from 1
+function lineLog(title,sub,series,unit,{W,Hh,L,R,T0,h,w,x,tmax,key}){
+ const v=series.flatMap(s=>s.pts.map(p=>p[1])).filter(q=>q>0),lo=Math.floor(Math.log(Math.min(1,...v))/Math.log(4)),hi=Math.max(lo+1,Math.ceil(Math.log(Math.max(1,...v))/Math.log(4)));
+ const y=q=>T0+h-h*(Math.log(Math.max(q,4**lo))/Math.log(4)-lo)/(hi-lo),name=k=>k<0?'1/'+4**-k:''+4**k;let g=timeTicks(x,tmax,Hh-4,5);
+ for(let k=lo;k<=hi;k++)g+=`<line x1=${L} x2=${W-R} y1=${y(4**k)} y2=${y(4**k)} stroke="var(--grid)" /><text class=ax x=${L-6} y=${y(4**k)+4} text-anchor=end>${name(k)}×</text>`;
+ for(const s of [...series].reverse())g+=path(s.pts,x,y,s.c,s.dash?'stroke-dasharray="5 4" ':'');
+ const c={series,unit};CH.set(key,c);
+ return `<div class=card><div class=ct><h3>${esc(title)}</h3><span class=rd data-r="${esc(key)}">${readout(c,at())}</span></div><p>${sub}</p><div class=lg>${series.map(s=>sw(s.c,s.n)).join('')}</div>${inTime(W,Hh,L,w,tmax,T0,h,g,title,key)}</div>`}
 function bars(title,sub,rows,keys,lab,o={}){ // rows: [{t: minute, c: {k: n}, m: a measured value, mn: its name}]
  const W=420,Hh=172,L=42,R=10,T0=8,B=20,w=W-L-R,h=Hh-T0-B,tot=r=>keys.reduce((a,k)=>a+(r.c[k]||0),0);
  const tmax=Math.max(END,...rows.map(r=>r.t*60+60)),ymax=nice(Math.max(1,...rows.map(r=>Math.max(tot(r),r.m||0)))),x=t=>L+w*t/tmax,y=v=>T0+h-h*v/ymax,bw=x(60)-x(0);let g=grid(ymax,y,L,W-R)+timeTicks(x,tmax,Hh-4,5);
@@ -770,8 +779,8 @@ function churnView(){const R=D.rate||[],B=D.busy||[],K=D.churn||{},one=(n,pts,c=
  const stack=(title,sub,rows,lab)=>{if(!(rows||[]).length)return;const n={};for(const r of rows)for(const [k,v] of Object.entries(r[1]))n[k]=(n[k]||0)+v;const ks=Object.keys(n).filter(k=>n[k]).sort((a,b)=>(a==='other')-(b==='other')||n[b]-n[a]);if(ks.length)h+=bars(title,sub,rows.map(r=>({t:r[0],c:r[1]})),ks,lab)};
  const KIND={walk:'walking distance',reach:'can it be reached',home:'distance from home',ours:'nearest of ours',def:'a unit\'s facts',way:'is their army on the road',field:'walking distances from one spot',land:'can a unit get there','sum.line':'how long a trip is','place.read':'who holds a place','raid.place':'how soon their fighters are there','reclaim.cells':'wrecks and trees worth fetching','crew.row':'who else could do a job',side_loss:'what is lost if a builder helps','spot.order':'extractor spots in order','start.legs':'trips from a start place','start.lens':'how soon a start place is built up','tower.weighed':'turret sites weighed',near:'what is near',muster:'where the army gathers',walk_field:'walking distances from one spot, measured on the map',flood:'what ground can be walked to',walk_len:'length of one walk',route:'the way of a walk',site:'a place to build','site.keep':'is a kept building place still good'},kn=k=>KIND[k]||k,who=w=>w==='-'?'nobody named':w,BR={army:'army',hunt:'hunting parties',raid:'raiding parties',safe:'units in danger',other:'other'};
  const S=D.speed||[],wt=r=>`the minute took ${fmt(Math.round(r[3]))} s, ${fmt(Math.round(r[4]))} s of it our work`;
- if(S.length)h+=line('Game speed','How many times faster than real time the game ran, each game minute; under 1 it is slower than a player would see it. The second line is the speed if only our own work took time: where the two meet, our work is what slows the game. Other programs on the computer slow it too.',[{...one('game speed',S.map(r=>[r[0],r[1]])),lab:S.map(wt)},{...one('if only our work took time',S.filter(r=>r[2]!=null).map(r=>[r[0],Math.min(r[2],2*Math.max(...S.map(q=>q[1])))]),'var(--c3)')},{...one('real time',S.map(r=>[r[0],1]),'var(--them)'),dash:1}],'×',{key:'speed'});
- if(A.length)h+=line('Questions per minute','Every question Anarva asked in a game minute, of the engine or of its own code. Fewer is leaner.',[{...one('all questions',A.map(a=>[a[0],a[1]])),lab:A.map(a=>pf(a[1]))},{...one('walking distances',A.map(a=>[a[0],a[2]]),'var(--c3)'),lab:A.map(a=>pf(a[2]))},{...one('limit for all work',A.map(a=>[a[0],35000]),'var(--them)'),dash:1}],'',{key:'asks'});
+ if(S.length)h+=line('Game speed','How many times faster than real time the game ran, each game minute; under 1 it is slower than a player would see it. The second line is the speed if only our own work took time: where the two meet, our work is what slows the game. Other programs on the computer slow it too.',[{...one('game speed',S.map(r=>[r[0],r[1]])),lab:S.map(wt)},{...one('if only our work took time',S.filter(r=>r[2]!=null).map(r=>[r[0],r[2]]),'var(--c3)')},{...one('real time',S.map(r=>[r[0],1]),'var(--them)'),dash:1}],'×',{key:'speed',log:1});
+ if(A.length)h+=line('Questions per minute','Every question Anarva asked in a game minute, of the engine or of its own code, all our players added up. Fewer is leaner.',[{...one('all questions',A.map(a=>[a[0],a[1]])),lab:A.map(a=>pf(a[1]))},{...one('walking distances',A.map(a=>[a[0],a[2]]),'var(--c3)'),lab:A.map(a=>pf(a[2]))},{...one('limit for all work',A.map(a=>[a[0],35000]),'var(--them)'),dash:1}],'',{key:'asks'});
  const X=K.dist||[];
  if(X.length)h+=line('Distance checks','How often we measured the distance between two points, each game minute. The limit for all our work together is 35,000.',[one('distance checks',X.map(r=>[r[0]*60,r[1]])),lim('limit',X,35000)]);
  stack('Questions by kind','What was asked, each game minute.',K.kinds,kn);
