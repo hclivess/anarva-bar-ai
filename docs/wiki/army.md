@@ -733,6 +733,11 @@ again from there with the same members. It comes back to the body when what may 
 beat it (`beaten where it stands`): a kind expected once or more is there, less than once is a chance (`beaten_odds`). It
 turns back when that chance of what the party is worth is no less than the chance left of what its spot is worth
 (`turns_back`). Until 2026-12-23 a Commander 2% likely to be there turned a raider back for certain. A building of theirs killed while a party is out logs `[ANV-RAIDP] killed` with the nearest member's distance.
+**When a base of ours needs the party (2026-12-28, after v1a205 10:17: 25 fighters bound to a goal across the map for 379 s while
+two bases fell).** `home_calls` asks, for each place of ours under attack, whether the party could win there, when it could be there,
+and what falls between that second and the second it would be back from its goal. More than the goal still has to take: the goal
+ends (`a base of ours needs them`), or is not begun. What falls before the party could come is lost either way and not counted
+(`home_first`). A goal can also be a factory or a Commander, whose worth holds the side or game its fall ends (`com_prize`).
 **What a goal is worth (2026-12-28).** Its gain is the buildings razed and the armed units and towers of theirs that come to
 hold the field (`felled_worth`, by the share of each that can be there), against what the party loses (`loss`) and would have
 earned meanwhile (`held`); a field the party loses at is refused whatever it holds (`goal_pays`). What it took is booked the

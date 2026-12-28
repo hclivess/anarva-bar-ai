@@ -7,6 +7,50 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: a goal can be a factory or a Commander, and is called off when a base needs its fighters
+
+**What the last two 4v4s showed** (Angel Crossing, v BARb hard_aggressive; reports in `docs/spectator/`):
+
+| game | faction | lost at | constructors to 10:00 made/alive (theirs) | fighters' metal alive at 10:00 (theirs) | groups across our line, share killed |
+|---|---|---|---|---|---|
+| v1a204 | Armada v Cortex | 49:05 | 36/23 (19/18) | 6,766 (7,982) | to 41:40: small 67% (15), 150+ 67% (7), 500+ 0% (1) |
+| v1a205 | Cortex v Armada | 23:36 | 38/17 (26/25) | 5,436 (12,258) | small 38%, 150+ 28% (3), 500+ 0% (1) |
+
+Metal lost and killed by what our fighters were sent for (v1a203, v1a204, v1a205):
+
+| errand | v1a203 | v1a204 | v1a205 |
+|---|---|---|---|
+| the body's own strike | 44,447 / 11,119 | 39,303 / 4,574 | 1,320 / 0 |
+| hunts | 63,046 / 51,190 | 90,557 / 30,191 | 6,437 / 3,428 |
+| posts | 65,624 / 46,326 | 48,449 / 5,193 | 1,128 / 850 |
+| goals of 13 units and more | 32,371 / 19,005 | 28,287 / 4,944 | 2,175 / 1,817 |
+| goals of 1 to 12 units | 18,065 / 12,823 | 2,260 / 2,237 | 5,805 / 1,755 |
+
+- **The strike is no action.** Its party is whatever the body has left at that look, its median life is one 10-second look and
+  its median walk 7% of the way. Next step: it goes, and every attack is a goal (`raid_party`): named units, one target, and
+  what ends it.
+- **The army waits when its own wave can't win:** 80% and more of it stood waiting in 47% of v1a204's defending looks and 64% of
+  the attacking ones. Each team weighs its own army alone against their whole army, and waits for all of it. Not fixed yet.
+- **v1a205's five largest faults** (its report): 25 fighters (4,530 metal) bound for 379 s to a goal across the map while T0's
+  base and T2's hill fell, 13,767 lost for 3,097; T1's base after its army was spent on a strike, 10,104 for 85; 70 constructors,
+  9,895; T3's base, 8,081 for 1,230; half of our metal to 10:00 in constructors, labs and energy against 29% of theirs.
+- **v1a204's:** bases razed while allies' armies waited, 97,682 for 8,059; the middle held by one team, 61,878 for 13,520; their
+  raising of our dead, 62,509 raised; constructors and extractors, 68,444; aircraft, 55,860 (135 Banshees killed 4,149).
+
+**Changed** (`army.rs`), so that goals can take over from the strike:
+
+- A goal can be a factory or a Commander. A Commander's worth holds what its fall takes with it (`com_prize`: a side, or the
+  game). It walks, so the party follows it; hidden, with nothing else of theirs left to find, it is hunted where it can be.
+- What a goal's fighters leave at the front is charged to it, as hunts are charged (`front_less`).
+- A goal is not begun, and one that runs is ended (`a base of ours needs them`), when its party could be home in time to win
+  there and what would fall meanwhile is worth more than what the goal still has to take (`home_calls`, `home_first`).
+
+**Replayed** (v1a205 all teams, v1a204 T0 and T3, to 16:00): v1a205's 25-unit march across the map at 10:17 is not begun; 17
+goals called home, 6 not begun. The first form compared the base with the goal's buildings alone and called a goal of 8 home
+one second after it set out; it now uses the worth the goal was sent for. A replay repeats the recorded enemy, so whether the
+bases hold is for the next real game. Tests `home_first_tests` (3), seen failing without the change, with the opposite cases.
+Not run: the full tests, the gate, perf_check.
+
 ## 2026-12-28: hunters stay on their raider until it is dead or they are beaten
 
 A foe appearing elsewhere opened a hunt again once its told time was over, and the price then refused the rest of the chase. In
