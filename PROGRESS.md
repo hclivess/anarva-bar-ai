@@ -7,6 +7,18 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: hunters stay on their raider until it is dead or they are beaten
+
+A foe appearing elsewhere opened a hunt again once its told time was over, and the price then refused the rest of the chase. In
+v1a202 and v1a203 replayed (teams 0 and 2, to 16:00) 94 hunters were taken off so, and 71 of them got nothing in its place.
+Now hunters the round gives no other work stay, while they beat all that is in the fight (`stays_on`, `beats_there`). A larger
+raid still takes them: it is weighed first, with them free.
+
+Replayed: let go with nothing for far news 71 -> 24 (those would lose), for a foe in the fight 60 -> 51, raider dead under a
+hunter 62 -> 69. The recorded raiders don't react, so the last is a hint, no result. Test
+`hunters_with_no_other_work_stay_on_their_raider`, seen failing without the change, with its opposite cases. Not run: the full
+tests, the gate, perf_check, a real game.
+
 ## 2026-12-28: hunters go for the raider where it is seen
 
 Owner's goal: "focus on decision making and stop being a passive probabilistic drone"; judged by whether groups that cross our

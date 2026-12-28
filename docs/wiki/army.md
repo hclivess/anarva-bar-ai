@@ -628,6 +628,9 @@ Raiders are hunted by members of the body (rs046: one Grunt killed 4 extractors 
   over, never under ten seconds (`hunt_stands`; v1a194-196: 169 of the 189 hunts opened so were still on their way).
 - **A newcomer in its fight** ends a hunt only when its own hunters no longer beat the raider with all that is there now
   (`hunt_stands`, `wins`; since v1a203). Let go for any newcomer, 840 of 1,207 such hunts (v1a198-202) got no work instead.
+- **No other work, no end** (`stays_on`): hunters a new weighing gives nothing stay on their raider while they still beat all
+  that is there (`beats_there`); logged as `stay`. Let go when the rest of the chase read `not worth it`, 71 of the 94 whose
+  hunt far news had opened stood without work (v1a202 and v1a203 replayed). A larger raid is weighed first, with them free.
 - **The first look** sends the fewest that win; where those don't pay it asks the count worth most (`first_sent`).
 - **Weighed again** (news in its fight, `hunt_stands`): it has the first claim on its own hunters (`claimed`). Another
   raider takes them only if what came to its pack on our side since that hunt was weighed (`came_since`) is worth more

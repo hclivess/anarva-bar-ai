@@ -2766,6 +2766,23 @@ impl Brain {
         idle.max(body_share(rate, m, d.value(self.defs.e_per_m)))
     }
 
+    /// Whether the hunters `us` beat raider `e` with every foe of `foes` that is in its fight now (`in_pack`), each a whole
+    /// one as a hunt is priced: what lets a hunt stand through a newcomer (`hunt_stands`), and stay on its raider when
+    /// weighed again (`stays_on`)
+    fn beats_there<'a>(&self, us: &[i32], e: i32, foes: impl Iterator<Item = &'a i32>) -> bool {
+        let Some(x) = self.world.enemies.get(&e) else { return false };
+        let defs: Vec<&Def> = us.iter().filter_map(|u| self.def(self.world.own.get(u)?.def)).collect();
+        let ours = defs.iter().map(|d| d.range_ground).sum::<f32>() / f32::max(defs.len() as f32, 1.0);
+        let them: Vec<(i32, f32)> = (foes.collect::<BTreeSet<_>>().into_iter().filter(|&&n| n != e).filter_map(|n| self.world.enemies.get(n)))
+            .filter_map(|n| Some((n, self.def(n.def).filter(|d| d.is_armed())?)))
+            .filter(|(n, d)| in_pack(n.pos.d2(&x.pos), self.world.reach(n.id, d) + ours, 0.0) > 0.0)
+            .map(|(n, _)| (n.def, 1.0))
+            .chain([(x.def, 1.0)])
+            .collect();
+        let us: Vec<(i32, f32)> = defs.iter().map(|d| (d.id, 1.0)).collect();
+        self.force_of(&us, &them).strength() > self.force_of(&them, &us).strength()
+    }
+
     /// What our fighters have done in this game: (the worth they destroyed, the worth of them that was in the field times
     /// its seconds there, the dead ones' too). Asked once a goal search, bounded by the units we have.
     fn fought_record(&self, now: i32) -> (f32, f32) {
@@ -4127,8 +4144,6 @@ impl Brain {
                     let (Some((at, saw, secs)), Some(x)) = (self.army.hunt_saw.get(&e), self.world.enemies.get(&e)) else {
                         return Some((e, "its raider is gone".to_string()));
                     };
-                    // where its fight is: where the raider is now, or was last seen
-                    let fight = x.pos;
                     // how far its hunters reach: a newcomer that near is in their fight, as the hunt was weighed (`in_pack`)
                     let (n, sum) = (self.army.hunt.iter().filter(|(_, r)| **r == e))
                         .filter_map(|(u, _)| self.world.own.get(u).and_then(|o| self.def(o.def)))
@@ -4140,7 +4155,7 @@ impl Brain {
                         .filter_map(|n| {
                             self.def(n.def).map(|d| {
                                 let near = if d.is_armed() { self.world.reach(n.id, d) + ours } else { 0.0 };
-                                (n.pos.d2(&fight).min(n.pos.d2(&x.pos)), near, n.since <= *at)
+                                (n.pos.d2(&x.pos), near, n.since <= *at)
                             })
                         })
                         .collect();
@@ -4148,15 +4163,8 @@ impl Brain {
                     // whether its own hunters still beat the raider with all that is in its fight now, those it was
                     // weighed with and the newcomers, each a whole one as the hunt was priced
                     let wins = || {
-                        let us: Vec<(i32, f32)> =
-                            self.army.hunt.iter().filter(|(_, r)| **r == e).filter_map(|(u, _)| Some((self.world.own.get(u)?.def, 1.0))).collect();
-                        let them: Vec<(i32, f32)> = (seen_now.union(saw).filter(|&&n| n != e).filter_map(|n| self.world.enemies.get(n)))
-                            .filter_map(|n| Some((n, self.def(n.def).filter(|d| d.is_armed())?)))
-                            .filter(|(n, d)| in_pack(n.pos.d2(&fight).min(n.pos.d2(&x.pos)), self.world.reach(n.id, d) + ours, 0.0) > 0.0)
-                            .map(|(n, _)| (n.def, 1.0))
-                            .chain([(x.def, 1.0)])
-                            .collect();
-                        self.force_of(&us, &them).strength() > self.force_of(&them, &us).strength()
+                        let us: Vec<i32> = self.army.hunt.iter().filter(|(_, r)| **r == e).map(|(u, _)| *u).collect();
+                        self.beats_there(&us, e, seen_now.union(saw))
                     };
                     if hunt_stands(f - at, *secs, &gaps, lost.contains(&e), wins) {
                         return None;
@@ -5128,6 +5136,25 @@ impl Brain {
             }
         }
         self.army.hunt.extend(new);
+        // The hunters this round gave nothing stay on their raider while they still beat all that is there (`stays_on`): a
+        // hunt ends with its raider dead or gone, its hunters beaten, or better work for them. Let go because the rest of
+        // the chase read `not worth it`, 71 of the 94 whose hunt far news had opened got nothing instead (v1a202 and
+        // v1a203 replayed, teams 0 and 2, to 16:00). The larger raid comes first all the same: it was weighed above with
+        // these hunters free
+        let stay: BTreeMap<i32, i32> = stays_on(&was, &self.army.hunt, |us, e| {
+            self.beats_there(us, e, seen_now.iter().chain(self.army.hunt_saw.get(&e).into_iter().flat_map(|s| &s.1)))
+        });
+        // it keeps its call to allies, when it is due and what it was told to take, and what is seen now is no news to it
+        let on: BTreeSet<i32> = stay.values().copied().collect();
+        let weighed: BTreeSet<i32> = weighed.difference(&on).copied().collect();
+        for e in &on {
+            if let Some(s) = self.army.hunt_saw.get_mut(e) {
+                s.0 = f;
+                s.1.extend(seen_now.iter());
+            }
+            g.log(&format!("[ANV-HUNT] f={f} stay n={} on #{e} ({})", stay.values().filter(|r| *r == e).count(), let_go.get(e).map_or("", |w| w)));
+        }
+        self.army.hunt.extend(stay);
         self.army.hunt_gain.extend(gains);
         let hunted_now: BTreeSet<i32> = self.army.hunt.values().copied().collect();
         self.army.hunt_gain.retain(|e, _| hunted_now.contains(e));
@@ -12855,6 +12882,17 @@ fn waits_for(us: &[Hunter], stand: f32) -> Option<(i32, Vec<i32>)> {
     Some((last, us.iter().filter(|x| x.id != last && x.left > 0.0 && x.secs <= stand).map(|x| x.id).collect()))
 }
 
+/// The hunters of the hunts weighed again (`was`: hunter to raider) that stay on their raider: the round gave them no other
+/// work (`now`), nobody new was sent at it, and together they still beat what is there (`beats`)
+fn stays_on(was: &BTreeMap<i32, i32>, now: &BTreeMap<i32, i32>, beats: impl Fn(&[i32], i32) -> bool) -> BTreeMap<i32, i32> {
+    let taken: BTreeSet<i32> = now.values().copied().collect();
+    let mut left: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+    for (&u, &e) in was.iter().filter(|(u, e)| !now.contains_key(u) && !taken.contains(e)) {
+        left.entry(e).or_default().push(u);
+    }
+    left.into_iter().filter(|(e, us)| beats(us, *e)).flat_map(|(e, us)| us.into_iter().map(move |u| (u, e))).collect()
+}
+
 /// Whether a hunt under way stands as it was weighed. With nothing new to it, it does. News waits until the time the
 /// hunt itself was told to take (`secs`) is over (`age`: frames since it was weighed; never sooner than `REDECIDE_FRAMES`, owner, 2026-12-11: "you are allowed to redecide every 10 seconds max"), unless it changes the hunt's own fight: one of
 /// its hunters died (`lost`), or a foe it was not weighed with is in the fight by the test it was weighed by (`in_pack`).
@@ -14004,6 +14042,17 @@ mod hunt_tests {
     }
 
     use super::*;
+
+    /// v1a202 T0: 28 hunters let go for a foe elsewhere got nothing in its place; they stay. The opposite cases: one given
+    /// another raider goes there, a raider with new hunters is theirs, and hunters that no longer win are let go
+    #[test]
+    fn hunters_with_no_other_work_stay_on_their_raider() {
+        let was = BTreeMap::from([(1, 70), (2, 70), (3, 80), (4, 90)]);
+        let now = BTreeMap::from([(2, 99), (7, 80)]);
+        assert_eq!(stays_on(&was, &now, |_, _| true), BTreeMap::from([(1, 70), (4, 90)]));
+        assert_eq!(stays_on(&was, &now, |us, e| e != 70 || us.len() > 1), BTreeMap::from([(4, 90)]), "one alone no longer wins");
+        assert!(stays_on(&was, &now, |_, _| false).is_empty());
+    }
 
     // A raider seen far from the hunt is no reason to weigh it again before the time the hunt was told to take is over
     // (v1a196: 46 of the 58 hunts so opened were still on their way)

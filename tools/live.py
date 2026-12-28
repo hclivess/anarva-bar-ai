@@ -991,7 +991,7 @@ def version(run):
 _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and the API answers from
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
-FORM = "v6"          # the form of the kept copies: an older one is worked out again
+FORM = "v7"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):
@@ -2455,7 +2455,8 @@ def stances(run, text, unames=None):
         edge(f, "Guard posts", "held" if what in ("at", "kept") else "changed", what)
     for f, in L.all(r"\[ANV-SKIP\] f=(\d+)", "ANV-SKIP"):
         edge(f, "Guard posts", "not taken", "skipped")
-    for f, d in L.all(r"\[ANV-HUNT\] f=(\d+) (\S+)", "ANV-HUNT"):
+    # a hunt sent, never one that ended, stayed on or was left (`end`, `stay` and `left` lines were counted as hunts)
+    for f, d in L.all(r"\[ANV-HUNT\] f=(\d+) (\S+) #\d+ at \([^)]*\) n=\d+", "ANV-HUNT"):
         edge(f, "Army", "hunt", "hunt " + hn(d))
     tree.sort(key=lambda e: e[0])
     # the units the guard posts hold against the body, each look: the posts' members (`[ANV-POST] ... kept ... n=` and the
