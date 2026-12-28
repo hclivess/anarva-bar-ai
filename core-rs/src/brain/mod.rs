@@ -3135,7 +3135,9 @@ impl Brain {
                 let prev = crate::tape::scope_enter("army.tick");
                 let tp = std::time::Instant::now();
                 self.army_tick(g);
+                let mut tc = std::time::Instant::now();
                 self.carry_out(g);
+                self.time_part("army.carry", &mut tc);
                 prof(3, tp);
                 crate::tape::scope_leave(prev);
                 acc[4] += t.elapsed().as_secs_f64() * 1000.0;
@@ -3153,7 +3155,9 @@ impl Brain {
                 let t = std::time::Instant::now();
                 let prev = crate::tape::scope_enter("army.tick");
                 self.army_parts(g);
+                let mut tc = std::time::Instant::now();
                 self.carry_out(g);
+                self.time_part("army.carry", &mut tc);
                 crate::tape::scope_leave(prev);
                 self.time_ms[4] += t.elapsed().as_secs_f64() * 1000.0;
                 self.frame_cost(c0, f, before);
@@ -3170,7 +3174,9 @@ impl Brain {
                     let prev = crate::tape::scope_enter("army.tick");
                     let tp = std::time::Instant::now();
                     self.army_tick(g);
+                    let mut tc = std::time::Instant::now();
                     self.carry_out(g);
+                    self.time_part("army.carry", &mut tc);
                     prof(5, tp);
                     crate::tape::scope_leave(prev);
                     // what the army took leaves the pick the rest of the frame

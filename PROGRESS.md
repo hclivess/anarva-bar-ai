@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: the same decisions for less than half the work (7bc1759 to now, not played yet)
+
+Owner: "it is not acceptable for a game to slow down below 1x real time speed in 4v4.. it is only acceptable in a 8v8".
+**Not reached.** v1a212 (old code) took 350 s for minute 55 and 524 s for minute 60.
+
+Measured by replaying v1a212's T3 to 30:00; its 39,018 decision lines are the same after every step:
+
+| | before | now |
+|---|---|---|
+| all our work | 209.1 s | 89.8 s |
+| builders | 108.7 s | 35.5 s |
+| army | 73.8 s | 34.9 s |
+| wall check | 55.6 s | 4.7 s |
+
+The computer was not equally busy in every run (parts nothing changed moved by up to a third), so single steps are rough.
+
+- **Walls:** kinds of walker share a search and the first refusal ends it (7bc1759); squares are searched 64 at a time
+  (3602ec6); chains of buildings are followed once per change of the base (eecf6d1); 32 squares about the building are looked at
+  first, and only the walkers whose sides don't meet there get the whole window (f5bb8c9).
+- **Fire:** what one kind does to another is kept in one table (`Defs::fire`) until a shot is measured or the spacing moves.
+- **Hunts:** the arrivals and the foes along the way are read on for a larger number of hunters, not again (`Firsts`).
+- **Tracing gap filled:** the army's short round (`army_parts`) was in no named part, 8 of 11 s in v1a212's minute 55. Now 66.1 of
+  66.4 s are named. The hunt is the largest: 48.5 of those 66 s, with another replay running beside it.
+- **The late game:** T0 to 56:00 is the same decisions too (126,013 lines), but still 26-50 s of work a game minute for one player
+  of four, with builds running beside it. The engine, BARb and the recorder take another 76-88 s a game minute from 55:00
+  (v1a210: 85-110). So cuts in our work alone don't reach 1x in a game that long.
+- **Disproved:** keeping the blast's 64-step sum was not hunt.force's cost (11.0 to 11.4 s, taken out); a short cut for "the land
+  outside" in the wall search changed answers and was taken out.
+- **Not run:** gate.py, perf_check, a real game.
+
 ## 2026-12-28: the page charts the game's speed and names decoys
 
 - **Game speed** (owner: "add a new chart on the live page: game speed (a multiple of real time) to see the impact of churn"): first
