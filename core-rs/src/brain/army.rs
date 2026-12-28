@@ -2763,12 +2763,7 @@ impl Brain {
         if front.1 <= 0.0 || gone.is_empty() {
             return 0.0;
         }
-        let mut left = body.to_vec();
-        for k in gone {
-            if let Some(i) = left.iter().position(|r| r.0 == *k) {
-                left.swap_remove(i);
-            }
-        }
+        let left = without_kinds(body, gone);
         let tied = tied_part(mix, met, |k| self.def(k).map_or(0.0, |d| d.value(self.defs.e_per_m)));
         front_lost(front, self.force_of(body, mix), self.force_of(&left, mix), tied, secs, self.h)
     }
@@ -6495,6 +6490,18 @@ impl Brain {
             }
             if is_largest(id) {
                 verdict = format!("{k} for {} of it: v={v:.1} worth={worth:.0}/{gain:.0} fell={fell:.0} loss={loss:.0} held={held:.0} t={t:.0} us={a:.0} them={b:.0}", n + 1);
+                // what each front they leave is charged: its stake, what comes there, who holds it with and without them, the charge
+                let ids: Vec<i32> = cands[..k].iter().map(|p| p.0).collect();
+                for (f, body) in fronts.iter().zip(&bodies) {
+                    let gone = taken_from(f, &ids);
+                    if gone.is_empty() {
+                        continue;
+                    }
+                    let left = self.force_of(&without_kinds(body, &gone), &front_mix).strength();
+                    let cost = self.front_without(f.0, body, &gone, &front_mix, &ask(k).6, t);
+                    let with = self.force_of(body, &front_mix).strength();
+                    verdict.push_str(&format!(" front(stake={:.0} comes={:.0} with={with:.0} left={left:.0} n={}-{} cost={cost:.0})", f.0 .0, f.0 .1, f.1.len(), gone.len()));
+                }
             }
             if v > floor {
                 let round = path.len() - 1 - usize::from(k > 1);
@@ -12047,6 +12054,17 @@ fn felled_worth(them: &[(i32, f32)], value: impl Fn(i32) -> f32) -> f32 {
 /// the fronts its party left lose without it. One the party loses pays nothing at any gain: it isn't taken
 fn goal_pays(won: bool, gain: f32, loss: f32, held: f32, t: f32) -> f32 {
     if won { (gain - loss - held) / t.max(1.0 / FPS) } else { f32::MIN }
+}
+
+/// A front's `body` less one unit for each kind of `gone`
+fn without_kinds(body: &[(i32, f32)], gone: &[i32]) -> Vec<(i32, f32)> {
+    let mut left = body.to_vec();
+    for k in gone {
+        if let Some(i) = left.iter().position(|r| r.0 == *k) {
+            left.swap_remove(i);
+        }
+    }
+    left
 }
 
 /// The kinds a party of `ids` takes from those who hold a front
