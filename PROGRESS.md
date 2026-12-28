@@ -7,7 +7,24 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
-## 2026-12-28: a tower guards from the raids after this one too (to be played in v1a217)
+## 2026-12-28: the constructor fix stays for a real game, the tower fix is out again; gate.py run
+
+- **gate.py (5f428b8): 8 steps fail**: line (12 trips timed straight with no note), tape (recorded on test-32317, the games are of test-32368), calls, won (36
+  minutes, nobody won), gates on that game, diverge (no 4 memory games to compare with), perf (43 ms the worst frame, 342,810 calls in the worst
+  minute) and perf 8v8 (127 ms). All Rust and tool tests pass.
+- That game banked 8,020 metal at 12:00 and 22,075 at 24:00 with an army of 2,663 and 10,069. So the versions were compared: 1v1 in memory on
+  v1a79's tape against BARb_det, seeds 1 to 4, before (80f8169), with the constructor fix (20b2ebe), with the tower fix too (5f428b8).
+- **To 14:00, mean of four:** army at 10:00 2,856 / 3,250 / 3,256, at 14:00 8,113 / 7,260 / 5,621; metal a second at 10:00 63 / 47 / 48, at 14:00
+  78 / 88 / 72; constructors made to 7:00 13.0 / 10.0 / 10.0; killed to 10:00 460 / 717 / 769.
+- **To 36:00:** before: 2 lost, 2 unended with the larger army. Constructor fix: 1 lost, 2 unended ahead, 1 behind. Both: 1 won, 1 lost, 2 unended behind. Four games don't tell
+  versions this near apart, and no version is good: 90,000 to 147,000 metal lost in the unended ones for 33,000 to 81,000 killed.
+- **Metal banked is no fault of the fix**: the version before held 1,409 at 10:00 and up to 29,061 at 36:00. Open.
+- **Kept: the constructor fix**, for v1a217 to judge: it rests on five real 4v4s and on the winners, and memory flatters constructors (1 lost to 10:00
+  of 18 made, 2.7 a player in the real 4v4s).
+- **Out: the tower fix** (`falls_in_time`): it showed no gain. What it rests on, the deaths with and without a gun by them, stands. Patch:
+  `runs/kept/tower_later/`. Not to be put back as it was: what keeps towers from being built is the builders' dearer jobs.
+
+## 2026-12-28: a tower guards from the raids after this one too (taken out again, see above)
 
 **What was measured** (v1a211, 213 to 216, all lost):
 
