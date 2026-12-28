@@ -122,8 +122,9 @@ pub struct Ground {
     /// the ground's own facts folded to one number (slope, depth, rise, water damage): what a move type's pieces rest on
     /// beside where it stands, so another AI of the process on the same map takes them as made (`SHARED`)
     print: std::cell::Cell<Option<u64>>,
-    /// every kind of ground the move types ask for (`stand_key`), and per square a bit for each that can stand there
-    stand_bits: std::cell::OnceCell<(Vec<[u32; 3]>, Vec<u64>)>,
+    /// every kind of ground the move types ask for (`stand_key`), and for each the squares it can stand on, a bit for
+    /// every 8 elmos of a row, a row for every 16
+    stand_bits: std::cell::OnceCell<(Vec<[u32; 3]>, Vec<Vec<u64>>)>,
 }
 
 /// One fold step of a fingerprint (FNV-1a over 64-bit words)
@@ -277,25 +278,44 @@ impl Ground {
         Some([m.max_slope, m.max_depth, m.min_water].map(f32::to_bits))
     }
 
-    /// Which kinds of mover can stand on each square, as bits, and the bit of move type `pt`: one look at a square answers for
-    /// all of them, so a search for one kind can tell which others it answered too (`site::walls_within`). None for a type not
-    /// known, or past the 64th kind (BAR has fewer than 20 on the maps played)
-    pub fn stand_bit(&self, pt: i32) -> Option<(impl Fn(i32, i32) -> u64 + '_, u32)> {
+    /// Where move type `pt` can stand, 64 squares of 8 elmos at a time: the function takes the bits of row `z` from square `x`
+    /// on out of `row` where it can't (as `stander` says; off the map nothing stands). None for a type not known
+    pub fn stand_rows(&self, pt: i32) -> Option<impl Fn(i32, i32, &mut [u64]) + '_> {
         let key = self.stand_key(pt)?;
+        let (w, h) = (2 * self.w as i32, 2 * self.h as i32);
+        let nw = (w as usize).div_ceil(64);
         let (keys, bits) = self.stand_bits.get_or_init(|| {
             let mut keys: Vec<[u32; 3]> = self.movers.keys().filter_map(|&p| self.stand_key(p)).collect();
             keys.sort_unstable();
             keys.dedup();
-            keys.truncate(64);
-            let lim: Vec<[f32; 3]> = keys.iter().map(|k| k.map(f32::from_bits)).collect();
-            let can = |s: f32, d: f32| lim.iter().enumerate().filter(|(_, l)| s <= l[0] && d <= l[1] && d >= l[2]).fold(0u64, |a, (i, _)| a | 1 << i);
-            let bits = self.slope.iter().zip(&self.depth).map(|(&s, &d)| can(s, d)).collect();
+            let bits = keys.iter().map(|k| {
+                let [s, deep, shallow] = k.map(f32::from_bits);
+                let mut v = vec![0u64; nw * self.h];
+                for i in 0..self.w * self.h {
+                    if self.slope[i] <= s && self.depth[i] <= deep && self.depth[i] >= shallow {
+                        let (x, z) = (2 * (i % self.w), i / self.w);
+                        v[z * nw + x / 64] |= 3 << (x % 64);
+                    }
+                }
+                v
+            });
+            let bits = bits.collect();
             (keys, bits)
         });
-        let bit = keys.binary_search(&key).ok()? as u32;
-        let (w, h) = (2 * self.w as i32, 2 * self.h as i32);
-        // (off the map nothing stands)
-        Some((move |x: i32, z: i32| if x < 0 || z < 0 || x >= w || z >= h { 0 } else { bits[(z as usize / 2) * self.w + x as usize / 2] }, bit))
+        let map = &bits[keys.binary_search(&key).ok()?];
+        Some(move |x: i32, z: i32, row: &mut [u64]| {
+            if z < 0 || z >= h {
+                row.fill(0);
+                return;
+            }
+            let line = &map[(z as usize / 2) * nw..][..nw];
+            let word = |k: i32| usize::try_from(k).ok().and_then(|k| line.get(k)).copied().unwrap_or(0);
+            let (k0, by) = (x.div_euclid(64), x.rem_euclid(64) as u32);
+            for (k, v) in row.iter_mut().enumerate() {
+                let k = k0 + k as i32;
+                *v &= if by == 0 { word(k) } else { word(k) >> by | word(k + 1) << (64 - by) };
+            }
+        })
     }
 
     /// The map's width and height in elmos

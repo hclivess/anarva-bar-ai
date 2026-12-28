@@ -311,10 +311,11 @@ fn main() {
         eprintln!("questions the game never asked, answered by a model of the engine from those it did: {modelled:?}");
     }
     let (miss, first) = tape::misses(id);
-    // calls of each part by the part it was entered from, the whole replay (`ANV_PARENTS` set): `parent>part calls`
+    // calls of each part by the part it was entered from and the ms it took itself, the parts inside it left out, the whole
+    // replay (`ANV_PARENTS` set): `parent>part calls ms`
     if std::env::var_os("ANV_PARENTS").is_some() {
-        for ((p, k), n) in SkirmishAI::brain::econ::take_parents() {
-            eprintln!("[PARENT] {p}>{k} {n}");
+        for ((p, k), (n, ms)) in SkirmishAI::brain::econ::take_parents() {
+            eprintln!("[PARENT] {p}>{k} {n} {ms:.0}");
         }
     }
     if miss.is_empty() {

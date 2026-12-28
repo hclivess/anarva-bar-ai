@@ -276,21 +276,111 @@ pub fn walls_near(blocks: &[Block], new: Block, walkers: &[Walker], ground: Opti
     (walled || !unsure.is_empty(), read)
 }
 
-/// What `walls_within` works on, kept from one ask to the next: laid out anew each time, the grids of a window were a tenth of
-/// the walls' time and their clearing more
+/// What `walls_within` works on, kept from one ask to the next: rows of squares, a bit each
 #[derive(Default)]
 struct Scratch {
-    /// per square the number of the side that reached it, over `base`; what is not over it is an earlier search's
-    label: Vec<u32>,
-    base: u32,
-    /// the squares blocked before the new building, and their sums
-    before: Vec<u8>,
-    sum: Vec<u32>,
+    /// where a walker can't put its corner for the buildings, where it can before the new one, and with it
+    shut: Vec<u64>,
+    fit: Vec<u64>,
+    after: Vec<u64>,
+    /// the ground reached from each side of the new building
+    sides: Vec<Vec<u64>>,
     /// the kind the last refusal was for (width, ground): asked first, for the next site is mostly refused for it too
     last: Option<(i32, Option<[u32; 3]>)>,
 }
 thread_local! {
     static SCRATCH: std::cell::Cell<Scratch> = std::cell::Cell::default();
+}
+
+/// Rows of squares, a bit each: `nw` words a row
+#[derive(Clone, Copy)]
+struct Rows {
+    nw: usize,
+}
+
+impl Rows {
+    /// Whether square (i, j) is set in `v`
+    fn has(self, v: &[u64], i: usize, j: usize) -> bool {
+        v[j * self.nw + i / 64] >> (i % 64) & 1 == 1
+    }
+
+    /// Sets every square whose footprint of `w` x `w` squares from it holds a set one: the reach is doubled each step
+    fn widen(self, v: &mut [u64], w: usize) {
+        let (nw, mut have) = (self.nw, 1);
+        while have < w {
+            let by = have.min(w - have);
+            for row in v.chunks_exact_mut(nw) {
+                for k in 0..nw {
+                    row[k] |= row[k] >> by | row.get(k + 1).map_or(0, |n| n << (64 - by));
+                }
+            }
+            for k in 0..v.len().saturating_sub(by * nw) {
+                v[k] |= v[k + by * nw];
+            }
+            have += by;
+        }
+    }
+
+    /// Row `j` of `on` filled along `fit`, both ways, within the columns `cols` lets through
+    fn along(self, fit: &[u64], on: &mut [u64], cols: &[u64], j: usize) {
+        let (fit, on) = (&fit[j * self.nw..][..self.nw], &mut on[j * self.nw..][..self.nw]);
+        let mut carry = 0;
+        for k in 0..self.nw {
+            let mut p = fit[k] & cols[k];
+            let mut g = on[k] | carry & p;
+            for by in [1, 2, 4, 8, 16, 32] {
+                g |= p & g << by;
+                p &= p << by;
+            }
+            on[k] = g;
+            carry = g >> 63;
+        }
+        carry = 0;
+        for k in (0..self.nw).rev() {
+            let mut p = fit[k] & cols[k];
+            let mut g = on[k] | carry & p;
+            for by in [1, 2, 4, 8, 16, 32] {
+                g |= p & g >> by;
+                p &= p >> by;
+            }
+            on[k] = g;
+            carry = g << 63;
+        }
+    }
+
+    /// `on` spread over all of `fit` it joins within rows `j0`..=`j1` and the columns `cols`, or until `enough` says so: down
+    /// the rows and up again, each filled along, until a turn adds nothing
+    fn spread(self, fit: &[u64], on: &mut [u64], cols: &[u64], (j0, j1): (usize, usize), enough: impl Fn(&[u64]) -> bool) {
+        let nw = self.nw;
+        loop {
+            let mut more = false;
+            for (j, from) in (j0 + 1..=j1).map(|j| (j, j - 1)).chain((j0..j1).rev().map(|j| (j, j + 1))) {
+                let mut new = 0;
+                for k in 0..nw {
+                    let x = on[from * nw + k] & fit[j * nw + k] & cols[k] & !on[j * nw + k];
+                    on[j * nw + k] |= x;
+                    new |= x;
+                }
+                if new != 0 {
+                    self.along(fit, on, cols, j);
+                    more = true;
+                }
+            }
+            if !more || enough(on) {
+                return;
+            }
+        }
+    }
+
+    /// The box of the set squares, as [i0, i1] x [j0, j1]; none when nothing is set
+    fn bounds(self, v: &[u64]) -> Option<(usize, usize, usize, usize)> {
+        let set = |row: &[u64]| row.iter().any(|&x| x != 0);
+        let j0 = v.chunks_exact(self.nw).position(set)?;
+        let j1 = v.chunks_exact(self.nw).rposition(set)?;
+        let any: Vec<u64> = (0..self.nw).map(|k| (j0..=j1).fold(0, |a, j| a | v[j * self.nw + k])).collect();
+        let (a, b) = (any.iter().position(|&x| x != 0)?, any.iter().rposition(|&x| x != 0)?);
+        Some((a * 64 + any[a].trailing_zeros() as usize, b * 64 + 63 - any[b].leading_zeros() as usize, j0, j1))
+    }
 }
 
 /// `walls_read` with the ground followed `LAND_SQUARES` beyond the buildings, or over the `whole` map; the last answer names
@@ -334,8 +424,6 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
         // read: the whole window, a building anywhere in it is one more near
         return (false, Some(WallRead { win: chain, wf, read: win, shut: 0 }), Vec::new());
     }
-    // the squares whose blocking a test read ([i0, i1) x [j0, j1)), across every width tried
-    let seen = std::cell::Cell::new((usize::MAX, 0usize, usize::MAX, 0usize));
     // the squares a rectangle covers (a square is covered when its centre lies inside), as [i0, i1) x [j0, j1)
     let span = |r: &Rect2| {
         (
@@ -345,39 +433,22 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
             (((r.z1 / 8.0).round() as i32) - gz0).clamp(0, nz as i32) as usize,
         )
     };
+    let rows = Rows { nw: nx.div_ceil(64) };
+    let nw = rows.nw;
     // the squares a building blocks of those it covers: its yard's open ones are walked over (`Block`)
-    let stamp = |grid: &mut [u8], b: &Block| {
+    let stamp = |grid: &mut [u64], b: &Block| {
         let (i0, i1, j0, j1) = span(b);
         let (bx, bz) = (((b.x0 / 8.0).round() as i32) - gx0, ((b.z0 / 8.0).round() as i32) - gz0);
         for j in j0..j1 {
             for i in i0..i1 {
                 if b.shape.blocks((i as i32 - bx) as usize, (j as i32 - bz) as usize) {
-                    grid[j * nx + i] = 1;
+                    grid[j * nw + i / 64] |= 1 << (i % 64);
                 }
             }
         }
     };
-    // the grids are kept from one ask to the next (`Scratch`): an ask is some 130,000 squares, 2,800 times a game minute
     let mut scratch = SCRATCH.take();
-    let Scratch { label, base, before, sum, last } = &mut scratch;
-    before.clear();
-    before.resize(nx * nz, 0);
-    for r in &near {
-        stamp(before, r);
-    }
-    // the blocked squares summed, once for every width: [j][i] holds those before row j and column i
-    sum.clear();
-    sum.resize((nx + 1) * (nz + 1), 0);
-    for j in 0..nz {
-        let mut row = 0;
-        for i in 0..nx {
-            row += before[j * nx + i] as u32;
-            sum[(j + 1) * (nx + 1) + i + 1] = sum[j * (nx + 1) + i + 1] + row;
-        }
-    }
-    if label.len() < nx * nz {
-        label.resize(nx * nz, 0);
-    }
+    let Scratch { shut, fit, after, sides, last } = &mut scratch;
     let (si0, si1, sj0, sj1) = span(&new);
     let mut ws: Vec<Walker> = walkers.iter().copied().filter(|k| k.w > 0).collect();
     ws.sort_unstable();
@@ -395,48 +466,50 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
         ws[..=at].rotate_right(1);
         kinds[..=at].rotate_right(1);
     }
-    let shut = std::cell::Cell::new(0usize);
-    // the searches done: their width, the kinds of ground they answered for, and whether the look was too short to tell
-    let mut done: Vec<(i32, u64, bool)> = Vec::new();
+    // the squares whose blocking the answer rests on ([i0, i1) x [j0, j1)), across every width tried, and the squares cut off
+    let (mut seen, mut cut_off) = ((usize::MAX, 0usize, usize::MAX, 0usize), 0usize);
+    // the searches done: their width, the ground they rested on ([j0, j1] and its rows), and whether the look was too short
+    let mut done: Vec<(usize, usize, usize, Vec<u64>, bool)> = Vec::new();
     let mut unsure: Vec<Walker> = Vec::new();
+    // the width `shut` was made for
+    let mut made = 0;
     let found = ws.into_iter().zip(kinds).any(|(k, kind)| {
         let w = k.w as usize;
-        // the ground under the walker's middle, as the engine tests a step (`Ground::open8`)
-        let bit = ground.and_then(|gr| gr.stand_bit(k.pt));
-        let stands = if bit.is_none() { ground.and_then(|gr| gr.stander(k.pt)) } else { None };
-        // a search of this width that met no square telling its walker from this one was this one's too, step for step: some
-        // 18 kinds were searched an ask, 85% of the walls' time (v1a212's T3 to 30:00: 46 s of 54)
-        if let Some(&(_, _, short)) = bit.as_ref().and_then(|&(_, b)| done.iter().find(|&&(dw, same, _)| dw == k.w && same >> b & 1 == 1)) {
-            if short {
-                unsure.push(k);
-            }
-            return false;
-        }
-        // the kinds that stood and failed to stand on every square asked as this one did
-        let same = std::cell::Cell::new(u64::MAX);
-        let stood = |x: i32, z: i32| match &bit {
-            Some((at, b)) => {
-                let (m, yes) = (at(x, z), at(x, z) >> b & 1 == 1);
-                same.set(same.get() & if yes { m } else { !m });
-                yes
-            }
-            None => stands.as_ref().is_none_or(|s| s(x, z)),
-        };
-        let mid = |i: usize, g0: i32| g0 + (i + w / 2) as i32;
         if nx < w || nz < w {
             return false;
         }
         let (ie, je) = (nx - w, nz - w);
-        // a walker's footprint (w x w squares from its corner) with no blocked square before the new building, by the
-        // summed table; with it, the same and clear of the new footprint (a building only takes room)
-        let free = |sum: &[u32], i: usize, j: usize| {
-            sum[(j + w) * (nx + 1) + i + w] + sum[j * (nx + 1) + i] - sum[j * (nx + 1) + i + w] - sum[(j + w) * (nx + 1) + i] == 0
-        };
-        let fit_b = |i: usize, j: usize| {
-            let (a, b, c, d) = seen.get();
-            seen.set((a.min(i), b.max(i + w), c.min(j), d.max(j + w)));
-            free(sum, i, j) && stood(mid(i, gx0), mid(j, gz0))
-        };
+        // a walker's footprint (w x w squares from its corner) with no blocked square before the new building, and the ground
+        // under its middle, as the engine tests a step (`Ground::open8`)
+        if made != w {
+            made = w;
+            shut.clear();
+            shut.resize(nw * nz, 0);
+            for r in &near {
+                stamp(shut, r);
+            }
+            rows.widen(shut, w);
+        }
+        let whole_cols: Vec<u64> = (0..nw).map(|c| if ie >= c * 64 + 63 { !0 } else if ie < c * 64 { 0 } else { (2u64 << (ie - c * 64)) - 1 }).collect();
+        fit.clear();
+        fit.resize(nw * nz, 0);
+        let stands = ground.and_then(|gr| gr.stand_rows(k.pt));
+        for j in 0..=je {
+            let row = &mut fit[j * nw..][..nw];
+            for c in 0..nw {
+                row[c] = whole_cols[c] & !shut[j * nw + c];
+            }
+            if let Some(f) = &stands {
+                f(gx0 + (w / 2) as i32, gz0 + (j + w / 2) as i32, row);
+            }
+        }
+        // a search of this width that rested on the same ground was this one's too: a tank and a bot stand alike on most
+        if let Some(d) = done.iter().find(|d| d.0 == w && fit[d.1 * nw..(d.2 + 1) * nw] == d.3[..]) {
+            if d.4 {
+                unsure.push(k);
+            }
+            return false;
+        }
         // on the new building's own ground: any of its blocked squares under the footprint (its yard's open ones are walked over)
         let (bx, bz) = (((new.x0 / 8.0).round() as i32) - gx0, ((new.z0 / 8.0).round() as i32) - gz0);
         let hit = |i: usize, j: usize| {
@@ -444,7 +517,6 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
                 && (new.shape.id == 0
                     || (j.max(sj0)..(j + w).min(sj1)).any(|z| (i.max(si0)..(i + w).min(si1)).any(|x| new.shape.blocks((x as i32 - bx) as usize, (z as i32 - bz) as usize))))
         };
-        let ok_a = |i: usize, j: usize| fit_b(i, j) && !hit(i, j);
         let next = move |i: usize, j: usize| {
             [(i.wrapping_sub(1), j), (i, j.wrapping_sub(1)), (i + 1, j), (i, j + 1)].into_iter().filter(move |&(a, b)| a <= ie && b <= je)
         };
@@ -452,38 +524,94 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
         // the corners the new building takes (`r`): every one of them fit before
         let (ri0, ri1) = (si0.saturating_sub(w - 1).min(ie), si1.saturating_sub(1).min(ie));
         let (rj0, rj1) = (sj0.saturating_sub(w - 1).min(je), sj1.saturating_sub(1).min(je));
-        let r: Vec<(usize, usize)> = (rj0..=rj1).flat_map(|j| (ri0..=ri1).map(move |i| (i, j))).filter(|&(i, j)| hit(i, j) && fit_b(i, j)).collect();
+        let r: Vec<(usize, usize)> = (rj0..=rj1).flat_map(|j| (ri0..=ri1).map(move |i| (i, j))).filter(|&(i, j)| rows.has(fit, i, j) && hit(i, j)).collect();
+        type Span = (usize, usize, usize, usize);
+        let around = |b: Span| (b.0.saturating_sub(1), b.1 + w + 1, b.2.saturating_sub(1), b.3 + w + 1);
+        let join = |a: Span, b: Span| (a.0.min(b.0), a.1.max(b.1), a.2.min(b.2), a.3.max(b.3));
+        seen = join(seen, around((ri0, ri1, rj0, rj1)));
         if r.is_empty() {
             return false;
         }
-        // the ground still fitting beside them, each piece a side of its own until it meets another (`sides`)
-        // (a number up to `base` is an earlier search's: none here)
-        if *base > u32::MAX / 2 {
-            label.fill(0);
-            *base = 0;
+        after.clone_from(fit);
+        for &(i, j) in &r {
+            after[j * nw + i / 64] &= !(1 << (i % 64));
         }
-        let from = *base;
-        let mut todo: Vec<std::collections::VecDeque<(usize, usize)>> = Vec::new();
-        for (a, b) in r.iter().flat_map(|&(i, j)| next(i, j)) {
-            if label[b * nx + a] <= from && ok_a(a, b) {
-                todo.push([(a, b)].into());
-                label[b * nx + a] = from + todo.len() as u32;
+        // the ground still fitting beside them: each piece of it is a side of the building
+        let mut beside: Vec<(usize, usize)> = r.iter().flat_map(|&(i, j)| next(i, j)).filter(|&(a, b)| rows.has(after, a, b)).collect();
+        beside.sort_unstable();
+        beside.dedup();
+        // the sides are looked for close by first, and twice as far each time they don't all meet: most meet round the building
+        // itself, and an answer that rests on little ground stands while the base grows elsewhere
+        let mut far = 32usize;
+        let n = loop {
+            let (bi0, bi1) = (ri0.saturating_sub(far), (ri1 + far).min(ie));
+            let box_j = (rj0.saturating_sub(far), (rj1 + far).min(je));
+            let all = bi0 == 0 && bi1 == ie && box_j == (0, je);
+            let cols: Vec<u64> = (0..nw)
+                .map(|c| {
+                    let from = if bi0 <= c * 64 { !0 } else if bi0 > c * 64 + 63 { 0 } else { !0 << (bi0 - c * 64) };
+                    let to = if bi1 >= c * 64 + 63 { !0 } else if bi1 < c * 64 { 0 } else { (2u64 << (bi1 - c * 64)) - 1 };
+                    from & to
+                })
+                .collect();
+            let mut n = 0;
+            let mut left = beside.clone();
+            while let Some(&(i, j)) = left.first() {
+                if n > 0 && !all {
+                    break;
+                }
+                if sides.len() == n {
+                    sides.push(Vec::new());
+                }
+                let on = &mut sides[n];
+                on.clear();
+                on.resize(nw * nz, 0);
+                on[j * nw + i / 64] |= 1 << (i % 64);
+                rows.along(after, on, &cols, j);
+                // (the first side alone may be all of them: then nothing is cut off, whatever lies further)
+                rows.spread(after, on, &cols, box_j, |on| n == 0 && left.iter().all(|&(a, b)| rows.has(on, a, b)));
+                left.retain(|&(a, b)| !rows.has(on, a, b));
+                n += 1;
             }
+            if all || left.is_empty() {
+                break n;
+            }
+            far *= 2;
+        };
+        let sides = &sides[..n];
+        let mut bounds = (ri0, ri1, rj0, rj1);
+        for b in sides.iter().filter_map(|s| rows.bounds(s)) {
+            bounds = (bounds.0.min(b.0), bounds.1.max(b.1), bounds.2.min(b.2), bounds.3.max(b.3));
         }
-        let past = if whole && ground.is_some() { Past::Nothing } else if ground.is_some() { Past::Unknown } else { Past::Open };
-        *base += todo.len() as u32;
-        let Some(open) = sides(label, from, todo, past, |(x, y)| y * nx + x, |(x, y)| next(x, y), |(x, y)| ok_a(x, y), |(x, y)| edge(x, y)) else {
+        seen = join(seen, around(bounds));
+        let (dj0, dj1) = (bounds.2.saturating_sub(1), (bounds.3 + 1).min(je));
+        let same = |short: bool| (w, dj0, dj1, fit[dj0 * nw..(dj1 + 1) * nw].to_vec(), short);
+        if n < 2 {
+            done.push(same(false));
+            return false;
+        }
+        // which sides stay open: over the whole map the largest, the land outside; else those that get to the window's edge
+        let size = |s: &[u64]| s.iter().map(|x| x.count_ones() as usize).sum::<usize>();
+        let on_edge = |s: &Vec<u64>| {
+            (0..nw).any(|c| (s[c] | s[je * nw + c]) != 0) || (0..=je).any(|j| rows.has(s, 0, j) || rows.has(s, ie, j))
+        };
+        let open: Vec<bool> = if whole && ground.is_some() {
+            let most = (0..n).max_by_key(|&c| (size(&sides[c]), std::cmp::Reverse(c)));
+            (0..n).map(|c| most == Some(c)).collect()
+        } else {
+            sides.iter().map(on_edge).collect()
+        };
+        // two that got to the edge without meeting, by ground not looked at beyond: they may meet there or not
+        if !whole && ground.is_some() && open.iter().filter(|&&o| o).count() > 1 {
             unsure.push(k);
-            done.push((k.w, same.get(), true));
+            done.push(same(true));
             if first {
                 *last = Some(kind);
             }
             return first;
-        };
-        done.push((k.w, same.get(), false));
+        }
         // before the building, its corners joined the regions beside them: a region that is shut now, joined through them
         // to open ground (or to the edge, where a corner lies on it), was reached then and is cut off now
-        let n = open.len();
         let mut up: Vec<usize> = (0..n + r.len()).collect();
         /// The region a node belongs to: follows the union-find links to the root, halving the path as it goes.
         fn top(up: &mut [usize], mut i: usize) -> usize {
@@ -493,143 +621,48 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
             }
             i
         }
-        let join = |up: &mut Vec<usize>, a: usize, b: usize| {
-            let (x, y) = (top(up, a), top(up, b));
-            up[x] = y;
-        };
-        // (each corner's node by its place in the box they lie in, 0 for none: no node of theirs is 0)
-        let (rw, rh) = (ri1 - ri0 + 1, rj1 - rj0 + 1);
-        let mut at = vec![0usize; rw * rh];
-        for (k, &(i, j)) in r.iter().enumerate() {
-            at[(j - rj0) * rw + i - ri0] = n + k;
-        }
-        let node = |a: usize, b: usize| (a >= ri0 && a <= ri1 && b >= rj0 && b <= rj1).then(|| at[(b - rj0) * rw + a - ri0]).filter(|&o| o > 0);
-        let mut out = vec![false; n + r.len()];
-        for (k, &(i, j)) in r.iter().enumerate() {
-            out[n + k] = edge(i, j);
+        let mut out = open.clone();
+        for (c, &(i, j)) in r.iter().enumerate() {
+            out.push(edge(i, j));
             for (a, b) in next(i, j) {
-                if let Some(o) = node(a, b) {
-                    join(&mut up, n + k, o);
-                } else if label[b * nx + a] > from {
-                    join(&mut up, n + k, (label[b * nx + a] - from) as usize);
+                let to = r.binary_search_by_key(&(b, a), |&(i, j)| (j, i)).ok().map(|o| n + o).or_else(|| sides.iter().position(|s| rows.has(s, a, b)));
+                if let Some(o) = to {
+                    let (x, y) = (top(&mut up, n + c), top(&mut up, o));
+                    up[x] = y;
                 }
             }
         }
-        for (c, &o) in open.iter().enumerate().skip(1) {
-            out[c] = o;
-        }
         let mut set_open = vec![false; n + r.len()];
-        for k in 1..n + r.len() {
-            let t = top(&mut up, k);
-            set_open[t] |= out[k];
+        for (c, &o) in out.iter().enumerate() {
+            let t = top(&mut up, c);
+            set_open[t] |= o;
         }
-        let cut: Vec<bool> = (0..n).map(|c| c > 0 && !open[c] && set_open[top(&mut up, c)]).collect();
-        // (counted over the window only where something was cut off)
-        shut.set(if cut.contains(&true) { label[..nx * nz].iter().filter(|&&l| l > from && cut[(l - from) as usize]).count() } else { 0 });
-        if shut.get() > 0 {
+        let cut: Vec<&Vec<u64>> = (0..n).filter(|&c| !open[c] && set_open[top(&mut up, c)]).map(|c| &sides[c]).collect();
+        cut_off = cut.iter().map(|s| size(s)).sum();
+        if cut_off > 0 {
             *last = Some(kind);
+            // over the whole map it stays shut in while its own ground does, whatever is built outside, for there is always
+            // land outside (`the_open_land_is_not_flooded`); among buildings alone one more can close the outside too
+            if whole && ground.is_some() {
+                seen = cut.iter().filter_map(|s| rows.bounds(s)).fold(around((ri0, ri1, rj0, rj1)), |a, b| join(a, around(b)));
+            }
+        } else {
+            done.push(same(false));
         }
-        shut.get() > 0
+        cut_off > 0
     });
     // (a search ended by one it could not tell for shut nothing in)
-    let walled = found && shut.get() > 0;
+    let walled = found && cut_off > 0;
     SCRATCH.set(scratch);
     // the squares read, in elmos, a square beyond each side: a building is laid on the squares its edges round to
-    let (i0, i1, j0, j1) = seen.get();
+    let (i0, i1, j0, j1) = seen;
     let read = if i0 > i1 {
         Rect2 { x0: f32::MAX, x1: f32::MIN, z0: f32::MAX, z1: f32::MIN }
     } else {
         let at = |g: i32, k: usize| (g + k as i32) as f32 * 8.0;
         Rect2 { x0: at(gx0, i0) - 8.0, x1: at(gx0, i1) + 8.0, z0: at(gz0, j0) - 8.0, z1: at(gz0, j1) + 8.0 }
     };
-    (walled, Some(WallRead { win: chain, wf, read, shut: shut.get() }), unsure)
-}
-
-/// What lies past the edge of the window `sides` searches
-#[derive(Clone, Copy, PartialEq)]
-enum Past {
-    /// one open ground: every side that gets there is outside (the buildings alone, no cliff near)
-    Open,
-    /// ground not looked at: two sides that got there may meet or not
-    Unknown,
-    /// nothing: the window holds the map
-    Nothing,
-}
-
-/// Which sides of a new building stay open: `todo` holds the square each begins at, `label` its number there (from 1). All
-/// are searched outward a square in turn, two that meet go on as one, and one that runs out is shut in. So a pocket costs
-/// its own size, not the open ground's. Two open sides that meet only far round still cost all the ground between them
-/// (some 290,000 squares for the widest walkers on Angel Crossing). Searched each to its own end, the walls took up to 8 s
-/// in one frame (v1a201 f=52200; since 5049f07)
-/// By number, [0] unused; none when the window is too small to tell (`Past::Unknown`). `key` is a square's place in
-/// `label` (numbers up to `from` are none), `next` the squares beside it, `fits` whether the walker can stand there, `edge` whether it lies on the window's edge
-fn sides<I: Iterator<Item = (usize, usize)>>(
-    label: &mut [u32],
-    from: u32,
-    mut todo: Vec<std::collections::VecDeque<(usize, usize)>>,
-    past: Past,
-    key: impl Fn((usize, usize)) -> usize,
-    next: impl Fn((usize, usize)) -> I,
-    fits: impl Fn((usize, usize)) -> bool,
-    edge: impl Fn((usize, usize)) -> bool,
-) -> Option<Vec<bool>> {
-    let n = todo.len();
-    let mut group: Vec<usize> = (0..n).collect();
-    // the sides that got to the window's edge, and those not shut yet
-    let mut out = vec![false; n];
-    let mut live: Vec<usize> = (0..n).collect();
-    let mut any_shut = false;
-    // (one list each for every round and square)
-    let (mut turn, mut meets): (Vec<usize>, Vec<usize>) = Default::default();
-    // one side left and none shut: nothing is cut off. With one shut, the last is followed to the edge too: a pocket shut
-    // in before the building stood is not its doing
-    while live.len() > 1 || any_shut && past != Past::Nothing && live.iter().any(|&g| !out[g]) {
-        turn.clone_from(&live);
-        for &g in &turn {
-            if group[g] != g {
-                continue;
-            }
-            let Some(at) = todo[g].pop_front() else { continue };
-            meets.clear();
-            // (nothing is past a window that holds the map: none counts as out, so every search there ends)
-            if past != Past::Nothing && edge(at) && !out[g] {
-                out[g] = true;
-                if past == Past::Open {
-                    meets.extend(live.iter().filter(|&&o| o != g && out[o]));
-                }
-            }
-            for to in next(at) {
-                let l = &mut label[key(to)];
-                // (its number first: most neighbours have one, and whether a walker fits there is the dear question)
-                if *l > from {
-                    meets.push(group[(*l - from) as usize - 1]);
-                } else if fits(to) {
-                    *l = from + g as u32 + 1;
-                    todo[g].push_back(to);
-                }
-            }
-            for &o in &meets {
-                if o == g || group[o] != o {
-                    continue;
-                }
-                group.iter_mut().filter(|x| **x == o).for_each(|x| *x = g);
-                let mut rest = std::mem::take(&mut todo[o]);
-                todo[g].append(&mut rest);
-                out[g] |= out[o];
-                live.retain(|&x| x != o);
-            }
-        }
-        // two that got to the edge, one of them searched to its end: they don't meet in here
-        if past == Past::Unknown && live.iter().filter(|&&g| out[g]).count() > 1 && live.iter().any(|&g| out[g] && todo[g].is_empty()) {
-            return None;
-        }
-        // over the whole map the last one left is the land outside, whatever it holds
-        let last = live.len();
-        let keep = if past == Past::Nothing && live.iter().all(|&g| todo[g].is_empty()) { live.last().copied() } else { None };
-        live.retain(|&g| out[g] || !todo[g].is_empty() || keep == Some(g));
-        any_shut |= live.len() < last;
-    }
-    Some(std::iter::once(false).chain(group.iter().map(|g| live.contains(g))).collect())
+    (walled, Some(WallRead { win: chain, wf, read, shut: cut_off }), unsure)
 }
 
 /// Ground a builder can't walk out of (`shut_in`)

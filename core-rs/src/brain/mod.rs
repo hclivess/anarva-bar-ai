@@ -849,6 +849,9 @@ pub struct Brain {
     pub dps_cache: memo::Memo<(i32, bool, Vec<(i32, u32)>), (crate::brain::army::MixSum, std::rc::Rc<[(f32, f32, f32, f32, i32)]>)>,
     /// the stamp `dps_cache` turns by: their energy income and store, the group spacing (bits), the shots measured
     pub dps_gen: memo::Gen<(u32, u32, u32, u64)>,
+    /// what each pair of kinds asked about does to each other (`Brain::pair`), and the stamp it is emptied by
+    pub pairs: std::cell::RefCell<(i64, crate::det::FxMap<(i32, i32), std::rc::Rc<crate::brain::army::Pair>>)>,
+    pub pair_gen: memo::Gen<(u32, u64)>,
     /// bumped when any side's spacing moves (`group_spacing`): the dps cache's stamp
     pub spacing_gen: u32,
     /// each kind's spacing from the look that saw the most of it, with how many it saw (`army_start`); one entry a kind
@@ -2150,6 +2153,8 @@ impl Brain {
             en_cache: memo::Memo::new("en_cache", memo::Forget::Frame),
             dps_cache: memo::Memo::new("dps_cache", memo::Forget::Stamp),
             dps_gen: Default::default(),
+            pairs: Default::default(),
+            pair_gen: Default::default(),
             spacing_gen: 0,
             spacing_kept: BTreeMap::new(),
             pick_queue: Default::default(),

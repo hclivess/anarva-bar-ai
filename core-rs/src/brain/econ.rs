@@ -17936,11 +17936,14 @@ fn parents_on() -> bool {
 thread_local! {
     /// Calls of each part by the part it was entered from, while `ANV_PARENTS` is set: which decision drives a part's
     /// count (perf_check's bound of 250 calls a game second, all parts together)
-    static PARENTS: std::cell::RefCell<std::collections::BTreeMap<(&'static str, &'static str), u64>> = Default::default();
+    static PARENTS: std::cell::RefCell<std::collections::BTreeMap<(&'static str, &'static str), (u64, f64)>> = Default::default();
+    /// The time (ms) taken so far by the parts inside each part now running, innermost last (`PARENTS`' own times)
+    static INSIDE: std::cell::RefCell<Vec<f64>> = Default::default();
 }
 
-/// Takes the calls counted by (parent, part) since the last take (`ANV_PARENTS`)
-pub fn take_parents() -> std::collections::BTreeMap<(&'static str, &'static str), u64> {
+/// Takes the calls counted by (parent, part) since the last take, with the ms each took itself, the parts inside it left out
+/// (`ANV_PARENTS`)
+pub fn take_parents() -> std::collections::BTreeMap<(&'static str, &'static str), (u64, f64)> {
     PARENTS.with(|p| std::mem::take(&mut *p.borrow_mut()))
 }
 
@@ -17965,7 +17968,8 @@ impl<'a> TimeOnDrop<'a> {
             let mut s = b.scope.borrow_mut();
             if parents_on() {
                 let parent = s.last().copied().unwrap_or("-");
-                PARENTS.with(|p| *p.borrow_mut().entry((parent, name)).or_insert(0) += 1);
+                PARENTS.with(|p| p.borrow_mut().entry((parent, name)).or_insert((0, 0.0)).0 += 1);
+                INSIDE.with(|i| i.borrow_mut().push(0.0));
             }
             s.push(name);
         }
@@ -17981,6 +17985,19 @@ impl Drop for TimeOnDrop<'_> {
             let mut s = self.0.scope.borrow_mut();
             if let Some(i) = s.iter().rposition(|&n| n == self.1) {
                 s.remove(i);
+            }
+            if parents_on() {
+                let ms = self.2.elapsed().as_secs_f64() * 1000.0;
+                let inner = INSIDE.with(|i| {
+                    let mut i = i.borrow_mut();
+                    let inner = i.pop().unwrap_or(0.0);
+                    if let Some(l) = i.last_mut() {
+                        *l += ms;
+                    }
+                    inner
+                });
+                let parent = s.last().copied().unwrap_or("-");
+                PARENTS.with(|p| p.borrow_mut().entry((parent, self.1)).or_insert((0, 0.0)).1 += ms - inner);
             }
         }
         crate::tape::scope_leave(self.4);

@@ -227,6 +227,7 @@ impl Def {
     }
 }
 
+#[derive(Default)]
 pub struct Defs {
     pub all: Vec<Def>,
     /// each faction of the setup's commander (lower-case side name), chosen once from the defs' tags at load
@@ -1091,6 +1092,24 @@ impl Defs {
             })
             .sum()
     }
+    /// What `dps_n(a, t, n)` adds up for any `n`, weapon by weapon; none for one whose rate is no plain fire (a manual gun paid
+    /// from the energy, a unit that dies to hit): those are asked in full. The numbers are the same to the last bit
+    pub fn volley(&self, a: &Def, t: &Def) -> Option<Volley> {
+        if a.kamikaze || a.commander && (a.dgun.is_some() || a.weapons.iter().any(|w| w.manual)) {
+            return None;
+        }
+        let shots = a.weapons.iter().filter(|w| {
+            !w.shield && !w.paralyzer && !w.manual && (w.only_target & t.category) != 0 && hits_where(w, t) && !underwater_gun(a, w, t) && w.range >= 0.0
+        });
+        let spacing = self.spacing_for(t);
+        Some(Volley(shots.map(|w| {
+            let hit = w.damages.get(t.armor).copied().unwrap_or(0.0) * self.landed_share(w, t);
+            let landed = if t.health > 0.0 { hit.min(t.health) } else { hit };
+            let (room, mean) = blast(w, t, spacing);
+            (landed * w.salvo / w.reload.max(1.0 / 30.0), room, mean)
+        }).collect()))
+    }
+
     /// The weapons of `a` that can hurt `t` where it stands (`hurts`), bombs left out: they have no reach of their own
     pub fn can_hit<'a>(&self, a: &'a Def, t: &'a Def) -> impl Iterator<Item = &'a Weapon> + 'a {
         a.weapons.iter().filter(move |w| w.kind != "AircraftBomb" && hurts(w, t))
@@ -1178,9 +1197,40 @@ pub fn hits_where(w: &Weapon, t: &Def) -> bool {
 /// that moves and fights together - the worst case a player sees): the one hit, plus the others whose footprints fit in
 /// the blast (an engine square is 8 elmos), each taking the engine's falloff averaged over the blast's disc.
 pub fn splash(w: &Weapon, t: &Def, n: f32, spacing: f32) -> f32 {
-    const SQUARE: f32 = 8.0;
-    if w.aoe <= 0.0 || n <= 1.0 {
+    // (one alone is hit alone: nothing to work out)
+    if n <= 1.0 {
         return 1.0;
+    }
+    let (room, mean) = blast(w, t, spacing);
+    hits(room, mean, n)
+}
+
+/// How many times its one hit a shot does among `n`, where its blast holds `room` of them and lands `mean` of itself on each
+fn hits(room: f32, mean: f32, n: f32) -> f32 {
+    let inside = room.min(n);
+    if n <= 1.0 || inside <= 1.0 {
+        return 1.0;
+    }
+    1.0 + (inside - 1.0) * mean
+}
+
+/// A unit's plain fire on one kind (`Defs::volley`): each weapon's damage a second on one target, how many of them its blast
+/// has room for and the share it lands on each of those
+#[derive(Debug, Default)]
+pub struct Volley(Vec<(f32, f32, f32)>);
+
+impl Volley {
+    /// The damage a second against `n` standing together (`Defs::dps_n`)
+    pub fn on(&self, n: f32) -> f32 {
+        self.0.iter().map(|&(one, room, mean)| one * hits(room, mean, n)).sum()
+    }
+}
+
+/// How many of `t` a blast of `w` has room for (0: it hits its target alone), and the share of its damage it lands on each
+fn blast(w: &Weapon, t: &Def, spacing: f32) -> (f32, f32) {
+    const SQUARE: f32 = 8.0;
+    if w.aoe <= 0.0 {
+        return (0.0, 0.0);
     }
     // a unit takes its footprint, or the ground its group leaves it when measured: packed footprint to footprint, a
     // Pounder's shell (aoe 72) read as hitting 63 Pawns and one Pounder as dps=1037 against an Incisor's 93 (rs097:
@@ -1188,12 +1238,12 @@ pub fn splash(w: &Weapon, t: &Def, n: f32, spacing: f32) -> f32 {
     // 572 defends, 1 raid, with the larger army from 2:00 to 8:00)
     // the next one's body a blast or more away: no other is hit (Recoil's explosion reaches a unit by its body's edge)
     if spacing.sqrt() - t.radius >= w.aoe {
-        return 1.0;
+        return (0.0, 0.0);
     }
     let cell = ((t.xsize.max(1) * t.zsize.max(1)) as f32 * SQUARE * SQUARE).max(spacing);
-    let inside = (std::f32::consts::PI * w.aoe * w.aoe / cell).min(n);
-    if inside <= 1.0 {
-        return 1.0;
+    let room = std::f32::consts::PI * w.aoe * w.aoe / cell;
+    if room <= 1.0 {
+        return (room, 0.0);
     }
     // the mean over the disc of (R - r)/(R - r e), weighted by the ring's area 2 pi r dr / (pi R^2): midpoint rule
     let steps = 64; // quadrature points: the integrand is smooth, 64 midpoints are exact to f32 for every edge in [0, 1)
@@ -1203,7 +1253,7 @@ pub fn splash(w: &Weapon, t: &Def, n: f32, spacing: f32) -> f32 {
             2.0 * x * (1.0 - x) / (1.0 - x * w.edge).max(f32::EPSILON) / steps as f32
         })
         .sum::<f32>();
-    1.0 + (inside - 1.0) * mean
+    (room, mean)
 }
 
 /// `Defs::behind` over the kinds `all`.
@@ -1280,6 +1330,22 @@ mod tests {
         assert!(hurts(&torpedo(), &target(1, true)));
         assert!(!hurts(&torpedo(), &target(1, false)));
     }
+    /// The kept fire of a pair (`volley`) is `dps_n` to the last bit, for any number of them. The opposite: a commander's manual
+    /// gun, paid from the energy, is not kept
+    #[test]
+    fn a_volley_is_the_full_count() {
+        let gun = |aoe: f32, damage: f32| Weapon { aoe, damages: vec![damage], range: 300.0, reload: 0.7, salvo: 3.0, only_target: 1, edge: 0.3, ..Default::default() };
+        let t = Def { id: 2, category: 1, health: 370.0, xsize: 2, zsize: 2, radius: 12.0, ..Default::default() };
+        let a = Def { id: 1, weapons: vec![gun(0.0, 11.0), gun(96.0, 45.0), gun(20.0, 900.0)], ..Default::default() };
+        let d = Defs::default();
+        let v = d.volley(&a, &t).unwrap();
+        for n in [0.5, 1.0, 2.5, 7.0, 300.0] {
+            assert_eq!(v.on(n).to_bits(), d.dps_n(&a, &t, n).to_bits(), "{n}");
+        }
+        assert!(v.on(7.0) > v.on(1.0));
+        assert!(d.volley(&Def { commander: true, dgun: Some(gun(0.0, 1.0)), ..a.clone() }, &t).is_none());
+    }
+
     #[test]
     fn splash_falloff_means() {
         let t = Def {
