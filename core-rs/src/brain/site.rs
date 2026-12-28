@@ -250,23 +250,28 @@ pub fn read_holds(rd: &WallRead, new: Rect2, blocks: &[Block], added: &[Block]) 
 pub fn walls_read(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>) -> (bool, Option<WallRead>) {
     // the ground is followed as far as it takes to say: a side that got 512 elmos away read as open, and T1's start on
     // Angel Crossing is a pocket about 1,000 deep, so our Wind Turbine at (8008,2584) shut 3,828 squares with the Vehicle
-    // Plant inside and was let (v1a195 6:35: 57 units worth 6,516 metal never left). It ends: past the map's edge
-    // nothing stands, so no side gets to the edge of a window that holds the map
-    let mut land = LAND_SQUARES;
-    loop {
-        let (walled, read, unsure) = walls_within(blocks, new, walkers, ground, land);
-        if !unsure {
-            return (walled, read);
-        }
-        land *= 2;
+    // Plant inside and was let (v1a195 6:35: 57 units worth 6,516 metal never left). Where the near look can't tell for a
+    // kind, the whole map does, for that kind alone: asked for all 20 again it took 158 ms an ask (v1a203 to 14:40)
+    let (walled, read, unsure) = walls_within(blocks, new, walkers, ground, false);
+    if walled || unsure.is_empty() {
+        return (walled, read);
     }
+    let (walled, far, _) = walls_within(blocks, new, &unsure, ground, true);
+    // both looks were read, so the answer stands only while neither's ground changed
+    let read = read.zip(far).map(|(a, b)| WallRead {
+        read: Rect2 { x0: a.read.x0.min(b.read.x0), x1: a.read.x1.max(b.read.x1), z0: a.read.z0.min(b.read.z0), z1: a.read.z1.max(b.read.z1) },
+        shut: b.shut,
+        ..a
+    });
+    (walled, read)
 }
 
-/// `walls_read` with the ground followed `land` squares beyond the buildings; the last answer says that this was too short
-/// to tell: two sides of the new building got that far and did not meet on the way
-fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>, land: i32) -> (bool, Option<WallRead>, bool) {
+/// `walls_read` with the ground followed `LAND_SQUARES` beyond the buildings, or over the `whole` map; the last answer names
+/// the walkers the near look was too short to tell for: two sides of the new building got that far and did not meet on the
+/// way
+fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>, whole: bool) -> (bool, Option<WallRead>, Vec<Walker>) {
     let Some(wmax) = walkers.iter().map(|k| k.w).filter(|&w| w > 0).max() else {
-        return (false, None, false);
+        return (false, None, Vec::new());
     };
     // the window: the chain of buildings joined to the new one, each within a walker's width of the next, whole, and a
     // walker's width beyond. A pocket it closes is ringed by that chain alone (a gap a walker passes is no wall), so it
@@ -285,14 +290,22 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
     let chain = chain_window(blocks, new.rect, wf);
     let about = |m: f32| Rect2 { x0: chain.x0 - m, x1: chain.x1 + m, z0: chain.z0 - m, z1: chain.z1 + m };
     // the ground is part of the ring only where the chain meets a cliff: elsewhere the window is the buildings' alone
-    let ground = ground.filter(|gr| cliff_in(gr, &about(wf + 8.0), walkers));
-    let win = about(wf + 8.0 + if ground.is_some() { land as f32 * 8.0 } else { 0.0 });
+    let ground = ground.filter(|gr| whole || cliff_in(gr, &about(wf + 8.0), walkers));
+    let win = match ground {
+        // a margin beyond the map, where nothing stands: no side gets to this window's edge
+        Some(gr) if whole => {
+            let (m, (w, h)) = (wf + 8.0, gr.size());
+            Rect2 { x0: -m, x1: w + m, z0: -m, z1: h + m }
+        }
+        Some(_) => about(wf + 8.0 + LAND_SQUARES as f32 * 8.0),
+        None => about(wf + 8.0),
+    };
     let (gx0, gz0) = ((win.x0 / 8.0).floor() as i32, (win.z0 / 8.0).floor() as i32);
     let (nx, nz) = (((win.x1 / 8.0).ceil() as i32 - gx0).max(1) as usize, ((win.z1 / 8.0).ceil() as i32 - gz0).max(1) as usize);
     let near: Vec<&Block> = blocks.iter().filter(|r| r.overlaps(&win)).collect();
     if near.is_empty() && ground.is_none() {
         // read: the whole window, a building anywhere in it is one more near
-        return (false, Some(WallRead { win: chain, wf, read: win, shut: 0 }), false);
+        return (false, Some(WallRead { win: chain, wf, read: win, shut: 0 }), Vec::new());
     }
     // the squares whose blocking a test read ([i0, i1) x [j0, j1)), across every width tried
     let seen = std::cell::Cell::new((usize::MAX, 0usize, usize::MAX, 0usize));
@@ -341,10 +354,18 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
     let (si0, si1, sj0, sj1) = span(&new);
     let mut ws: Vec<Walker> = walkers.iter().copied().filter(|k| k.w > 0).collect();
     ws.sort_unstable();
-    // (without the ground, walkers of one width are one)
-    ws.dedup_by_key(|k| (k.w, if ground.is_some() { k.pt } else { -1 }));
+    // walkers of one width that stand on the same ground are one (without the ground, all of one width): told apart by
+    // speed too, 25 kinds were asked each on its own over the whole map (v1a203 to 14:40)
+    let mut kinds: Vec<(i32, Option<[u32; 3]>)> = Vec::new();
+    ws.retain(|k| {
+        let kind = (k.w, ground.and_then(|gr| gr.stand_key(k.pt)));
+        !kinds.contains(&kind) && {
+            kinds.push(kind);
+            true
+        }
+    });
     let shut = std::cell::Cell::new(0usize);
-    let unsure = std::cell::Cell::new(false);
+    let mut unsure: Vec<Walker> = Vec::new();
     let walled = ws.into_iter().any(|k| {
         let w = k.w as usize;
         // the ground under the walker's middle, as the engine tests a step (`Ground::open8`)
@@ -377,88 +398,20 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
         if r.is_empty() {
             return false;
         }
-        // the ground beside them that joins up right round the building is one region still: nothing is cut off, and no flood
-        // is needed. A building beside one other, or along a cliff, ends here
-        let (bi0, bi1) = (ri0.saturating_sub(1), (ri1 + 1).min(ie));
-        let (bj0, bj1) = (rj0.saturating_sub(1), (rj1 + 1).min(je));
-        let bw = bi1 - bi0 + 1;
-        let mut met = vec![false; bw * (bj1 - bj0 + 1)];
-        let starts: Vec<(usize, usize)> = r.iter().flat_map(|&(i, j)| next(i, j)).filter(|&(i, j)| ok_a(i, j)).collect();
-        let Some(&first) = starts.first() else { return false };
-        let mut todo = vec![first];
-        met[(first.1 - bj0) * bw + first.0 - bi0] = true;
-        while let Some((i, j)) = todo.pop() {
-            for (a, b) in next(i, j) {
-                if a < bi0 || a > bi1 || b < bj0 || b > bj1 || met[(b - bj0) * bw + a - bi0] || !ok_a(a, b) {
-                    continue;
-                }
-                met[(b - bj0) * bw + a - bi0] = true;
-                todo.push((a, b));
-            }
-        }
-        if starts.iter().all(|&(i, j)| met[(j - bj0) * bw + i - bi0]) {
-            return false;
-        }
-        // the ground still fitting beside them, a region at a time, each searched toward the window's nearest edge
-        // (best first): open ground meets the edge in a few steps, a pocket is small and runs out. Flooding the whole
-        // window from its edge read every square of the base for each width (vs99 replayed 16:00: 106 x 126 squares,
-        // 5 widths, `walls=18/45` of a 35 ms frame)
+        // the ground still fitting beside them, each piece a side of its own until it meets another (`sides`)
         let mut label = vec![0u32; nx * nz];
-        let mut open: Vec<bool> = vec![false];
-        // where each side that got to the window's edge by itself began
-        let mut far: Vec<(usize, usize)> = Vec::new();
-        for &(i, j) in &r {
-            for (a, b) in next(i, j) {
-                if label[b * nx + a] != 0 || !ok_a(a, b) {
-                    continue;
-                }
-                let c = open.len() as u32;
-                open.push(false);
-                label[b * nx + a] = c;
-                let dist = |i: usize, j: usize| i.min(j).min(ie - i).min(je - j);
-                let mut heap = std::collections::BinaryHeap::new();
-                heap.push(std::cmp::Reverse((dist(a, b), a, b)));
-                'search: while let Some(std::cmp::Reverse((_, x, y))) = heap.pop() {
-                    if edge(x, y) {
-                        open[c as usize] = true;
-                        far.push((a, b));
-                        break;
-                    }
-                    for (u, v) in next(x, y) {
-                        let k = v * nx + u;
-                        if !ok_a(u, v) {
-                            continue;
-                        }
-                        match label[k] {
-                            0 => {
-                                label[k] = c;
-                                heap.push(std::cmp::Reverse((dist(u, v), u, v)));
-                            }
-                            // another region's ground: that search stopped at the edge (one that ran out labelled all
-                            // of its region, this square too)
-                            l if l != c => {
-                                open[c as usize] = true;
-                                break 'search;
-                            }
-                            _ => {}
-                        }
-                    }
-                }
+        let mut todo: Vec<std::collections::VecDeque<(usize, usize)>> = Vec::new();
+        for (a, b) in r.iter().flat_map(|&(i, j)| next(i, j)) {
+            if label[b * nx + a] == 0 && ok_a(a, b) {
+                todo.push([(a, b)].into());
+                label[b * nx + a] = todo.len() as u32;
             }
         }
-        // two sides got away: they are one ground if they meet in the window, each searched a square in turn, so the
-        // smaller one's size is the most it takes. Where they don't, only a farther look tells (`walls_read`)
-        if ground.is_some() && far.len() > 1 && !all_meet(&far, nx * nz, |(x, y)| y * nx + x, |(x, y)| next(x, y).filter(|&(u, v)| ok_a(u, v))) {
-            unsure.set(true);
-            return true;
-        }
-        // followed over the whole map, no side gets to an edge: the largest is the land outside, the rest is shut
-        if ground.is_some() && land > LAND_SQUARES && !open.contains(&true) {
-            let size = |c: usize| label.iter().filter(|&&l| l as usize == c).count();
-            if let Some(c) = (1..open.len()).max_by_key(|&c| (size(c), c)) {
-                open[c] = true;
-            }
-        }
+        let past = if whole && ground.is_some() { Past::Nothing } else if ground.is_some() { Past::Unknown } else { Past::Open };
+        let Some(open) = sides(&mut label, todo, past, |(x, y)| y * nx + x, |(x, y)| next(x, y), |(x, y)| ok_a(x, y), |(x, y)| edge(x, y)) else {
+            unsure.push(k);
+            return false;
+        };
         // before the building, its corners joined the regions beside them: a region that is shut now, joined through them
         // to open ground (or to the edge, where a corner lies on it), was reached then and is cut off now
         let n = open.len();
@@ -507,44 +460,93 @@ fn walls_within(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option
         let at = |g: i32, k: usize| (g + k as i32) as f32 * 8.0;
         Rect2 { x0: at(gx0, i0) - 8.0, x1: at(gx0, i1) + 8.0, z0: at(gz0, j0) - 8.0, z1: at(gz0, j1) + 8.0 }
     };
-    (walled, Some(WallRead { win: chain, wf, read, shut: shut.get() }), unsure.get())
+    (walled, Some(WallRead { win: chain, wf, read, shut: shut.get() }), unsure)
 }
 
-/// Whether the grounds begun at `from` are one: each is searched outward a square in turn, and two that meet go on as one.
-/// Ends when all have met (yes), or when one has run out without (no). `key` gives a square's place among `n`, `next` the
-/// squares walked to from it
-fn all_meet<I: Iterator<Item = (usize, usize)>>(
-    from: &[(usize, usize)],
-    n: usize,
+/// What lies past the edge of the window `sides` searches
+#[derive(Clone, Copy, PartialEq)]
+enum Past {
+    /// one open ground: every side that gets there is outside (the buildings alone, no cliff near)
+    Open,
+    /// ground not looked at: two sides that got there may meet or not
+    Unknown,
+    /// nothing: the window holds the map
+    Nothing,
+}
+
+/// Which sides of a new building stay open: `todo` holds the square each begins at, `label` its number there (from 1). All
+/// are searched outward a square in turn, two that meet go on as one, and one that runs out is shut in. So a pocket costs
+/// its own size, not the open ground's. Two open sides that meet only far round still cost all the ground between them
+/// (some 290,000 squares for the widest walkers on Angel Crossing). Searched each to its own end, the walls took up to 8 s
+/// in one frame (v1a201 f=52200; since 5049f07)
+/// By number, [0] unused; none when the window is too small to tell (`Past::Unknown`). `key` is a square's place in
+/// `label`, `next` the squares beside it, `fits` whether the walker can stand there, `edge` whether it lies on the window's edge
+fn sides<I: Iterator<Item = (usize, usize)>>(
+    label: &mut [u32],
+    mut todo: Vec<std::collections::VecDeque<(usize, usize)>>,
+    past: Past,
     key: impl Fn((usize, usize)) -> usize,
     next: impl Fn((usize, usize)) -> I,
-) -> bool {
-    let mut of = vec![0u8; n];
-    let mut group: Vec<usize> = (0..from.len()).collect();
-    let mut todo: Vec<std::collections::VecDeque<(usize, usize)>> = from.iter().map(|&s| [s].into()).collect();
-    for (k, &s) in from.iter().enumerate() {
-        of[key(s)] = k as u8 + 1;
-    }
-    while group.iter().any(|&g| g != group[0]) {
-        for k in 0..from.len() {
-            let Some(at) = todo[k].pop_front() else { continue };
-            for to in next(at) {
-                let o = &mut of[key(to)];
-                if *o == 0 {
-                    *o = k as u8 + 1;
-                    todo[k].push_back(to);
-                } else if group[*o as usize - 1] != group[k] {
-                    let (a, b) = (group[*o as usize - 1], group[k]);
-                    group.iter_mut().filter(|g| **g == a).for_each(|g| *g = b);
+    fits: impl Fn((usize, usize)) -> bool,
+    edge: impl Fn((usize, usize)) -> bool,
+) -> Option<Vec<bool>> {
+    let n = todo.len();
+    let mut group: Vec<usize> = (0..n).collect();
+    // the sides that got to the window's edge, and those not shut yet
+    let mut out = vec![false; n];
+    let mut live: Vec<usize> = (0..n).collect();
+    let mut any_shut = false;
+    // (one list each for every round and square)
+    let (mut turn, mut meets): (Vec<usize>, Vec<usize>) = Default::default();
+    // one side left and none shut: nothing is cut off. With one shut, the last is followed to the edge too: a pocket shut
+    // in before the building stood is not its doing
+    while live.len() > 1 || any_shut && past != Past::Nothing && live.iter().any(|&g| !out[g]) {
+        turn.clone_from(&live);
+        for &g in &turn {
+            if group[g] != g {
+                continue;
+            }
+            let Some(at) = todo[g].pop_front() else { continue };
+            meets.clear();
+            // (nothing is past a window that holds the map: none counts as out, so every search there ends)
+            if past != Past::Nothing && edge(at) && !out[g] {
+                out[g] = true;
+                if past == Past::Open {
+                    meets.extend(live.iter().filter(|&&o| o != g && out[o]));
                 }
             }
+            for to in next(at) {
+                let l = &mut label[key(to)];
+                // (its number first: most neighbours have one, and whether a walker fits there is the dear question)
+                if *l != 0 {
+                    meets.push(group[*l as usize - 1]);
+                } else if fits(to) {
+                    *l = g as u32 + 1;
+                    todo[g].push_back(to);
+                }
+            }
+            for &o in &meets {
+                if o == g || group[o] != o {
+                    continue;
+                }
+                group.iter_mut().filter(|x| **x == o).for_each(|x| *x = g);
+                let mut rest = std::mem::take(&mut todo[o]);
+                todo[g].append(&mut rest);
+                out[g] |= out[o];
+                live.retain(|&x| x != o);
+            }
         }
-        // a ground with nothing left to search is whole, and another never came to it
-        if group.iter().any(|&g| g != group[0]) && group.iter().any(|&g| (0..from.len()).all(|k| group[k] != g || todo[k].is_empty())) {
-            return false;
+        // two that got to the edge, one of them searched to its end: they don't meet in here
+        if past == Past::Unknown && live.iter().filter(|&&g| out[g]).count() > 1 && live.iter().any(|&g| out[g] && todo[g].is_empty()) {
+            return None;
         }
+        // over the whole map the last one left is the land outside, whatever it holds
+        let last = live.len();
+        let keep = if past == Past::Nothing && live.iter().all(|&g| todo[g].is_empty()) { live.last().copied() } else { None };
+        live.retain(|&g| out[g] || !todo[g].is_empty() || keep == Some(g));
+        any_shut |= live.len() < last;
     }
-    true
+    Some(std::iter::once(false).chain(group.iter().map(|g| live.contains(g))).collect())
 }
 
 /// Ground a builder can't walk out of (`shut_in`)
@@ -2721,6 +2723,19 @@ mod land_walls_tests {
         assert!(!walls_read(&sides, last, &CAR, Some(&land(&valley(true)))).0, "it is walked out of to the south");
         // half of the mouth left open is a way out
         assert!(!walls_read(&sides, b(800.0, 864.0, 480.0, 560.0), &CAR, Some(&land(&valley(false)))).0);
+    }
+
+    /// Finding a deep pocket shut takes work of the pocket's size, not of the map's: the open land was flooded to its end,
+    /// 243 ms an ask (v1a203 to 14:40). The opposite: the pocket itself is still followed whole
+    #[test]
+    fn the_open_land_is_not_flooded() {
+        let valley = |x: usize, z: usize| (32..116).contains(&z) && ([38, 39, 60, 61].contains(&x) || (z >= 114 && (38..62).contains(&x)));
+        let sides = [b(624.0, 736.0, 480.0, 560.0), b(864.0, 976.0, 480.0, 560.0)];
+        let g = land(&valley);
+        let (shut, read) = walls_read(&sides, b(736.0, 864.0, 480.0, 560.0), &CAR, Some(&g));
+        let (read, (w, _)) = (read.unwrap(), g.size());
+        assert!(shut && read.read.z1 >= 1800.0, "the pocket is followed to its south end: {read:?}");
+        assert!(read.read.x1 - read.read.x0 < w, "the land outside is read from side to side: {read:?}");
     }
 
     /// T1's Advanced Vehicle Plant in v1a198 (23:20): a way out just as wide as the unit is none. The opposite: a square

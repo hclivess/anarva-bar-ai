@@ -267,6 +267,18 @@ impl Ground {
         self.depth[self.sq(p)]
     }
 
+    /// What `stander` asks of a square for move type `pt`: two of one answer stand on the same ground, however fast each
+    /// drives over it (`canon` tells those apart). None when the type is not known
+    pub fn stand_key(&self, pt: i32) -> Option<[u32; 3]> {
+        let m = self.movers.get(&self.canon(pt))?;
+        Some([m.max_slope, m.max_depth, m.min_water].map(f32::to_bits))
+    }
+
+    /// The map's width and height in elmos
+    pub fn size(&self) -> (f32, f32) {
+        (self.w as f32 * SQ, self.h as f32 * SQ)
+    }
+
     /// Whether `p` lies on the map. Every other look here reads a place off it as the edge's square
     pub fn on_map(&self, p: Vec3) -> bool {
         (0.0..=self.w as f32 * SQ).contains(&p.x) && (0.0..=self.h as f32 * SQ).contains(&p.z)

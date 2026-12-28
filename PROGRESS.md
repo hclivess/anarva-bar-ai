@@ -7,6 +7,26 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: the walled-in check takes about a third of the time it took
+
+**What was wrong.** Our own check whether a new building shuts ground in (5049f07, 27 December) froze the late game: in v1a201
+one frame took 8,026 ms, 7,861 of it this check; in v1a203 4,026 ms. 3,878 and 5,130 frames were over 33 ms. It looked 64, 128,
+256 and 512 squares far, each time again for all walkers (up to 25 kinds), and searched every side to its own end.
+
+**Now** one near look, then one look over the whole map, only for the walkers the near look can't tell. Walkers of one width that
+stand on the same ground are one, all sides are searched outward in turn, and a square's number is read before the question
+whether a walker fits there.
+
+**Measured** on v1a203's team 3 replayed to 14:40, while the game played, so the times are rough: the check's own counter
+12,848 -> 4,558 ms. Every pick and walking order is the same line for line.
+
+- The turn-taking search alone hardly helped (a far look still 158 ms, before 243). Asking only the open walkers and reading the
+  number first did. Taking the lists out of the inner loop changed nothing measurable.
+- **Not solved:** two open sides that meet only far round still cost all the ground between them, about 27 ms for each of the two
+  widest kinds. A frame with many such asks stays over 33 ms. The jobs `lab` and `army.hunt` are the next costs.
+- Checked: the 53 wall tests, among them the comparison with a plain flood, and the new `the_open_land_is_not_flooded` (fails on
+  the old code, passes now); the comment gate. Not run: the full tests, `gate.py`, `perf_check`. Not yet played in a real game.
+
 ## 2026-12-28: a bare spot no longer hides the upgrades of our own extractors
 
 **Why few extractors were ever raised.** 22 advanced constructors raised 7 extractors in v1a200, 27 raised 12 in v1a201. Of

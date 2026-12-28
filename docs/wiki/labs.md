@@ -47,7 +47,8 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
   Cliffs, water a walker can't enter, the map's edge and allies' buildings close ground as our own buildings do
   (`walls_read`; the owner's Pinewood Derby game, 2026-12-24: our buildings and a cliff shut constructors in from 11:14 to
   the end, and 22 of the 24 sites given up as out of reach were). The ground is followed until its sides meet or one of
-  them runs out: first 512 elmos beyond the buildings, twice as far each time two sides got that far without meeting. A
+  them runs out: first 512 elmos beyond the buildings; for the walkers that cannot be told there (two sides
+  got that far without meeting) once more over the whole map, all sides outward in turn (`sides`). A
   side that got 512 elmos away read as open until 2026-12-27, and T1's start on Angel Crossing is a pocket about 1,000
   deep (v1a195: 57 units locked in from 7:00). A way out has to be a square wider than the unit (`Walker::with_room`;
   v1a198: 64 elmos left for Bulls of 64, 51 units worth 37,170 metal never left). `shut_in`, which tells a builder shut
