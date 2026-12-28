@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: the lost 4v4s are lost by 10:00, on what the metal is spent on (found; the next fix)
+
+v1a211, 213, 214, 215, 216, all lost, both sides counted the same way from the units standing every 5 s:
+
+- **Income is no reason.** At 7:00 ours against theirs: 93/63, 32/31, 78/56, 84/70, 60/62 metal a second; the army: 2,878/5,575,
+  270/2,715, 3,641/5,036, 3,990/6,958, 2,843/4,975.
+- **To 10:00, five games together, ours against theirs:** constructors made 39,200 against 26,955 metal, fighters 42,808 against
+  54,270. What we put into constructors beyond theirs (12,245) is what we lack in fighters (11,462).
+- **And what is lost:** 52 constructors against 4, 48 extractors against 1, 13 towers and 17 other buildings against none. Fighters
+  15,089 against 10,338. Nothing of theirs behind their fighters is touched in ten minutes.
+- v1a210, the one far ahead (stopped at the owner's word), had 7,938 against 7,757 of army at 10:00.
+- Next: how a lab weighs its next constructor against a fighter while constructors are dying. Compared with BARb here to find the
+  fault; the measure for a fix is the same-map winners.
+
 ## 2026-12-28: what an attack is charged for the front it leaves is about right (checked, no code changed)
 
 - Behind, the largest target of theirs is mostly a fight told as won and refused on its price: the line's own number says so for 537
