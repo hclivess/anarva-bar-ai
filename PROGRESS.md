@@ -7,6 +7,25 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: the Commander stood till dead, for it feared the walk to cover (to be played in v1a217)
+
+- **Seen first in a memory game lost with three times their army** (before, seed 1: 41,390 against 13,510): the Commander left a Shiva at 27:10, was
+  sent out 8 s later for an extractor worth 334 with 37,584 of its own at stake, and died at 27:45.
+- **In v1a211 and 213 to 216:** 16 Commanders lost, the first by 16:35 in four of the five games (10:34, 15:50, 8:14, 11:15). The last word of
+  `[ANV-SAFE]` was `stay` for 15 of them, `wins=false`; many turned between `leave` and `stay` each second. In 426 of the 583 such looks in the
+  last 30 s there was cover nearer in time than its death; in 347 every cover was priced deadlier than its health.
+- **The forecast closed** (those five and v1a210): 485 looks called the walk deadly; the Commander lost 97 of 2,797 health on average in as many
+  seconds, all of it 12 times. That is while it stood, for it didn't walk. Where it left it was told 634 and lost 24.
+- **Cause.** Every foe as fast as the Commander, nearly all of them, fired at it from the first step, from however far, and the chase
+  after the walk was counted in the test of the walk, though the comment beside it says it is not to be.
+- **Fix** (`chase_fire`): a foe fires from when it can reach us, the time the stand is judged by already; the walk and what follows are two numbers, and
+  only the walk is asked whether cover is reached alive. The rule itself (no running but to cover reached alive) is as it was.
+- **Replayed to 17:00** (v1a211, 214, 215, 216): a Commander standing in a fight it doesn't win 754 looks before, 385 now; turns 326 and 208; its fights 327
+  and 210; other builders' leaves 625 and 1,601. The last two are to be watched.
+- **In memory** (the four seeds to 36:00): none lost, against 1 of 4 without it; killed for lost 0.45 against 0.41. Four games prove little.
+- Tests `chase_fire_tests`, both ways; the function is new, so there was no old one for them to fail on. Not run on this version: `gate.py`, `perf_check`.
+- **Open:** why it was sent out for 334 beside a foe it had just left.
+
 ## 2026-12-28: the constructor fix stays for a real game, the tower fix is out again; gate.py run
 
 - **gate.py (5f428b8): 8 steps fail**: line (12 trips timed straight with no note), tape (recorded on test-32317, the games are of test-32368), calls, won (36

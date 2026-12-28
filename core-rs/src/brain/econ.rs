@@ -826,6 +826,33 @@ fn news_due(was: Option<u64>, key: u64, last: Option<(i32, u64)>, crew: u64, now
     last.is_none_or(|(at, c)| c != crew || (was != Some(key) && now - at >= crate::brain::army::REDECIDE_FRAMES))
 }
 
+/// The fire of a foe as fast as we are, of `h` damage a second and in reach of us in `comes` seconds: on a walk of `t_go`
+/// seconds, and in the `after` seconds that follow at its end. Until v1a217 each fired from the first step, from however far:
+/// of 485 looks at a Commander in six 4v4s that called the walk to cover deadly, 12 cost it its life in that time and
+/// the mean took 97 of 2,797 health. It stood instead: `stay` was the last word before 15 of 16 Commanders died
+fn chase_fire(h: f32, comes: f32, t_go: f32, after: f32) -> (f32, f32) {
+    let way = (t_go - comes).max(0.0);
+    (h * way, h * ((t_go + after - comes).max(0.0) - way))
+}
+
+#[cfg(test)]
+mod chase_fire_tests {
+    use super::chase_fire;
+
+    /// A foe 10 s off does nothing to a walk of 8 s, and little after it
+    #[test]
+    fn a_foe_far_off_does_not_shoot_the_walk() {
+        assert_eq!(chase_fire(100.0, 10.0, 8.0, 5.0), (0.0, 300.0));
+    }
+
+    /// The opposite: one that has us in reach fires all the way, and on at its end
+    #[test]
+    fn a_foe_in_reach_shoots_all_the_way() {
+        assert_eq!(chase_fire(100.0, 0.0, 8.0, 5.0), (800.0, 500.0));
+        assert_eq!(chase_fire(100.0, 0.0, 8.0, 0.0), (800.0, 0.0));
+    }
+}
+
 /// Whether a helper's choice still stands: whom it helps was decided at `weighed` (`Brain::weighed_on`; none: that choice
 /// is over - its plant's unit is done, the builder it helps went on to another site - and it is decided again at once).
 /// Owner, 2026-12-11: "you are allowed to redecide every 10 seconds max". 1,592 of the 1,660 picks made within 10 s of
@@ -9714,19 +9741,18 @@ impl Brain {
                     };
                     // a shooter heard stands where it fired from: it fires while the walk is in its reach, and on past the
                     // walk when the end is still in it
-                    let unseen: f32 = heard
+                    let unseen = heard
                         .iter()
                         .map(|&(s, r, h)| {
                             let inside = (0..=n as usize).filter(|&i| s.d2(&at(i)) <= r).count() as f32;
-                            h * inside / (n + 1.0) * t_go + if s.d2(p) <= r { h * t_die } else { 0.0 }
-                        })
-                        .sum();
-                    unseen + foes.iter()
+                            (h * inside / (n + 1.0) * t_go, if s.d2(p) <= r { h * t_die } else { 0.0 })
+                        });
+                    let seen = foes.iter()
                         .filter_map(|e| self.def(e.def).map(|ed| (e, ed)))
                         .map(|(e, ed)| {
                             let h = self.defs.dps(ed, d);
                             if ed.speed >= d.speed {
-                                h * (t_go + t_after)
+                                chase_fire(h, self.line_own(ed, e.pos, o.pos, self.world.reach(e.id, ed)), t_go, t_after)
                             } else {
                                 let inside = (0..=n as usize)
                                     .filter(|&i| {
@@ -9744,10 +9770,11 @@ impl Brain {
                                 // for the next, and the commander stood at its start under a Sumo and three Thuds slower
                                 // than it, 3753 hp to 257 in 44 s (vs106 f=59400-60660, `home:shot`, dead at 33:42)
                                 let after = if !cover && e.pos.d2(p) <= ed.range_ground { h * t_die } else { 0.0 };
-                                h * inside / (n + 1.0) * t_go + after
+                                (h * inside / (n + 1.0) * t_go, after)
                             }
-                        })
-                        .sum::<f32>()
+                        });
+                    // (the fire on the walk, and what follows at its end)
+                    unseen.chain(seen).fold((0.0f32, 0.0f32), |a, x| (a.0 + x.0, a.1 + x.1))
                 };
                 let off_at = off();
                 // the commander's walk out risks the game on the way as its jobs' walks do: priced by the fire of the foes
@@ -9759,7 +9786,8 @@ impl Brain {
                     (self.at_stake(g, &eco, d), self.com_hold(), raider, ready)
                 });
                 let price = |p: &Vec3, cover: bool| {
-                    let fire = walk_fire(p, cover);
+                    let (way, after) = walk_fire(p, cover);
+                    let fire = way + after;
                     let v = match com {
                         Some((stake, hold, raider, ready)) => {
                             (fire / hp.max(f32::EPSILON)).min(1.0) * stake
@@ -9885,7 +9913,7 @@ impl Brain {
                         .map_or(0.0, |jd| d.build_speed / jd.build_time.max(f32::EPSILON) * jd.value(self.defs.e_per_m)),
                     _ => 0.0,
                 };
-                let fire = price(&to, !shot(&to)).1;
+                let fire = walk_fire(&to, !shot(&to)).0;
                 let t_go = self.walk_own(d, o.pos, to, 0.0);
                 // ... but only one that produces where it stands: one with no job there (a build, an assist, a reclaim)
                 // builds nothing standing either, and stood till dead for nothing; walked, the raider chases it off our
