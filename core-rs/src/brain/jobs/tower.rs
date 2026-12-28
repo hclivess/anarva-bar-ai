@@ -919,8 +919,16 @@ impl Brain {
             // commander had killed the Incisor at 3:50 - while no extractor went up 2:53-4:35. The 1v1 Armada players
             // build Sentries, up in seconds, in 70 of 86 games before 6:00 and no Dragon's Claw: runs/replays.db built)
             let foe = self.foe_reach(g, pos);
-            let exp = exposure(foe, tt + tb);
-            let early = razed_before(tt + tb - foe, t_kill);
+            // - as often as a raid comes in those seconds (`falls_while`): one at the site is there, one that could be there in
+            // time comes as often as such did this game, one we don't see at the rate we lose buildings. That one could be
+            // there was read as its being there, as for every other job until `stands_if_met`: of the 420 prices of a tower
+            // over something before 10:00 in v1a214 and v1a215 none was above nothing, the median told all it guards razed
+            // before it stood, while 9.6 of our extractors without a tower died for every 100 minutes stood
+            let secs = tt + tb;
+            let came = if foe <= 0.0 { 1.0 } else if foe < secs { self.threat_came(foe) } else { 0.0 };
+            let falls = |part: f32| falls_while(part, came, self.raids.stands(g.frame, 1.0 - part, secs));
+            let exp = falls(exposure(foe, secs));
+            let early = falls(razed_before(secs - foe, t_kill));
             let lost = d.value(ev) * (1.0 - held) * exp;
             let v = v - guards * early - lost;
             // and it guards from when a raid can first stand there: before, what it covers is not under threat, and
@@ -1235,9 +1243,37 @@ fn razed_before(open: f32, t_kill: f32) -> f32 {
     if open <= 0.0 { 0.0 } else { (open / t_kill.max(f32::EPSILON)).min(1.0) }
 }
 
+/// What falls of a site while we build there, when a raid that stands there takes `part` of it: it comes with chance `came`,
+/// and where it does not the site stands as often as raids not seen leave it (`else_stands`, `Raids::stands`)
+fn falls_while(part: f32, came: f32, else_stands: f32) -> f32 {
+    1.0 - crate::brain::econ::stands_if_met(1.0 - part, came, else_stands)
+}
+
 #[cfg(test)]
 mod group_tests {
-    use super::{razed_before, stopped, tower_group};
+    use super::{falls_while, razed_before, stopped, tower_group};
+    use crate::brain::est::hold::Raids;
+
+    // v1a214 and v1a215 to 10:00: a raider 1 s off could raze an extractor long before a tower of 40 s stands. Few such came,
+    // and our extractors fell 9.6 times in 100 minutes: most of what it guards is still there when it stands
+    #[test]
+    fn a_raid_that_could_come_is_not_one_that_is_there() {
+        let mut r = Raids::default();
+        for u in 0..10 {
+            r.ordered(100, 7, Some(0.0));
+            r.stood_up(u, 100, 7, 0);
+        }
+        // one of ten lost in ten minutes: one for every 100 minutes stood
+        r.gone(0, 18_000, true);
+        r.side = r.sums().to_vec();
+        let part = razed_before(40.0 - 1.0, 5.0);
+        assert_eq!(part, 1.0);
+        let falls = |came: f32| falls_while(part, came, r.stands(18_000, 1.0 - part, 40.0));
+        assert!(falls(0.1) < 0.15, "{}", falls(0.1));
+        // the opposites: one that stands at the site takes it all, and where none can be there in time nothing falls
+        assert_eq!(falls(1.0), 1.0);
+        assert_eq!(falls_while(0.0, 0.0, r.stands(18_000, 1.0, 40.0)), 0.0);
+    }
     use crate::brain::army::share;
 
     /// What `n` towers of strength 325 each save of `worth` against a raid of 5,690, less 300 each (v1a192 at 10:00-15:00:

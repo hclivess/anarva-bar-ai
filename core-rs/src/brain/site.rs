@@ -1139,9 +1139,19 @@ pub fn in_door(stand: &[(&Def, Vec3, i32)], l: &Rect2) -> usize {
 /// them takes: `build::Sites::door_slope`), then the squares in the way before it, then the walk to their base. A step comes
 /// before all else: past a building in the way units still squeeze or it is taken down, a step stays as long as the plant.
 /// v1a200 T1's Vehicle Plant at (7600,2720) faced north onto a step of 0.161, which its cars and tanks (0.109) never took;
-/// facing south it was 0.075 and west 0.016. A place steep on all four sides is still taken, so a side never goes without
-fn door_key(step: Option<f32>, max: f32, blocked: usize, path: f32) -> (bool, usize, f32) {
-    (step.is_some_and(|s| s > max), blocked, path)
+/// facing south it was 0.075 and west 0.016. A place steep on all four sides is still taken, so a side never goes without.
+/// `metal`: a metal spot lies in the doorway (`metal_in_door`), which stays as long as the plant too: an extractor stands on
+/// its metal or nowhere, and is never taken down
+fn door_key(step: Option<f32>, max: f32, metal: bool, blocked: usize, path: f32) -> (bool, usize, f32) {
+    (metal || step.is_some_and(|s| s > max), blocked, path)
+}
+
+/// Whether an extractor on one of `spots` (`Brain::spot_grounds`), standing or still to come, is in the way of a door that
+/// opens on lane `l`. Only what stood was counted, and the first lab goes up before the first extractors: v1a215 T3's Bot
+/// Lab at (1888,3200) was faced east at 0:00, the extractor on (1984,3200) went up in its door at 0:41, and all 26 bots it
+/// made, 12 of them constructors, stood in its yard until that extractor fell at 37:07
+fn metal_in_door(spots: &[Rect2], l: &Rect2) -> bool {
+    spots.iter().any(|s| s.overlaps(l))
 }
 
 impl Brain {
@@ -2306,14 +2316,14 @@ impl Brain {
         // commander's nearest and most valued extractor, so the commander walked to one 1,000 elmos off and the plant went
         // up at 2:04 (sim gateR; the same-map winner's plant stands at (1344,2672) beside its extractor at (1328,2752),
         // 2026-11-23_20-29-12-133, 1:17). The ground is the largest extractor's footprint about the spot, the upgrade's too
-        let spot_ground: Vec<Rect2> = self.spot_grounds(g);
+        let metal = self.spot_grounds(g);
         // and a facing whose body stands in the door lane of a lab of ours (`lanes`), as any other building is kept off
         // them (`site_ground`): the engine's nearest place knows no lanes, and the Bot Lab went up at (1056,2448) in the
         // door of the Vehicle Plant at (944,2448), facing east, which made nothing from 7:43 to 22:56, when a
         // Construction Turret reclaimed the Bot Lab (v1a69 f=13516 `search armvp ... (1056,2448) face=1`; the fifth game
         // with a lab shut so). Kept off, the lab is searched as any building is (`site`, below), whose ground holds the
         // lanes
-        let spot_ground: Vec<Rect2> = spot_ground.into_iter().chain(self.lanes(g)).collect();
+        let spot_ground: Vec<Rect2> = metal.iter().copied().chain(self.lanes(g)).collect();
         // ground where a frame of ours died to a killer still there is no site (`killed_site`): kept there, the job on it
         // was dropped and the decided lab had none. Left out before the wider search below, which goes on past that
         // ground: tested after it, the lab whose nearest place was held had no site while the rest of the base was free
@@ -2377,7 +2387,7 @@ impl Brain {
                 },
                 step.unwrap_or(0.0)
             ));
-            let key = door_key(step, max, blocked, path);
+            let key = door_key(step, max, metal_in_door(&metal, &l), blocked, path);
             if best.as_ref().is_none_or(|b| key < b.0) {
                 best = Some((key, p, facing));
             }
@@ -2610,13 +2620,30 @@ mod door_tests {
     #[test]
     fn a_door_onto_a_step_comes_after_every_door_they_can_take() {
         // v1a200's plant: north 0.161 with the shorter walk, south 0.075; its cars take 0.109, a Bot Lab's bots 0.412
-        let north = |max| door_key(Some(0.161), max, 0, 3000.0);
-        let south = |max| door_key(Some(0.075), max, 2, 5000.0);
+        let north = |max| door_key(Some(0.161), max, false, 0, 3000.0);
+        let south = |max| door_key(Some(0.075), max, false, 2, 5000.0);
         assert!(south(0.109) < north(0.109));
         // bots climb it: the clearer, shorter way stands
         assert!(north(0.412) < south(0.412));
         // no step known (the ground isn't levelled): judged as before
-        assert!(door_key(None, 0.109, 0, 1.0) < door_key(None, 0.109, 1, 0.0));
+        assert!(door_key(None, 0.109, false, 0, 1.0) < door_key(None, 0.109, false, 1, 0.0));
+    }
+
+    /// v1a215 T3's Bot Lab at (1888,3200): east, towards their base, opens onto the metal spot at (1984,3200), so any other
+    /// side comes first, also with more in the way and a longer walk. The opposites: a spot beside the doorway changes
+    /// nothing, and with metal before every door one is still taken
+    #[test]
+    fn a_door_onto_metal_comes_after_every_door_that_is_free() {
+        let lab = Def { id: LAB, factory: true, xsize: 12, zsize: 12, ..Default::default() };
+        let mex = Def { id: 6, xsize: 8, zsize: 8, ..Default::default() };
+        let at = Vec3::new(1888.0, 0.0, 3200.0);
+        let key = |face: i32, x: f32, z: f32, blocked: usize, path: f32| {
+            let spots = [body(&mex, Vec3::new(x, 0.0, z), 0)];
+            door_key(None, 0.4, metal_in_door(&spots, &lane(&lab, at, face)), blocked, path)
+        };
+        assert!(key(0, 1984.0, 3200.0, 1, 7000.0) < key(1, 1984.0, 3200.0, 0, 6500.0));
+        assert!(key(1, 1984.0, 3296.0, 0, 6500.0) < key(0, 1984.0, 3296.0, 0, 7000.0));
+        assert!(key(1, 1984.0, 3200.0, 0, 6500.0) < key(1, 1984.0, 3200.0, 1, 6500.0));
     }
 
     /// A plant whose units all fly has no door to keep free; one with a unit that drives has

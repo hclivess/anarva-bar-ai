@@ -5076,11 +5076,12 @@ impl Brain {
             let me = site::block(g, d, o.pos, if d.factory { g.unit_facing(u) } else { 0 });
             // a building of ours in a lab's doorway, ours or an ally's, or a lab of ours whose own doorway is built on, is
             // told for the gate `door`: every way a building is placed has to keep doors free, and this sees what stands
-            // (the owner's Angel Crossing game, 2026-12-24: "AGAIN YOUR T2 LAB IS BLOCKED"). An extractor is let be: it
-            // stands on its metal or nowhere. Nor does a plant whose units all fly count (`has_door`)
+            // (the owner's Angel Crossing game, 2026-12-24: "AGAIN YOUR T2 LAB IS BLOCKED"). An extractor counts too: it
+            // stands on its metal or nowhere, so the lab is what was put wrong (`metal_in_door`). Let be, v1a215's lab shut
+            // for 36 minutes was told by no gate. A plant whose units all fly doesn't count (`has_door`)
             let up = site::standing(&self.world, |k| self.def(k), |x| g.unit_facing(x));
             let doors: Vec<_> = up.iter().filter(|l| site::has_door(l.0, |k| self.def(k))).copied().collect();
-            let shut = if d.is_mex() { 0 } else { site::door_lanes(&doors).iter().filter(|l| l.overlaps(&me.rect)).count() };
+            let shut = site::door_lanes(&doors).iter().filter(|l| l.overlaps(&me.rect)).count();
             let own = if site::has_door(d, |k| self.def(k)) { site::in_door(&up, &site::lane(d, o.pos, g.unit_facing(u))) } else { 0 };
             if shut + own > 0 {
                 let what = if own > 0 { "is a lab with its door built on" } else { "stands in a lab's door" };
