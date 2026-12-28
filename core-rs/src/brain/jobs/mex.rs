@@ -479,7 +479,7 @@ mod led_tests {
 /// for each spot ahead and none behind that one, so the list at most doubles and never follows a line across the map.
 /// Only an `open` spot lies behind another: building over an extractor of ours is another job, with its own danger and
 /// worth. Told apart by the spot's metal alone, one bare spot among foes, barely worth taking, hid every upgrade past it:
-/// in v1a200 no paying upgrade was offered in 130 of 389 picks with extractors to raise, a paying bare spot in 127 of them
+/// in v1a200 no paying upgrade was offered in 133 of 389 picks with extractors to raise, a paying bare spot in 130 of them
 fn in_line(worth: &mut [Ahead], pos: &Vec3, away: f32, metal: f32, opening: bool, open: bool) -> Line {
     if !open {
         return Line::Free;
@@ -532,7 +532,7 @@ mod line_tests {
         assert_eq!(in_line(&mut first(), &at(1500.0, 784.0), 380.0, 2.3, true, true), Line::Free);
     }
 
-    /// v1a200: in 127 picks a bare spot worth taking was offered and no paying upgrade, though extractors of our side stood.
+    /// v1a200: in 130 picks a bare spot worth taking was offered and no paying upgrade, though extractors of our side stood.
     /// An upgrade past such a spot is weighed; the opposite, another bare spot there, still waits its turn
     #[test]
     fn a_bare_spot_hides_no_upgrade() {

@@ -17,7 +17,7 @@ already said so (median converted worth 562 against 3,345), but in 69 of 87 bare
 **The cause.** Spots are weighed from the nearest, and one "behind" a nearer spot worth taking is left for later when its metal
 is no richer (`in_line`, jobs/mex.rs). An upgrade was judged by the same rule, though it is another job with its own danger and
 worth: one bare spot among foes, barely worth taking, hid every upgrade past it. v1a200's four teams replayed to 20:00: of 389
-picks with extractors to raise, 130 offered no paying upgrade, and 127 of those offered a paying bare spot.
+picks with extractors to raise, 133 offered no paying upgrade, and 130 of those offered a paying bare spot.
 
 **The fix.** Only an open spot can lie behind another. Replayed again: a paying upgrade is offered in 259 of 272 picks in v1a200
 (the replays drift apart, so the picks are not the same ones) and in 35 of 41 of v1a194's team 3. `[ANV-UPS]` now says for each
