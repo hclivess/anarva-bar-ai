@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: a Solar is paid now for energy that is short only later (cause found; one try left out)
+
+- **Shown:** a producer is worth the energy missing over the rest of the horizon, whenever that begins. v1a216 T2 at 3:31, 1,368 of
+  1,400 energy in store, three extractors: `short=126.7`, a Solar v=5,130 ordered, another at 4:31. Over our four from 2:30 to
+  8:00 (204 looks) energy never stood under 150.
+- **Forecast against truth, v1a216 2:30-8:00:** metal 30, 60 and 120 s on: told 92, 147, 403, stood 86, 79, 124. Energy: told 1,423,
+  1,458, 1,363, stood 1,599, 1,618, 1,660. Past the builders' planned jobs it has them idle, so metal piles up and energy alone holds
+  the labs back.
+- **Tried:** past the plans' end, the energy missing is what all the metal then coming in would draw (`tail_gap`; patch in
+  `runs/kept/energy_tail/`, 624 tests pass). Solars ordered to 5:00 in the replay: v1a216 20 to 13, v1a215 17 to 31. **Left out.**
+- **Why it split:** in v1a215 the later need is real (told 15 to 24 metal a second in most looks, 11 to 26 earned at 8:00; T2 used 13.7
+  energy a metal from 5:00 to 8:00), but most of the shortages begin 80 to 270 s on, and a Solar stands in 9 to 60 s.
+- **Next:** what building a producer now brings over building it when the shortage begins: only the seconds short before it could
+  stand then, against what the metal does meanwhile.
+
 ## 2026-12-28: metal held back from builders on low priority was counted as there (fixed; not installed, not played)
 
 - **Shown, v1a216 3:00-8:00:** metal under 60 in 57% of the looks, the energy store over 90% full in 98% of those (v1a214 48% and
