@@ -543,7 +543,7 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
   <prior_note> meet= <why>`. `why`: intercept `[raider= seen= v= save= t= t_kill= w= come= keep= second=]`, defend
   `[front ...] [held ...]`. Until 2026-12-28 the body also had modes `attack` and `raid` (`att= n_att= gs_min=`,
   `best_att=`, `[ANV-ATT]`, `[ANV-ATTB]`, `[ANV-WHOLE]`): older games' logs hold them. Attacks are goals only now:
-  *One goal for a party*, above.
+  *Raiding party (`raid_party`, army.rs:1662)*, below.
 
 ## The micro: each member to a clear shot (`micro`, mod.rs:3596)
 
@@ -733,7 +733,12 @@ turns back when that chance of what the party is worth is no less than the chanc
 two bases fell).** `home_calls` asks, for each place of ours under attack, whether the party could win there, when it could be there,
 and what falls between that second and the second it would be back from its goal. More than the goal still has to take: the goal
 ends (`a base of ours needs them`), or is not begun. What falls before the party could come is lost either way and not counted
-(`home_first`). A goal can also be a factory or a Commander, whose worth holds the side or game its fall ends (`com_prize`).
+(`home_first`).
+Who is at hand already: guns that reach the group where they stand, and every fighter of ours or an ally's whose own order
+brings it there by then: by way of the place it is sent to (`bound_for`, `comes_by`; allies tell theirs, `Anv_allyAims`). Until
+then each fighter that *could* walk there counted: at v1a206 24:10 T1's 103 units, 2,500 from T3's falling base and bound for
+an extractor across the map, silenced the call; the base fell at 24:53. Why nobody is called is logged (`stay`).
+A goal can also be a factory or a Commander, whose worth holds the side or game its fall ends (`com_prize`).
 **What a goal is worth (2026-12-28).** Its gain is the buildings razed and the armed units and towers of theirs that come to
 hold the field (`felled_worth`, by the share of each that can be there), against what the party loses (`loss`) and would have
 earned meanwhile (`held`); a field the party loses at is refused whatever it holds (`goal_pays`). What it took is booked the

@@ -210,7 +210,7 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `loner` | one of our teams built its own advanced lab after an ally had begun one, and never asked an ally for a constructor |
 | `bombed` | two or more bomber runs together lost more metal than they took |
 | `unclosed` | a fight was never compared with its forecast |
-| `marched` | a main-army attack expected to pay off lost more than it destroyed |
+| `marched` | a goal of the army's, told to pay off, lost more than it destroyed |
 | `comp` | a part of the army is far smaller than any human winner's |
 | `trade` | we lose more metal for each kill than human winners do |
 | `kind` | one of our unit types trades worse than any winner's |

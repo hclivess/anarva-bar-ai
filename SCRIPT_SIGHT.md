@@ -35,6 +35,7 @@ AngelScript brain. A blind spot is fixed when first met, not worked around.
 | amphibious, jump range | `def.IsAmphibious()`, `def.GetJumpRange()` | 2026-11-26 | who can cross water and cliffs |
 | footprint | `def.GetMoveXSize()` | 2026-11-26 | squad spacing (splash) |
 | deepest water a mover enters | `UnitDef_MoveData_getDepth` (`Def::max_depth`) | 2026-12-03 | the ground model's walks for the start (a Tidal stand reached by wading, rs277) |
+| where allies' fighters are ordered | each allied AI's fighters with their place and the place they are sent to (`Anv_allyAims`; a human ally's orders stay unknown) | 2026-12-28 | who is coming to a base under attack (v1a206 24:10: an army bound elsewhere counted as help) |
 | where allies started | the starts allies loaded before us sent, kept in the process (`Anv_allyStarts`, as a player sees allies' markers) | 2026-12-03 | the start choice in team games (rs277: four AIs sent the same point) |
 | builder abilities | `def.IsAbleToRepair/Reclaim/Resurrect()` | 2026-11-26 | rez bots and builders, without name lists |
 | how fast a unit raises the dead | `UnitDef_getResurrectSpeed` (`Def::rez_speed`) | 2026-12-07 | a Graverobber in reach priced by the value it raises a second at the wrecks around it (`micro`, `[ANV-AIM] threat=`; vs108: 44 of ours raised) |

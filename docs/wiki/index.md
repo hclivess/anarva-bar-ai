@@ -138,7 +138,7 @@ engine init (engine.rs:25)
 | UNIT_IDLE | `on_idle` (mod.rs:3005) | the unit's job is reset, so it picks again `[ANV-ORDER] idle after`; a builder on a rescue stays on it | [orders.md](orders.md) |
 | UNIT_DAMAGED | `on_damaged` (mod.rs:3447) | the hit is recorded (for safety) and measured as a shot (`landed_hit`, `[ANV-LAND]`); an unseen shooter is heard and placed `[ANV-HEARD]`; a blip is read by the weapon that hit; a shooter whose range grows with experience has it asked again `[ANV-REACH]` | [sight.md](sight.md) |
 | ENEMY_DAMAGED | `on_enemy_damaged` (mod.rs:3442) | our hit measured as a shot `[ANV-LAND]`; our shooter's range asked again if it grows `[ANV-REACH]` | [army.md](army.md) |
-| UNIT_DESTROYED | `on_destroyed` (mod.rs:3056) | our losses, builder lives; its wreck watched for the wreck share `[ANV-WRECK]`; a building forgets the ground | [builders.md](builders.md) |
+| UNIT_DESTROYED | `on_destroyed` (mod.rs:3056) | our losses, builder lives; a building forgets the ground | [builders.md](builders.md) |
 | ENEMY_DESTROYED | `on_enemy_destroyed` (mod.rs:4323) | removes it from memory, counts killed metal | [sight.md](sight.md) |
 | WEAPON_FIRED | none (sent for manual-fire weapons only; a unit's fire is read from its reload in `micro`) | nothing | |
 
@@ -146,7 +146,6 @@ engine init (engine.rs:25)
 
 ```
 on_frame
-  slow frames: the wrecks of our dead read for their metal share   [ANV-WRECK]
   first frame: read the start store                                [ANV-INIT] startMetal=
   ORDER WATCH (every frame)                     -> orders.md
     held? arrived late? taken back? resent once? lost? -> refused list

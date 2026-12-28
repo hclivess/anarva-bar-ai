@@ -6319,6 +6319,11 @@ impl Play {
                 };
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
             }
+            // where our allied AIs' fighters are ordered
+            "shared" if key.starts_with("Anv_allyAims ") => {
+                let v = crate::brain::team::aims_told(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame);
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
+            }
             // our allied AIs' labs, and what they ask of ours
             "shared" if key.starts_with("Anv_allyLabs ") || key.starts_with("Anv_allyOrders ") => {
                 let read = if key.starts_with("Anv_allyLabs ") { crate::brain::team::labs } else { crate::brain::team::orders };

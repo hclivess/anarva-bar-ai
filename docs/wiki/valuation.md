@@ -16,7 +16,6 @@ flowchart TD
     EN --> SQ
     ECO --> JV["Job and unit values in metal over H"]
     SQ --> JV
-    WR["wreck_share"] --> JV
     JV --> PICK["Builder pick"]
     JV --> FAC["Lab pick"]
     JV --> ARMY["Army mode"]
@@ -157,14 +156,7 @@ Tumbleweed) fires once a life (rs233). The Tumbleweed has no `kamikaze` tag: its
 (`customParams.bogus`, armvader.lua), so a unit armed only with stand-ins is read as one (self49 f=45007: per reload, 13
 of them read 40,524 against 6,697). Its blast is spread over the time it lives through its approach to our guns.
 
-## Wrecks (`wreck_share`, mod.rs:1680)
+## Wrecks
 
-The metal a wreck holds as a share of its unit's cost. It is measured from the first wreck seen of each kind and kept
-at the largest seen (`[ANV-WRECK]`). In an attack's value (army.rs:4261-4270), the fight's dead on both sides leave
-`wreck_share x (loss + killed)` metal on the field. Whoever holds it reclaims it: we hold it for the share of H our
-survivors outlast their new units (`t_hold / H`). So a won fight we walk away from feeds them (rs208: 7052 metal of
-wrecks on their side, 3692 of it ours).
-
-**Gone since 2026-12-28.** Only the army body's own strike counted those wrecks, by the chance that we hold the ground
-after it. Deep in their land nobody of ours comes to collect them: v1a94 sent strikes at an own gain of -450 and -715.
-The strike is deleted; a goal counts no wrecks.
+No decision of the army counts the wrecks a fight leaves. `wreck_share` did, for the body's own strike, until 2026-12-28; both
+are deleted: deep in their land nobody of ours comes to collect them (v1a94 sent strikes at an own gain of -450 and -715).

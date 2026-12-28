@@ -44,6 +44,8 @@ thread_local! {
     static FREE: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// the allied fighters each team's hunts call, as last told: (ally, team, frame, rows of `CALL_ROW`)
     static CALLS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// where each team's fighters are ordered, as last told: (ally, team, frame, rows of `AIM_ROW`)
+    static AIMS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// each team's looks, scout under way and scouts lost, as last told: (ally, team, frame, rows of `SCOUT_ROW`)
     static SCOUTS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The labs of each of our AIs, as last told
@@ -526,6 +528,9 @@ const FREE_ROW: usize = 5;
 /// A fighter called: unit, raider, the meeting's x and z, and the frame the raider leaves it, -1 when it is run down
 const CALL_ROW: usize = 5;
 
+/// A fighter and its order: kind, its x and z, and the x and z it is sent to (`Brain::bound_for`)
+const AIM_ROW: usize = 5;
+
 /// What a team tells of its scouting: which of the three below, x, z, the sight, and the frame it happened
 const SCOUT_ROW: usize = 5;
 /// a look made
@@ -595,6 +600,21 @@ pub fn free_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
 /// See `free_told`
 pub fn calls_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
     CALLS.with(|r| told_rows(r, ally, team, frame))
+}
+
+/// Where the fighters of `team`'s allies are ordered (`Anv_allyAims`)
+pub fn aims_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+    AIMS.with(|r| told_rows(r, ally, team, frame))
+}
+
+/// Our allies' fighters, where each stands and where it is ordered (kind, place, aim): who is coming to a base of ours is
+/// read from it (`Brain::home_calls`)
+pub fn aims_of_allies(g: &Game) -> Vec<(i32, Vec3, Vec3)> {
+    let _reader = crate::cause::Reader::new();
+    let (ally, team, frame) = (g.ally, g.team, g.frame);
+    let told = crate::tape::shared(g.id, &format!("Anv_allyAims {ally}"), || aims_told(ally, team, frame));
+    let at = |x: f64, z: f64| Vec3 { x: x as f32, y: 0.0, z: z as f32 };
+    told.as_chunks::<AIM_ROW>().0.iter().map(|r| (r[0] as i32, at(r[1], r[2]), at(r[3], r[4]))).collect()
 }
 
 /// What a fighter told to our allies is bound to, the last value of its row: nothing, a post of its own team, or (from 0)
@@ -1516,6 +1536,10 @@ impl Brain {
         });
         FREE.with(|r| tell_rows(r, ally, team, frame, free.collect()));
         CALLS.with(|r| tell_rows(r, ally, team, frame, a.calls()));
+        // and where each of our fighters is ordered, so an ally knows who is coming to a base (`home_calls`)
+        let aims = a.members.iter().filter_map(|u| self.world.own.get(u).zip(self.bound_for(*u)));
+        let aims = aims.flat_map(|(o, to)| [o.def as f64, o.pos.x as f64, o.pos.z as f64, to.x as f64, to.z as f64]);
+        AIMS.with(|r| tell_rows(r, ally, team, frame, aims.collect()));
     }
 
     /// Tells our calls (`tell_calls`), and reads whom our allies call of ours.

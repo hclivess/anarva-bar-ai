@@ -1094,9 +1094,6 @@ pub struct Brain {
     pub their_income_total: f32,
     /// the metal we have earned over the game, counted as theirs is: what our share in fighters is taken of (`enemy_ctx`)
     pub our_income_total: f32,
-    /// A wreck's metal over its unit's cost, the most of the armed units that move (def facts, `Def::wreck_m`, read at
-    /// load; measured from wrecks seen at our deaths before: 0.59-0.60, gate03). 0 when the defs name no wrecks
-    pub wreck_share: f32,
     /// the most our extractors and commander have yielded at once
     pub our_peak_inc: f32,
     /// metal income now (/s)
@@ -1709,13 +1706,13 @@ mod walk_sent_tests {
 
 impl Brain {
     /// Says a line in the game's chat and logs it (`[ANV-CHAT]`, read by the live page). Chat says only the few decisions
-    /// a watcher would follow (the greeting, an attack, a raid, a bomber run; owner, 2026-12-21: "btw please add chit chat
+    /// a watcher would follow (the greeting, a goal of the army, a bomber run; owner, 2026-12-21: "btw please add chit chat
     /// please"), a raid we can't answer, a big kill or trade and the end of the game. Each line begins with our name: the
     /// engine sends it in the name of the player hosting us (`Setup::allies_hear`), who would seem to have said it. The words are in `remarks`, each event told once. A line of words, never an order: no
     /// unit's queue is touched and the order count (`[ANV-RATE]`) does not see it.
     ///
     /// Who hears it: what is over (an attack closed, a big kill, "gg") and the greeting go to all; what is about to happen
-    /// (an attack, a raid, a bomber run) and where we need help tell our plan, so only to human allies (owner,
+    /// (a goal of the army, a bomber run) and where we need help tell our plan, so only to human allies (owner,
     /// 2026-12-23: remarks in all chat, plans to allies), and to nobody when ally chat would not reach them or would reach the enemy (`Setup::allies_hear`). The log keeps
     /// every line, with who heard it
     pub fn chat(&self, g: &Game, f: i32, to: Hear, msg: &str) {
@@ -1753,13 +1750,6 @@ impl Brain {
         let defs = Defs::load(g);
         // where a building can stand is worked out from here on, never asked
         g.sites_load(&defs);
-        let wreck_share = defs
-            .all
-            .iter()
-            .filter(|d| d.mobile && d.is_armed() && !d.builder && d.cost_m > 0.0)
-            .map(|d| d.wreck_m / d.cost_m)
-            .fold(0.0, f32::max);
-        g.log(&format!("[ANV-WRECK] share={wreck_share:.2} (the most of the armed movers' wrecks, def facts)"));
         // the facts of every armed mobile unit, once: a fight's outcome is read against them afterwards (rs091: 4 Levelers
         // killed 27 of ours and lost none, and nothing in the log said what a Leveler is); the towers too (rs177: 700
         // metal of `armdl` at the corner extractor against Grunts, and nothing in the log said what it hits); and every
@@ -2281,7 +2271,6 @@ impl Brain {
             claims_told: 0,
             their_income_total: 0.0,
             our_income_total: 0.0,
-            wreck_share,
             our_peak_inc: 0.0,
             m_inc: 0.0,
             start_m: -1.0,

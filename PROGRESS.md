@@ -7,6 +7,22 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: only fighters ordered to a base count as its help
+
+- **Fault (v1a206 24:10-24:53):** T3's base fell, 22,756 metal lost for 1,760, to attackers of 2,726-4,486, while a goal held
+  24 units taken from it. `home_calls` never called them: T1's 103 units (18,863 metal) could have walked there, but were bound
+  for a 50-metal extractor across the map.
+- **Now:** a fighter is at hand when its guns reach the group, or when it gets there in time by way of the place its order
+  sends it (`bound_for`, `comes_by`). Allied AIs tell each other those places (`Anv_allyAims`). A call not made is logged with
+  its reason (`[ANV-RAIDP] stay`), which closes a sight gap of v1a206.
+- **Test:** `an_army_bound_elsewhere_is_not_coming` fails with the old counting; `an_army_ordered_to_the_base_is_coming` holds
+  the opposite case. 175 related tests pass.
+- **Replay of v1a206 to 26:00, before/after:** T1 1/14 calls home of 6/17 goals sent, T3 3/7 of 7/11. The tape holds no
+  allies' orders, so an ally on its way counts for nothing there and the calls are too many. **Watch in the next game:** goals
+  ended by calls against small far groups (T1 f=31507: 16 units, 154 s of walk, 2 foes).
+- Not checked: the full test set, gate.py, perf_check.
+- `wreck_share` and `[ANV-WRECK]` are deleted: nothing read them since the strike went.
+
 ## 2026-12-28: the army body's own strike and raid are deleted; an attack is a goal, or it isn't made
 
 Owner, 2026-12-27: "you completely miss the concept of taking action all your behavior is probabilistic just like barb".
