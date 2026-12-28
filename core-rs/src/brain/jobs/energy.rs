@@ -15,6 +15,13 @@ impl Brain {
         if er > 0.0 && d.weapons.is_empty() && !d.factory {
             // on land round our start; a tidal generator where it can stand, the nearest such water to the builder
             // (a frame of ours priced where it stands needs no free stand: `site` answers with its ground)
+            // energy past what is spent is metal only where a converter takes it, and those to come take first what is thrown
+            // away already (`over`, as `job_conv` reads it). Priced at the converters' rate whatever overflowed, a Fusion
+            // Reactor was worth 2,455-4,728 with every store full: 70 of them, 234,500 metal, 40:00-55:00 of v1a210, beside
+            // 67,500 for Titans, some 6 million energy thrown away by then (owner: "1200 metal per second and you cant even
+            // manage to spam titans")
+            let over = crate::brain::econ::mean(&eco.e_thrown, 0.0, eco.run_now);
+            let floor = spare_price(er, over, eco.e_floor);
             let framed = self.frame_up.get().is_some_and(|f| f.0 == opt);
             let water = self.tide_sites.iter().find(|t| t.0 == opt && !framed).map(|t| &t.1);
             let (at, radius) = match water {
@@ -53,7 +60,7 @@ impl Brain {
                     let tb = self.build_secs(eco, b.build_speed + self.spare_bp(bid, self.home, d), d);
                     let ratio = if eco.dem_e > 0.0 { eco.dem_m / eco.dem_e } else { 0.0 };
                     let need = |cost: f32, price: f32| if er * price > 0.0 { cost / (er * price) } else { f32::INFINITY };
-                    let left = need(eco.cost(d), eco.p_e.max(eco.e_floor)).min(need(d.value(ev), ratio.max(eco.e_floor)));
+                    let left = need(eco.cost(d), eco.p_e.max(floor)).min(need(d.value(ev), ratio.max(floor)));
                     let walk = h - tb - left;
                     if !(walk >= 0.0) {
                         // no time left to walk: even built here it would not pay its cost within the horizon, so no
@@ -123,14 +130,14 @@ impl Brain {
             // the energy that fills the gap at the price of a second energy binds (`Eco::p_e_bind`): `short` holds its
             // share of the time already (sim shot5 f=32601: a Solar `v=-216` at `pE=0.017`, `short=79.8`, the stall at 18:28)
             // (the frame's risk where it stands and the commander's are priced below, for every job alike)
-            let v = (useful * eco.p_e_bind + (er - useful) * eco.e_floor) * left - eco.cost(d);
+            let v = (useful * eco.p_e_bind + (er - useful) * floor) * left - eco.cost(d);
             // at face: the metal it lets be spent, one for one
             let ratio = if eco.dem_e > 0.0 {
                 eco.dem_m / eco.dem_e
             } else {
                 0.0
             };
-            let face = (useful * ratio.max(eco.e_floor) + (er - useful) * eco.e_floor) * left
+            let face = (useful * ratio.max(floor) + (er - useful) * floor) * left
                 - d.value(ev);
             out.push(Pick {
                 def: opt,
@@ -139,7 +146,7 @@ impl Brain {
                 face,
                 busy: tt + tb,
                 what: "energy",
-                note: format!("[er={er:.1} short={short:.1} spend_e={spend_e:.1} pE={:.3} bind={:.3} floor={:.3} left={left:.0} tt={tt:.0} tb={tb:.0} cost={:.0}]", eco.p_e, eco.p_e_bind, eco.e_floor, eco.cost(d)),
+                note: format!("[er={er:.1} short={short:.1} spend_e={spend_e:.1} pE={:.3} bind={:.3} floor={floor:.3} over={over:.0} left={left:.0} tt={tt:.0} tb={tb:.0} cost={:.0}]", eco.p_e, eco.p_e_bind, eco.cost(d)),
                 from: 0.0,
                 pair: None, risk: 0.0, fight: None,
             });
@@ -147,5 +154,25 @@ impl Brain {
             return Then::NextOption;
         }
         Then::NextKind
+    }
+}
+
+/// What each energy a second of a producer of `er` is worth past what is spent, where `over` a second is thrown away already
+/// and converted energy is worth `floor`: the converters to come take the overflow first, so only what it makes beyond that
+fn spare_price(er: f32, over: f32, floor: f32) -> f32 {
+    floor * ((er - over.max(0.0)).max(0.0) / er.max(f32::EPSILON))
+}
+
+#[cfg(test)]
+mod spare_tests {
+    use super::spare_price;
+
+    /// A Fusion Reactor among 1,627 energy a second thrown away makes nothing (v1a210 T3 at 43:00). With nothing thrown away
+    /// it is still worth what converters make of it, and what overflows a little takes a little off
+    #[test]
+    fn energy_beside_an_overflow_is_worth_nothing() {
+        assert_eq!(spare_price(750.0, 1627.0, 0.017), 0.0);
+        assert_eq!(spare_price(750.0, 0.0, 0.017), 0.017);
+        assert!((spare_price(20.0, 2.0, 0.017) - 0.0153).abs() < 1e-6);
     }
 }

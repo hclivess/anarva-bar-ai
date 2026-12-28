@@ -7,6 +7,24 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: a reactor is worth nothing beside an overflow
+
+Owner, during v1a210: "1200 metal per second and you cant even manage to spam titans" / "titan is not an answer to behemoths it is
+what you should be building to be offensive" / "or you should build a hundread bombers and end it" / "one other game ending tactic
+is nuking" / "stop the running game, apply fixes and go again".
+
+- **v1a210 40:00-55:00:** 70 Fusion Reactors, 234,500 metal, against 5 Titans, 67,500, with the energy stores full; about 6 million
+  energy thrown away by 55:00.
+- **Cause:** energy past what is spent was priced at the converters' rate whether or not a converter was there to take it: a reactor
+  read worth 2,455-4,728. `job_conv` knew what was thrown away (`over`), `job_energy` didn't.
+- **Now** the converters to come take the overflow first, and a producer is credited only with what it makes beyond it
+  (`spare_price`). Test `energy_beside_an_overflow_is_worth_nothing` fails with the old price; nothing thrown away, the price is
+  as it was.
+- **Not checked:** a real game, `gate.py`, `perf_check`, the full Rust tests (the 42 of `jobs` pass).
+- **Open, next:** the labs choose against what they field, not for what our attack needs. The attack has to choose how the game is
+  ended (Titans, a mass of tanks, bombers, a nuclear missile) and order what it takes.
+- v1a210 was stopped at the owner's word, undecided.
+
 ## 2026-12-28: several goals at once, and the base's walls asked near by only
 
 Owner, during v1a210: "churn is unacceptable tho, 0.2x speed is bad" / "take what helped you dominate this game and extrapolate it"
