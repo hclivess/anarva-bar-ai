@@ -921,9 +921,9 @@ impl Brain {
             let foe = self.foe_reach(g, pos);
             // - as often as a raid comes in those seconds (`falls_while`): one at the site is there, one that could be there in
             // time comes as often as such did this game, one we don't see at the rate we lose buildings. That one could be
-            // there was read as its being there, as for every other job until `stands_if_met`: of the 420 prices of a tower
-            // over something before 10:00 in v1a214 and v1a215 none was above nothing, the median told all it guards razed
-            // before it stood, while 9.6 of our extractors without a tower died for every 100 minutes stood
+            // there was read as its being there, as for every other job until `stands_if_met`: the towers over something
+            // refused before 10:00 in v1a214 and v1a215 were told, in the median, that all they guard is razed before they stand,
+            // while 9.6 of our extractors without a tower died for every 100 minutes stood
             let secs = tt + tb;
             let came = if foe <= 0.0 { 1.0 } else if foe < secs { self.threat_came(foe) } else { 0.0 };
             let falls = |part: f32| falls_while(part, came, self.raids.stands(g.frame, 1.0 - part, secs));

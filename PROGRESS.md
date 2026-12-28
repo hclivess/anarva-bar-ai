@@ -7,6 +7,28 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: a lab's door opened onto a metal spot, and our own extractor shut it (fixed); a tower's risk while it is built
+
+- **Shown, v1a215 (found by the spectator):** T3's Bot Lab at (1888,3200) was faced east at 0:00, onto the free metal spot at
+  (1984,3200). The extractor went up there at 0:41. All 26 bots the lab made, 12 of them constructors, stood in its yard until
+  that extractor fell at 37:07. T3 made 13,479 metal by 20:00, the others 21,981 to 35,959. T0's Vehicle Plant had an
+  extractor in its door too, 0:00 to 34:00; whether its units got out was not checked.
+- **Cause:** the lab's side was chosen by what stood in each doorway, and the first lab goes up before the first extractors. The
+  check `[ANV-DOOR]` let extractors be, so no gate and no page flag told it.
+- **Fix:** a side whose doorway holds a metal spot comes after every side without one (`metal_in_door`, `door_key`); one is still
+  taken where all four have metal. The gate `door` now counts extractors too.
+- **Replayed (v1a215 to 10:00):** T3's lab faces north, T0's plant east. Test
+  `a_door_onto_metal_comes_after_every_door_that_is_free`, seen failing without the fix.
+- **Earlier games** (28 with their record, v1a188-215): two more shut or partly shut doors, v1a215 T0 and v1a213 T2 (a corner of
+  the lane). So this explains v1a215, not the losses before it.
+- **Tower (`falls_while`):** what falls while a tower is built counts as often as a raid comes, not as if one that could come were
+  there. Replayed on the same game, a ground tower came first 17 times before 10:00 against 12 (T1 10 for 3, T2 6 for 4, T0 1
+  for 3, T3 0 for 2): a small and uneven effect, on a tape that can't follow the changed game. Ground towers begun by 10:00 in
+  the game: ours 15, theirs 28. Test `a_raid_that_could_come_is_not_one_that_is_there`, seen failing.
+- **Disproved:** "every tower that would cover something was refused before 10:00" (told to the owner on 2026-12-28): that count
+  read only the log of refused jobs. Towers are often worth their cost and lose to extractors and energy.
+- All 621 tests pass; not run: `gate.py`, `perf_check`.
+
 ## 2026-12-28: our extractors stand without a tower and die of it (found; the next fix)
 
 - **Shown** (`tools/early_dead.py`, v1a210, 211, 213, 214, 215, to 10:00): 101 extractors of ours lost, 4 of theirs; 63
