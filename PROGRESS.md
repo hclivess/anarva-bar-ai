@@ -7,6 +7,16 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: v1a215, Legion x4 v Armada x4, Salt Reef, 7dc5625: lost at 39:03
+
+- Income 82 v 87 a second at 10:00, 96 v 158 at 15:00, 183 v 470 at 25:00. Army 6,990 v 12,806 at 10:00, 13,038 v 23,383 at
+  15:00. By 10:00 we had lost 6,196 metal and killed 1,138; by 38:00 261,906 and 91,170.
+- **The attack fix did not bring attacks that win** (`tools/attacks.py`): 130 parties, 110 of them under 10 units; the 17 of 10 to
+  29 took 0.02 of what they were sent for, the 3 of 30 and more 0.09. One game: no verdict on the version yet, but nothing here
+  speaks for it.
+- **The mix again:** new fighters 32-41% advanced from 15:00 to 25:00 and 20% at 30:00; theirs 84-98% from 20:00, mean reach
+  391-524 v 658-773.
+
 ## 2026-12-28: an attack is priced by attacks as strong as it (installed for v1a215)
 
 Owner, 2026-12-28: "fix the attack too, then play v1a215".
