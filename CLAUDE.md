@@ -169,6 +169,19 @@ per 10 frames max" / "NOTHING EVER UNDER 1 PER FRAME" / "NOT MORE THAN 250 WHATE
 - Read every real game's `[ANV-TIME] jobs` against the same rates; a breach is fixed before the next game.
 - Record a new gate tape, unasked, whenever one can't judge the code. Note it in PROGRESS.md.
 
+## Keep the model lean
+
+Owner, 2026-12-28: "so youre introducing bugs due to complexity of your game understanding" / "or complexity of the model" /
+"can you add to claude.md to keep it lean?".
+
+- **One question, one number.** A decision reads one quantity a player would name ("when does the energy run out?"), not
+  several terms that each patch one bad game.
+- **A fix replaces, it doesn't add.** Before a term, flag or special case goes in, look for the ones it makes unnecessary and
+  take them out in the same step. A second correction to the same price means the price is worked out anew.
+- **A rule lives in one place.** What two parts need is one function both call.
+- **Simpler wins a tie.** Of two versions that play alike, the one with less code is kept.
+- The lines removed and added are told in chat and in the commit with every change to a decision.
+
 ## Only a few actions, every one of them seen
 
 Owner, 2026-12-13: "we need only a few actions so we can see and notice all of them and optimize them".
