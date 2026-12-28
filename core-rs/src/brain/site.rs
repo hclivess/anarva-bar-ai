@@ -266,6 +266,16 @@ pub fn walls_read(blocks: &[Block], new: Block, walkers: &[Walker], ground: Opti
     (walled, read)
 }
 
+/// `walls_read` for a site that is one of many: where its two sides got as far as the near look goes and did not meet, it is
+/// refused, the way round unseen. Such a site cuts its ground in two for `LAND_SQUARES` beyond the buildings at least, and the
+/// search has others. Asked over the whole map, 883 of 996 were walled in all the same, at 38 ms each and up to 175: 38 s
+/// of the 48 s the walls took in v1a210's T2 to 25:00, and by minute 47 the game ran at 0.2 of real speed. A place that can't
+/// be moved (an extractor's, a plan's) is still asked in full
+pub fn walls_near(blocks: &[Block], new: Block, walkers: &[Walker], ground: Option<&Ground>) -> (bool, Option<WallRead>) {
+    let (walled, read, unsure) = walls_within(blocks, new, walkers, ground, false);
+    (walled || !unsure.is_empty(), read)
+}
+
 /// `walls_read` with the ground followed `LAND_SQUARES` beyond the buildings, or over the `whole` map; the last answer names
 /// the walkers the near look was too short to tell for: two sides of the new building got that far and did not meet on the
 /// way
@@ -1277,8 +1287,18 @@ impl Brain {
     /// passed beside a claim that was never built, and shut the ground in by itself (v1a105 f=46563, landed 47302; four of
     /// the 27 walled-in buildings of v1a97-v1a105 passed so). Asked twice only where a plan lies in the first answer's reach
     pub fn shuts(&self, gr: &Grounds, new: Block, walkers: &[Walker]) -> bool {
-        let (walled, reach) = self.walls_kept(0, gr.key, &gr.blocks, new, walkers);
-        walled || gr.planned_in(&reach) && self.walls_kept(1, gr.stand_key, &gr.blocks[..gr.stand], new, walkers).0
+        self.shuts_as(gr, new, walkers, false)
+    }
+
+    /// `shuts` for a site a search tries, with others to take instead (`walls_near`)
+    fn shuts_site(&self, gr: &Grounds, new: Block, walkers: &[Walker]) -> bool {
+        self.shuts_as(gr, new, walkers, true)
+    }
+
+    /// The answer of `shuts` and `shuts_site`: among all grounds, then among what stands alone
+    fn shuts_as(&self, gr: &Grounds, new: Block, walkers: &[Walker], one_of_many: bool) -> bool {
+        let (walled, reach) = self.walls_kept(0, gr.key, &gr.blocks, new, walkers, one_of_many);
+        walled || gr.planned_in(&reach) && self.walls_kept(1, gr.stand_key, &gr.blocks[..gr.stand], new, walkers, one_of_many).0
     }
 
     /// The key `walls_kept` keeps its answers under: our grounds as they stand (`own_bodies`)
@@ -1298,11 +1318,12 @@ impl Brain {
     /// square it read, or where it moves the chain's window. Let go for one anywhere in the reach, a packed base's every
     /// new building was in all of them: v1a77 to 42:00, 5,514 floods, 9,450 ms, 5,337 answers let go by ground added
     /// `book` 0 holds the answers among all our grounds, 1 those among what stands alone (`shuts`): in one, each ask of the
-    /// other would let its answers go. The answer comes with its reach
-    pub fn walls_kept(&self, book: usize, key: u64, blocks: &[Block], new: Block, walkers: &[Walker]) -> (bool, Rect2) {
+    /// other would let its answers go. The answer comes with its reach. A site `one_of_many` is asked by `walls_near`, its
+    /// answers kept apart from the full ones
+    fn walls_kept(&self, book: usize, key: u64, blocks: &[Block], new: Block, walkers: &[Walker], one_of_many: bool) -> (bool, Rect2) {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        walkers.hash(&mut h);
+        (walkers, one_of_many).hash(&mut h);
         let k = (h.finish(), new.bits());
         {
             let mut books = self.wall_seen.borrow_mut();
@@ -1327,7 +1348,8 @@ impl Brain {
             }
         }
         let _t = super::econ::TimeOnDrop::new(self, "walls");
-        let (w, read) = walls_read(blocks, new, walkers, self.ground.get());
+        let ask = if one_of_many { walls_near } else { walls_read };
+        let (w, read) = ask(blocks, new, walkers, self.ground.get());
         // the reach for a ground gone: the chain, its window's margin and the joining distance beyond it
         let reach = read.map_or(new.rect, |rd| {
             // (and every square it read: by a cliff the flood goes on past the chain's window)
@@ -1374,7 +1396,7 @@ impl Brain {
         nearest_clear(pts, from, |p| g.can_build_at(def, p, 0), |p| {
             let sg = sg.get_or_init(|| self.site_ground(g, def, d));
             let b = block(g, d, p, 0);
-            self.may_shut(sg, &b) && self.shuts(&sg.grounds, b, &sg.walkers)
+            self.may_shut(sg, &b) && self.shuts_site(&sg.grounds, b, &sg.walkers)
         })
     }
 
@@ -1567,7 +1589,7 @@ impl Brain {
         drop(t_g);
         let walls = |p: Vec3| {
             let b = block(g, d, p, 0);
-            self.may_shut(&sg, &b) && self.shuts(&sg.grounds, b, &sg.walkers)
+            self.may_shut(&sg, &b) && self.shuts_site(&sg.grounds, b, &sg.walkers)
         };
         // off the lanes, and off the ground a killer of a frame of ours still holds: `jobs_of` drops any job there
         let half = super::econ::footprint_half(d);
@@ -2105,7 +2127,7 @@ impl Brain {
         });
         cands.retain(|&(p, facing)| {
             let b = block(g, d, p, facing);
-            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.shuts(&ours, b, &walkers)
+            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.shuts_site(&ours, b, &walkers)
         });
         if cands.is_empty() {
             if let Some(p) = self.site(g, def, at, radius) {
@@ -2114,7 +2136,7 @@ impl Brain {
                     (0..if air { 1 } else { 4 })
                         .filter(|&f| {
                             let b = block(g, d, p, f);
-                            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.shuts(&ours, b, &walkers)
+                            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.shuts_site(&ours, b, &walkers)
                         })
                         .map(|f| (p, f)),
                 );
@@ -2723,6 +2745,21 @@ mod land_walls_tests {
         assert!(!walls_read(&sides, last, &CAR, Some(&land(&valley(true)))).0, "it is walked out of to the south");
         // half of the mouth left open is a way out
         assert!(!walls_read(&sides, b(800.0, 864.0, 480.0, 560.0), &CAR, Some(&land(&valley(false)))).0);
+    }
+
+    /// A site a search tries is refused where the way round is longer than the near look, and read no further than it (the
+    /// whole map was: 38 s of T2's walls in v1a210 to 25:00). A place that can't be moved is still told apart, and a site
+    /// that leaves half the mouth open is taken by both
+    #[test]
+    fn one_site_of_many_is_not_asked_over_the_whole_map() {
+        let valley = |x: usize, z: usize| (32..116).contains(&z) && [38, 39, 60, 61].contains(&x);
+        let sides = [b(624.0, 736.0, 480.0, 560.0), b(864.0, 976.0, 480.0, 560.0)];
+        let g = land(&valley);
+        let (whole, half) = (b(736.0, 864.0, 480.0, 560.0), b(800.0, 864.0, 480.0, 560.0));
+        let (near, read) = walls_near(&sides, whole, &CAR, Some(&g));
+        assert!(near && !walls_read(&sides, whole, &CAR, Some(&g)).0, "{read:?}");
+        assert!(read.unwrap().read.z1 < 1800.0, "the valley was followed to its south end");
+        assert!(!walls_near(&sides, half, &CAR, Some(&g)).0);
     }
 
     /// Finding a deep pocket shut takes work of the pocket's size, not of the map's: the open land was flooded to its end,

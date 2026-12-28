@@ -46,6 +46,84 @@ pub struct ArmyRun {
     pub notes: Vec<String>,
 }
 
+/// One goal of the army and the party sent to it: what stands there, who went, the way they take and what they razed. A player
+/// held one, and planned no other till it was over: v1a210's T2 at 37:00 had 31 fighters on its goal and some 600 at home
+/// (owner, 2026-12-28: "those 1000 units of yours arent doing anything")
+#[derive(Default)]
+pub struct Party {
+    /// the raiding party (unit -> the spot of theirs it goes for), out of the body's orders while the army holds
+    /// (`raid_party`)
+    pub raid: BTreeMap<i32, Vec3>,
+    /// when the party was sent to its spot: the spot is done once looked at since with no building of theirs there
+    pub raid_sent: i32,
+    /// the party out as it was sent: the worth and the loss it was weighed at, and each member with its value
+    pub raid_open: Option<(f32, f32, Vec<(i32, f32)>)>,
+    /// the building of theirs the party was sent at, where one was known there (none: a spot guessed)
+    pub raid_prey: Option<i32>,
+    /// the spot the party was sent to on a guess, none of theirs known there when it left
+    pub raid_guess: Option<Vec3>,
+    /// the highest chance of being beaten the party out has gone on against (0 when sent): each higher one is logged once
+    pub raid_dared: f32,
+    /// the party's way, walked together (`raid_gather`): the leg every member walks to now, and those after it. A player
+    /// sends a party with a gather wait at each waypoint (the "P" mode: the 1v1 winners' Gators and Flashes, 37 gather
+    /// waits in 17 deep-captured replays) so it arrives as one body, as the square law it was weighed by assumes; the
+    /// engine's gather wait reads the player's selection (Recoil `CWaitCommandsAI::GatherWait`), which an AI has none
+    /// of, so the waiting is ours
+    pub raid_leg: Option<Vec3>,
+    pub raid_legs: std::collections::VecDeque<Vec3>,
+    /// the members that were at the leg first and guard one still on its way (`raid_gather`)
+    pub raid_wait: BTreeSet<i32>,
+    /// the goal's other hands: our allies' fighters called into the party, their def and where they last told they stood
+    /// (`goal_allies`). Until 2026-12-28 a party was one army's few left over: v1a196-199 sent 151, promised 57,000 of
+    /// worth and took 8,300, while the four armies together outweighed what stood by an enemy field at every minute looked at
+    pub raid_allies: BTreeMap<i32, (i32, Vec3)>,
+    /// the goal's buildings after `raid_prey`, in the order they are taken: (id, place, worth). The party goes on to the
+    /// next when one falls; it ended with its first building until 2026-12-28 and stood in the enemy's base with no order
+    pub raid_field: std::collections::VecDeque<(i32, Vec3, f32)>,
+    /// the worth of the building the party is at, and of those of this goal that fell already (`raid_fell`)
+    pub raid_now: f32,
+    pub raid_razed: f32,
+    /// what falls beside the building or Commander itself if this goal is reached: a side of theirs with its last
+    /// Commander (`com_prize`). Kept apart from `raid_now`: in the record of what goals take, one failed try at a whole
+    /// side's worth would price every later goal at nothing
+    pub raid_prize: f32,
+    /// the goal is their Commander, out of sight: the party walks to where it can be (`com_hunt`) until it is seen
+    pub raid_hunt: bool,
+    /// the frame by which every one of the party told to walk to `raid_leg` is there by its own walk: the party waits no
+    /// longer for an ally's unit, and is not judged beaten before while it `raid_musters`
+    pub raid_until: i32,
+    pub raid_musters: bool,
+    /// whether `goal_allies` has said that the allies' units are at the leg: said once a leg
+    pub raid_met: bool,
+}
+
+impl std::ops::Deref for Army {
+    type Target = Party;
+    /// The goal in hand, read as the army's own
+    fn deref(&self) -> &Party {
+        &self.goal
+    }
+}
+
+impl std::ops::DerefMut for Army {
+    /// The goal in hand, changed as the army's own
+    fn deref_mut(&mut self) -> &mut Party {
+        &mut self.goal
+    }
+}
+
+impl Party {
+    /// Whether there is anything to follow: fighters on their way, or a goal not yet closed
+    fn is_out(&self) -> bool {
+        !self.raid.is_empty() || self.raid_open.is_some()
+    }
+
+    /// The buildings it is sent at: the one it goes to and the rest of the field
+    fn aims(&self) -> impl Iterator<Item = i32> + '_ {
+        self.raid_prey.into_iter().chain(self.raid_field.iter().map(|x| x.0))
+    }
+}
+
 #[derive(Default)]
 pub struct Army {
     /// The last tick's raiders weighed (`Memo`) and the news they were weighed on: their seen and armed generations and our
@@ -231,9 +309,6 @@ pub struct Army {
     pub stuck: BTreeMap<i32, Vec3>,
     /// the frame each enemy unit in sight on our side came there: how long it has stayed says how long it will stay
     pub came: BTreeMap<i32, i32>,
-    /// the raiding party (unit -> the spot of theirs it goes for), out of the body's orders while the army holds
-    /// (`raid_party`)
-    pub raid: BTreeMap<i32, Vec3>,
     /// fighters sent ahead of a constructor (fighter -> constructor), the escorts out (constructor -> `escort::Escort`:
     /// its trip, both courses, how many were sent), and the constructors that set out since the last round (`Brain::escort`)
     pub escort: BTreeMap<i32, i32>,
@@ -245,18 +320,8 @@ pub struct Army {
     pub line_at: Option<i32>,
     /// the kind of fighter the line is drawn for
     pub line_kind: Option<i32>,
-    /// when the party was sent to its spot: the spot is done once looked at since with no building of theirs there
-    pub raid_sent: i32,
-    /// the party out as it was sent: the worth and the loss it was weighed at, and each member with its value
-    pub raid_open: Option<(f32, f32, Vec<(i32, f32)>)>,
-    /// the building of theirs the party was sent at, where one was known there (none: a spot guessed)
-    pub raid_prey: Option<i32>,
-    /// the spot the party was sent to on a guess, none of theirs known there when it left
-    pub raid_guess: Option<Vec3>,
     /// what the whole side's raids found at each spot they were sent to on a guess (`team::guess_ended`)
     pub raid_spots: super::team::RaidSpots,
-    /// the highest chance of being beaten the party out has gone on against (0 when sent): each higher one is logged once
-    pub raid_dared: f32,
     /// what the parties ended so far were weighed at against what they did: worth forecast, worth taken (the target
     /// gone at the end), loss forecast, loss in truth (the members dead at the end). The next party's forecast is
     /// weighed by them (`raid_party`). Of all our side's teams (`team::raids_ended`), read once a world read
@@ -278,37 +343,6 @@ pub struct Army {
     /// the free members that search had, sorted: members taken since make no party win that all of them did not, so
     /// only a member freed asks again, and only the spots it could make pay
     pub raid_free: Vec<i32>,
-    /// the party's way, walked together (`raid_gather`): the leg every member walks to now, and those after it. A player
-    /// sends a party with a gather wait at each waypoint (the "P" mode: the 1v1 winners' Gators and Flashes, 37 gather
-    /// waits in 17 deep-captured replays) so it arrives as one body, as the square law it was weighed by assumes; the
-    /// engine's gather wait reads the player's selection (Recoil `CWaitCommandsAI::GatherWait`), which an AI has none
-    /// of, so the waiting is ours
-    pub raid_leg: Option<Vec3>,
-    pub raid_legs: std::collections::VecDeque<Vec3>,
-    /// the members that were at the leg first and guard one still on its way (`raid_gather`)
-    pub raid_wait: BTreeSet<i32>,
-    /// the goal's other hands: our allies' fighters called into the party, their def and where they last told they stood
-    /// (`goal_allies`). Until 2026-12-28 a party was one army's few left over: v1a196-199 sent 151, promised 57,000 of
-    /// worth and took 8,300, while the four armies together outweighed what stood by an enemy field at every minute looked at
-    pub raid_allies: BTreeMap<i32, (i32, Vec3)>,
-    /// the goal's buildings after `raid_prey`, in the order they are taken: (id, place, worth). The party goes on to the
-    /// next when one falls; it ended with its first building until 2026-12-28 and stood in the enemy's base with no order
-    pub raid_field: std::collections::VecDeque<(i32, Vec3, f32)>,
-    /// the worth of the building the party is at, and of those of this goal that fell already (`raid_fell`)
-    pub raid_now: f32,
-    pub raid_razed: f32,
-    /// what falls beside the building or Commander itself if this goal is reached: a side of theirs with its last
-    /// Commander (`com_prize`). Kept apart from `raid_now`: in the record of what goals take, one failed try at a whole
-    /// side's worth would price every later goal at nothing
-    pub raid_prize: f32,
-    /// the goal is their Commander, out of sight: the party walks to where it can be (`com_hunt`) until it is seen
-    pub raid_hunt: bool,
-    /// the frame by which every one of the party told to walk to `raid_leg` is there by its own walk: the party waits no
-    /// longer for an ally's unit, and is not judged beaten before while it `raid_musters`
-    pub raid_until: i32,
-    pub raid_musters: bool,
-    /// whether `goal_allies` has said that the allies' units are at the leg: said once a leg
-    pub raid_met: bool,
     /// the other side of `raid_allies`: our members an ally's goal has called, the enemy building it is at and the place
     /// they are told to walk to (`lent_step`); `lent_new` where that changed and nobody was told yet
     pub lent: BTreeMap<i32, (i32, Vec3)>,
@@ -343,12 +377,18 @@ pub struct Army {
     /// every run each bomber kind could fly, as last weighed: the bombers it takes, what it nets, its seconds there and
     /// back. The lab's price of a bomber (`bomb_value`); written whole at each weigh, so it never outgrows what is known
     pub bomb_runs: BTreeMap<i32, Vec<(f32, f32, f32)>>,
+    /// of `rested`, those found standing under another part, and which (`still_theirs`); written anew each `army_rest`
+    pub stood: BTreeMap<i32, &'static str>,
     /// what the last weigh that sent no run saw: the wing at home and how many buildings and guns of theirs were known.
     /// Weighed again only when one of them changes
     pub bomb_key: Option<(Vec<i32>, usize, usize)>,
     pub pulse_key: Option<usize>,
     /// the pulses' shots at what we still know of: place, radius and the frame each lands (`eyes::pulsed`)
     pub pulsed: Vec<(Vec3, f32, i32)>,
+    /// the goal in hand: the one being followed or chosen (`Brain::each_goal`), blank between them
+    pub goal: Party,
+    /// every goal out, each with its own fighters
+    pub out: Vec<Party>,
 }
 
 impl Army {
@@ -359,10 +399,9 @@ impl Army {
         let posts = self.post_led.borrow();
         let posts = posts.iter().flat_map(|(k, (at, until, us))| us.iter().map(move |u| (u.0, k.0, Some((*at, *until)))));
         // the goal's: told by a building's id below zero, which no hunt reads as its raider
-        let goal = self.raid.values().next().copied().zip(self.raid_prey);
-        let goal = goal.into_iter().flat_map(|(at, e)| {
-            let to = (self.raid_leg.unwrap_or(at), self.raid_until.max(0));
-            self.raid_allies.keys().map(move |&u| (u, goal_mark(e), Some(to)))
+        let goal = self.goals().filter_map(|p| Some((p, *p.raid.values().next()?, p.raid_prey?))).flat_map(|(p, at, e)| {
+            let to = (p.raid_leg.unwrap_or(at), p.raid_until.max(0));
+            p.raid_allies.keys().map(move |&u| (u, goal_mark(e), Some(to)))
         });
         hunts
             .chain(posts)
@@ -377,6 +416,21 @@ impl Army {
     /// The allied units a post of ours has called: no hunt or other post of ours calls them too
     pub fn called_to_posts(&self) -> BTreeSet<i32> {
         self.post_led.borrow().values().flat_map(|l| l.2.iter().map(|u| u.0)).collect()
+    }
+
+    /// Every goal, the one in hand and those out
+    pub fn goals(&self) -> impl Iterator<Item = &Party> {
+        std::iter::once(&self.goal).chain(&self.out)
+    }
+
+    /// `goals`, to change
+    pub fn goals_mut(&mut self) -> impl Iterator<Item = &mut Party> {
+        std::iter::once(&mut self.goal).chain(&mut self.out)
+    }
+
+    /// The place `u` is sent to by the goal it is on; none when it is on none
+    pub fn goal_at(&self, u: i32) -> Option<Vec3> {
+        self.goals().find_map(|p| p.raid.get(&u).copied())
     }
 
     /// Takes unit `u` into the army's body: its members are what the army's passes command.
@@ -394,7 +448,9 @@ impl Army {
         self.wing.remove(&u);
         self.bomb.remove(&u);
         self.hunt.remove(&u);
-        self.raid.remove(&u);
+        self.goals_mut().for_each(|p| {
+            p.raid.remove(&u);
+        });
         self.lent.remove(&u);
         self.escort.remove(&u);
     }
@@ -428,7 +484,7 @@ impl Army {
     }
     /// out of the body's orders: on a chase, a raid, a scouting run or ahead of a constructor
     pub fn away(&self, u: &i32) -> bool {
-        self.hunt.contains_key(u) || self.raid.contains_key(u) || self.lent.contains_key(u) || self.escort.contains_key(u) || self.scout.is_some_and(|(s, _, _)| s == *u) || self.wing.contains(u)
+        self.hunt.contains_key(u) || self.goal_at(*u).is_some() || self.lent.contains_key(u) || self.escort.contains_key(u) || self.scout.is_some_and(|(s, _, _)| s == *u) || self.wing.contains(u)
     }
 }
 
@@ -5497,6 +5553,30 @@ impl Brain {
         }
     }
 
+    /// Does `with` for each goal out, that goal in hand (`Army::goal`) meanwhile. `with` sends no goal of its own beside it:
+    /// one that ends in hand may be followed by another in its place
+    pub(crate) fn each_goal(&mut self, mut with: impl FnMut(&mut Self)) {
+        for i in 0..self.army.out.len() {
+            let mut p = std::mem::take(&mut self.army.out[i]);
+            std::mem::swap(&mut self.army.goal, &mut p);
+            with(self);
+            std::mem::swap(&mut self.army.goal, &mut p);
+            self.army.out[i] = p;
+        }
+        self.army.out.retain(Party::is_out);
+    }
+
+    /// Follows every goal out, then weighs one more for the fighters that are on none: as long as a building of theirs pays
+    /// for the fight, somebody free is sent at it. Each look adds one at most, and the free ones run out by themselves
+    fn raid_parties(&mut self, g: &mut Game) {
+        self.each_goal(|b| b.raid_party(g));
+        self.raid_party(g);
+        let p = std::mem::take(&mut self.army.goal);
+        if p.is_out() {
+            self.army.out.push(p);
+        }
+    }
+
     /// A raiding party, as a player sends a few fast units at what stands on their side while the army holds: the whole
     /// army went on every raid or none, so raids ended once the army was needed at home (vs103: 38 raid lines, all at
     /// 2:33-9:23; owner, 2026-12-07: "you seem to be focused on raiding his main base only").
@@ -5824,13 +5904,13 @@ impl Brain {
             self.army.raid_legs.clear();
         }
         // each free member: id, place, def, speed, value, hp, half width
-        // - and our allies' that are bound to nothing: the goal is the side's, not one army's. No second goal calls them
-        //   while an ally has one out, so the side's armies take one field together (`goal_mark`)
+        // - and our allies' that are bound to nothing: the goal is the side's, not one army's. Those an ally's goal took are
+        //   not free (`free_of_allies`); the rest are, however many goals are out. Until v1a210 none was lent while an ally had
+        //   one out, and what that goal left at home stood there
         // - and none of ours an ally's goal called a moment ago: it is that goal's before our own army has read it
         let (told, led) = super::team::free_of_allies(g);
         let asked = super::team::called_to_goals(g);
-        let one_out = led.iter().any(|&e| goal_of(e).is_some());
-        let lent = told.into_iter().filter(|r| !one_out && super::team::comes_free(r.3)).map(|r| (r.0, r.1, r.2));
+        let lent = told.into_iter().filter(|r| super::team::comes_free(r.3)).map(|r| (r.0, r.1, r.2));
         let free: Vec<(i32, Vec3, i32, f32, f32, f32, f32)> = self
             .army
             .members
@@ -6052,6 +6132,10 @@ impl Brain {
             .filter(|o| o.done)
             .filter_map(|o| self.def(o.def).filter(|d| d.range_ground > 0.0 && !d.builder).map(|d| (o.pos, d.range_ground, d.id)))
             .collect();
+        // ...nor one a goal of ours or an ally's is out for: a second party there would be paid the same worth again
+        let known_spots = spots.len();
+        spots.retain(|s| !is_aimed(self.army.goals(), &led, s.5, s.0));
+        let taken = known_spots - spots.len();
         spots.retain(|s| {
             let Some(md) = self.def(s.4) else { return true };
             // (`s.3` is its worth over the quickest member's walk)
@@ -6313,7 +6397,7 @@ impl Brain {
             self.time_part("raidp.tail", &mut tq);
         }
         self.time_part("raidp.loop", &mut t_loop);
-        let largest = largest.map_or(String::from("none"), |l| format!("{:.0} in {} at ({:.0},{:.0}): {verdict}", l.2, l.3, l.1.x, l.1.z));
+        let largest = largest.map_or(if taken > 0 { format!("taken, all {taken}") } else { String::from("none") }, |l| format!("{:.0} in {} at ({:.0},{:.0}): {verdict}", l.2, l.3, l.1.x, l.1.z));
         // a base that needs these very units is not left for the goal: the same question as ends one on its way
         let held_home = best.as_ref().and_then(|b| {
             // (the allies it would lend with ours: their bases need them too)
@@ -6669,8 +6753,8 @@ impl Brain {
         if let Some(e) = a.hunt.get(&u) {
             return foe(e);
         }
-        if let Some(p) = a.raid.get(&u) {
-            return Some(*p);
+        if let Some(p) = a.goal_at(u) {
+            return Some(p);
         }
         if let Some(l) = a.lent.get(&u) {
             return Some(l.1);
@@ -7356,7 +7440,16 @@ impl Brain {
     /// to a building), the body took 15,987 orders in sim sn_1, and an order no longer told a reaction from busy-work
     pub(crate) fn army_rest(&mut self, g: &mut Game) {
         let mut raider = false;
+        let stood = std::mem::take(&mut self.army.stood);
         for u in std::mem::take(&mut self.army.rested) {
+            // one found standing under another part, that part still its commander: nothing about it changed, and the army has
+            // no say in it. Neither asked nor told again till it is somebody else's: 495 units, most of them escorts, were
+            // asked and told 180 times each in v1a210's minute 47 (33,600 engine questions and log lines)
+            if still_theirs(stood.get(&u).copied(), self.commander(u), self.joins.contains_key(&u)) {
+                self.army.stood.insert(u, self.commander(u));
+                self.army.rested.insert(u);
+                continue;
+            }
             if g.unit_order_count(u) > 0 {
                 continue;
             }
@@ -7389,6 +7482,7 @@ impl Brain {
             if self.commander(u) != "army" {
                 if self.army.members.contains(&u) {
                     self.army.rested.insert(u);
+                    self.army.stood.insert(u, self.commander(u));
                     // named, so one left standing can be traced: the Rocketeer #5235 had no order from f=37740 and got one
                     // 37 frames on, with nothing in the log of the rounds between (sim vm8, the idle stop at 21:00)
                     g.log(&format!("[ANV-REST] f={} #{u} has no order, left to {}", g.frame, self.commander(u)));
@@ -7445,7 +7539,7 @@ impl Brain {
         // a raider back from contact with no order: its party's gather gives it work, the idle event having come while
         // micro commanded it
         if raider {
-            self.raid_gather(g);
+            self.each_goal(|b| b.raid_gather(g));
             self.army.lent_new |= !self.army.lent.is_empty();
         }
     }
@@ -8040,8 +8134,9 @@ impl Brain {
         self.army
             .rested
             .iter()
-            .filter(|&&u| g.unit_order_count(u) == 0 && !g.order_on_way(u) && self.army.members.contains(&u))
+            // (whether it was asked for already is known here, whether it has an order only by the engine: that one last)
             .filter(|&&u| self.army.asked.get(&u).copied() != Some(g.last_sent_at(u).unwrap_or(0)))
+            .filter(|&&u| self.army.members.contains(&u) && !g.order_on_way(u) && g.unit_order_count(u) == 0)
             .map(|&u| (u, self.commander(u)))
             .filter(|(_, c)| matches!(*c, "army" | "hunt" | "raid" | "escort" | "scout" | "bomb"))
             .collect()
@@ -8094,7 +8189,7 @@ impl Brain {
             self.lent_step(g);
         }
         if of("raid") {
-            self.raid_party(g);
+            self.raid_parties(g);
         }
         if of("escort") || !self.army.escort_new.is_empty() {
             self.escort(g);
@@ -8194,7 +8289,7 @@ impl Brain {
         if self.army.lent_new {
             self.lent_step(g);
         }
-        self.raid_party(g);
+        self.raid_parties(g);
         self.time_part("army.raidp", tp);
         self.escort(g);
         self.time_part("army.escort", tp);
@@ -11129,7 +11224,7 @@ impl Brain {
         g.log(&format!(
             "[ANV-CHECK] t={}m metal={} energy={} banked={:.0}/{:.0} army={:.0} enemyArmyKnown={:.0} ratio={:.2} moving={}/{} army_n={} none={} goal={} killed={:.0} lost={:.0} idleBuilders={}/{} idleFactories={}/{} mInc={:.1} eInc={:.1} mex={} ops={} created={} pulledBack={} microContact={:.0} microFired={:.0} microNoReply={:.0} microOutranged={:.0} microIdleInRange={:.0} microStillHit={:.0} microShort={:.0} microStepped={} microAimed={} moveHeld={} aimHeld={} busyB={:.0}/{:.0}/{:.0}/{:.0}/{:.0}/{:.0} busyF={:.0}/{:.0} busyN={:.0}/{:.0}",
             g.frame / (60 * FPS as i32), m_state, e_state, eco.m_cur, eco.m_sto, army_v, enemy_known, ratio, moving, n, if self.army.mode.is_empty() { 0 } else { n },
-            if self.army.mode.is_empty() { n } else { 0 }, self.army.raid.len(), self.world.killed_m, self.world.lost_m, idle_b, builders.len(), idle_f, labs.len(),
+            if self.army.mode.is_empty() { n } else { 0 }, self.army.goals().map(|p| p.raid.len()).sum::<usize>(), self.world.killed_m, self.world.lost_m, idle_b, builders.len(), idle_f, labs.len(),
             eco.m_inc, eco.e_inc, mex, self.fac_order.len(), self.ctr.created, self.ctr.pulled_back, self.ctr.contact, self.ctr.fired, self.ctr.no_reply, self.ctr.outranged,
             self.ctr.idle_in_range, self.ctr.still_hit, self.ctr.short, self.ctr.stepped, self.ctr.aimed, self.ctr.move_held, self.ctr.aim_held,
             self.ctr.busy[0], self.ctr.busy[1], self.ctr.busy[2], self.ctr.busy[3], self.ctr.busy[4], self.ctr.busy[5], self.ctr.labs[0], self.ctr.labs[1], self.ctr.nanos[0], self.ctr.nanos[1]
@@ -11653,6 +11748,43 @@ mod home_first_tests {
         assert_eq!(home_first(&[(10.0, 4000.0)], 40.0, 200.0, 600.0), None);
     }
 
+    /// Two goals out, each with its own fighters: all of them are away and known by the place they go to, the allies of both
+    /// are called, one lost leaves only its own party, and what either is out for is no third goal. A building nobody is
+    /// sent at still is one, and a goal over is let go (v1a210: a player held one goal, 600 fighters at home)
+    #[test]
+    fn a_player_holds_more_than_one_goal() {
+        let at = |x: f32| Vec3::new(x, 0.0, 0.0);
+        let party = |u: i32, prey: i32, x: f32, ally: i32| Party {
+            raid: [(u, at(x))].into(),
+            raid_prey: Some(prey),
+            raid_field: [(prey + 1, at(x), 9.0)].into(),
+            raid_allies: [(ally, (5, at(0.0)))].into(),
+            ..Default::default()
+        };
+        let mut army = Army { out: vec![party(1, 31, 100.0, 70), party(2, 41, 200.0, 80)], ..Default::default() };
+        assert!(army.away(&1) && army.away(&2) && !army.away(&3));
+        assert_eq!((army.goal_at(1), army.goal_at(2), army.goal_at(3)), (Some(at(100.0)), Some(at(200.0)), None));
+        let called: Vec<i32> = army.calls().chunks(5).map(|c| c[0] as i32).collect();
+        assert_eq!(called, vec![70, 80]);
+        let led: BTreeSet<i32> = [goal_mark(51)].into();
+        let aimed = |id: i32| is_aimed(army.goals(), &led, id, at(0.0));
+        assert!([31, 32, 41, 42, 51].into_iter().all(aimed) && !aimed(61));
+        army.leave(2);
+        assert!(army.goal_at(2).is_none() && army.goal_at(1).is_some());
+        assert_eq!(army.out.iter().map(Party::is_out).collect::<Vec<_>>(), vec![true, false]);
+    }
+
+    /// An escort standing with no order is asked once, not every 10 frames (v1a210 minute 47: 180 times each); one that came
+    /// back to the army, went to another part or is in a fight it joined is looked at
+    #[test]
+    fn a_unit_standing_under_another_part_is_asked_once() {
+        assert!(still_theirs(Some("escort"), "escort", false));
+        assert!(!still_theirs(None, "escort", false));
+        assert!(!still_theirs(Some("escort"), "army", false));
+        assert!(!still_theirs(Some("escort"), "raid", false));
+        assert!(!still_theirs(Some("micro"), "micro", true));
+    }
+
     /// A Juno reaches everything and harms no building: what it reaches stays a goal (v1a210: T2 had none left from 32:39 to
     /// the end, 29 s after its Juno stood). What our army kills before a party could come is still none (v1a44: 11 parties
     /// in a minute sent to buildings already dying), and what it only scratches is one
@@ -11717,6 +11849,19 @@ fn goal_pays(won: bool, gain: f32, loss: f32, held: f32, t: f32) -> f32 {
 /// The kinds a party of `ids` takes from those who hold a front
 fn taken_from(front: &super::team::Front, ids: &[i32]) -> Vec<i32> {
     front.1.iter().filter(|u| ids.contains(&u.0)).map(|u| u.1).collect()
+}
+
+/// Whether a unit with no order, last found under the part `stood`, is that part's still (`now` its commander), so that the
+/// army has nothing to look at. One in a fight it joined is looked at each time: its hold ends with its order
+fn still_theirs(stood: Option<&str>, now: &str, joined: bool) -> bool {
+    !joined && now != "army" && stood == Some(now)
+}
+
+/// Whether a goal out is already for the target `id` at `at`: one of `ours`, by its building, its field, the Commander it
+/// hunts or the spot it guessed, or an ally's (`led`, the marks its units are called by)
+fn is_aimed<'a>(mut ours: impl Iterator<Item = &'a Party>, led: &BTreeSet<i32>, id: i32, at: Vec3) -> bool {
+    led.iter().any(|&e| goal_of(e) == Some(id))
+        || ours.any(|p| p.aims().any(|e| e == id) || p.raid_hunt && id == HUNTED || p.raid_guess.is_some_and(|g| id < 0 && g.d2(&at) <= 1.0))
 }
 
 /// Whether a target at `at` with `health` dies to our `guns` (place, reach, kind) before a party gets there in `secs`: those

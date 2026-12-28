@@ -774,6 +774,12 @@ A building of theirs is no goal when our own guns kill it before a party could w
 damage a second of those that reach it). Until v1a210 being in reach was enough, and a Juno, which reaches the whole map and
 harms no building, left its player with no goal from the second it stood.
 
+A player holds as many goals as pay (`Army::out`, each a `Party` with its own fighters, way and field; `raid_parties`): each look
+follows every goal out (`each_goal`), then weighs one more for whoever is on none. What a goal of ours or an ally's is out for is
+no second goal (`is_aimed`), and an ally's free fighters are lent whatever other goals are out. Until v1a210 a player held one and
+planned nothing while it lasted: 31 fighters out at 37:00 and some 600 at home. `army.goal` is the goal in hand, blank between
+looks; whoever asks about all of them reads `Army::goals`.
+
 Raiding members count as away for the body's posts (`leave`, `away`). Before (guessed spots): `present` = the share of
 their spots they hold sent 46 of 48 vs104 parties to ground with nothing on it.
 

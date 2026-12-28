@@ -4460,7 +4460,7 @@ impl Brain {
                 // one look a round at whether the party stands at its leg, however many of it stopped
                 Due::Gather => {
                     if !std::mem::replace(&mut gathered, true) {
-                        self.raid_gather(g);
+                        self.each_goal(|b| b.raid_gather(g));
                     }
                 }
             }
@@ -5517,7 +5517,7 @@ impl Brain {
             //   f=23730 priced to 9.4 s, hit it from 3.1 s, moved off at 3.2 by the attack's `[ANV-FORM]`, sim jx_1)
             Branch::Army if self.joins.contains_key(&u) => "micro",
             Branch::Army if self.army.hunt.contains_key(&u) => "hunt",
-            Branch::Army if self.army.raid.contains_key(&u) || self.army.lent.contains_key(&u) => "raid",
+            Branch::Army if self.army.goal_at(u).is_some() || self.army.lent.contains_key(&u) => "raid",
             Branch::Army if self.army.escort.contains_key(&u) => "escort",
             Branch::Army if self.army.scout.is_some_and(|s| s.0 == u) => "scout",
             Branch::Army => "army",
@@ -5713,7 +5713,9 @@ impl Brain {
         self.army.patrol.remove(&u);
         self.army.want.remove(&u);
         self.army.waits_on.remove(&u);
-        self.army.raid_wait.remove(&u);
+        self.army.goals_mut().for_each(|p| {
+            p.raid_wait.remove(&u);
+        });
         self.army.chasing.remove(&u);
         self.army.hunt_guard.remove(&u);
         g.move_to(u, to, 0);
@@ -6034,7 +6036,7 @@ impl Brain {
             self.army.rested.insert(u);
         }
         // a party member at its leg: the party walks on once all are there
-        if self.army.raid.contains_key(&u) {
+        if self.army.goal_at(u).is_some() {
             self.due.push(Due::Gather);
         }
         // one lent to an ally's goal, where it was told to go: it shoots the building there (`lent_step`)
@@ -6213,7 +6215,7 @@ impl Brain {
             g.log(&format!("[ANV] lost frame {} t={}s", name, g.frame / FPS as i32));
         }
         // a party member lost: the rest may be standing at the leg waiting for it (asked after it leaves our units)
-        let gather = self.army.raid.contains_key(&u);
+        let gather = self.army.goal_at(u).is_some();
         self.lab_gap.remove(&u);
         // a dead lab owes its ally nothing: the ally reads it gone and asks elsewhere (`Brain::buy`)
         self.for_ally.remove(&u);
@@ -6458,7 +6460,9 @@ impl Brain {
         self.fac_order.remove(&u);
         self.fac_next.remove(&u);
         if gather {
-            self.army.raid.remove(&u);
+            self.army.goals_mut().for_each(|p| {
+                p.raid.remove(&u);
+            });
             self.due.push(Due::Gather);
         }
     }
@@ -8749,12 +8753,14 @@ impl Brain {
         self.army.hunt_killed(e, v);
         // the kill of a goal's party, booked to the goal (its buildings are booked as they fall, `raid_fell`)
         if let Some(at) = self.world.enemies.get(&e).filter(|x| self.def(x.def).is_some_and(|d| d.is_armed())).map(|x| x.pos) {
-            let own = self.army.raid.keys().filter_map(|u| self.world.own.get(u)).map(|o| (o.def, o.pos));
-            let all: Vec<(Vec3, f32)> = own
-                .chain(self.army.raid_allies.values().copied())
-                .filter_map(|(d, p)| Some((p, self.def(d)?.range_ground)))
-                .collect();
-            self.army.raid_killed(at, v, all.into_iter());
+            self.each_goal(|b| {
+                let own = b.army.raid.keys().filter_map(|u| b.world.own.get(u)).map(|o| (o.def, o.pos));
+                let all: Vec<(Vec3, f32)> = own
+                    .chain(b.army.raid_allies.values().copied())
+                    .filter_map(|(d, p)| Some((p, b.def(d)?.range_ground)))
+                    .collect();
+                b.army.raid_killed(at, v, all.into_iter());
+            });
         }
         // its metal destroyed, shared among our kinds by the damage each landed on it (`did`)
         if let Some(on) = self.landed.remove(&e) {
@@ -8794,9 +8800,9 @@ impl Brain {
         }
         // the raiding party's extractor destroyed: what the party is for, told with how near its nearest member stood
         // (a party's end said only that the extractor was gone from what we know, killed or not: sim raid01)
-        if let Some(x) = self.world.enemies.get(&e).filter(|x| self.army.raid.values().any(|s| s.d2(&x.pos) <= 1.0)) {
-            let near = self
-                .army
+        let party = |at: Vec3| self.army.goals().find(|p| p.raid.values().any(|s| s.d2(&at) <= 1.0));
+        if let Some((x, p)) = self.world.enemies.get(&e).and_then(|x| Some((x, party(x.pos)?))) {
+            let near = p
                 .raid
                 .keys()
                 .filter_map(|u| self.world.own.get(u))

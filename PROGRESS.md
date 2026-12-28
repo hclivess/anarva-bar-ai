@@ -7,6 +7,33 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: several goals at once, and the base's walls asked near by only
+
+Owner, during v1a210: "churn is unacceptable tho, 0.2x speed is bad" / "take what helped you dominate this game and extrapolate it"
+/ "reduce churn, play 10 4v4 on various maps, release" / "also work on offensive planning" / "those 1000 units of yours arent doing
+anything" / "you have 10x larger economy than him and you just build units and let them stay in your territory".
+
+- **Several goals:** a player held one goal and returned before weighing another. Its state is a `Party` now and the army holds a list
+  of them; each look follows all and adds one for whoever is free. Allies lend their free fighters whatever other goals are out.
+  Test `a_player_holds_more_than_one_goal` fails when only the goal in hand is read. v1a210's T2
+  replayed to 34:00 sends 163 parties instead of 7, a mean of 95 fighters still free at a look; the recorded world doesn't answer
+  and its units are sent again, so this shows the mechanism, not a gain. `raidp` takes 8.8 s there instead of 0.6. To watch in a
+  real game: parties sent one after another into the same defenders, which every goal still counts in full.
+- **Slow, the cause:** four of our players took about 176 s of the 47th game minute, 83 s of it whether a site walls something in.
+  996 of v1a210 T2's asks to 25:00 went over the whole map at 38 ms each, and 883 of them said "walled in" all the same.
+- **Now** a search refuses a site whose sides don't meet within the near look (`walls_near`); a place that can't be moved is still
+  asked in full. T2 to 34:00: walls 77 s instead of 169, options 118 instead of 199, a game and builds running beside both. Test
+  `one_site_of_many_is_not_asked_over_the_whole_map` fails with the full look.
+- **Disproved:** looking close beside the building first, to clear the harmless sites cheaply. It took 29 s to spare a look that
+  costs 9.6: most sites that get to the full test do wall something in. Taken out.
+- **Units standing under another part** (495, most of them escorts) were asked for their orders and logged 180 times a minute each:
+  now once, till their commander changes (`still_theirs`, test `a_unit_standing_under_another_part_is_asked_once`).
+- **What put v1a210 ahead** (against v1a209): energy thrown away by 5:00 17,498 instead of 40,918; constructors built by 10:00 43
+  instead of 30; construction turrets by 15:00 7 instead of 1; metal income at 15:00 205 instead of 154. Not the fighting: to 30:00
+  52,676 killed for 79,467 lost. One game, and their economy was weak in it (72 against 149 at 15:00). Largest loss to work on:
+  constructors, 3,760 metal by 10:00.
+- **Not checked:** a real game, `gate.py`, `perf_check`, the full Rust tests (army, team and site: 183 pass).
+
 ## 2026-12-28: what stopped a second attack while we were ahead (counted before building one from two sides)
 
 Looks of `[ANV-RAIDP]`, all four players, v1a209 20:00-44:00 and v1a210 18:00-46:00:
