@@ -275,11 +275,11 @@ impl Drop for Other {
 }
 
 /// The one world read, until dropped: engine questions are asked here only
-pub struct Reader(bool);
+pub struct Reader(bool, #[allow(dead_code)] crate::seat::Think);
 
 impl Reader {
     pub fn new() -> Self {
-        Reader(READING.with(|r| r.replace(true)))
+        Reader(READING.with(|r| r.replace(true)), crate::seat::Think::new(false))
     }
 }
 
@@ -290,11 +290,11 @@ impl Drop for Reader {
 }
 
 /// The one decision round, until dropped: orders are given here only
-pub struct Decider(bool);
+pub struct Decider(bool, #[allow(dead_code)] crate::seat::Think);
 
 impl Decider {
     pub fn new() -> Self {
-        Decider(DECIDING.with(|r| r.replace(true)))
+        Decider(DECIDING.with(|r| r.replace(true)), crate::seat::Think::new(true))
     }
 }
 

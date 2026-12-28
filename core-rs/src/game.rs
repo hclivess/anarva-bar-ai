@@ -13,7 +13,7 @@ use crate::ffi::commands::*;
 #[macro_export]
 macro_rules! cb {
     ($g:expr, $f:ident $(, $a:expr)*) => {
-        unsafe { ($g.cb.$f.expect(stringify!($f)))($g.id $(, $a)*) }
+        $crate::seat::call($g.cb, || unsafe { ($g.cb.$f.expect(stringify!($f)))($g.id $(, $a)*) })
     };
 }
 
@@ -603,6 +603,10 @@ impl Game {
     pub fn log(&self, msg: &str) {
         // the tools read "[f=NNNNNN]" from the engine's own prefix; the message itself keeps the [ANV-*] tags
         let s = if self.log_team { format!("{msg} @t{}", self.team) } else { msg.to_string() };
+        // a decision doesn't wait for the engine's thread to write a line
+        if crate::seat::say(&s) {
+            return;
+        }
         let s = CString::new(s.replace('\0', " ")).unwrap_or_default();
         cb!(self, Log_log, s.as_ptr());
     }

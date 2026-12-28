@@ -19,7 +19,7 @@ pub struct Need {
     sent: [f32; 2],
 }
 
-thread_local! {
+crate::books! {
     /// The last need of each of our AIs. The engine calls them all from its simulation thread
     static NEEDS: std::cell::RefCell<Vec<Need>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The raiders each of our AIs hunts: ally side, team, frame told, their ids
@@ -468,7 +468,7 @@ pub fn scout_ended(ally: i32, did: [f32; 4]) {
 }
 
 /// One outcome added to its side's sums
-fn add_up(book: &'static std::thread::LocalKey<std::cell::RefCell<Vec<(i32, [f32; 4])>>>, ally: i32, did: [f32; 4]) {
+fn add_up(book: &'static crate::seat::Book<Vec<(i32, [f32; 4])>>, ally: i32, did: [f32; 4]) {
     book.with(|r| {
         let mut r = r.borrow_mut();
         let i = r.iter().position(|x| x.0 == ally).unwrap_or_else(|| {
@@ -526,7 +526,7 @@ pub fn scouts_ended(ally: i32) -> Vec<f64> {
 }
 
 /// One side's sums out of such a book
-fn summed(book: &'static std::thread::LocalKey<std::cell::RefCell<Vec<(i32, [f32; 4])>>>, ally: i32) -> Vec<f64> {
+fn summed(book: &'static crate::seat::Book<Vec<(i32, [f32; 4])>>, ally: i32) -> Vec<f64> {
     book.with(|r| r.borrow().iter().find(|x| x.0 == ally).map(|x| x.1.iter().map(|&v| v as f64).collect()).unwrap_or_default())
 }
 

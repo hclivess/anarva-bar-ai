@@ -7,6 +7,30 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: each of our AIs thinks on its own thread, and the game goes on meanwhile (not played yet)
+
+- **Why:** of the 524 s that v1a212's minute 60 took, 412 were our four AIs deciding one after another while the engine stood
+  still. Waiting for all four at the next frame would have saved only about 27 %: their long rounds seldom share a frame.
+- **What:** `core-rs/src/seat.rs`. Each AI's game and brain live on a thread of their own. The engine's thread hands over the
+  update with the events since the last one, runs the AI's questions while it reads the world, leaves once it decides, and
+  runs its orders together at a later frame. While an AI decides, the game does not run ahead of real time, so an order is as late
+  as the thinking takes and no later.
+- **What changes in play:** events are handled with the next update, not in the middle of a frame; two of our AIs can decide at the
+  same moment without seeing each other's newest claim (the books they share are behind one lock, `seat::Book`). Not measured.
+- **Told:** `[ANV-SEAT]` once a game minute for each AI: `waited` (ms the engine's thread stood), `behind` (most frames an order came
+  late), `asks`, `late` (questions asked while deciding: each waits for the next frame).
+- **Checked:** 611 Rust tests; v1a212's T3 replayed to 30:00, 39,018 decision lines the same (a replay has no threads).
+- **Open:** an AI that thinks longer than the game lasts falls behind without limit. The page's *Game speed* still adds our four AIs' time up as if one
+  waited for the other.
+
+## 2026-12-28: v1a212, Legion x4 v Cortex x4, Salt Reef (0e34c91): NO RESULT, hung at 66:11
+
+- The runner killed it after 120 s without a tape line. The last frame's updates took 54 s (T0) and 33 s (T1); others before it 97, 70 and
+  66 s. Parts with a handful of calls were slow too, while my replays and builds ran beside the game: how much of it was that
+  load is not known. The game does not count for the ten.
+- Army 263,150 against 289,400 at 65:00; lost 818,758 and killed 655,980 by 66:00. At 45:00 fighters were lost two for one.
+- Faults, evidence and sight gaps: [the spectator's report](docs/spectator/v1a212.md).
+
 ## 2026-12-28: the same decisions for less than half the work (7bc1759 to now, not played yet)
 
 Owner: "it is not acceptable for a game to slow down below 1x real time speed in 4v4.. it is only acceptable in a 8v8".

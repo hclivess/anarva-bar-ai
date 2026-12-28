@@ -785,6 +785,8 @@ impl Brain {
     /// goes to its unit if the plan gave it (`planned`, `planned_build`). Run at the end of every decision scope
     /// (`on_frame_in`); the economy's and the plants' orders stay until their round's work is split (`undivided`)
     pub fn carry_out(&mut self, g: &Game) {
+        // the orders of a round go out together: the engine's thread stays until the last (`seat`)
+        let _out = crate::seat::Think::new(false);
         let mut acts: Vec<Handed> = std::mem::take(&mut *g.acts.borrow_mut());
         g.told.borrow_mut().clear();
         if self.undivided() {

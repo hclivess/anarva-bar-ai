@@ -182,18 +182,23 @@ fn engine_time(ns: u64) {
 /// the start's sending and each builder's pick at f=3 and f=318 of v1a56 were `[ANV-READER]`, which memory, answering
 /// orders without the engine, never counts
 pub fn timed_act<R>(f: impl FnOnce() -> R) -> R {
-    let t = std::time::Instant::now();
-    let r = f();
-    let ns = t.elapsed().as_nanos() as u64;
+    let (r, ns) = by_engine(f);
     LAST_NS.with(|c| c.set(ns));
     engine_time(ns);
     r
 }
 
+/// `f` run by the engine's thread (`seat::ask`) and its own time (ns), the wait for that thread left out
+fn by_engine<R>(f: impl FnOnce() -> R) -> (R, u64) {
+    crate::seat::ask(|| {
+        let t = std::time::Instant::now();
+        let r = f();
+        (r, t.elapsed().as_nanos() as u64)
+    })
+}
+
 pub fn timed<R>(f: impl FnOnce() -> R) -> R {
-    let t = std::time::Instant::now();
-    let r = f();
-    let ns = t.elapsed().as_nanos() as u64;
+    let (r, ns) = by_engine(f);
     LAST_NS.with(|c| c.set(ns));
     engine_add(ns);
     r

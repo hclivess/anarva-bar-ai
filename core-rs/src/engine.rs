@@ -8,29 +8,51 @@ use crate::ffi::callback::SSkirmishAICallback;
 use crate::ffi::events::*;
 use crate::game::Game;
 
-pub struct Ai {
-    pub g: Game,
-    pub b: Brain,
+/// One of our AIs as the engine's thread knows it: its seat, where its game and brain live and think (`seat`)
+struct Ai {
+    seat: crate::seat::Seat,
+    team: c_int,
+    cb: &'static SSkirmishAICallback,
 }
 
 thread_local! {
     /// The engine calls an AI from its simulation thread only, so per-thread state is the whole state.
     static AIS: RefCell<HashMap<c_int, Ai>> = RefCell::new(HashMap::default());
+    /// The events told since each AI's last update, handled with its next one: between updates the engine is in the middle of
+    /// a frame. Apart from `AIS`: an order given in an update can bring its events while that AI is being served
+    static HELD: RefCell<HashMap<c_int, Vec<crate::seat::Event>>> = RefCell::new(HashMap::default());
+}
+
+crate::books! {
     /// The starts our AIs have sent this game: (ally team, x, z). The engine inits the AIs of a game one after another
     /// in this process, and each sees its allies' starts as a player sees their markers in the start box; emptied when
     /// the game's last AI is released (the library outlives one game in the owner's BAR)
-    static SENT: RefCell<Vec<(c_int, f32, f32)>> = const { RefCell::new(Vec::new()) };
+    static SENT: std::cell::RefCell<Vec<(c_int, f32, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 pub unsafe fn init(id: c_int, cb: *const SSkirmishAICallback) -> c_int {
     let Some(cb) = cb.as_ref() else { return -1 };
-    // the decision tape (tape.rs), when the harness asks for it: the AI is given the recording table
     let team = cb.Game_getMyTeam.map_or(0, |f| f(id));
-    let cb = crate::tape::start_record(id, team, cb).unwrap_or(cb);
-    let (g, b) = start(id, cb);
-    log_breaches(&g, &b, "init");
-    AIS.with(|m| m.borrow_mut().insert(id, Ai { g, b }));
+    let seat = crate::seat::Seat::new(format!("anarva {team}"), move || {
+        crate::seat::engine_table(cb);
+        // the decision tape (tape.rs), when the harness asks for it: the AI is given the recording table
+        let cb = crate::tape::start_record(id, team, cb).unwrap_or(cb);
+        let (mut g, mut b) = start(id, cb);
+        log_breaches(&g, &b, "init");
+        move |(topic, n)| handle(id, &mut g, &mut b, topic, &n)
+    });
+    let Ok(mut seat) = seat else { return -1 };
+    seat.finish(&mut |l| write(id, cb, l));
+    AIS.with(|m| m.borrow_mut().insert(id, Ai { seat, team, cb }));
     0
+}
+
+/// A line of AI `id` to the engine's log, on the engine's thread
+fn write(id: c_int, cb: &SSkirmishAICallback, line: &str) {
+    if let (Some(f), Ok(s)) = (cb.Log_log, std::ffi::CString::new(line.replace('\0', " "))) {
+        // SAFETY: the engine's own function, on its own thread, with a string that lives through the call
+        unsafe { f(id, s.as_ptr()) };
+    }
 }
 
 /// The AI's start: the brain, the start position chosen and sent (live and in the offline replay alike)
@@ -81,12 +103,12 @@ pub fn start(id: c_int, cb: &'static SSkirmishAICallback) -> (Game, Brain) {
 }
 
 pub unsafe fn release(id: c_int) -> c_int {
-    crate::tape::finish(id);
-    AIS.with(|m| m.borrow_mut().remove(&id));
-    if AIS.with(|m| m.borrow().is_empty()) {
-        SENT.with(|s| s.borrow_mut().clear());
-        crate::brain::team::forget();
-    }
+    HELD.with(|h| h.borrow_mut().remove(&id));
+    let Some(Ai { mut seat, cb, .. }) = AIS.with(|m| m.borrow_mut().remove(&id)) else { return 0 };
+    let last = AIS.with(|m| m.borrow().is_empty());
+    // on its seat: its tape is there, and the side's books are the seats'
+    seat.update(0, vec![(RELEASED, vec![last as u8 as f64])], &mut |l| write(id, cb, l));
+    seat.leave(&mut |l| write(id, cb, l));
     0
 }
 
@@ -157,23 +179,56 @@ pub unsafe fn numbers(topic: c_int, data: *const c_void) -> Option<Vec<f64>> {
     })
 }
 
+/// The topic of our own that tells a seat its AI is released, its number 1 for the game's last of ours: no event of the
+/// engine's, whose topics are positive
+const RELEASED: c_int = -1;
+
+/// An event from the engine. An update is the seat's to handle, with what was told since the last one; the engine's thread
+/// serves it and goes on once it decides (`seat::Seat::update`)
 pub unsafe fn event(id: c_int, topic: c_int, data: *const c_void) -> c_int {
     let Some(n) = numbers(topic, data) else {
         return 0;
     };
-    AIS.with(|m| {
-        let mut m = m.borrow_mut();
-        let Some(Ai { g, b }) = m.get_mut(&id) else {
-            return 0;
-        };
-        if topic == EVENT_UPDATE && crate::tape::frame(id, n[0] as i32) {
-            // the recording reached its end: the engine's own table from here on
-            g.cb = crate::tape::real();
+    let frame = n.first().map_or(0, |f| *f as i32);
+    HELD.with(|h| h.borrow_mut().entry(id).or_default().push((topic, n)));
+    if topic != EVENT_UPDATE {
+        return 0;
+    }
+    // (taken out while it is served: an order of its can bring an event of another AI)
+    let Some(mut ai) = AIS.with(|m| m.borrow_mut().remove(&id)) else {
+        return 0;
+    };
+    let events = HELD.with(|h| h.borrow_mut().remove(&id)).unwrap_or_default();
+    ai.seat.update(frame, events, &mut |l| write(id, ai.cb, l));
+    // once a game minute, what the seat cost the game
+    if frame % (60 * 30) == 0 {
+        let c = ai.seat.told();
+        let line = format!(
+            "[ANV-SEAT] f={frame} waited={:.0} behind={} asks={} late={} @t{}",
+            c.waited * 1e3, c.behind, c.asks, c.late, ai.team
+        );
+        write(id, ai.cb, &line);
+    }
+    AIS.with(|m| m.borrow_mut().insert(id, ai));
+    0
+}
+
+/// One event on the AI's seat: taped and handled
+fn handle(id: c_int, g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
+    if topic == RELEASED {
+        crate::tape::finish(id);
+        if n.first() == Some(&1.0) {
+            SENT.with(|s| s.borrow_mut().clear());
+            crate::brain::team::forget();
         }
-        crate::tape::event(id, topic, &n);
-        dispatch(g, b, topic, &n);
-        0
-    })
+        return;
+    }
+    if topic == EVENT_UPDATE && crate::tape::frame(id, n[0] as i32) {
+        // the recording reached its end: the engine's own table from here on
+        g.cb = crate::tape::real();
+    }
+    crate::tape::event(id, topic, n);
+    dispatch(g, b, topic, n);
 }
 
 /// An event's short name: the part its handling's questions are counted under (`[ANV-ASK-ALL]`) and its cause's name
