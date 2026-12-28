@@ -3152,7 +3152,7 @@ impl Brain {
                 acc[4] += t.elapsed().as_secs_f64() * 1000.0;
                 self.time_ms = acc;
                 self.frame_cost(c0, f, before);
-            } else if f % (2 * SLOW) == SLOW / 2 && self.army_run.is_none() && self.event_news[NEWS_ARMY].is_some() && (!self.army_asking(g).is_empty() || self.raid_seen() || !self.army.escort_new.is_empty()) {
+            } else if f % (2 * SLOW) == SLOW / 2 && self.army_run.is_none() && self.event_news[NEWS_ARMY].is_some() && (!self.army_asking(g).is_empty() || self.raid_seen() || self.army.lent_new || !self.army.escort_new.is_empty()) {
                 // between two rounds: the part of a member whose order is over gives it the next one (`army_parts`), for
                 // the event that told it over, and the hunt answers a raider come onto our ground (`raid_seen`). The news
                 // stays for the round
@@ -4658,7 +4658,7 @@ impl Brain {
         let army = |from: i32| from + (SLOW / 2 - from).rem_euclid(2 * SLOW);
         // (a member with no order is looked at on the army's next frame, not at its next round: `army_parts`)
         // (nor a raider come into sight: `raid_seen`; nor a constructor that set out: `escort`)
-        let part = if self.army.rested.is_empty() && self.army.sighted.is_empty() && !self.army.raid_new && self.army.escort_new.is_empty() { i32::MAX } else { army(from) };
+        let part = if self.army.rested.is_empty() && self.army.sighted.is_empty() && !self.army.raid_new && !self.army.lent_new && self.army.escort_new.is_empty() { i32::MAX } else { army(from) };
         pass.min(part).min(if self.army_dirty { army(from.max(self.army_next())) } else { i32::MAX })
     }
 
@@ -5528,7 +5528,7 @@ impl Brain {
             //   f=23730 priced to 9.4 s, hit it from 3.1 s, moved off at 3.2 by the attack's `[ANV-FORM]`, sim jx_1)
             Branch::Army if self.joins.contains_key(&u) => "micro",
             Branch::Army if self.army.hunt.contains_key(&u) => "hunt",
-            Branch::Army if self.army.raid.contains_key(&u) => "raid",
+            Branch::Army if self.army.raid.contains_key(&u) || self.army.lent.contains_key(&u) => "raid",
             Branch::Army if self.army.escort.contains_key(&u) => "escort",
             Branch::Army if self.army.scout.is_some_and(|s| s.0 == u) => "scout",
             Branch::Army => "army",
@@ -6048,6 +6048,8 @@ impl Brain {
         if self.army.raid.contains_key(&u) {
             self.due.push(Due::Gather);
         }
+        // one lent to an ally's goal, where it was told to go: it shoots the building there (`lent_step`)
+        self.army.lent_new |= self.army.lent.contains_key(&u);
         // a build order ended with nothing of its kind standing there: the engine gave it up (when, and where the
         // builder stood, tell why)
         if let Some(o) = self.world.own.get(&u) {
@@ -6384,6 +6386,13 @@ impl Brain {
                 // the walls died at f=27000, no lab offered in 636 picks to the end)
                 self.no_reach.clear();
                 self.pens.clear();
+            }
+        }
+        // a fighter's time in the field ends: its seconds stay in the record its kills are read against (`fought_record`)
+        if let Some(o) = self.world.own.get(&u).filter(|o| o.done) {
+            if let Some(d) = self.def(o.def).filter(|d| army::fights(d)) {
+                let v = d.value(self.defs.e_per_m) * (g.frame - o.born).max(0) as f32 / FPS;
+                self.army.fought_dead += v;
             }
         }
         self.engaged.remove(&u);

@@ -7,6 +7,43 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: the side has one goal, a field of theirs, and its units stay on it; v1a200 lost at 22:20
+
+Owner: "no planning no reactions no nothing. focus on decision making and stop being a passive probabilistic drone".
+
+**What decides now.** One goal at a time for all four armies: a field of enemy buildings, taken one after another, with the
+free fighters of every ally. It ends only when the field is razed or empty, the force is beaten, or dead
+([army.md](docs/wiki/army.md)). Raid parties were the only part that already had such a life; it was built on, not beside.
+
+**Why raids were one unit at one extractor.** Measured on the games, truth against what the search was told:
+
+| forecast | told | true |
+|---|---|---|
+| worth taken by raids at buildings we saw (v1a190, 193, 196-199) | 12,738 | 7,873 (62%) |
+| worth taken by raids at guessed extractor spots (same games) | 59,403 | 1,269 (2%) |
+| a unit-second away from home, lone raiders (v1a196-198) | 0.08-0.10 | 0.23-0.25 killed by our fighters |
+| a unit-second away, the largest field (87 looks, v1a198-199 replayed) | 0.63 median, 5.47 most | 0.23-0.49 |
+
+One book priced seen and guessed alike, so a real field read at a quarter of its worth; the time away was charged by the
+army's present aim, held 10 s at the median. Each now has its own record. (Told is worth, true kills are metal: the
+rates compare roughly, not to the digit.) The guessed spots' own forecast stays wrong (2%): open.
+
+**Replayed to 16:00** on v1a198 and v1a199, book fresh as in a new game: 11 units (5 of allies) against 310 of strength with
+1,405, 7 at one field, 6 at a field of 6; most goals still 1-2 units early. A replay can't show more: the recorded allies
+acted on the old code. An older trial in memory games (sim ke against ka: "sized past the fewest by value a second")
+won later and was taken out; it had one army, single extractors and the one book.
+
+Tests, each seen failing without its code: `a_goal_goes_on_to_its_next_building`, `a_field_is_what_stands_together`,
+`a_goal_calls_the_allies_units`, `guesses_dont_price_what_we_see`, `time_away_costs_what_fighters_earned`. Not run: the
+full tests, `gate.py`, `perf_check`.
+
+**v1a200** (Angel Crossing 4v4, Legion x4 against BARb hard_aggressive Armada x4, code a47dd27): lost at 22:20. Alive at
+10:00: 25 constructors of 40 made (theirs 23 of 23), fighters' metal 5,453 of 6,941 (theirs 9,787 of 13,198). Of 10 groups that
+crossed our line, two were large (median 2,322 metal): ours never came with more, 20% of their units died. The spectator's five largest
+faults ([report](docs/spectator/v1a200.md), its figures not checked one by one): bases razed while armies turned about
+(15,192 metal; 2 of 93 far aims reached), four Commanders (10,800), builders told to stay with seconds to live (10,270), a
+Vehicle Plant that let nothing out from 4:07 (13,442 earned, 3,213 used), losses beside our own idle fighters.
+
 ## 2026-12-28: v1a199 lost at 38:12; why no army ever attacks
 
 Angel Crossing 4v4, our Cortex x4 v BARb hard_aggressive Armada x4, code 5049f07, LOST at 38:12 ([report](docs/spectator/v1a199.md)).

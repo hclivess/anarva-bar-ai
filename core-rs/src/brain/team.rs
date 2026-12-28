@@ -1496,10 +1496,11 @@ impl Brain {
             return;
         }
         let (ally, team, frame) = (g.ally, g.team, g.frame);
+        self.goal_allies(g);
         let a = &self.army;
-        let free = a.members.iter().filter(|u| !a.away(u) || a.joined.contains_key(u)).filter_map(|u| self.world.own.get(u));
+        let free = a.members.iter().filter(|u| !a.away(u) || a.joined.contains_key(u) || a.lent.contains_key(u)).filter_map(|u| self.world.own.get(u));
         let free = free.flat_map(|o| {
-            let on = bound_to(a.joined.get(&o.id).copied(), a.post_rid.get(&o.id).map(|p| p.0));
+            let on = bound_to(a.joined.get(&o.id).copied().or(a.lent.get(&o.id).map(|l| l.0)), a.post_rid.get(&o.id).map(|p| p.0));
             [o.id as f64, o.def as f64, o.pos.x as f64, o.pos.z as f64, on as f64]
         });
         FREE.with(|r| tell_rows(r, ally, team, frame, free.collect()));
@@ -1515,8 +1516,14 @@ impl Brain {
             called.entry(r[0] as i32).or_insert((r[1] as i32, met));
         }
         let who = |m: &std::collections::BTreeMap<i32, (i32, Option<(Vec3, i32)>)>| -> Vec<(i32, i32)> {
-            m.iter().map(|(&u, c)| (u, c.0)).collect()
+            m.iter().filter(|c| super::army::goal_of(c.1 .0).is_none()).map(|(&u, c)| (u, c.0)).collect()
         };
+        // a goal's call changes with its place too: the party walks on leg by leg (`lent_step`)
+        let goals = |m: &std::collections::BTreeMap<i32, (i32, Option<(Vec3, i32)>)>| -> Vec<(i32, i32, i32, i32)> {
+            let to = |c: &(i32, Option<(Vec3, i32)>)| c.1.map_or((0, 0), |p| (p.0.x as i32, p.0.z as i32));
+            m.iter().filter(|c| super::army::goal_of(c.1 .0).is_some()).map(|(&u, c)| (u, c.0, to(c).0, to(c).1)).collect()
+        };
+        self.army.lent_new |= goals(&called) != goals(&self.army.called);
         if who(&called) != who(&self.army.called) {
             self.army.raid_new = true;
         }

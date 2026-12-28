@@ -719,6 +719,18 @@ again from there with the same members. It comes back to the body when what may 
 beat it (`beaten where it stands`): a kind expected once or more is there, less than once is a chance (`beaten_odds`). It
 turns back when that chance of what the party is worth is no less than the chance left of what its spot is worth
 (`turns_back`). Until 2026-12-23 a Commander 2% likely to be there turned a raider back for certain. A building of theirs killed while a party is out logs `[ANV-RAIDP] killed` with the nearest member's distance.
+**The side's goal (2026-12-28).** What a party is sent at is a field, not one extractor: from each building the search goes on to
+the next while that raises the worth taken a second (`field_from`). One goal is out at a time for the whole side: the free
+fighters of every allied army can be called to it (`Army::calls`, a goal told by `goal_mark`; the ally's side is `lent`), they
+gather first and wait no longer than `raid_until`. A field held too strongly is taken in part, halved while all lose. When a
+building falls they go on to the next (`raid_next`); the goal ends only when the field is razed or empty, when what stands
+there beats them, or when they are dead. As many go as make the most of it, from the fewest that win up. Two prices were
+wrong and are read from this game's record now:
+- `book_of`: raids at buildings we saw took 62% of the worth they were sent for, raids at guessed spots 2% (v1a190, 193,
+  196-199); one book priced both, so what we saw read worthless. Each has its own.
+- `away_rate`: a member's time away costs what our fighters really earned a second (`fought_record`), no longer its share of
+  the body's present aim, which is seldom carried out.
+
 Raiding members count as away for the body's posts (`leave`, `away`). Before (guessed spots): `present` = the share of
 their spots they hold sent 46 of 48 vs104 parties to ground with nothing on it.
 
