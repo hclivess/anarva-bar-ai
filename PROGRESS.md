@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: a generator is weighed by when its energy is needed (on main; not installed, not played)
+
+Owner, of the versions before this one: "so youre introducing bugs due to complexity of your game understanding" / "or
+complexity of the model".
+
+- **What it was.** Three things said how much energy is missing: the forecast's gap, the energy the unspent metal would draw
+  (`spend_e`), and, in a version tried today, the jobs turned away for energy. Each came in for one bad game. A Solar was needed
+  "at once" whichever of them spoke.
+- **What it is.** One: the forecast's gap (`Eco::gap_e`). A producer has to stand when that gap begins, sooner by the time the
+  others it needs take to build (`due`, told as `due=` in the pick; `spend_e=` is gone). The order search holds nothing against
+  a job for waiting before then.
+- **Replayed, v1a215 and v1a216 to 8:00, orders of all four, before and after:**
+
+| | Solars to 5:00 | metal in energy to 5:00 | Solars 5-8:00 | metal in energy 5-8:00 | extractors to 8:00 |
+|---|---|---|---|---|---|
+| v1a215 (Salt Reef, Legion) | 20, now 24 | 4,277, now 4,283 | 15, now 8 | 4,204, now 3,917 | 62, now 72 |
+| v1a216 (Angel Crossing, Armada) | 20, now 17 | 4,020, now 3,325 | 3, now 3 | 795, now 665 | 88, now 87 |
+
+- **The bar set beforehand is not met:** fewer early Solars and more extractors in both games. v1a215 has no less metal in
+  energy by 5:00. It is kept because it is the simpler price and spends no more on energy in either game to 8:00, not because
+  the early Solars are solved. Two versions that differed only in how lateness is counted lay 2 Solars and 2 extractors
+  apart, so differences that small say nothing.
+- **What is left:** most Solars are begun before 3:00, in the opening (47 of 60 in four games), which this hardly moves.
+- **Tried and taken out the same day:** the jobs turned away for energy counted as missing now: one is turned away nearly
+  always, so all 105 Solars weighed read as needed at once (28 and 18 Solars to 5:00). With an exception for energy thrown away:
+  21 and 15, three terms and two flags; not kept.
+- Test `a_producer_is_due_when_the_energy_runs_short` fails with the old "at once". Code lines: 31 in (12 of them the
+  test), 15 out. Not run: `gate.py`, `perf_check`, a game in memory. A replay keeps the recorded income and stores, so it can't
+  show an energy stall this might cause: that is watched in the next real game.
+
 ## 2026-12-28: a Solar is paid now for energy that is short only later (cause found; one try left out)
 
 - **Shown:** a producer is worth the energy missing over the rest of the horizon, whenever that begins. v1a216 T2 at 3:31, 1,368 of

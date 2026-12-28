@@ -12371,9 +12371,13 @@ impl Brain {
                 .map(|m| (jobs[live[m]].busy - own[m]).max(0.0))
                 .collect();
             let val: Vec<f32> = (0..n).map(|m| jobs[live[m]].value).collect();
+            // a job that waits loses its value a second, one not needed yet (`Pick::from`) only past then: of the time all of
+            // them take, the part after it
+            let all: f32 = (0..n).map(|m| own[m] + build[m]).sum();
+            let wait: Vec<f32> = (0..n).map(|m| val[m] * (1.0 - jobs[live[m]].from / all.max(f32::EPSILON)).clamp(0.0, 1.0)).collect();
             // the value held back by an order: each step's walk and build, times the value of the jobs still waiting
             // (that step's included)
-            let total: f32 = val.iter().sum();
+            let total: f32 = wait.iter().sum();
             let held_back = |ord: &[usize], walk: &[Vec<f32>]| -> f32 {
                 let mut waiting = total;
                 let mut c = 0.0;
@@ -12384,7 +12388,7 @@ impl Brain {
                         walk[ord[step - 1]][m]
                     } + build[m];
                     c += t * waiting;
-                    waiting -= val[m];
+                    waiting -= wait[m];
                 }
                 c
             };
@@ -12425,12 +12429,12 @@ impl Brain {
                             walk[rest[s - 1]][rest[s]]
                         } + build[rest[s]];
                         w_rest[s] = waiting;
-                        waiting -= val[rest[s]];
+                        waiting -= wait[rest[s]];
                     }
                     // after[s]: the steps past s, each waiting on m too (it is now ahead of them)
                     let mut after = vec![0.0f32; r + 1];
                     for s in (0..r).rev() {
-                        after[s] = after[s + 1] + t_rest[s] * (w_rest[s] - val[m]);
+                        after[s] = after[s + 1] + t_rest[s] * (w_rest[s] - wait[m]);
                     }
                     let mut before = 0.0f32;
                     let mut best_here: Option<(f32, usize)> = None;
@@ -12439,7 +12443,7 @@ impl Brain {
                             let w = if to < r { w_rest[to] } else { waiting };
                             let t_m = if to == 0 { own[m] } else { walk[rest[to - 1]][m] } + build[m];
                             let next = if to < r {
-                                (walk[m][rest[to]] + build[rest[to]]) * (w_rest[to] - val[m]) + after[to + 1]
+                                (walk[m][rest[to]] + build[rest[to]]) * (w_rest[to] - wait[m]) + after[to + 1]
                             } else {
                                 0.0
                             };
@@ -12981,7 +12985,8 @@ impl Brain {
                                 if self.def(def_of(m)).is_some_and(|d| d.is_armed()) {
                                     val[m] * (1.0 - from / h)
                                 } else {
-                                    val[m] * kept_from(from, covered[m])
+                                    // (by how late it stands: a producer up before the energy runs short loses nothing)
+                                    val[m] * kept_from(from - jobs[live[m]].from, covered[m])
                                 }
                             }
                         })

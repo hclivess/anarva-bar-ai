@@ -107,26 +107,13 @@ impl Brain {
             // what is being built and the stock spread over the time left); beyond it, it is worth what a converter
             // makes of it
             let left = (h - tt - tb).max(0.0);
-            // - and the energy the metal the forecast's jobs leave unspent (`Eco::unspent_m`) would draw to be spent, at
-            // the side's own draw of energy to metal: a job that would empty the energy store waits (`[ANV-EWAIT]`) and is
-            // then in no forecast, so its draw read as no shortage and the Solar that would let it begin as worth nothing.
-            // The Construction Turret waited on energy from 1:39 (`armnanotc@25s:5`) while every Solar read `short=2.0`
-            // `v=54`; no producer was built 4:00-6:00, the store reached 1,900 and 733 metal was thrown away at 6:00 on 34
-            // metal a second against the same-map winners' 23 (sim ln10 f=8343; the 3 winners 129-251 in store at 5:00)
-            // Only the share of that metal that waits for energy (`Eco::held`, 0 where the forecast's spare energy and the
-            // producers under way carry it): read whole, the unspent metal of the forecast's tail read as energy owed at the
-            // side's mix with the store full and spilling, `short=512.4 spend_e=512.4` on an Advanced Solar at
-            // `m=4/9675 e=13824/18750`, and 220 Solars and Advanced Solars were built 16:40-36:00 with metal at 0 and the
-            // energy store 25,100 of 25,400 at 31:00 (gate sim, 2026-12-16, f=50060; shot24 the same, 72k thrown away)
-            let spend_e = if eco.dem_m > 0.0 {
-                eco.unspent_m.max(0.0) * eco.held * eco.dem_e / eco.dem_m
-            } else {
-                0.0
-            };
-            let short = eco.e_gap_mean(tt + tb, left).max(spend_e);
-            // each second the lesser of its rate and the gap then (`Eco::e_gap_covered`; the mean gap capped once read a
-            // Solar whole-life useful over 300 s of spilling, sim seed_od29_2 f=4939), or the energy the unspent metal owes
-            let useful = eco.e_gap_covered(tt + tb, left, er).max(er.min(spend_e));
+            // What is missing is what the forecast says will be, second by second (`Eco::gap_e`), and nothing beside it. The
+            // metal left waiting on energy and the jobs turned away for it were each counted on top: one is turned away
+            // nearly always, so every one of 105 Solars weighed in v1a215 and v1a216 replayed read as needed at once
+            let short = eco.e_gap_mean(tt + tb, left);
+            // each second the lesser of its rate and the gap then: the mean gap capped once read a Solar useful for its
+            // whole life over 300 s of spilling (sim seed_od29_2 f=4939)
+            let useful = eco.e_gap_covered(tt + tb, left, er);
             // the energy that fills the gap at the price of a second energy binds (`Eco::p_e_bind`): `short` holds its
             // share of the time already (sim shot5 f=32601: a Solar `v=-216` at `pE=0.017`, `short=79.8`, the stall at 18:28)
             // (the frame's risk where it stands and the commander's are priced below, for every job alike)
@@ -139,6 +126,8 @@ impl Brain {
             };
             let face = (useful * ratio.max(floor) + (er - useful) * floor) * left
                 - d.value(ev);
+            // when it has to stand: when the energy runs short
+            let from = due(&eco.gap_e, er, tt + tb, self.plans.len());
             out.push(Pick {
                 def: opt,
                 pos,
@@ -146,14 +135,42 @@ impl Brain {
                 face,
                 busy: tt + tb,
                 what: "energy",
-                note: format!("[er={er:.1} short={short:.1} spend_e={spend_e:.1} pE={:.3} bind={:.3} floor={floor:.3} over={over:.0} left={left:.0} tt={tt:.0} tb={tb:.0} cost={:.0}]", eco.p_e, eco.p_e_bind, eco.cost(d)),
-                from: 0.0,
+                note: format!("[er={er:.1} short={short:.1} pE={:.3} bind={:.3} floor={floor:.3} over={over:.0} due={from:.0} left={left:.0} tt={tt:.0} tb={tb:.0} cost={:.0}]", eco.p_e, eco.p_e_bind, eco.cost(d)),
+                from,
                 pair: None, risk: 0.0, fight: None,
             });
             // an energy building is weighed by this kind alone: priced (whatever its sign), the option is done with
             return Then::NextOption;
         }
         Then::NextKind
+    }
+}
+
+/// The second from now by which a producer of `er` energy, `busy` seconds from standing, has to stand: when the forecast's
+/// `gap` begins, sooner by the time our `builders` take for the others that gap needs beside it. Standing earlier it
+/// brings nothing (as a tower before a raid can come, `Pick::from`). Taken as needed at once whenever the gap began, v1a216
+/// T2 at 3:31, 1,368 of 1,400 energy in store and three extractors, put a Solar before its next extractor, and one more at
+/// 4:31; our four held full energy stores and 12 to 75 metal at 5:00
+fn due(gap: &[f32], er: f32, busy: f32, builders: usize) -> f32 {
+    let Some(s) = gap.iter().position(|&x| x > 0.0) else { return 0.0 };
+    let missing = gap[s..].iter().sum::<f32>() / (gap.len() - s) as f32;
+    let others = (missing / er.max(f32::EPSILON) - 1.0).max(0.0) / builders.max(1) as f32;
+    (s as f32 - others * busy).max(0.0)
+}
+
+#[cfg(test)]
+mod due_tests {
+    use super::due;
+
+    /// A gap of one Solar's 20 energy from 200 s on: it has to stand by then, not now. The opposites: a gap that has begun is due
+    /// at once, and one that takes ten Solars of 30 s is begun well before by one builder, later by five
+    #[test]
+    fn a_producer_is_due_when_the_energy_runs_short() {
+        let from = |s: usize, x: f32| -> Vec<f32> { (0..600).map(|i| if i < s { 0.0 } else { x }).collect() };
+        assert_eq!(due(&from(200, 20.0), 20.0, 30.0, 1), 200.0);
+        assert_eq!(due(&from(0, 20.0), 20.0, 30.0, 1), 0.0);
+        assert_eq!(due(&from(200, 200.0), 20.0, 30.0, 1), 0.0);
+        assert!((due(&from(200, 200.0), 20.0, 30.0, 5) - 146.0).abs() < 0.1);
     }
 }
 
