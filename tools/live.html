@@ -180,6 +180,10 @@ dialog::backdrop{background:rgb(0 0 0/.35)}
  #tide,#range{height:38px}#ph{height:44px}body{padding-bottom:142px}#golive{padding:0 8px}.fig .bar{display:none}.fig td{font-size:15px}}
 @media (prefers-reduced-motion:no-preference){#livedot{animation:p 1.8s infinite}@keyframes p{50%{opacity:.3}}}
 #counts{max-height:460px;overflow:auto}
+.sw{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-1px;border:1px solid;border-radius:3px}
+.sw-radar{background:color-mix(in srgb,currentColor 25%,transparent)}
+.sw-jam{background:repeating-linear-gradient(135deg,currentColor 0 1px,transparent 1px 4px)}
+.sw-anuke{background:radial-gradient(currentColor 1.1px,transparent 1.4px) 0 0/4px 4px}
 </style>
 <div class="wrap">
 <div class="top">
@@ -557,8 +561,13 @@ let WALK={},walkBusy=0;
 function walking(t){const k=run+':'+t;if(WALK.k!==k&&!walkBusy){walkBusy=1;fetch(`walks.json?run=${encodeURIComponent(run)}&t=${t}`).then(r=>r.json()).then(w=>{WALK={k,w}},()=>{WALK={k,w:null}}).then(()=>{walkBusy=0;drawMap()})}
  return WALK.w&&WALK.k.startsWith(run+':')&&WALK.w.t!=null&&Math.abs(WALK.w.t-t)<=12?WALK.w:null}
 const both=(what,f)=>`<div><b>${what}</b>${['us','them'].map(s=>`<span><i style="background:var(--${s})"></i>${esc(NM[s])}: ${f(s)}</span>`).join('')}</div>`;
+// how each kind of cover is filled on the map, so two in the same place are told apart: radar plain, jammers striped, anti-nukes dotted
+const WEAVE={radar:0,jam:1,anuke:2};
+function weave(g,kind,ink){const p=document.createElement('canvas'),n=9;p.width=p.height=n;const x=p.getContext('2d');x.fillStyle=x.strokeStyle=ink;
+ if(kind===1){x.lineWidth=1.6;x.beginPath();for(const d of [-n,0,n]){x.moveTo(d-1,n+1);x.lineTo(d+n+1,-1)}x.stroke()}else{x.beginPath();x.arc(n/2,n/2,1.5,0,7);x.fill()}
+ return g.createPattern(p,'repeat')}
 const layerOn=k=>{const s=store.get('layers',{});return k in s?s[k]:LAY.find(l=>l[0]===k)[2]};
-function layers(){put($('#layers'),LAY.map(([k,n,,w])=>`<button data-lay=${k} aria-pressed=${!!layerOn(k)} title="${w}">${n}</button>`).join(''))}
+function layers(){put($('#layers'),LAY.map(([k,n,,w])=>`<button data-lay=${k} aria-pressed=${!!layerOn(k)} title="${w}">${WEAVE[k]!=null?`<i class="sw sw-${k}"></i>`:''}${n}</button>`).join(''))}
 $('#layers').onclick=e=>{const b=e.target.closest('[data-lay]');if(!b)return;const s=store.get('layers',{});s[b.dataset.lay]=layerOn(b.dataset.lay)?0:1;store.set('layers',s);layers();drawMap()};
 function drawMap(){if(!D||!MAP)return;ground();if(MAP.h)picture();const I=ink(),dpr=Math.min(3,devicePixelRatio||1),bw=$('#mapbox').clientWidth,bh=Math.min(bw*MAP.z/MAP.x,Math.max(300,innerHeight-300));
  if(field.width!==Math.round(bw*dpr)||field.height!==Math.round(bh*dpr)){field.width=Math.round(bw*dpr);field.height=Math.round(bh*dpr);field.style.height=bh+'px'}
@@ -573,12 +582,14 @@ function drawMap(){if(!D||!MAP)return;ground();if(MAP.h)picture();const I=ink(),
  const cross=(x,z,k)=>{c.beginPath();c.moveTo(x-k,z-k);c.lineTo(x+k,z+k);c.moveTo(x-k,z+k);c.lineTo(x+k,z-k);c.stroke()};
  const SAY=[];
  // radar, jammer and anti-nuke cover: each side's circles are drawn solid on a spare canvas and laid down once, so ground covered twice is no darker
- for(const [lay,at_,name,none,key,alpha] of [['radar',0,'In radar range','no radar','cov_radar',.13],['jam',2,'Hidden by jammers','no jammer','cov_jam',.3],['anuke',4,'Covered by anti-nukes','no anti-nuke','cov_anuke',.16]]){if(!layerOn(lay))continue;const n={us:{},them:{}},C={us:[],them:[]};
+ for(const [lay,at_,name,none,key,alpha] of [['radar',0,'In radar range','no radar','cov_radar',.13],['jam',2,'Hidden by jammers','no jammer','cov_jam',.08],['anuke',4,'Covered by anti-nukes','no anti-nuke','cov_anuke',.06]]){if(!layerOn(lay))continue;const n={us:{},them:{}},C={us:[],them:[]};
   for(const u of units()[0]){const r=(D.reach||{})[u[1]],sd=sideOf(u[0]);if(!r||u[6]<100||!C[sd]||!(r[at_]||r[at_+1]))continue;n[sd][u[2]]=(n[sd][u[2]]||0)+1;C[sd].push([X(u[3]),Z(u[4]),r[at_]*s,r[at_+1]*s])}
   for(const sd of ['them','us'])if(C[sd].length){const v=document.createElement('canvas');v.width=field.width;v.height=field.height;const g=v.getContext('2d');g.setTransform(dpr,0,0,dpr,0,0);
    // the outline of the whole: every circle a little wider, less every circle
    g.fillStyle=I[sd];const rim=w=>{for(const a of C[sd])if(a[2]>0){g.beginPath();g.arc(a[0],a[1],Math.max(0,a[2]+w),0,7);g.fill()}};
-   rim(0);c.globalAlpha=alpha;c.drawImage(v,0,0,bw,bh);g.globalCompositeOperation='destination-out';rim(-1.8);c.globalAlpha=.9;c.drawImage(v,0,0,bw,bh);c.globalAlpha=.7;
+   rim(0);c.globalAlpha=alpha;c.drawImage(v,0,0,bw,bh);
+    if(WEAVE[lay]){g.globalCompositeOperation='source-in';g.fillStyle=weave(g,WEAVE[lay],I[sd]);g.fillRect(0,0,bw,bh);c.globalAlpha=.6;c.drawImage(v,0,0,bw,bh);g.globalCompositeOperation='source-over';g.fillStyle=I[sd];rim(0)}
+    g.globalCompositeOperation='destination-out';rim(-1.8);c.globalAlpha=.9;c.drawImage(v,0,0,bw,bh);c.globalAlpha=.7;
    c.strokeStyle=I[sd];c.lineWidth=1;c.setLineDash([3,4]);for(const a of C[sd])if(a[3]>0){c.beginPath();c.arc(a[0],a[1],a[3],0,7);c.stroke()}c.setLineDash([]);c.globalAlpha=1}
   const p=last((D.pts||[]).map(p=>[p.t,p]),t);
   SAY.push(both(name,sd=>{const e=Object.entries(n[sd]).sort((a,b)=>b[1]-a[1]),v=p&&p[1][sd]&&p[1][sd][key];return e.length?`${v!=null?`${v<1&&v>0?'under 1':Math.round(v)}% of the map, `:''}${e.slice(0,3).map(([k,m])=>`${m} ${esc(k)}`).join(', ')}${e.length>3?` and ${plural(e.length-3,'other kind')}`:''}`:Object.keys(D.reach||{}).length?none:'reach not recorded'}))}

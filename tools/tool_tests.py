@@ -763,6 +763,18 @@ class RadarOnTheMap(unittest.TestCase):
         for k in ("['radar','Radar',1", "['jam','Jammers',1", "['anuke','Anti-nuke',1"):
             self.assertIn(k, lay)
 
+    def test_each_cover_has_its_own_look(self):
+        """radar, jammer and anti-nuke cover were the same disc in the side's colour, only fainter or stronger (owner,
+        2026-12-28: "why is radar coverage same indicator as radar on the page?")"""
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "live.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        told = page[page.index("const WEAVE={") + 13:].split("}", 1)[0]
+        looks = dict(x.split(":") for x in told.split(","))
+        self.assertEqual(set(looks), {"radar", "jam", "anuke"})
+        self.assertEqual(len(set(looks.values())), 3)
+        for k in looks:
+            self.assertIn(".sw-%s{" % k, page)
+
 
 class LossGroups(unittest.TestCase):
     """*Largest problems* counts a lost plant as a building, not as a constructor (v1a187: 10,715 metal told for 7,545)"""

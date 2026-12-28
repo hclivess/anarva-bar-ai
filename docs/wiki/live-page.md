@@ -55,6 +55,7 @@ time, and behind that every decision, gate, note and log. See [Watching a game l
     the map and the kinds that give it. Both shares also stand in *At m:ss*. From finished units at the moment shown and
     `reach` in `data.json` and `/api/view/reach` ({unit code: [radar, sonar, jammer, sonar jammer, anti-nuke]}). Not taken off: ground
     a hill shadows from the radar, and a radar switched off or without energy.
+  - Each cover has its own filling, shown on its button too (`WEAVE`): radar plain, jammers striped, anti-nukes dotted.
   - *Anti-nuke* (owner, 2026-12-28: "add display of antinuke coverage to the page"): the ground each side's finished anti-nukes
     protect, buildings, vehicles and ships alike, drawn and told as the two above, from the same `reach`. Not known: whether one
     has a missile ready, without which it stops nothing.
