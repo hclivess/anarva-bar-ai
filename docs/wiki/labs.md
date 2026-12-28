@@ -18,7 +18,9 @@ A lab is a builder job in `jobs()` (jobs/lab.rs:16-294), ranked with every other
 - **Off the spots.** A facing whose body or door lane covers ground an extractor would take about a metal spot is
   dropped (`spot_ground`: the largest extractor's body about each spot), and `mex_place` never puts an extractor on a
   kept lab site's body or lane (it falls back to the spot's centre).
-- **`lab_site`** (site.rs:803-856) tries the four facings. For each, the key is (blocked squares in the door lane +
+- **`lab_site`** (site.rs) tries the four facings. For each, the key (`door_key`) is (its door opens on a step its least
+  climbing unit can't take, `build::Sites::door_slope`: the plant levels the ground under itself, so on a hillside its door
+  ends in a step that is in no slope map we read; blocked squares in the door lane +
   buildings in the lane, path length from the door to `enemy_home`). The door lane runs one lab depth out of the door
   (`body` site.rs:327, `lane` site.rs:344); a square is blocked when steeper than the least `max_slope` among the lab's
   ground units (`steep`, site.rs:382, SQ=16 elmos; the slope map from [init.md](init.md)). The lexicographic minimum wins

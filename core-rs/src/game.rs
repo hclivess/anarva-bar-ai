@@ -2116,6 +2116,14 @@ impl Game {
         self.sites.borrow().kinds.get(&def).map_or_else(Default::default, |k| k.shapes[facing.rem_euclid(4) as usize])
     }
 
+    /// `build::Sites::door_slope` for a plant of `def` at `p`: what its units have to climb at its door
+    pub fn door_slope(&self, def: c_int, p: Vec3, facing: i32) -> Option<f32> {
+        let (w, h) = self.map_size();
+        let c = self.corners();
+        let g = crate::build::Ground { c: &c, w: (w / 8.0) as i32, h: (h / 8.0) as i32 };
+        self.sites.borrow_mut().door_slope(&g, def, p, facing)
+    }
+
     /// Whether the ground takes a building there, worked out from what we know (`crate::build`): no engine question
     pub fn can_build_at(&self, def: c_int, p: Vec3, facing: i32) -> bool {
         let (w, h) = self.map_size();

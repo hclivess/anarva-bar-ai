@@ -634,6 +634,58 @@ impl Sites {
         }
         Some(cost)
     }
+    /// The gentlest slope a unit has to climb to leave the plant `def` put at `p` once the plant has levelled its ground:
+    /// over each square column of its door the steepest slope square on the way out, the least of them taken. A plant sets
+    /// every corner of its footprint to its own height (Recoil `CBuilder`), so on a hillside its door opens on a step as
+    /// high as half the hill it covers. v1a200 T1's Vehicle Plant at (7600,2720) let out one amphibious Cetus and none of
+    /// its cars and tanks from 1:42 to the end: the team earned 13,442 metal and used 3,213. Slopes as the engine makes
+    /// them (`CReadMap::UpdateSlopemap`). None: the kind does not level, or its yard has no way out
+    pub fn door_slope(&mut self, g: &Ground, def: i32, p: Vec3, facing: i32) -> Option<f32> {
+        let span = self.span(g);
+        let k = self.kinds.get(&def)?;
+        if !k.levels || g.c.is_empty() {
+            return None;
+        }
+        let f = facing.rem_euclid(4);
+        let (xs, zs) = k.foot(f);
+        let (x, z) = (Self::snap(p.x, xs), Self::snap(p.z, zs));
+        let y = self.height(k, g, x, z, span);
+        let (x1, z1) = ((x / SQ) as i32 - xs / 2, (z / SQ) as i32 - zs / 2);
+        let cw = g.w + 1;
+        let at = |i: i32, j: i32| {
+            let (i, j) = (i.clamp(0, g.w), j.clamp(0, g.h));
+            if i >= x1 && i <= x1 + xs && j >= z1 && j <= z1 + zs { y } else { g.c[(i + j * cw) as usize] }
+        };
+        // the upward part of each triangle's normal, over the slope square's four height squares
+        let slope = |sx: i32, sz: i32| {
+            let mut n = Vec::with_capacity(8);
+            for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let (i, j) = (sx * 2 + i, sz * 2 + j);
+                let (tl, tr, bl, br) = (at(i, j), at(i + 1, j), at(i, j + 1), at(i + 1, j + 1));
+                for (a, b) in [(tl - tr, tl - bl), (br - bl, br - tr)] {
+                    n.push(SQ / (a * a + b * b + SQ * SQ).sqrt());
+                }
+            }
+            let (avg, low) = (n.iter().sum::<f32>() / 8.0, n.iter().copied().fold(1.0, f32::min));
+            1.0 - (low + (avg - low) * low / avg)
+        };
+        // the door: the squares of the footprint's outer row on the side it faces that a unit may cross, and the way on
+        // from each, a slope square past the step
+        let open = |c: i32| {
+            let (i, j) = match f { 0 => (c, zs - 1), 1 => (xs - 1, c), 2 => (c, 0), _ => (0, c) };
+            k.yard_at(f, i, j).is_some_and(|s| s != 0)
+        };
+        let out = |c: i32, d: i32| match f {
+            0 => (x1 + c, z1 + zs + d),
+            1 => (x1 + xs + d, z1 + c),
+            2 => (x1 + c, z1 - 1 - d),
+            _ => (x1 - 1 - d, z1 + c),
+        };
+        (0..if f % 2 == 0 { xs } else { zs })
+            .filter(|&c| open(c))
+            .map(|c| (-1..3).map(|d| out(c, d)).map(|(i, j)| slope(i.div_euclid(2), j.div_euclid(2))).fold(0.0, f32::max))
+            .min_by(f32::total_cmp)
+    }
     /// Why a building does not fit at `p`: the first square that refuses it and what refuses it (what stands there, a
     /// wreck, or the ground's height or water), for the world's refused-order log (`[ORD-REFUSED]` under ANV_ORDERS)
     pub fn refusal(&mut self, g: &Ground, def: i32, p: Vec3, facing: i32) -> String {
@@ -788,6 +840,28 @@ mod tests {
         s.kinds.insert(2, mex);
         s.kinds.insert(3, moho);
         (s, vec![10.0; 65 * 65])
+    }
+
+    #[test]
+    fn a_plant_on_a_hillside_opens_on_a_step() {
+        let (mut s, flat) = flat();
+        // 12 x 12 squares, its front third the way out
+        let yard = parse_yard(&["oooooo"; 4].join(""), 12, 12).into_iter().chain(parse_yard("eeeeeeeeeeee", 12, 4)).collect();
+        s.kinds.insert(6, Kind { xs: 12, zs: 12, dif: 60.0, yard, ..s.kinds[&1].clone() });
+        // rising 0.2 an elmo to the south: a tank's 27 degrees (0.109) walks it anywhere
+        let hill: Vec<f32> = (0..65 * 65).map(|i| 10.0 + (i / 65) as f32 * 8.0 * 0.2).collect();
+        let p = Vec3::new(256.0, 60.0, 256.0);
+        let g = Ground { c: &hill, w: 64, h: 64 };
+        let mut at = |g: &Ground, f| s.door_slope(g, 6, p, f).unwrap();
+        // up and down the hill the plant's level ground ends in a step; along it there is a way out
+        assert!(at(&g, 0) > 0.109 && at(&g, 2) > 0.109, "{} {}", at(&g, 0), at(&g, 2));
+        assert!(at(&g, 1) < 0.109 && at(&g, 3) < 0.109, "{} {}", at(&g, 1), at(&g, 3));
+        // on the flat no door has a step
+        let g = Ground { c: &flat, w: 64, h: 64 };
+        assert!((0..4).all(|f| at(&g, f) < 1e-3));
+        // a plant that does not level its ground leaves none
+        s.kinds.get_mut(&6).unwrap().levels = false;
+        assert_eq!(s.door_slope(&Ground { c: &hill, w: 64, h: 64 }, 6, p, 0), None);
     }
 
     #[test]

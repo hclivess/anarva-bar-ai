@@ -31,6 +31,16 @@ fn main() {
     let heights: Vec<f32> = (0..hw * hh).map(|i| g.elevation((i % hw) as f32 * 8.0 + 4.0, (i / hw) as f32 * 8.0 + 4.0)).collect();
     let ground = Ground::new(b.slope.clone(), b.slope_w, &heights, movers);
     eprintln!("ground {}x{} squares", ground.w, ground.h);
+    // `--doors FILE`: plants (`def x z facing` a line), each with the slope its units have to climb at its door
+    if let Some(file) = args.iter().position(|a| a == "--doors").and_then(|i| args.get(i + 1)) {
+        for l in std::fs::read_to_string(file).unwrap().lines() {
+            let v: Vec<&str> = l.split_whitespace().collect();
+            let d = b.defs.all.iter().find(|d| d.name == v[0]).expect("def");
+            let n = |i: usize| v[i].parse::<f32>().unwrap();
+            println!("{l} {:.3}", g.door_slope(d.id, Vec3::new(n(1), 0.0, n(2)), n(3) as i32).unwrap_or(-1.0));
+        }
+        return;
+    }
     // `--at x,z`: the ground at a point as the start gadget tests it (a stand there and a step each way): each square's
     // slope and whether the commander's move type stands on it (why a start was refused)
     if let Some(at) = args.iter().position(|a| a == "--at").and_then(|i| args.get(i + 1)) {

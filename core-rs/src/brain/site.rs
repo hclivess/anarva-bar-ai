@@ -930,6 +930,15 @@ pub fn in_door(stand: &[(&Def, Vec3, i32)], l: &Rect2) -> usize {
     stand.iter().filter(|(d, at, f)| body(d, *at, *f).overlaps(l)).count()
 }
 
+/// How good a lab's facing is, least first: a door its units can climb out of (`step` over `max`, what the least climbing of
+/// them takes: `build::Sites::door_slope`), then the squares in the way before it, then the walk to their base. A step comes
+/// before all else: past a building in the way units still squeeze or it is taken down, a step stays as long as the plant.
+/// v1a200 T1's Vehicle Plant at (7600,2720) faced north onto a step of 0.161, which its cars and tanks (0.109) never took;
+/// facing south it was 0.075 and west 0.016. A place steep on all four sides is still taken, so a side never goes without
+fn door_key(step: Option<f32>, max: f32, blocked: usize, path: f32) -> (bool, usize, f32) {
+    (step.is_some_and(|s| s > max), blocked, path)
+}
+
 impl Brain {
     /// The ground units a lab makes that climb the least: the slope they can take, and their move type.
     fn lab_ground(&self, lab: &Def) -> Option<(f32, i32)> {
@@ -1826,7 +1835,8 @@ impl Brain {
         None
     }
 
-    /// A lab's site and facing: of the four facings, those whose door lane its units can climb and that none of our
+    /// A lab's site and facing: of the four facings, those whose door its units can climb out of once the ground under the
+    /// lab is level (`door_key`), whose door lane they can climb and that none of our
     /// buildings stands in, the one whose door has the shortest path to their base (their units come from there, ours go
     /// there). With none clear, the one with the fewest squares in the way. The note says what each facing gave.
     pub fn lab_site(
@@ -2037,7 +2047,7 @@ impl Brain {
             .unwrap_or(0.0);
         let walkers = self.walkers(Some(def));
         let mut note = String::new();
-        let mut best: Option<((usize, f32), Vec3, i32)> = None;
+        let mut best: Option<((bool, usize, f32), Vec3, i32)> = None;
         // a facing turns the footprint a quarter (its x and z sizes trade places); a square one covers the same squares
         // in every facing, so the engine's nearest site is the same one: searched once. Searched per facing, every lab
         // search of gate23 gave the same site four times (replayed: f=1 armlab and armvp (1488,3664), f=10561 armalab
@@ -2116,11 +2126,13 @@ impl Brain {
             if air {
                 note.push_str(&format!(" f{facing}:air"));
                 if best.is_none() {
-                    best = Some(((0, 0.0), p, facing));
+                    best = Some(((false, 0, 0.0), p, facing));
                 }
                 continue;
             }
             let blocked = self.steep(&l, max) + in_door(&built, &l);
+            // the step the plant's own levelled ground leaves at its door: not in the ground's slopes read above
+            let step = g.door_slope(def, p, facing);
             let (dx, dz) = dir(facing);
             let door = Vec3::new(
                 (l.x0 + l.x1) / 2.0 + dx * (l.x1 - l.x0) / 2.0,
@@ -2132,18 +2144,16 @@ impl Brain {
                 .path_len(g, pt, door, self.enemy_home, reach)
                 .unwrap_or(f32::MAX);
             note.push_str(&format!(
-                " f{facing}:{blocked}/{}",
+                " f{facing}:{blocked}/{}/{:.3}",
                 if path < f32::MAX {
                     format!("{path:.0}")
                 } else {
                     "-".into()
-                }
+                },
+                step.unwrap_or(0.0)
             ));
-            let key = (blocked, path);
-            if best
-                .as_ref()
-                .is_none_or(|b| key.0 < b.0 .0 || key.0 == b.0 .0 && key.1 < b.0 .1)
-            {
+            let key = door_key(step, max, blocked, path);
+            if best.as_ref().is_none_or(|b| key < b.0) {
                 best = Some((key, p, facing));
             }
         }
@@ -2369,6 +2379,19 @@ mod door_tests {
         let door = lane(&ds[0], Vec3::new(699.0, 0.0, 2248.0), 1);
         assert_eq!(in_door(&[(&guard, Vec3::new(928.0, 0.0, 2272.0), 0)], &door), 0);
         assert_eq!(in_door(&[(&guard, Vec3::new(912.0, 0.0, 2272.0), 0)], &door), 1);
+    }
+
+    /// A plant's door onto a step its units can't climb is taken last, and only for units that can't
+    #[test]
+    fn a_door_onto_a_step_comes_after_every_door_they_can_take() {
+        // v1a200's plant: north 0.161 with the shorter walk, south 0.075; its cars take 0.109, a Bot Lab's bots 0.412
+        let north = |max| door_key(Some(0.161), max, 0, 3000.0);
+        let south = |max| door_key(Some(0.075), max, 2, 5000.0);
+        assert!(south(0.109) < north(0.109));
+        // bots climb it: the clearer, shorter way stands
+        assert!(north(0.412) < south(0.412));
+        // no step known (the ground isn't levelled): judged as before
+        assert!(door_key(None, 0.109, 0, 1.0) < door_key(None, 0.109, 1, 0.0));
     }
 
     /// A plant whose units all fly has no door to keep free; one with a unit that drives has

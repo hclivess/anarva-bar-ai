@@ -7,6 +7,28 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-28: a plant no longer opens onto a step its own units can't climb
+
+- **Fault:** in v1a200 (Angel Crossing 4v4, lost at 22:20) T1's Legion Vehicle Plant at (7600,2720) let out one Cetus and
+  none of its cars, tanks and Construction Vehicles, from 1:42 to the end. They drove between its yard and its north edge all
+  game. The team earned 13,442 metal and used 3,213.
+- **Cause:** a plant levels the ground under itself. On that hillside its north door then ended in a step. The slope there by the
+  engine's own formula is 0.161; vehicles take 0.109 (27 degrees), the amphibious Cetus 0.412. `lab_site` read the ground in
+  front of the door as the map had it, before the levelling.
+- **Checked over 74 plants of v1a196-v1a200** (`ground_check --doors FILE`, lines `def x z facing`): one Vehicle Plant stood
+  over its vehicles' limit, and it is the one that stayed shut. Two Bot Labs had steps of 0.219 and 0.182; bots take 0.412
+  and theirs came out. It is one case, so the next one is still to be watched for.
+- **Change:** a facing whose door ends in such a step comes after every facing whose door doesn't (`door_key`, site.rs;
+  `door_slope`, build.rs). At that same spot south is 0.075 and west 0.016. Of 16 places tried around it none was steep on
+  all four sides; such a place would still be taken, so a side is never left without a plant.
+- **Replayed on v1a200 to 6:00:** of each team's first five plant searches only T1's Vehicle Plant and Hovercraft Platform
+  turn, north to south; the rest are as they were.
+- **Tests:** `a_plant_on_a_hillside_opens_on_a_step` and `a_door_onto_a_step_comes_after_every_door_they_can_take`; both failed
+  with the code taken out, and both hold the opposite case (flat ground, along the hill, bots).
+- **Not done:** a plant whose units don't leave is still not noticed; walks don't know levelled ground. **Not run:** the full
+  Rust tests, `gate.py`, `perf_check`.
+- Lines: about 125 added with tests and comments, 10 taken out.
+
 ## 2026-12-28: the side has one goal, a field of theirs, and its units stay on it; v1a200 lost at 22:20
 
 Owner: "no planning no reactions no nothing. focus on decision making and stop being a passive probabilistic drone".

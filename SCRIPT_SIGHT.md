@@ -535,3 +535,5 @@ there and no decision reads it.
 | Cameras (Beholder, Argus: cheap hidden eyes) | no decision weighs one for its sight | "radar coverage is the second best after real vision (cameras exist too)" |
 | A frame nobody builds loses its progress: after 9 s, a step every 15 frames (Recoil `Unit.cpp`) | not in the economy forecast | v1a94's first Advanced Bot Lab decayed from 81% to 2% |
 | Engine calls made in a real game | not counted; our own sums are (`[ANV-TIME]`) | a game's real cost is read from memory games only |
+| Ground a building has levelled | computed for a plant's own door only (`build::Sites::door_slope`, 2026-12-28); walks, sites and slopes still read the ground as the map had it | v1a200 T1's Vehicle Plant let out 1 unit that climbs and none of its cars and tanks |
+| Units that never leave their plant | not noticed: the plant goes on being bought from | the same plant, 1:42 to 22:20; 13,442 metal earned, 3,213 used |
