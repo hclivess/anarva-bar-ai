@@ -6316,11 +6316,12 @@ impl Play {
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
             }
             // the fighters our allied AIs have free, and those of ours their hunts call
-            "shared" if key.starts_with("Anv_allyFree ") || key.starts_with("Anv_allyCalls ") => {
+            "shared" if key.starts_with("Anv_allyFree ") || key.starts_with("Anv_allyCalls ") || key.starts_with("Anv_allyOn ") => {
                 let ally = self.ally.get(t).copied().unwrap_or(-1);
-                let v = match key.starts_with("Anv_allyFree ") {
-                    true => crate::brain::team::free_told(ally, t as i32, self.frame),
-                    false => crate::brain::team::calls_told(ally, t as i32, self.frame),
+                let v = match key.split(' ').next() {
+                    Some("Anv_allyFree") => crate::brain::team::free_told(ally, t as i32, self.frame),
+                    Some("Anv_allyOn") => crate::brain::team::on_told(ally, t as i32, self.frame),
+                    _ => crate::brain::team::calls_told(ally, t as i32, self.frame),
                 };
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
             }

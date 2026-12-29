@@ -24,6 +24,8 @@ crate::books! {
     static CLAIMS: std::cell::RefCell<Vec<(i32, i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The last need of each of our AIs. The engine calls them all from its simulation thread
     static NEEDS: std::cell::RefCell<Vec<Need>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The hunters each of our AIs has on raiders met in a fight (`hunters_on`): ally side, team, frame, the rows
+    static ON: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The raiders each of our AIs hunts: ally side, team, frame told, their ids
     static HUNTS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<i32>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The metal spots the builders of our AIs are sent to
@@ -1024,6 +1026,7 @@ pub fn forget() {
     AIMS.with(|r| r.borrow_mut().clear());
     FRONTS.with(|r| r.borrow_mut().clear());
     CALLS.with(|r| r.borrow_mut().clear());
+    ON.with(|r| r.borrow_mut().clear());
     SCOUTS.with(|r| r.borrow_mut().clear());
     LABS.with(|l| l.borrow_mut().clear());
     ORDERS.with(|o| o.borrow_mut().clear());
@@ -1046,6 +1049,16 @@ pub fn hunting(g: &Game, raiders: std::collections::BTreeSet<i32>) {
         h.retain(|x| (x.0, x.1) != (g.ally, g.team) && x.2 <= g.frame);
         h.push((g.ally, g.team, g.frame, raiders.into_iter().collect()));
     });
+}
+
+/// Tells our allies our hunters of raiders met in a fight (`Hunter::row`), at each hunt round: they go in with theirs
+pub fn hunters_on(g: &Game, rows: Vec<[f64; army::ON_ROW]>) {
+    ON.with(|r| tell_rows(r, g.ally, g.team, g.frame, rows.into_iter().flatten().collect()));
+}
+
+/// See `hunters_on` (`Anv_allyOn`)
+pub fn on_told(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+    ON.with(|r| told_rows(r, ally, team, frame))
 }
 
 /// The raiders `team`'s allies hunt, as told within the last decision round: a team that died tells no more, and what it
@@ -1708,6 +1721,13 @@ impl Brain {
             let _reader = crate::cause::Reader::new();
             crate::tape::shared(g.id, &format!("Anv_allyCalls {ally}"), || calls_told(ally, team, frame))
         };
+        let on = {
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyOn {ally}"), || on_told(ally, team, frame))
+        };
+        // one that died since it was told is waited for by nobody
+        let on = on.as_chunks::<{ army::ON_ROW }>().0.iter().map(army::Hunter::of_row);
+        self.army.ally_on = on.filter(|x| self.world.ally_mob.contains_key(&x.1.id)).collect();
         let mut called = std::collections::BTreeMap::new();
         let mut paced = std::collections::BTreeMap::new();
         for r in told.as_chunks::<CALL_ROW>().0.iter().filter(|r| self.world.own.contains_key(&(r[0] as i32))) {

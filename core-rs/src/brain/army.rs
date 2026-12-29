@@ -224,6 +224,8 @@ pub struct Army {
     pub post_no: std::cell::RefCell<BTreeMap<i32, i32>>,
     /// our units an ally's hunt calls, as last read: unit -> (raider, the meeting and the frame it leaves there)
     pub called: BTreeMap<i32, (i32, Option<(Vec3, i32)>)>,
+    /// our allies' hunters of raiders met in a fight, as last read: the raider, the hunter, where it stands (`go_in_together`)
+    pub ally_on: Vec<(i32, Hunter, Vec3)>,
     /// ...and whom of its party each called to a goal guards on the way (`raid_pace`)
     pub paced: BTreeMap<i32, i32>,
     /// our units that answered such a call (unit -> raider). They stand in `hunt` too, which orders them; the ally that
@@ -5288,12 +5290,17 @@ impl Brain {
         let tick = (2 * super::SLOW) as f32 / FPS;
         self.time_part("hunt.was", &mut tp);
         let mut with: BTreeMap<i32, i32> = BTreeMap::new();
+        let mut told_on: Vec<[f64; ON_ROW]> = Vec::new();
         {
             let mut by_e: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
             for &(u, e) in &hunts {
                 by_e.entry(e).or_default().push(u);
             }
-            for (e, us) in by_e.into_iter().filter(|x| x.1.len() > 1) {
+            // (one of ours alone waits too where allies hunt the same)
+            let shared = |e: i32| {
+                self.army.led.contains_key(&e) || self.army.joined.values().any(|&j| j == e) || self.army.ally_on.iter().any(|x| x.0 == e)
+            };
+            for (e, us) in by_e.into_iter().filter(|x| x.1.len() > 1 || shared(x.0)) {
                 let Some(rp) = self.world.enemies.get(&e).filter(|x| x.los || x.radar).map(|x| x.pos) else { continue };
                 let company = self.world.enemies.values().any(|o| {
                     o.id != e
@@ -5334,38 +5341,20 @@ impl Brain {
                         // along: `left` is its walk over the ground to its own range; where they outreach it, the end of
                         // that walk is under fire
                         let secs = left - (brink - d.range_ground).max(0.0) / d.speed.max(1.0);
-                        Some(Hunter { id: u, left, secs, held: self.army.hunt_guard.contains_key(&u) && self.order_stands(g, u) })
+                        let guard = self.army.hunt_guard.get(&u).copied();
+                        Some(Hunter { id: u, left, secs, held: guard.is_some() && self.order_stands(g, u), guard })
                     })
                     .collect();
-                let Some((last, wait)) = waits_for(&far, REDECIDE_FRAMES as f32 / FPS) else { continue };
-                // the last one in reach already: none is behind it, all go. One already guarding a hunter of the same
-                // raider still on its way keeps it: the last changes as they walk, and each change was a new order
-                // (sim hv0: 3,865 guards given in a game)
-                let on_way = |m: i32| walks.iter().any(|x| x.0 == m && x.1 > 0.0);
-                for &u in &wait {
-                    let kept = self.army.hunt_guard.get(&u).copied().filter(|&m| m != u && us.contains(&m) && on_way(m));
-                    with.insert(u, kept.unwrap_or(last));
-                }
-                // a ring of kept guards (each following another, none walking) stands still: its members guard the last
-                let ring: Vec<i32> = wait
-                    .iter()
-                    .copied()
-                    .filter(|&u| {
-                        let mut at = u;
-                        (0..us.len()).all(|_| match with.get(&at) {
-                            Some(&m) => {
-                                at = m;
-                                true
-                            }
-                            None => false,
-                        })
-                    })
-                    .collect();
-                for u in ring {
-                    with.insert(u, last);
-                }
+                // told to our allies, whose hunters of this raider wait by the same rule beside ours
+                told_on.extend(far.iter().filter_map(|h| self.world.own.get(&h.id).map(|o| h.row(e, o.pos))));
+                // One hunt whoever's its hunters are: with each player waiting for the last of its own alone, 37-39% of a hunt
+                // joined with allies were there when its first met the foe, 62-83% of one player's own (v1a231, 232 and 234),
+                // while its odds count them all; 41-48% of the fighters lost from 5:00 to 20:00 fell on such hunts
+                let all: Vec<Hunter> = far.into_iter().chain(self.army.ally_on.iter().filter(|x| x.0 == e).map(|x| x.1)).collect();
+                with.extend(go_in_together(&all, REDECIDE_FRAMES as f32 / FPS).into_iter().filter(|x| us.contains(&x.0)));
             }
         }
+        super::team::hunters_on(g, told_on);
         self.time_part("hunt.gather", &mut tp);
         for (u, e) in hunts {
             if let Some(&m) = with.get(&u) {
@@ -7949,7 +7938,9 @@ impl Brain {
         if busy && self.order_stands(g, u) {
             return false;
         }
-        let Some(at) = self.world.own.get(&b).map(|o| o.pos) else { return false };
+        // (an ally's hunter stands where its player told: `ally_on`)
+        let ally = || self.army.ally_on.iter().find(|x| x.1.id == b).map(|x| x.2);
+        let Some(at) = self.world.own.get(&b).map(|o| o.pos).or_else(ally) else { return false };
         if !self.chain(g, u, "hunt") {
             return false;
         }
@@ -12854,12 +12845,47 @@ fn counted(foes: impl Iterator<Item = (i32, f32, f32, f32)>) -> BTreeSet<i32> {
 }
 
 /// A hunter of a raider met in a fight, as `waits_for` reads it: the seconds `left` to its own range of the raider, the
-/// `secs` until their fire reaches it, and whether it is `held` on a guard younger than an order's hold
-struct Hunter {
-    id: i32,
-    left: f32,
-    secs: f32,
-    held: bool,
+/// `secs` until their fire reaches it, whether it is `held` on a guard younger than an order's hold, and whom it guards
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hunter {
+    pub id: i32,
+    pub left: f32,
+    pub secs: f32,
+    pub held: bool,
+    pub guard: Option<i32>,
+}
+
+/// The numbers of a hunter's row as our AIs tell it to each other (`Hunter::row`)
+pub const ON_ROW: usize = 8;
+
+impl Hunter {
+    /// This hunter of raider `e`, standing at `at`, as numbers
+    pub fn row(&self, e: i32, at: Vec3) -> [f64; ON_ROW] {
+        let n = [self.left, self.secs, at.x, at.z].map(f64::from);
+        [e as f64, self.id as f64, n[0], n[1], self.held as i32 as f64, self.guard.unwrap_or(-1) as f64, n[2], n[3]]
+    }
+
+    /// See `row`: the raider, the hunter and where it stands
+    pub fn of_row(r: &[f64; ON_ROW]) -> (i32, Hunter, Vec3) {
+        let guard = (r[5] >= 0.0).then_some(r[5] as i32);
+        let h = Hunter { id: r[1] as i32, left: r[2] as f32, secs: r[3] as f32, held: r[4] > 0.0, guard };
+        (r[0] as i32, h, Vec3 { x: r[6] as f32, y: 0.0, z: r[7] as f32 })
+    }
+}
+
+/// Whom each hunter of one raider guards so that they go in as the one force their odds count: those that wait
+/// (`waits_for`) guard the last, whoever's units they are. Each of our AIs asks it of the same hunters and orders its own
+/// - One already guarding a hunter still on its way keeps it: the last changes as they walk, and each change was a new order
+///   (sim hv0: 3,865 guards given in a game)
+/// - A ring of kept guards, each following another and none walking, stands still: its members guard the last
+fn go_in_together(us: &[Hunter], stand: f32) -> BTreeMap<i32, i32> {
+    let Some((last, wait)) = waits_for(us, stand) else { return BTreeMap::new() };
+    let on_way = |m: i32| us.iter().any(|x| x.id == m && x.left > 0.0);
+    let kept = |u: i32| us.iter().find(|x| x.id == u).and_then(|x| x.guard).filter(|&m| m != u && on_way(m));
+    let with: BTreeMap<i32, i32> = wait.iter().map(|&u| (u, kept(u).unwrap_or(last))).collect();
+    // after as many steps as there are hunters one still follows another only in a ring
+    let ring = |u: i32| (0..us.len()).try_fold(u, |at, _| with.get(&at).copied()).is_some();
+    with.iter().map(|(&u, &m)| (u, if ring(u) { last } else { m })).collect()
 }
 
 /// The hunter the others go in with, and those that wait for it. It is the one with the longest walk of those free to
@@ -13734,7 +13760,32 @@ mod hunt_tests {
 
     /// A hunter for `waits_for`
     fn hunter(id: i32, left: f32, secs: f32, held: bool) -> Hunter {
-        Hunter { id, left, secs, held }
+        Hunter { id, left, secs, held, guard: None }
+    }
+
+    /// v1a234, v1a232, v1a231: 37-39% of a hunt joined with allies were there at the first contact, each player's hunters
+    /// waiting for the last of their own only. Ours (1, 2) wait for the ally's (9), the farthest; the ally, asking the same,
+    /// lets it walk. The opposites: our own last waits for nobody nearer, and with no ally ours wait for our own last
+    #[test]
+    fn hunters_wait_for_the_last_whoever_owns_it() {
+        let ours = [hunter(1, 4.0, 1.0, false), hunter(2, 9.0, 6.0, false)];
+        let row = Hunter::of_row(&hunter(9, 20.0, 17.0, false).row(55, Vec3 { x: 3.0, y: 0.0, z: 4.0 }));
+        assert_eq!((row.0, row.1), (55, hunter(9, 20.0, 17.0, false)));
+        let all: Vec<Hunter> = ours.into_iter().chain([row.1]).collect();
+        assert_eq!(go_in_together(&all, 10.0), [(1, 9), (2, 9)].into());
+        assert_eq!(go_in_together(&ours, 10.0), [(1, 2)].into());
+        let near = [ours[0], ours[1], hunter(9, 5.0, 2.0, false)];
+        assert_eq!(go_in_together(&near, 10.0), [(1, 2), (9, 2)].into());
+    }
+
+    /// Two players' hunters each guarding the other's stand still: both guard the last instead
+    #[test]
+    fn a_ring_of_guards_across_players_is_broken() {
+        let on = |id, left, guard| Hunter { guard: Some(guard), ..hunter(id, left, 5.0, false) };
+        assert_eq!(go_in_together(&[on(1, 5.0, 9), on(9, 6.0, 1), hunter(3, 20.0, 17.0, false)], 10.0), [(1, 3), (9, 3)].into());
+        // one that guards a walker keeps it
+        let walker = Hunter { secs: 12.0, ..hunter(4, 15.0, 0.0, false) };
+        assert_eq!(go_in_together(&[on(1, 5.0, 4), walker, hunter(3, 20.0, 17.0, false)], 10.0), [(1, 4)].into());
     }
 
     /// v1a139 T1 f=49747-50385: hunters 18 s from their raider were told to guard the rearmost and turned back round their

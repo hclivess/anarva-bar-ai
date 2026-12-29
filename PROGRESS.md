@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: hunters wait for the last of the hunt, an ally's too; v1a234 lost at 52:24 (Salt Reef, Armada v Cortex, a4d5c2b)
+
+- **v1a234:** one shared advanced plant, begun 6:30, done 9:00 (v1a230 15:20, v1a232 17:25); each ally had three Advanced Construction Vehicles from it by 16:00. Metal made to 20:00 145,419 against 112,035, fighters begun 57,738 against 49,369, but army 15,066 against 25,282: they were lost, not missing. Frames under fire to 20:00: extractors 17 of 31 finished (v1a232 15 of 27), the rest 21 of 28; later eight Basilicas begun at the front and never finished, about 10,200 metal. Report: docs/spectator/v1a234.md.
+- **Where our fighters fall, 5:00 to 20:00** (v1a230, 231, 232, 234): 73 to 88% of their metal where the enemy was locally the stronger. In v1a231, 232 and 234 a dying one had about 500 to 1,100 metal of ours within 500 and 1,000 to 2,700 of theirs within 700, but 2,100 to 6,000 of ours within 2,000. Theirs under fire had 1,588 to 2,531 of their own round them against 317 to 483 of ours. 41 to 48% fell on hunts joined with allies, 73 to 75% on hunts of all kinds.
+- **Cause shown:** a hunt is priced as one force. At the first contact 62 to 83% of one player's own hunt were there, of one joined with allies 37 to 39%, the median hunter 640 to 1,020 away. The rule that hunters wait for the last (`waits_for`) was asked by each player of its own units alone.
+- **Now** all hunters of a raider are asked together, whoever's they are (`go_in_together`, told as `Anv_allyOn`). It replaces the part of `hunt` that knew only our own. army.rs, team.rs and play.rs: 113 lines added with tests and comments, 41 removed.
+- **Disproved while looking:**
+  - that hunts go wrong because the raider's column is not counted: killed over lost was no better at a lone raider (0.40 to 0.79) than at one linked to a group of four times its strength (0.33 to 0.60), five games;
+  - that `loss=` can be held against what fell: it is weighted by how often such hunts reach their raider, so the report's 288 against 667 compares two quantities.
+- Even where ours were twice theirs we lost more than we killed (v1a234 69,246 for 35,624, counted near the raider): not explained yet. Theirs draw back under fire more than ours (46% against 30% of the time in v1a234).
+- Tests `hunters_wait_for_the_last_whoever_owns_it`, `a_ring_of_guards_across_players_is_broken`, both seen failing with the rule taken out. The telling between players has no test of its own; in one 18-minute 4v4 in memory 46 of player 0's 330 guards were on units it had called from allies. 662 pass. Not run: gate.py, perf_check, compared memory games.
+- New tool `hunt_arrive.py`, in `overview.py`.
+- **At risk:** more waiting near the foe; a hunt may wait for an ally's unit that is stuck or called away.
+
 ## 2026-12-29: a frame is not left for a foe that can't stop it; v1a233 lost at 17:39 (Pinewood Derby, Legion v Cortex, 64f0f7a)
 
 - **v1a233:** metal made to 10:00 15,851 against 16,709, but army at 8:00 1,200 against 5,679 (v1a229, factions the other way round: 2,715 against 1,876). To 15:00 15,829 metal lost for 3,693. All four first labs stood by 2:30, ordered by the Commanders; no lab was raided, so it isn't shown that the last change did it.

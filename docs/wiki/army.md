@@ -672,7 +672,7 @@ Raiders are hunted by members of the body (rs046: one Grunt killed 4 extractors 
   attack order on the raider (`chase_unit`, mod.rs), which follows it while it is in sight or on radar. Moved to where the
   raider stood, three Pawns took seven orders each after one Grunt (sim idle20 f=15277-15997, the churn stop at 8:53).
 
-**Going in together** (`waits_for`). Hunters of a raider with armed company, or one that beats each of them alone, wait
+**Going in together** (`go_in_together`, `waits_for`; one hunt whoever's its hunters are: each player tells its own as `Anv_allyOn`, and all ask the same rule of the same list). Hunters of a raider with armed company, or one that beats each of them alone, wait
 for the one with the longest walk by guarding it (`[ANV-REST] ... the last of the hunt`). Only those the foes' fire
 reaches within an order's hold (10 s) wait; farther off they walk on, and nobody waits for a hunter itself held on a
 guard (v1a139 T1 stood two minutes while two allies' bases fell).

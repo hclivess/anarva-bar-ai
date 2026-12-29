@@ -957,3 +957,7 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 ## early_spend.py
 
 `python -I -X utf8 tools/early_spend.py [--to MIN] <run> ...`: where each side's metal went to MIN (5:00) by class, dead or alive, frames at the share built; Commanders left out.
+
+## hunt_arrive.py
+
+`python -P -X utf8 tools/hunt_arrive.py <run> ...`: the share of a hunt's hunters that are there when its first meets the raider, own hunts beside those joined with allies. The odds count them all.
