@@ -889,6 +889,12 @@ It is then commanded by "mend" (`Brain::commander`): no hunt, post, micro or cha
 
 Its life is not counted as a gain: counted, fighters with 97 to 99% of their health ran from whatever outranged them. Not yet: allies' turrets, who follows it out, and turrets built near the front for it.
 
+Nobody leaves an attack of ours, an ally's attack or a call to a base for it (`Army::may_mend`): each priced alone, over half the metal of v1a238's three large attacks went off to repairers in the middle of their fights.
+
+## An attack is over when nobody is left on it
+
+The goal keeps its target itself (`Party::raid_at`), and lives while any unit of ours or of an ally's is on it (`Party::manned`). With none of the planner's own left, the allies' are still told where to go (`Army::calls`) and walk on leg by leg (`raid_gather`). Before, it ended with the planner's last own unit: v1a238 sent 106 allied units home so.
+
 ## Hurt units in a fight's price
 
 A foe out of sight keeps the health last read of it, healed forward by what its kind heals (`foe_hp` in `world.rs`); one

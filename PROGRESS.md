@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a238's big attacks were taken apart by our own rules; an attack is held together until it is over
+
+Followed unit by unit ([v1a238](docs/spectator/v1a238.md), section 3): T3's 41 at 27:33, T0's 77 at 28:01, T1's 87 at 31:43 set out whole, gathered, and arrived massed (81-100% of their metal within 1,000 of the first in contact). They outweighed what met them in two of three. All broke 800 to 3,200 short of the target.
+
+- **Repair trips took them apart.** 5,530 of 10,815 metal, 11,430 of 17,923 and 9,385 of 20,573 were first taken off by f47cc14's repair rule, in the middle of the fight; of the 26,290 metal of trips begun in three of the fights, 6,835 was at 90% health or more. It prices one unit alone, and one that is out-ranged earns nothing by staying. **Now nobody leaves an attack, an ally's attack or a call to a base to be mended** (`Army::may_mend`); one goes when that is over. v1a238 replayed to 36:00, four players: 781 trips before, 534 after. Test `nobody_leaves_an_attack_to_be_mended`, failing without it.
+- **An attack ended with its planner's last own unit**, and every ally's unit on it was let go: 38 of 40 at 36:36, 106 units in six attacks of v1a238, 48 in ten of v1a236, 10 in three of v1a235. The target stood only in our own members' entries. **Now it stands once, with the goal (`Party::raid_at`), and the goal lives while anybody is on it** (`Party::manned`). Test `an_attack_lives_on_in_its_allies_units`, failing without it.
+- **A builder at an ally's frame was called stuck** and taken off: 12 of v1a238's 17, 44 of v1a232's 46, 0 to 20 past its bare reach; none of v1a238's frames was finished then. **An ally's frame counts as its own within its reach of the frame's edge** (`ally_frame_at`). Test failing without it. The replay can't show it: orders aren't carried out there, and no such case arises.
+
+**Not fixed, largest first:** only 11-24% of our metal in those fights had a foe in range, against 38-79% of theirs (Sharpshooters, Fatboys, Razorbacks); attacks run one after the other, not as one; and most fighters are lost on small errands: of 173,080 metal from 24:00 to 42:00, hunts 49,945, repair trips outside attacks 41,901, home calls 41,295, the large attacks and their repair trips 31,901.
+
+**Checked:** 673 tests; a 20-minute 4v4 in memory (Salt Reef tape, 16 attacks, no panic, no refused order). Not run: four compared games, gate.py, perf_check.
+
+**Corrected:** the entry below says each attack was little stronger than what it was to meet. True of the forecasts, but it isn't why they broke.
+
 ## 2026-12-29: v1a238 lost at 58:55 (Salt Reef, Cortex v Armada, 8140eb5) with 2.5 times their army at 30:00; a builder taken off its job decides anew
 
 **v1a238**: army 26,357 v 24,989 at 20:00, 50,427 v 28,724 at 25:00, 83,614 v 32,737 at 30:00, 134,858 v 90,541 at 40:00, 108,954 v 164,381 at 48:00. From 30:00 to 40:00 we lost 131,728 for 61,778. Our losses lie at x 3,000-6,000, the middle, 24,027 v 5,992 at 28:00-30:00 and 48,598 v 12,016 at 38:00-40:00. From 24:00 most fighters were out on attacks, not at home: T0 to 29:00 had 131, 114 of them away, 74 lent to an ally's attack and 19 on its own (replayed; `pool=` in `[ANV-RAIDP] none`). Three large ones ran within four minutes at three places, each little stronger than what it was to meet: 27:36 41 units, 19,042 v 15,166; 28:00 77, 30,014 v 26,556; 31:42 87, 34,081 v 24,292. How each ended is being followed; not fixed yet.

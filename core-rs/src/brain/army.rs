@@ -54,6 +54,9 @@ pub struct Party {
     /// the raiding party (unit -> the spot of theirs it goes for), out of the body's orders while the army holds
     /// (`raid_party`)
     pub raid: BTreeMap<i32, Vec3>,
+    /// the spot of theirs the goal is at now, whoever is left to take it. Read from our own members' entries, it was lost with
+    /// the last of them, and the allies' units still on it were let go (`manned`)
+    pub raid_at: Vec3,
     /// when the party was sent to its spot: the spot is done once looked at since with no building of theirs there
     pub raid_sent: i32,
     /// the party out as it was sent: the worth and the loss it was weighed at, and each member with its value
@@ -115,6 +118,11 @@ impl std::ops::DerefMut for Army {
 }
 
 impl Party {
+    /// Whether anybody is left on the goal, with `ours` of our own members alive: an ally's unit holds it as well as ours.
+    /// Counted by ours alone, v1a238 let 106 allied units go in the middle of six attacks, 38 of 40 at 36:36, and v1a236 48
+    fn manned(&self, ours: usize) -> bool {
+        ours > 0 || !self.raid_allies.is_empty()
+    }
     /// Whether there is anything to follow: fighters on their way, or a goal not yet closed
     fn is_out(&self) -> bool {
         !self.raid.is_empty() || self.raid_open.is_some()
@@ -438,7 +446,7 @@ impl Army {
         let posts = self.post_led.borrow();
         let posts = posts.iter().flat_map(|(k, (at, until, us))| us.iter().map(move |u| (u.0, k.0, Some((*at, *until)), None)));
         // the goal's: told by a building's id below zero, which no hunt reads as its raider
-        let goal = self.goals().filter_map(|p| Some((p, *p.raid.values().next()?, p.raid_prey?))).flat_map(|(p, at, e)| {
+        let goal = self.goals().filter_map(|p| Some((p, p.raid_at, p.raid_prey?))).flat_map(|(p, at, e)| {
             let to = (p.raid_leg.unwrap_or(at), p.raid_until.max(0));
             p.raid_allies.keys().map(move |&u| (u, goal_mark(e), Some(to), p.raid_pace))
         });
@@ -495,6 +503,14 @@ impl Army {
         });
         self.lent.remove(&u);
         self.escort.remove(&u);
+    }
+    /// Whether `u` may leave to be mended: a member not on its way already, no scout plane, and on no attack of ours or an ally's
+    /// nor called to a base (`lent`). An attack was found to win with every gun it was sent with, and goes when it is over.
+    /// Priced one by one, hurt units left v1a238's three large attacks in the middle of their fights: 5,530 of 10,815 metal,
+    /// 11,430 of 17,923 and 9,385 of 20,573 were first taken off for repairs, a quarter of it at 90% health or more, and all three
+    /// broke 800 to 3,200 short of their targets, though they outweighed what met them
+    pub fn may_mend(&self, u: i32) -> bool {
+        self.members.contains(&u) && !self.mend.contains_key(&u) && !self.wing.contains(&u) && self.goal_at(u).is_none() && !self.lent.contains_key(&u)
     }
     /// Takes `u` off whatever the army's parts had it on while it goes to be mended: it stays a member (`Brain::mend`)
     pub fn off_for_mend(&mut self, u: i32) {
@@ -5499,10 +5515,10 @@ impl Brain {
     /// The party's next leg (`None`: the building itself), and the frame by which the slowest of it, ours and our allies',
     /// is there by its own walk over the ground from where it stands now (`longest_walk`)
     fn raid_leg_to(&mut self, f: i32, leg: Option<Vec3>) {
-        let to = leg.or(self.army.raid.values().next().copied());
+        let to = leg.unwrap_or(self.army.raid_at);
         let ours = self.army.raid.keys().filter_map(|u| self.world.own.get(u)).map(|o| (o.def, o.pos));
         let walks = ours.chain(self.army.raid_allies.values().copied()).filter_map(|(def, at)| Some((self.def(def)?, at)));
-        let secs = to.map_or(0.0, |to| longest_walk(walks.map(|(d, at)| self.walk_own(d, at, to, 0.0))));
+        let secs = longest_walk(walks.map(|(d, at)| self.walk_own(d, at, to, 0.0)));
         self.army.raid_leg = leg;
         self.army.raid_until = f.saturating_add((secs * FPS) as i32);
         self.army.raid_met = false;
@@ -5791,7 +5807,8 @@ impl Brain {
         // (and behind an ally's unit all of ours go on once the allies are there, asked below)
         let led = pace.is_some_and(|s| !self.world.own.contains_key(&s));
         let there: Vec<i32> = if waits && !led { there } else { there.into_iter().chain(std::mem::take(&mut self.army.raid_wait)).collect() };
-        if there.is_empty() {
+        // (with none of ours left, the allies' go on by themselves)
+        if there.is_empty() && !party.is_empty() {
             return;
         }
         // our allies' units walk to it too: `goal_allies` says when they are there
@@ -6053,7 +6070,7 @@ impl Brain {
         let mut alive = alive;
         if self.army.raid_open.is_some() && self.army.raid_fell(known) {
             if let Some(at) = self.army.raid_next(known) {
-                alive.values_mut().for_each(|p| *p = at);
+                self.army.raid_at = at;
                 g.log(&format!(
                     "[ANV-RAIDP] f={f} on n={} to ({:.0},{:.0}): razed={:.0}, {} left of the field",
                     alive.len() + self.army.raid_allies.len(), at.x, at.z, self.army.raid_razed, self.army.raid_field.len() + 1
@@ -6077,16 +6094,17 @@ impl Brain {
                 let from = seen.iter().fold(Vec3::default(), |a, x| a.add(&x.0)).scale(1.0 / seen.len().max(1) as f32);
                 if let Some(p) = self.com_hunt(f, from, sight) {
                     let p = Vec3::new(p.x, g.elevation(p.x, p.z), p.z);
-                    alive.values_mut().for_each(|at| *at = p);
+                    self.army.raid_at = p;
                 }
             }
         }
         let walker = self.army.raid_prey.filter(|&id| roams(id)).and_then(|id| built.iter().find(|b| b.0 == id)).copied();
         if let Some(b) = walker {
-            alive.values_mut().for_each(|at| *at = b.1);
+            self.army.raid_at = b.1;
         }
-        if !alive.is_empty() {
-            let spot = *alive.values().next().unwrap_or(&enemy_home);
+        if self.army.manned(alive.len()) {
+            let spot = self.army.raid_at;
+            alive.values_mut().for_each(|at| *at = spot);
             // each member: id, place, def, reach
             let party: Vec<(i32, Vec3, i32, f32)> = alive
                 .keys()
@@ -6231,7 +6249,7 @@ impl Brain {
                 }
             }
         } else if self.army.raid_open.is_some() {
-            // nobody of the party sent is left: booked by its open forecast, as each death already took its unit off
+            // nobody of the party sent is left, of ours or of our allies: booked by its open forecast, as each death already took its unit off
             // `army.raid` (`Army::leave`); asked of that list, no dead party was ever booked (v1a150-157: 28 of 414)
             g.log(&format!("[ANV-RAIDP] f={f} end: the party is dead, razed={:.0}", self.army.raid_razed));
             self.raid_close(g, false);
@@ -6815,6 +6833,7 @@ impl Brain {
                 // Rover ordered by the raid while the army still held it)
                 // - and one in contact is micro's till that ends: told its leg then (`raid_gather`, `raid_told`). Ordered
                 // here all the same, the Pawn #4927 was refused (sim vl10 f=29257, the insubordination stop at 16:15)
+                self.army.raid_at = at;
                 for &(u, ..) in &ours {
                     self.army.raid.insert(u, at);
                     if let Some(p) = first.filter(|_| self.commander(u) == "raid") {
@@ -12701,6 +12720,39 @@ fn hunts_taken(new: &[(i32, i32)], was: &BTreeMap<i32, i32>, claim: impl Fn(&[i3
 mod hunts_taken_tests {
     use super::*;
 
+    /// An attack goes on while an ally's unit is on it, told to the same spot, though the last of ours is gone (v1a238 36:36: 38
+    /// of 40 were allies'). With nobody left it is over
+    #[test]
+    fn an_attack_lives_on_in_its_allies_units() {
+        let (mut a, at) = (Army::default(), Vec3::new(6112.0, 0.0, 6608.0));
+        (a.raid_at, a.raid_prey, a.raid_open) = (at, Some(9), Some((900.0, 100.0, Vec::new())));
+        a.raid_allies.insert(70, (5, Vec3::default()));
+        assert!(a.manned(0));
+        let told = a.calls();
+        assert_eq!((told[0], told[2], told[3]), (70.0, 6112.0, 6608.0));
+        a.raid_allies.clear();
+        assert!(!a.manned(0) && a.manned(1));
+        assert!(a.calls().is_empty());
+    }
+
+    /// A hurt fighter of the army's body goes to be mended; one on an attack of ours, on an ally's or called to a base stays with
+    /// it (v1a238: over half of the 77 sent at 28:01 were taken off in the fight). So does one already on its way, and one let go
+    /// of by the attack may go again
+    #[test]
+    fn nobody_leaves_an_attack_to_be_mended() {
+        let (mut a, at) = (Army::default(), Vec3::new(8560.0, 0.0, 1072.0));
+        a.members.extend([1, 2, 3]);
+        a.lent.insert(2, (9, at));
+        a.mend.insert(3, super::super::mend::Mend { by: 7, secs: 5.0, told: None, until: 900 });
+        assert!(a.may_mend(1));
+        assert!(!a.may_mend(2));
+        assert!(!a.may_mend(3));
+        a.raid.insert(1, at);
+        a.lent.remove(&2);
+        assert!(!a.may_mend(1));
+        assert!(a.may_mend(2));
+    }
+
     /// A hunt whose hunter an ally's goal has just taken is off, the others go, and one already on its raider asks nothing. The
     /// goal in turn doesn't get a unit a hunt has just taken
     #[test]
@@ -13586,6 +13638,7 @@ mod hunt_tests {
         let (at, leg) = (Vec3::new(9.0, 0.0, 9.0), Vec3::new(2.0, 0.0, 2.0));
         let mut army = Army::default();
         army.raid.insert(7, at);
+        army.raid_at = at;
         army.raid_prey = Some(0);
         army.raid_allies.insert(70, (5, at));
         army.raid_leg = Some(leg);

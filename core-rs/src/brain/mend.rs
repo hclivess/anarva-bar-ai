@@ -113,14 +113,14 @@ impl Brain {
     }
 
     /// Each hurt fighter not on its way yet: the repairer that has it whole soonest, those before it there counted, and whether
-    /// going there pays (`mend_gain`). Not one that would die on the way out of their fire (`dies_on_way`): it shoots till it falls
+    /// going there pays (`mend_gain`). Only one that may go (`Army::may_mend`), and not one that would die on the way out of their fire (`dies_on_way`): it shoots till it falls
     fn mend_send(&mut self, g: &mut Game) {
         let ev = self.defs.e_per_m;
         let hurt: Vec<i32> = self
             .hurt
             .iter()
             .copied()
-            .filter(|u| self.army.members.contains(u) && !self.army.mend.contains_key(u) && !self.army.wing.contains(u))
+            .filter(|u| self.army.may_mend(*u))
             .collect();
         if hurt.is_empty() {
             return;

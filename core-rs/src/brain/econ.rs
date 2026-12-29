@@ -1226,6 +1226,11 @@ fn walk_due(best: f32, round: Option<f32>, near: f32, reach: f32) -> f32 {
     if best <= reach { 0.0 } else { round.unwrap_or(best.min(near)) }
 }
 
+/// Whether an ally's building is going up at `pos`: one that stands finished there is no frame to work on
+fn ally_frame_at(w: &crate::world::World, pos: Vec3) -> bool {
+    w.ally_frames.keys().filter_map(|id| w.ally_bld.get(id)).any(|b| b.1.d2(&pos) <= 64.0)
+}
+
 /// The points a caught builder is sent to one by one: `way` up to the first from which the site is in `reach`
 fn led_by(way: &[Vec3], site: Vec3, reach: f32) -> &[Vec3] {
     let n = way.iter().position(|p| p.d2(&site) <= reach).map_or(way.len(), |i| i + 1);
@@ -2790,6 +2795,26 @@ impl Plan {
     /// In v1a232, 234-237 17 to 33 jobs a game were ordered three times or more at one price
     pub(crate) fn broken_off(&mut self) {
         self.jobs.clear();
+    }
+}
+
+#[cfg(test)]
+mod ally_frame_tests {
+    use super::{ally_frame_at, Vec3};
+    use crate::world::{AllyFrame, World};
+
+    /// T0's builder at T2's Advanced Extractor (v1a238, 12:02, 39% built) is at work; at a finished one, or at a spot nobody
+    /// builds on, it is not
+    #[test]
+    fn an_allys_frame_at_the_site_is_work_and_its_finished_building_is_not() {
+        let mut w = World::default();
+        let (frame, done) = (Vec3::new(2000.0, 0.0, 7168.0), Vec3::new(1616.0, 0.0, 6176.0));
+        w.ally_bld.insert(1, (5, frame));
+        w.ally_bld.insert(2, (5, done));
+        w.ally_frames.insert(1, AllyFrame { part: 0.39, was: 0.3, first: 0.0, since: 0, read: 0 });
+        assert!(ally_frame_at(&w, frame));
+        assert!(!ally_frame_at(&w, done));
+        assert!(!ally_frame_at(&w, Vec3::new(528.0, 0.0, 6512.0)));
     }
 }
 
@@ -11530,7 +11555,12 @@ impl Brain {
             } else {
                 Vec::new()
             };
-            let (frame_here, began) = (!frames.is_empty(), frames.contains(&id));
+            // an ally's frame counts as its own where it stands within its reach of the frame's edge, as the engine measures it:
+            // an upgrade over an ally's extractor is the ally's from its first moment. Not counted, a builder at work on one was
+            // called stuck and taken off: 44 of v1a232's 46 stuck builders and 12 of v1a238's 17 stood 0-20 past their bare reach
+            // so, and none of v1a238's frames was finished. One standing 2,251 off is stuck whoever builds there (v1a232 #31221)
+            let edge = reach + self.def(def).map_or(0.0, |d| d.radius);
+            let (frame_here, began) = (!frames.is_empty(), frames.contains(&id) || late && near <= edge && ally_frame_at(&self.world, pos));
             let walks = self.world.own.get(&id).is_some_and(|o| o.vel.x.hypot(o.vel.z) > 0.0);
             if late && !began && !(frame_here && near <= reach) && (walks || !frame_here) {
                 let at = self.world.own.get(&id).map_or(pos, |o| o.pos);

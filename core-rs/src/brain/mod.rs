@@ -8854,7 +8854,7 @@ impl Brain {
         }
         // the raiding party's extractor destroyed: what the party is for, told with how near its nearest member stood
         // (a party's end said only that the extractor was gone from what we know, killed or not: sim raid01)
-        let party = |at: Vec3| self.army.goals().find(|p| p.raid.values().any(|s| s.d2(&at) <= 1.0));
+        let party = |at: Vec3| self.army.goals().find(|p| p.raid_open.is_some() && p.raid_at.d2(&at) <= 1.0);
         if let Some((x, p)) = self.world.enemies.get(&e).and_then(|x| Some((x, party(x.pos)?))) {
             let near = p
                 .raid
