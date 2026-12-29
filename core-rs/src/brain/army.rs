@@ -6908,6 +6908,7 @@ impl Brain {
             .chain(not_lent(allies(), &lent).into_iter().map(|(k, p, to)| (p, Some(to), k, true)))
             .filter_map(|(p, to, k, ally)| self.def(k).filter(|d| d.is_armed() && !d.commander).map(|d| (p, to, d, ally)))
             .collect();
+        let record = self.fought_record(f);
         let ev = self.defs.e_per_m;
         let ours: Vec<(Vec3, &Def)> = self
             .world
@@ -6925,8 +6926,10 @@ impl Brain {
                 continue;
             }
             told.push((at, d.range_ground));
-            let foe = them(at);
             let now = self.walk_secs(lead.1, lead.0, at, lead.1.range_ground, lead.1.speed);
+            // (those in reach now: counting all who could be there by `now` told over twice who came in 62-94% of the asks of
+            // v1a220-222, and 29 calls were left of 185)
+            let foe = them(at);
             let walk = |d: &Def, a: Vec3, b: Vec3, t: f32| {
                 if self.line_own(d, a, b, d.range_ground) > t { f32::INFINITY } else { self.walk_own(d, a, b, d.range_ground) }
             };
@@ -6951,7 +6954,16 @@ impl Brain {
                 self.def(m.2).is_some_and(|d| m.1.d2(&at) > d.range_ground && walk(d, m.1, at, now) <= now)
             });
             let may: Vec<(i32, Vec3, i32)> = party.iter().chain(may).copied().collect();
-            let called = nearest_that_win(at, &may, |some| wins(&near.iter().copied().chain(some.iter().map(|&k| (k, 1.0))).collect::<Vec<_>>()));
+            let with = |some: &[i32]| near.iter().copied().chain(some.iter().map(|&k| (k, 1.0))).collect::<Vec<_>>();
+            // what a call of these costs: their share of the fight, all at hand and called in it, and their time away
+            let cost = |some: &[i32]| {
+                let us = super::econ::merge_kinds(&with(some));
+                let (a, b) = (self.force_of(&us, &foe).strength(), self.force_of(&foe, &us).strength());
+                let m: f32 = us.iter().filter_map(|x| self.def(x.0).map(|d| d.value(ev) * x.1)).sum();
+                let gone: Vec<(f32, f32, f32)> = some.iter().filter_map(|&k| self.def(k)).map(|d| (self.fighter_value(d).max(0.0), d.value(ev), now)).collect();
+                m * even_loss(a, b) + time_away(&gone, self.h, record)
+            };
+            let called = nearest_worth_most(at, &may, |some| wins(&with(some)), cost);
             let count = foe.iter().map(|x| x.1).sum::<f32>();
             let said = format!(
                 "n={} at=({:.0},{:.0}) foes={count:.0} near={:.0} of {} now={now:.0}s",
@@ -6977,6 +6989,12 @@ impl Brain {
             // along: a bound - the straight way between rings round the group, so what falls is told soon, never late
             let mut when = 0.0;
             let mut out = 0.0;
+            // no base of ours: nothing there that it reaches before ours are there. 132 of v1a222's 347 calls had no building
+            // within 900, a call to open ground our side counts as held
+            if !hit_before(by.first().map(|x| x.0), d.range_ground, speed, now) {
+                stay("no building of ours it reaches");
+                continue;
+            }
             let falls: Vec<(f32, f32)> = by
                 .iter()
                 .filter_map(|&(r, b)| {
@@ -11975,13 +11993,28 @@ fn beyond(stand: &[(i32, f32)], told: impl Iterator<Item = i32>) -> Vec<(i32, f3
     left.into_iter().filter(|x| x.1 > 0.0).collect()
 }
 
-/// The fewest of `party` (id, place, kind) that win at `at` by `wins`, asked with their kinds, the nearest first; none where all
-/// of them lose. Called home whole, 131 fighters turned back for 10 foes and 20 for 2 (v1a219 replayed, 24:22 and 29:01)
-fn nearest_that_win(at: Vec3, party: &[(i32, Vec3, i32)], wins: impl Fn(&[i32]) -> bool) -> Vec<i32> {
+/// Whether a group razes something of ours before our fighters are there: its `nearest` building of ours is in its `reach`, or
+/// walked to at `speed` within `now` seconds. No building at all is no base
+fn hit_before(nearest: Option<f32>, reach: f32, speed: f32, now: f32) -> bool {
+    // along: a bound - the straight way, so a base is called for soon, never late
+    nearest.is_some_and(|gap| (gap - reach).max(0.0) / speed <= now)
+}
+
+/// The share of its metal a side of strength `a` loses in a fight it wins against `b`; all of it where it doesn't
+fn even_loss(a: f32, b: f32) -> f32 {
+    if a > b { 1.0 - (1.0 - (b / a).powi(2)).sqrt() } else { 1.0 }
+}
+
+/// Those of `party` (id, place, kind) that a base calls, the nearest first: at least the fewest that win at `at` by `wins`, asked with
+/// their kinds, and as many more as lower what the call costs (`cost`), as a hunt picks its hunters (`hunters_sent`); none where
+/// all of them lose. Called home whole, 131 fighters turned back for 10 foes (v1a219 replayed, 24:22). The fewest alone is an even
+/// fight, which costs most of them: 197 of v1a222's 347 calls sent one or two, and 796 of the 1,214 sent were dead 90 s on
+fn nearest_worth_most(at: Vec3, party: &[(i32, Vec3, i32)], wins: impl Fn(&[i32]) -> bool, cost: impl Fn(&[i32]) -> f32) -> Vec<i32> {
     let mut near: Vec<(f32, i32, i32)> = party.iter().map(|m| (m.1.d2(&at), m.0, m.2)).collect();
     near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
     let kinds: Vec<i32> = near.iter().map(|m| m.2).collect();
-    let n = fewest_that_win(near.len(), |k| wins(&kinds[..k]));
+    let want = fewest_that_win(near.len(), |k| wins(&kinds[..k]));
+    let n = if want == 0 { 0 } else { hunters_sent(want, near.len(), |k| -cost(&kinds[..k])) };
     near[..n].iter().map(|m| m.1).collect()
 }
 
@@ -12030,15 +12063,31 @@ fn comes_by(from: Vec3, to: Option<Vec3>, at: Vec3, reach: f32, t: f32, walk: im
 mod home_first_tests {
     use super::*;
 
-    /// Two foes at a base call the two nearest of a party of 20, not the party; a group that takes all calls all, and one that
-    /// beats them all calls nobody
+    /// v1a222: 132 of 347 calls went to places with no building of ours within 900. Open ground and a base they reach only
+    /// long after ours are called for nobody; a base under their guns, or reached before ours are, still calls
     #[test]
-    fn a_base_calls_the_fewest_that_win() {
+    fn open_ground_calls_nobody() {
+        assert!(!hit_before(None, 400.0, 60.0, 30.0));
+        assert!(!hit_before(Some(4000.0), 400.0, 60.0, 30.0));
+        assert!(hit_before(Some(300.0), 400.0, 60.0, 0.0));
+        assert!(hit_before(Some(1500.0), 400.0, 60.0, 30.0));
+    }
+
+    /// Two foes at a base call neither the two of 20 that just win, an even fight, nor all 20: as many as lower the loss by more
+    /// than their time costs. One that takes all calls all, and one that beats them all calls nobody
+    #[test]
+    fn a_base_calls_enough_and_not_everybody() {
         let party: Vec<(i32, Vec3, i32)> = (0..20).map(|i| (i, Vec3::new(2000.0 - 100.0 * i as f32, 0.0, 0.0), 7)).collect();
         let at = Vec3::new(0.0, 0.0, 0.0);
-        assert_eq!(nearest_that_win(at, &party, |k| k.len() >= 2), vec![19, 18]);
-        assert_eq!(nearest_that_win(at, &party, |k| k.len() >= 20).len(), 20);
-        assert!(nearest_that_win(at, &party, |_| false).is_empty());
+        // 100 of metal each, foes as strong as 1.9 of them, 2 of metal a fighter for its time
+        let cost = |foes: f32, time: f32| move |k: &[i32]| k.len() as f32 * (100.0 * even_loss(k.len() as f32, foes) + time);
+        let got = nearest_worth_most(at, &party, |k| k.len() >= 2, cost(1.9, 2.0));
+        assert_eq!(got[..2], [19, 18]);
+        assert!((4..15).contains(&got.len()), "{}", got.len());
+        // their time dear, the fewest go
+        assert_eq!(nearest_worth_most(at, &party, |k| k.len() >= 2, cost(1.0, 500.0)).len(), 2);
+        assert_eq!(nearest_worth_most(at, &party, |k| k.len() >= 20, cost(19.0, 2.0)).len(), 20);
+        assert!(nearest_worth_most(at, &party, |_| false, cost(1.9, 2.0)).is_empty());
     }
 
     /// Those called to a base stay at the place while the group is about it, go after it when it moves on over our ground, take

@@ -7,6 +7,19 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a222 lost at 38:26 (Salt Reef, our Armada v Cortex); a base call sends enough, and only to a base
+
+Report: [docs/spectator/v1a222.md](docs/spectator/v1a222.md). Played on 9a36d4d.
+
+- **Base calls were obeyed but too small:** 347 orders for 1,214 units, 243 of them for three or fewer; 796 of the units were dead within 90 s. 132 of the 347 places had no building of ours within 900. That the orders caused the deaths is not shown: calls are where the enemy is.
+- **What fights our fighters fall in** (`tools/outweighed.py`, new): from 6:00 to 24:00, 35-67% of the fighter metal lost in each three minutes fell where theirs were over twice ours within 700.
+- **Changed:** (1) as many go as lower the call's cost, their share of the fight and their time away, never fewer than win (`nearest_worth_most`, by `hunters_sent` as hunts do); it replaces `nearest_that_win`. (2) No call where no building of ours is reached before ours are there. about +60 -12 lines in `army.rs`, tests included.
+- **Checked:** 642 tests; the first new one seen failing on the old rule. (2)'s test (`open_ground_calls_nobody`) likewise. v1a222 replayed to 22:00, old code against new: 178 orders of 617 units against 183 of 787; of one or two units 110 against 94; of ten or more 15 against 24. Attacks sent 50 against 45. A replay doesn't show whether they win.
+- **Tried and taken out:** counting every foe that could be there by the time ours are. Over twice who really came in 62-94% of the asks of v1a220-222, and 29 orders were left of 185.
+- **The count of foes stays weak:** as played it is within half to twice of who stands there when ours are due in 59, 49 and 38% of the asks (v1a220, 221, 222). Counting also those whose guns cover the ones there: 54, 56, 50%; not clearly better, not taken.
+- **Not run:** memory games, gate.py, perf_check, tool_tests.
+- **Open from the report:** several players each send their own few to one group (82 of 192 groups); thinking 8.9 times BARb's; first advanced lab 17:00 against 11:30; the Commander goes on with a job under `stay`.
+
 ## 2026-12-29: how our Commanders die: most with their base, 3 of 14 on a walk
 
 - **Measured on 14 deaths (v1a218-221), safety's words in the last 60 s:** 1,059 looks: 688 `stay`, 314 `leave`, 29 `walk`, 27 `fight`. 176 of the stays had 8 s or more to live and over 1,500 health; in 111 of them home was under fire.

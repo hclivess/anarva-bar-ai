@@ -515,6 +515,13 @@ third of v1a81's and v1a82's; until 2026-12-23 these counted as unknown foes). F
 `overrated` and `unclosed` gates and the overview. `python -I tools/fight_close.py runs/sim/fc_od104_0 [more runs]
 [--worst N]`
 
+### `outweighed.py`: in what fights our fighters fall
+
+`python -I -X utf8 tools/outweighed.py v1a220 v1a222 [--to 30]`
+
+For each ground fighter that fell (as our logs tell it), both sides' fighters within 700 at the last look before, by three minutes: how
+much of the metal fell outweighed, two to one, alone or by towers. 4v4 only; true places, not what our AI saw.
+
 ### `home_close.py`: do our fighters come to a threatened base
 
 `python -I -X utf8 tools/home_close.py v1a219 v1a220`
