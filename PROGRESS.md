@@ -7,6 +7,19 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a241 lost at 74:06 (Salt Reef, we Cortex, they Armada); what company does to a round of fighting
+
+- **v1a241 (111085f): LOST.** Income 337 v 134 metal a second at 22:00, army 65,612 v 37,040 at 33:00, 80,177 v 99,813 at 42:00;
+  280,044 lost for 134,503 destroyed by 42:00.
+- **A round in contact** (`hands_rounds.py`, 13 4v4s to 15:00): ours takes 2.85% of its health a second, theirs 1.72%; 37% of ours end in
+  the unit's death, 16% of theirs. Theirs go in at 96% health, ours at 92%; for a later round 95% v 86%.
+- **Company:** at the start of a round 1,330 metal of our fighters stand within 700, 2,081 of theirs; 54% of our rounds begin with under
+  1,000, 34% of theirs. Told to the owner first as the main cause: **it is not.** With their spread of company and our own rate at each
+  size, 34% of our rounds would end in a death in place of 37%; theirs 16%. At each size of company ours do worse.
+- **So no single cause carries it.** Three real edges of theirs are measured: health won back (33% v 9%), company, health going in. In a
+  fight each death takes a gun from the next second, so small edges grow; how far these three do is to be tried in memory, one at a time,
+  read by these same tools.
+
 ## 2026-12-29: Our guns are as good as theirs; our units live a third less long in contact and are not mended
 
 Read before any code was written for the pull-back; the same 13 4v4s to 15:00. It narrows the entry below.
