@@ -20,6 +20,8 @@ pub struct Need {
 }
 
 crate::books! {
+    /// The units the goals of our AIs took: ally side, team, frame, unit (`claim`)
+    static CLAIMS: std::cell::RefCell<Vec<(i32, i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The last need of each of our AIs. The engine calls them all from its simulation thread
     static NEEDS: std::cell::RefCell<Vec<Need>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The raiders each of our AIs hunts: ally side, team, frame told, their ids
@@ -715,6 +717,23 @@ pub fn called_to_goals(g: &Game) -> std::collections::BTreeSet<i32> {
     let _reader = crate::cause::Reader::new();
     let (ally, team, frame) = (g.ally, g.team, g.frame);
     goal_calls(&crate::tape::shared(g.id, &format!("Anv_allyCalls {ally}"), || calls_told(ally, team, frame)))
+}
+
+/// Takes `units` for a goal of `team`: all of them, or none where another of our AIs took one within the last second, before
+/// its calls were told to all (`tell_calls`). Looked up and taken in one hold of the book: our AIs think at once, each on its
+/// own thread, and read who is free before any of them has told what it takes. In v1a219 21 pairs of goals went out in one
+/// frame on the same units: at 29:44 T0 and T1 each sent "119", T0's had 118 of its allies' in it, none came, and one unit
+/// went on alone and was booked as an attack of 119 that took nothing
+pub fn claim(ally: i32, team: i32, frame: i32, units: &[i32]) -> bool {
+    CLAIMS.with(|r| {
+        let mut r = r.borrow_mut();
+        r.retain(|c| (0..crate::brain::FPS as i32).contains(&(frame - c.2)));
+        let free = !r.iter().any(|c| c.0 == ally && c.1 != team && units.contains(&c.3));
+        if free {
+            r.extend(units.iter().map(|&u| (ally, team, frame, u)));
+        }
+        free
+    })
 }
 
 /// Our allies' free fighters that no other ally's goal has called (unit, kind, place, what it is bound to: `FREE_OF_ALL`), and the raiders an ally
@@ -2360,5 +2379,22 @@ mod team_tests {
         walked(0, false, 1600.0, (0.0, 0.5), None);
         assert!((way_deaths(&walks(0))[0].pace - 0.002).abs() < 1e-6);
         forget();
+    }
+}
+
+#[cfg(test)]
+mod claim_tests {
+    use super::claim;
+
+    /// Two AIs that chose the same units in one frame: the first has them, the second none of its party, not a part. The
+    /// opposites: other units, the first's own next goal, another side, and a second later, when it was told to all, are free
+    #[test]
+    fn a_unit_goes_to_one_goal() {
+        assert!(claim(90, 0, 1000, &[1, 2, 3]));
+        assert!(!claim(90, 1, 1000, &[3, 4]));
+        assert!(claim(90, 2, 1000, &[4]));
+        assert!(claim(90, 0, 1000, &[1]));
+        assert!(claim(91, 1, 1000, &[1]));
+        assert!(claim(90, 1, 1030, &[3]));
     }
 }

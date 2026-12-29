@@ -6575,6 +6575,18 @@ impl Brain {
         if let Some((h, _)) = &held_home {
             g.log(&format!("[ANV-RAIDP] f={f} kept {h}"));
         }
+        // the units are this goal's only once claimed: another of our AIs chose them in this same moment, and has them. Asked
+        // again at the next look, with those left
+        if let Some(b) = best.as_ref().filter(|_| held_home.is_none()) {
+            let units: Vec<i32> = b.party.iter().map(|p| p.0).collect();
+            let got = crate::tape::shared(g.id, &format!("Anv_claim {}", units.iter().map(i32::to_string).collect::<Vec<_>>().join(",")), || {
+                vec![f64::from(super::team::claim(g.ally, g.team, f, &units))]
+            });
+            if got.first() == Some(&0.0) {
+                g.log(&format!("[ANV-RAIDP] f={f} claimed n={} to ({:.0},{:.0}): an ally's goal took some of them first", units.len(), b.at.x, b.at.z));
+                return;
+            }
+        }
         // the siege is the last look's, until a party goes at it, a goal out has it, or its building is gone
         let went = best.as_ref().filter(|_| held_home.is_none()).map(|b| b.id);
         let enemies = &self.world.enemies;

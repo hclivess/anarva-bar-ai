@@ -6324,6 +6324,12 @@ impl Play {
                 };
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
             }
+            // the units a goal takes, theirs unless another of our AIs took one first
+            "shared" if key.starts_with("Anv_claim ") => {
+                let units: Vec<i32> = key["Anv_claim ".len()..].split(',').filter_map(|u| u.parse().ok()).collect();
+                let got = crate::brain::team::claim(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, &units);
+                format!("{}\t{}", n(1.0), n(f64::from(got)))
+            }
             // the fronts our allied AIs hold, and who holds them
             "shared" if key.starts_with("Anv_allyFronts ") => {
                 let v = crate::brain::team::fronts_told(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame);

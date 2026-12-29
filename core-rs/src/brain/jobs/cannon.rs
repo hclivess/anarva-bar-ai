@@ -34,7 +34,8 @@ pub(crate) fn razes(targets: &[(f32, f32)], have: f32, more: f32) -> (f32, f32) 
     take(&mut t, more)
 }
 
-/// What razing a building of theirs takes from them: its price (`value`) and what it would still have made in `h` seconds, metal
+/// What razing a building of theirs takes from them: its price (`value`) and what it would still have made in the `h` seconds until
+/// it stands again (`gone_for`), metal
 /// and energy a second, the energy at `e_per_m` to one metal. Owner, 2026-12-29: "i hope you want to target their eco with
 /// them"; until then an extractor counted its metal and a reactor nothing beyond its price
 fn taken(value: f32, metal: f32, energy: f32, e_per_m: f32, h: f32) -> f32 {
@@ -69,10 +70,21 @@ pub(crate) fn goes_up(all: &[Standing], first: usize) -> f32 {
     down.iter().map(|&i| all[i].1).sum()
 }
 
+/// The seconds a razed building stays gone, at most the horizon `h`: their constructor's way to it (`way`) and its building there
+/// with `power`. A Solar Collector is back in a minute and an advanced reactor isn't. Not modelled: how many build at it, and
+/// what they can pay
+fn gone_for(way: f32, build_time: f32, power: f32, h: f32) -> f32 {
+    (way + build_time / power.max(f32::EPSILON)).min(h)
+}
+
 impl Brain {
     /// Their buildings we know of within `d`'s reach of `at`, not taken as razed by shots of ours (`pulsed`): each one's
-    /// id, place, worth over `h` (`taken`; a converter counts its price alone) and the seconds one `d` takes to raze it
+    /// id, place, worth over `h` (`taken`, `gone_for`; a converter counts its price alone) and the seconds one `d` takes to raze it
     pub(crate) fn cannon_targets(&self, g: &Game, d: &Def, at: Vec3, h: f32) -> Vec<(i32, Vec3, f32, f32)> {
+        let ev = self.defs.e_per_m;
+        // who builds it again: their quickest constructor that walks, from their start
+        let kinds = self.their_options().into_iter().filter_map(|i| self.def(i)).filter(|k| k.mobile && k.builder && !k.flies);
+        let con = kinds.max_by(|a, b| a.build_speed.total_cmp(&b.build_speed)).map(|k| (k.build_speed, k.speed.max(f32::EPSILON)));
         self.world
             .enemies
             .values()
@@ -80,8 +92,9 @@ impl Brain {
             .filter_map(|e| self.def(e.def).filter(|t| !t.mobile).map(|t| (e, t)))
             .map(|(e, t)| {
                 let secs = t.health / self.dps_vs(d, &[(t.id, 1.0)]).max(f32::EPSILON);
-                let ev = self.defs.e_per_m;
-                (e.id, e.pos, taken(t.value(ev), self.mex_yield(t, &e.pos), energy_rate(t, g), ev, h), secs)
+                // along: a bound - the straight way, so a building is told back early, never late
+                let gone = con.map_or(h, |c| gone_for(e.pos.d2(&self.enemy_home) / c.1, t.build_time, c.0, h));
+                (e.id, e.pos, taken(t.value(ev), self.mex_yield(t, &e.pos), energy_rate(t, g), ev, gone), secs)
             })
             .collect()
     }
@@ -140,7 +153,7 @@ impl Brain {
 
 #[cfg(test)]
 mod tests {
-    use super::{Standing, goes_up, razes, taken};
+    use super::{Standing, goes_up, gone_for, razes, taken};
     use crate::game::Vec3;
 
     /// A reactor takes the converter beside it and, by that one's own explosion, the lab beyond: the three fall for one. One that
@@ -155,6 +168,13 @@ mod tests {
         assert_eq!(goes_up(&base[..], 3), 50.0);
         let hard: [Standing; 2] = [base[0], (at(100.0), 400.0, 60000.0, 0.0, 0.0)];
         assert_eq!(goes_up(&hard[..], 0), 9000.0);
+    }
+
+    /// What is built again soon is gone only until then, and what takes longer than the time left is gone for all of it
+    #[test]
+    fn a_reactor_is_gone_longer_than_a_solar() {
+        assert_eq!(gone_for(20.0, 2000.0, 80.0, 900.0), 45.0);
+        assert_eq!(gone_for(20.0, 330000.0, 80.0, 900.0), 900.0);
     }
 
     /// Of a reactor and a lab of one price the reactor is shot first, by what it would still make; with no time left both are

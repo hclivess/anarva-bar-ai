@@ -7,6 +7,24 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: a fighter goes to one attack: our four AIs took the same units at once (for v1a220)
+
+- **Shown (v1a219):** parties of our own units alone kept 606 of 606 to their end; those with allies' units went out with 3,037 (2,099 of them allies') and ended with 1,848.
+  At 29:44 T0 sent "119" to (6016,2832) and T1 "119" to (5920,5760) in one frame. T0's had one unit of its own and 118 lent; none came, the one walked on alone, was
+  beaten, and an attack of 119 was booked as having taken nothing. 23 pairs of joint goals of two players went out within a second of each other, 21 of them in the same frame; the spectator found all
+  four players giving the same 140 or so to two goals at 21:58, and one party of 33 with 30 units or more that came within 1,000 of its goal.
+- **Cause: a race.** Since 3779830 (2026-12-28 15:43) each AI thinks on its own thread. A goal is told to the others the moment it is sent (since v1a202), but all four read who is free before any
+  of them tells. Joint goals in one frame before v1a219: 1 of v1a214's, 2 of v1a216's, none in v1a215 and v1a218: it grew with the army.
+- **Fix:** `team::claim` looks up and takes the units in one hold of the shared book; one unit taken by another AI in the last second and the goal is not sent, and is
+  weighed again at the next look with those left (`[ANV-RAIDP] claimed`). The answer is on the tape (`Anv_claim`), so a replay goes the same way.
+- **What it means for the attacks never sent:** the record that cuts a goal's gain to about 1% was made by parties that never arrived. It starts anew each game, so v1a220 shows whether it now measures fights.
+- **Cannons:** what a razed building would have made counts until it could stand again (`gone_for`: their quickest constructor's way and its build time), at most the horizon; before, all of the horizon.
+  Owner: "until when?".
+- Tests: `a_unit_goes_to_one_goal`, `a_reactor_is_gone_longer_than_a_solar` (new functions: no old code to fail them on). 637 pass. The race itself can't be replayed (each AI is replayed
+  alone). Not run: memory games, `gate.py`, `perf_check`.
+- **v1a219's spectator report** (docs/spectator/v1a219.md), open: three missiles took 128,131 metal and no Aegis was built (priced below nothing until the first landed; the
+  silo's guessed place lay off the map); Armada-made units in their hands killed 178,216; two Commanders died walking to a wreck while safety said `stay`; 21 minutes slower than real time.
+
 ## 2026-12-29: v1a219 lost at 70:21 after twice their army; an attack gives up only those a base needs; cannons shoot reactors first
 
 - **v1a219** (4v4, Salt Reef, Armada against BARb's Legion, 13d6a5b): LOST at 70:21. Income 397 against 281 and army 56,241 against 25,553 metal at 25:00, 74,766
