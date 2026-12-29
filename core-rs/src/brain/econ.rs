@@ -171,6 +171,46 @@ fn extracts_more(new: f32, standing: impl Iterator<Item = f32>) -> f32 {
     (new - standing.fold(0.0, f32::max)).max(0.0)
 }
 
+/// Whether a walk kills who walks it: the fire on it (`walk_fire`), each gun counted while the walk is in its reach, against its
+/// health. The one answer for builders and Commanders. The walk's seconds against its seconds left where it stands (`t_die`)
+/// counted every gun to the walk's end: Commander #8883, 3.4 s from the edge of two Guards' reach, stood till dead at 4:51 beside a
+/// walk of 1,217 fire with 2,814 health (v1a224), and 25 of the 27 Commanders lost in v1a218-224 had such a look in their last minute
+fn dies_on_way(fire: f32, hp: f32) -> bool {
+    fire >= hp
+}
+
+/// Whether safety's walk is taken by one that doesn't stay for its work: only one it survives. A builder goes to cover alone, out of
+/// every gun's reach (owner, 2026-12-10/17: no running into the open). The Commander also goes to `open` ground off their guns, or
+/// to a place fewer of them reach (`under`): its death ends the game, and it stood under two Guards till dead with the edge of
+/// their reach 324 off (v1a224, 4:44, `refused=open`)
+fn leaves(commander: bool, under: bool, open: bool, fire: f32, hp: f32) -> bool {
+    (commander || !under && !open) && !dies_on_way(fire, hp)
+}
+
+#[cfg(test)]
+mod dies_on_way_tests {
+    use super::*;
+
+    /// v1a224 4:44: the Commander walks out of the towers' reach over open ground, a builder doesn't; and neither takes a walk
+    /// that kills it
+    #[test]
+    fn a_commander_walks_out_of_reach_a_builder_only_to_cover() {
+        assert!(leaves(true, false, true, 1217.0, 2814.0) && leaves(true, true, false, 1217.0, 2814.0));
+        assert!(!leaves(false, false, true, 100.0, 760.0) && !leaves(false, true, false, 100.0, 760.0));
+        assert!(leaves(false, false, false, 100.0, 760.0));
+        assert!(!leaves(true, false, true, 2900.0, 2814.0) && !leaves(false, false, false, 800.0, 760.0));
+    }
+
+    /// v1a224 4:44: out of the towers' reach in 3.4 s of a walk of 8.6 s, dead in 7.8 where it stands: it walks. The opposite
+    /// (v1a19): a builder whose walk costs twice its health stays at its work
+    #[test]
+    fn a_walk_out_of_reach_is_survived() {
+        assert!(!dies_on_way(1217.0, 2814.0));
+        assert!(dies_on_way(1520.0, 760.0));
+        assert!(!dies_on_way(0.0, 1.0));
+    }
+}
+
 #[cfg(test)]
 mod upgrade_yield_tests {
     /// An upgrade brings the difference; on an empty spot, or beside what extracts nothing, the whole yield
@@ -9955,7 +9995,7 @@ impl Brain {
                 // the walk saves it and saving it is worth the work the walk there and back gives up. One that dies on the
                 // way anyway (the fire on the walk to its best cover at least its hp) stays at its job and builds till
                 // help comes or it dies; the army's intercept counts our builders among what it guards. Dying on the way is
-                // the walk alone against its seconds left (`t_go` against `t_die`): what follows at the cover is the cover's
+                // the walk's own fire against its health (`dies_on_way`): what follows at the cover is the cover's
                 // to answer and is already in its price, and read into this test (`fire`, the chase on past a cover with no
                 // fighter) it said every walk died, and 13 Construction Bots stood till dead where 1 had been lost (v1a19
                 // tape in memory, 30:00: `fire=1520 hp=760 t_go=2.2`, twice its hp from the chase). v1a19: 5 of the
@@ -9968,7 +10008,11 @@ impl Brain {
                         .map_or(0.0, |jd| d.build_speed / jd.build_time.max(f32::EPSILON) * jd.value(self.defs.e_per_m)),
                     _ => 0.0,
                 };
-                let fire = walk_fire(&to, !shot(&to)).0;
+                // a place still in some gun's reach is walked to by the Commander alone, and what still hits it there counts for
+                // as long as it would live where it stands: under two Guards at 4:44, it had only places one gun reached (v1a224)
+                let under = shot(&to);
+                let fire = walk_fire(&to, !under);
+                let fire = fire.0 + if under { fire.1 } else { 0.0 };
                 let t_go = self.walk_own(d, o.pos, to, 0.0);
                 // ... but only one that produces where it stands: one with no job there (a build, an assist, a reclaim)
                 // builds nothing standing either, and stood till dead for nothing; walked, the raider chases it off our
@@ -10004,7 +10048,7 @@ impl Brain {
                     }
                     None => (rate * 2.0 * t_go, at_risk),
                 };
-                if com.is_none() && produces && (t_go >= t_die || work >= at_risk) {
+                if com.is_none() && produces && (dies_on_way(fire, hp) || work >= at_risk) {
                     stay_why = format!(
                         " fire={fire:.0} hp={hp:.0} t_go={t_go:.1} work={work:.0} worth={:.0} came={came:.2} job={}",
                         if site.is_some() { at_risk } else { d.value(self.defs.e_per_m) },
@@ -10021,10 +10065,10 @@ impl Brain {
                         }
                     );
                     ("stay", o.pos)
-                } else if !shot(&to) && to.d2(&off_at) > 0.0 && (t_go * 10.0).round() < (t_die * 10.0).round() && fire < hp {
+                } else if leaves(com.is_some(), under, to.d2(&off_at) == 0.0, fire, hp) {
                     // ... except to cover it reaches alive (owner, 2026-12-17, "the fleeing rule is FUCKED", choosing
                     // "retreat to cover" after his 3v3 where every builder stood till dead): our fighters or home out of
-                    // their reach, walked in less than its seconds left and under less fire than its hp. Every branch
+                    // their reach, walked under less fire than its hp. Every branch
                     // here stayed, and the commander, with no job (`pick ended nothing`) and a Starlight beaming it from
                     // past its own reach, stood at (2955,4621) from 26:11 to 27:34, `wins=false t_die=10.4` down to
                     // `1.2`, and died (owner's game 2026-12-19 on Comet Catcher, runs/owner1219: "you got your commander
@@ -10052,6 +10096,8 @@ impl Brain {
                     // Catcher: two Grunts took the base while every builder and the commander ran, 282 `[ANV-SAFE]`
                     // lines in 6 minutes, "WHY DONT THEY REACT WITH AN LLT AND INSTEAD EVERYONE RUNS. COMPLETELY FUCKING
                     // REMOVE THAT FLEEING MECHANIC"): it stays, and what answers the raider is the pick (a tower, the army)
+                    // (which of the three refused the walk: the log's stay alone didn't say, v1a224)
+                    stay_why = format!(" fire={fire:.0} hp={hp:.0} t_go={t_go:.1} refused={}", if dies_on_way(fire, hp) { "dies" } else if under { "shot" } else { "open" });
                     ("stay", o.pos)
                 }
             };

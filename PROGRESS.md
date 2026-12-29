@@ -7,6 +7,19 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a224 lost at 42:46 (Angel Crossing, our Legion v Cortex); a Commander walks out of the guns' reach
+
+Report: [docs/spectator/v1a224.md](docs/spectator/v1a224.md). Played on 3cc14b1 (a base call weighs the way to it).
+
+- **The way: the change missed its aim.** Of the called that died, 241 of 509 fell short where other guns stood already (v1a223: 189 of 428). Units called with `met=0` fell short in 23%, with `met` above 0 in 35%: the count tells the two apart, but the fights with guns on the way are still read as won. Kept, and the forecast of that fight is the open fault.
+- **Course:** metal income 172 against 160 at 15:00, army 21,670 against 25,552 at 20:00, 43,982 lost for 19,772 killed.
+- **Our Commander fell at 4:51 to two Guards.** 7.8 s to live, 3.4 s from the edge of their reach, `stay` on every look. In 25 of the 27 Commander deaths of v1a218-224 the last minute had a stay whose best walk was forecast to cost less than its health (180 looks of 1,028).
+- **Three tests refused that walk:** (1) its seconds against the seconds left where it stands, which counts guns it has left behind; (2) no gun at all may reach the end; (3) no open ground.
+- **Changed (`econ.rs`, +51 -5, tests included):** `dies_on_way` (the walk's fire against health) replaces (1) for builders and Commanders. `leaves`: a Commander may also walk to open ground out of reach, or to a place fewer guns reach, what still hits it there counted. A builder still only goes to cover (owner: no fleeing into the open). A stay names what refused the walk: `refused=dies|shot|open`.
+- **Checked:** 645 tests, the new one seen failing on the old rule. v1a224 replayed to 37:00: Commanders 808 `leave` and 107 `stay` (before: 698 and 214); #8883 leaves at 4:44. Builders 1,560 `leave` and 3,595 `stay` (before: 918 and 4,141): more walks to cover that are survived, less work done meanwhile; what that costs is not measured. Orders aren't carried out in a replay.
+- **Not run:** memory games, gate.py, perf_check, tool_tests.
+- **Open from the report:** "lost with the party too" said 59 times, each player weighing the group with its own fighters only; "those at hand win" wrong in 37 of 46; upper left corner first entered at 3:16; Decurions stood under guns that outrange them.
+
 ## 2026-12-29: v1a223 lost at 35:02 (Comet Catcher, our Cortex v Legion); a base call weighs the way to it
 
 Report: [docs/spectator/v1a223.md](docs/spectator/v1a223.md). Played on 4c1d5e3 (enough called, only to a base; hunts claim).
