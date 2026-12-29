@@ -38,4 +38,6 @@ if __name__ == "__main__":
     if no:
         sys.exit("NOT PUSHED, " + no)
     subprocess.run(["git", "push", "-q", "origin", "HEAD:main"], cwd=ROOT, check=True)
-    print("pushed", git("log", "--oneline", "-1"))
+    print("pushed", git("log", "--oneline", "-1"), flush=True)
+    # what the record leaves open now, told with every push; it stops none
+    subprocess.run([sys.executable, "-I", "-X", "utf8", "tools/logic.py", "check"], cwd=ROOT)

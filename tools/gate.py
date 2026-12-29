@@ -186,6 +186,8 @@ def main():
         # every part of the decision tree carries a comment (owner, 2026-12-10: "EVERY PART OF THE DECISION TREE MUST HAVE
         # A COMMENT OTHERWISE YOU WILL RUN IN CIRCLES")
         ("comment", (), lambda: step("comment gate (every part of the decision tree commented)", py + ["tools/comment_gate.py"], show=12)),
+        # what the record itself leaves open (owner, 2026-12-29: "please build a more comprehensive logic system")
+        ("logic", (), lambda: step("the logic of the record (remark, finding, change, test, game)", py + ["-X", "utf8", "tools/logic.py", "check"], show=24)),
         ("line", (), lambda: step("line gate (no trip timed along the straight line)", py + ["tools/line_gate.py"], show=12)),
         ("decider", (), lambda: step("decider gate (each decision weighed in its one decider)", py + ["tools/decider_gate.py"], show=12)),
         ("tape", (), tape_step),

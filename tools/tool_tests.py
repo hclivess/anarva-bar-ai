@@ -2514,5 +2514,48 @@ class OwnerWarnings(unittest.TestCase):
         self.assertNotIn(ow.POINTS["juno"][0], gone)
 
 
+class Logic(unittest.TestCase):
+    """tools/logic.py: what the record concludes by itself (owner, 2026-12-29: "dont do anything by hand if possible")"""
+
+    def change(self, id, tests=(), gone=(), ids=(), code=True, text=""):
+        """A commit as `logic.commits` reads it"""
+        return {"id": id, "day": "2026-12-29", "title": id, "text": text, "tests": set(tests), "gone": set(gone), "ids": set(ids), "code": code}
+
+    def test_a_quote_links_and_another_does_not(self):
+        import logic
+        said = logic.quotes('"yeah because you have no idea about a line of defense (front line) which you were supposed to master"')
+        self.assertTrue(logic.same_words(said, logic.quotes('Owner: "you have no idea about a line of defense".')))
+        self.assertFalse(logic.same_words(said, logic.quotes('Owner: "you can build energy storage... it is useful".')))
+        self.assertFalse(logic.same_words(said, set()))
+
+    def test_a_game_plays_its_own_commit_and_the_older_ones(self):
+        import logic
+        cs = [self.change(x) for x in ("ccccccc", "bbbbbbb", "aaaaaaa")]
+        gs = [{"run": "v1", "commit": "aaaaaaa99", "at": "1", "end": "lost"}, {"run": "v2", "commit": "bbbbbbb99", "at": "2", "end": "won"}]
+        first = logic.first_played(cs, gs)
+        self.assertEqual((first["aaaaaaa"]["run"], first["bbbbbbb"]["run"], first["ccccccc"]), ("v1", "v2", None))
+
+    def test_a_test_is_lost_only_where_none_took_its_place(self):
+        import logic
+        old = self.change("aaaaaaa", tests={"holds"})
+        self.assertEqual(logic.lost_tests([self.change("bbbbbbb", tests={"holds_better"}, gone={"holds"}), old], {"holds_better"}), [])
+        self.assertEqual(len(logic.lost_tests([self.change("bbbbbbb", gone={"holds"}), old], set())), 1)
+        self.assertEqual(logic.lost_tests([old], {"holds"}), [])
+
+    def test_a_fallen_forecast_stands_open_until_its_code_changes(self):
+        import logic
+        s = {"head": "x", "day": "2026-12-29", "by": "aaaaaaa", "text": "## x\n- **INVALIDATED: the front** (`front_lost`): told 400,696\n- next `other_fn`"}
+        old, calls = self.change("aaaaaaa"), {"front_lost": 2, "other_fn": 1}
+        self.assertEqual([f[2] for f in logic.fallen([s], [old], calls)], [["front_lost"]])
+        self.assertEqual(logic.fallen([s], [self.change("bbbbbbb", ids={"front_lost"}), old], calls), [])
+        self.assertEqual(logic.fallen([s], [old], {}), [])
+
+    def test_a_comment_is_no_change_and_a_new_test_is_seen(self):
+        import logic
+        self.assertFalse(logic.diff_facts("+// a word\n-/// another")[1])
+        tests, code, _, gone = logic.diff_facts("-    fn was() {\n+    #[test]\n+    fn holds() {\n+    fn helper() {")
+        self.assertEqual((tests, code, gone), ({"holds"}, True, {"was"}))
+
+
 if __name__ == "__main__":
     unittest.main()

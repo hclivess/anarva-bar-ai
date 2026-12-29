@@ -651,6 +651,7 @@ builders lost and to what, and the spots ordered most often. Run by hand; it jud
 - `tools/fighters_where.py <run,run>`: how far out each side's fighters stand, how many alone, their orders
 - `tools/ext_hazard.py <minutes> <run,run>`: extractors lost for the time stood, open or by a tower, by how far out
 - `tools/front_close.py <from> <to> <run,run> [seconds]`: what the fronts were told to lose at each refused attack, against what fell
+- `tools/logic.py check | list <kind> | why <words>`: the logic of the record. Links the owner's remarks (issue 156), findings (PROGRESS.md), changes (git), tests and real games by itself, and tells what stands open; `why front line` prints a remark's whole chain. Nothing is kept by hand; run by every push and by `gate.py`
 - `tools/hands_track.py`: the record the `hands*.py` tools read: the track with every building added
 
 `python -P -X utf8 tools/move_deaths.py <run> <prefix> <minutes>`, with the replays' orders of the four players in `%TEMP%/<prefix>_<team>.txt` (`decide <run> --team N --orders <file>`, with the code the game was played on). Of each: whether a foe was near as it was ordered, whether it went toward or away from it, the seconds to its death, and the log lines of ours that name it at that frame. It has no test of its own yet.

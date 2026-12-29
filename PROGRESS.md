@@ -7,6 +7,16 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29, night: the record is linked by a tool, not by hand
+
+Owner: "are you connecting the docs casually or did you already build a logic system?" / "please build a more comprehensive logic system while i play" / "dont do
+anything by hand if possible, you can focus more freely then".
+- `tools/logic.py` reads issue 156, git, PROGRESS.md, the tests and the real games, links them, and tells what stands open. A state is worked out, never written down.
+- Its first run, since 2026-12-20: 301 open remarks, 298 findings, 271 changes of the code, 201 real games. Open: 237 remarks no change is surely linked to, 42 changes
+  that added no test, 3 never played, 11 tests taken out with none in their place, 2 forecasts marked invalid and still used (`front_lost`, `held`), 23 tools and log tags
+  no page names. The gate step `logic` fails on these.
+- Not all 237 are untouched: a change that quotes neither the owner nor its remark can't be linked. It can't tell whether a test tests the right thing either.
+
 ## 2026-12-29, night: what keeps our army home is a forecast 17 to 250 times too fearful
 
 Owner: "you lost your lead again, sad". v1a241 led 66,900 metal of army to 37,773 at 35:00 and was behind at 45:00 (83,274 v 131,371). In those 20 minutes
