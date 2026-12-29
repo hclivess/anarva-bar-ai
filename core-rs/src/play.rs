@@ -6295,6 +6295,11 @@ impl Play {
                 let v = crate::brain::team::raids(self.ally.get(t).copied().unwrap_or(-1));
                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
             }
+            // what aircraft took of our side
+            "shared" if key.starts_with("Anv_allyAirTook ") => {
+                let v = crate::brain::team::air_took(self.ally.get(t).copied().unwrap_or(-1));
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
+            }
             // what our side's own raids were weighed at and did
             "shared" if key.starts_with("Anv_allyRaidsSent ") => {
                 let v = crate::brain::team::raids_ended(self.ally.get(t).copied().unwrap_or(-1));

@@ -5657,6 +5657,7 @@ impl Brain {
     /// never sent again: the member stood on its old hold while the form-up waited on it (sim rb8a f=26947-27037, a
     /// Warrior #4087 the wave's last at (3069,2006), `d=3123 was=3123 sent=0`; 676 of 1,086 ticks of an army of 30 or
     /// more with 70% of it holding, 14:00-30:00)
+    #[track_caller]
     pub fn army_move(&mut self, g: &mut Game, u: i32, to: Vec3, from: &'static str) -> bool {
         self.army_go(g, u, to, from, None, false)
     }
@@ -5664,6 +5665,7 @@ impl Brain {
     /// `army_move`, with how near a place must be to the one last given to count as the same: `look`, the sight of a unit
     /// sent to see a place (a scout); None for one sent to fight, which covers the ground its guns reach. `life`: the walk
     /// takes the unit out of fire (`safety`'s leave), and waits for nothing (`walk_waits`)
+    #[track_caller]
     pub fn army_go(&mut self, g: &mut Game, u: i32, to: Vec3, from: &'static str, look: Option<f32>, life: bool) -> bool {
         // refused when another part commands it: its place is forgotten, so the army sends it again once the unit is
         // back under it
@@ -6479,6 +6481,10 @@ impl Brain {
         let fell = self.world.deaths.len();
         let jam = self.world.own_destroyed(g, &self.defs, u, attacker);
         // a building of ours is gone: a raid's loss where the world counts it among our deaths, else only its time ends
+        // one more for their aircraft, told to all of us
+        if let Some(x) = self.world.deaths.get(fell).filter(|x| self.def(x.3).is_some_and(|k| k.flies)) {
+            team::air_fell(g.ally, self.def(x.0).map_or(0.0, |d| d.value(self.defs.e_per_m)));
+        }
         if self.raids.gone(u, g.frame, self.world.deaths.len() > fell) {
             team::raids_are(g.ally, g.team, self.raids.sums());
         }

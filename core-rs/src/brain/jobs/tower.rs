@@ -1015,8 +1015,9 @@ impl Brain {
                 takes.push((k.id, n * k.value(ev), n * k.health / fire));
             }
         }
-        // what they took of ours so far over what they were told to take since they came, by the mean time we know them
-        // (`taken_share`): the rest of the game is told at it
+        // what they took of the whole side so far over what they were told to take since they came, by the mean time we know them
+        // (`taken_share`): the rest of the game is told at it. By each player's own losses, T3 of v1a240 was told little while the
+        // same four Wasps razed T1's base beside it
         let ages: Vec<f32> = self
             .world
             .enemies
@@ -1025,9 +1026,29 @@ impl Brain {
             .map(|e| ((now - e.since) as f32 / fps).max(0.0))
             .collect();
         let known = ages.iter().sum::<f32>() / ages.len().max(1) as f32;
-        let all: f32 = stand.iter().filter(|x| takes.iter().any(|t| t.0 == x.0.id)).map(|x| x.0.value(ev)).sum();
+        let (all, secs) = takes.iter().fold((0.0f32, 0.0f32), |a, t| (a.0 + t.1, a.1 + t.2));
         let took: f32 = self.world.deaths.iter().filter(|x| self.def(x.3).is_some_and(|k| k.flies)).filter_map(|x| Some(self.def(x.0)?.value(ev))).sum();
-        let real = taken_share(took, air_raze(&takes, all, known), all / stand.len().max(1) as f32);
+        let told = if secs > 0.0 { all * (known / secs).min(1.0) } else { 0.0 };
+        let real = taken_share(took.max(self.world.air_took), told, all / (stand.len() + self.world.ally_bld.len()).max(1) as f32);
+        // each building of the side by its place, how far the nearest aircraft that hurts it is, the seconds they need for it,
+        // and what it is worth to us: an ally's takes their time and is not ours to guard
+        let from: Vec<(&Def, Vec3)> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| kinds.iter().any(|k| k.0 == e.def))
+            .filter_map(|e| self.def(e.def).map(|k| (k, e.pos)))
+            .filter(|(e, _)| takes.iter().any(|t| self.def(t.0).is_some_and(|q| self.defs.dps(e, q) > 0.0)))
+            .collect();
+        let field: Vec<(Vec3, f32, f32, f32)> = stand
+            .iter()
+            .map(|x| (x.0.id, x.1, x.0.value(ev)))
+            .chain(self.world.ally_bld.values().map(|x| (x.0, x.1, 0.0)))
+            .filter_map(|(k, p, v)| {
+                let one = takes.iter().find(|t| t.0 == k).and_then(|t| Some(t.2 * self.def(k)?.value(ev) / t.1))?;
+                Some((p, from.iter().map(|e| e.1.d2(&p)).fold(f32::INFINITY, f32::min), one, v))
+            })
+            .collect();
         // only what hurts what stands, or has killed, is fought: v1a188 9:18, 14 Shurikens (they stun, and kill nothing)
         // and 5 Construction Aircraft were read as strength to beat beside 3 Whirlwinds, so a group of 12 was asked for
         let hurts = |k: i32| {
@@ -1094,8 +1115,7 @@ impl Brain {
                 }
             }
             // what those seen can take by then, of it the part that stands here; what they already took here is in it
-            let here: f32 = stand.iter().filter(|x| at_risk(x.0) && x.1.d2(&at) <= reach).map(|x| x.0.value(ev)).sum();
-            let sight = air_raze(&takes, here, left) * real;
+            let sight = air_raze(&field, at, reach, left) * real;
             open += (sight - open - failed).max(0.0);
             let have: Vec<(i32, f32)> =
                 merge_kinds(&aa.iter().filter(|x| x.1.d2(&at) <= x.2).map(|x| (x.0, 1.0)).collect::<Vec<_>>());
@@ -1169,15 +1189,19 @@ fn taken_share(took: f32, told: f32, one: f32) -> f32 {
     if told + one > 0.0 { ((took + one) / (told + one)).min(1.0) } else { 1.0 }
 }
 
-/// The metal aircraft seen can take within `left` seconds from a place where `here` of what they can hurt stands. `takes`
-/// is all of ours they can hurt: (kind, its value, the seconds their fire takes to raze it). They are at one place at a
-/// time, so a place's part of what they take is its part of the value, and no more is taken than stands
-fn air_raze(takes: &[(i32, f32, f32)], here: f32, left: f32) -> f32 {
-    let secs: f32 = takes.iter().map(|t| t.2).sum();
+/// What aircraft seen take of ours within `reach` of `at` in `left` seconds. `field`: each building of the side with its place,
+/// how far off the nearest of them is, the seconds their fire takes to raze it, and its worth to us. They are at one place at a
+/// time and stay until it is gone, the nearest first: a place has what time is left once all nearer to them has fallen. Spread
+/// over all that stands instead, four Wasps over T1's base in v1a240 were told to take 494 of T3's next to it, a Nettle was
+/// refused, and they razed both, 39,314 metal
+fn air_raze(field: &[(Vec3, f32, f32, f32)], at: Vec3, reach: f32, left: f32) -> f32 {
+    let here = |f: &(Vec3, f32, f32, f32)| f.0.d2(&at) <= reach;
+    let (near, secs, worth) = field.iter().filter(|f| here(f)).fold((f32::INFINITY, 0.0f32, 0.0f32), |a, f| (a.0.min(f.1), a.1 + f.2, a.2 + f.3));
     if secs <= 0.0 {
         return 0.0;
     }
-    here * (left / secs).min(1.0)
+    let first: f32 = field.iter().filter(|f| !here(f) && f.1 < near).map(|f| f.2).sum();
+    worth * ((left - first) / secs).clamp(0.0, 1.0)
 }
 
 /// How many of a tower to put up against aircraft of strength `them`, and what that many save less their price: `open`
@@ -1348,15 +1372,21 @@ mod air_tests {
         assert_eq!(taken_share(9000.0, 5000.0, 150.0), 1.0);
     }
 
-    /// Four players with the same base each await a quarter of what the aircraft seen can take, and one player alone all of it
+    /// A base of ten buildings of 100 about `x`, `off` from the aircraft, 50 s of their fire each; an ally's is worth 0 to us
+    fn base(x: f32, off: f32, worth: f32) -> Vec<(Vec3, f32, f32, f32)> {
+        (0..10).map(|i| (Vec3::new(x + 10.0 * i as f32, 0.0, 0.0), off + 10.0 * i as f32, 50.0, worth)).collect()
+    }
+
+    /// v1a240 15:33: over the ally's base next door they raze it in 500 s and ours in the 500 after, all of it. In 400 s they
+    /// are not done with the first, and the far base is told nothing
     #[test]
-    fn aircraft_are_over_one_base_of_the_team_at_a_time() {
-        let told = |allies: usize| {
-            let takes: Vec<_> = team_stands([7; 10].into_iter(), std::iter::repeat_n(7, allies)).into_iter().map(|(k, n)| (k, n * 100.0, n * 50.0)).collect();
-            air_raze(&takes, 1000.0, 400.0)
-        };
-        assert_eq!(told(0), 800.0);
-        assert_eq!(told(30), 200.0);
+    fn aircraft_raze_one_base_and_then_the_next() {
+        let both = |ours: f32, ally: f32| [base(0.0, ours, 100.0), base(5000.0, ally, 0.0)].concat();
+        let at = Vec3::new(0.0, 0.0, 0.0);
+        assert_eq!(air_raze(&both(5000.0, 0.0), at, 800.0, 1000.0), 1000.0);
+        assert_eq!(air_raze(&both(5000.0, 0.0), at, 800.0, 750.0), 500.0);
+        assert_eq!(air_raze(&both(5000.0, 0.0), at, 800.0, 400.0), 0.0);
+        assert_eq!(air_raze(&both(0.0, 5000.0), at, 800.0, 400.0), 800.0);
     }
 
     /// A Dragon that can take 9,000 metal is met by the group that beats it, though one tower alone is not worth its price
@@ -1390,13 +1420,13 @@ mod air_tests {
         assert_eq!(kept(&[4]), [3, 4]);
     }
 
-    /// What they can take is never more than stands, falls to a place by its part, and is nothing where they hurt nothing
+    /// What they can take is never more than stands, and is nothing where they hurt nothing
     #[test]
     fn aircraft_take_no_more_than_stands() {
-        let takes = [(1, 3000.0, 100.0), (2, 1000.0, 100.0)];
-        assert_eq!(air_raze(&takes, 4000.0, 1000.0), 4000.0);
-        assert_eq!(air_raze(&takes, 1000.0, 50.0), 250.0);
-        assert_eq!(air_raze(&[], 1000.0, 50.0), 0.0);
+        let at = Vec3::new(0.0, 0.0, 0.0);
+        assert_eq!(air_raze(&base(0.0, 0.0, 100.0), at, 800.0, 9000.0), 1000.0);
+        assert_eq!(air_raze(&base(0.0, 0.0, 100.0), at, 800.0, 0.0), 0.0);
+        assert_eq!(air_raze(&[], at, 800.0, 50.0), 0.0);
     }
 
     /// `Vec3::d2` is the distance, not its square: held against a reach squared, every tower reached the whole map, any

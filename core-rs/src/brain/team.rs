@@ -36,6 +36,8 @@ crate::books! {
     static FATES: std::cell::RefCell<Vec<(i32, Fates)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what each side's own raids were weighed at and what they did (`raid_ended`): ally, the sums of all its teams
     static SENT_RAIDS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// what aircraft took of each side: ally, the worth of all that fell to them first (`air_fell`)
+    static AIR_TOOK: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// each party that ended, by side (`raid_each`)
     static EACH_RAID: std::cell::RefCell<Vec<(i32, [f32; 6])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what the raids sent at a spot only guessed held found there, for each side: `RaidSpots`, one row a metal spot
@@ -455,6 +457,16 @@ fn lived(ally: i32, air: bool, walk: (f32, f32, f32), work: (f32, f32), fell: Op
 /// A raid party of the side ended: worth weighed, worth taken, loss weighed, metal lost, added to what all its teams' raids did
 pub fn raid_ended(ally: i32, did: [f32; 4]) {
     add_up(&SENT_RAIDS, ally, did);
+}
+
+/// One of the side fell to an aircraft, `worth` of it: what they took of one base says what they do to the next (`job_tower_air`)
+pub fn air_fell(ally: i32, worth: f32) {
+    add_up(&AIR_TOOK, ally, [worth, 0.0, 0.0, 0.0]);
+}
+
+/// What aircraft took of the whole side, as `air_fell` adds it up: nothing while none has fallen to one
+pub fn air_took(ally: i32) -> Vec<f64> {
+    summed(&AIR_TOOK, ally)
 }
 
 /// The same party on its own, for the next to be priced by those of its size (`army::party_does`): the last `HUNT_BOOK` are kept
@@ -1018,6 +1030,7 @@ pub fn forget() {
     FATES.with(|f| f.borrow_mut().clear());
     RAIDS.with(|r| r.borrow_mut().clear());
     SENT_RAIDS.with(|r| r.borrow_mut().clear());
+    AIR_TOOK.with(|r| r.borrow_mut().clear());
     EACH_RAID.with(|r| r.borrow_mut().clear());
     GUESSED.with(|r| r.borrow_mut().clear());
     SENT_SCOUTS.with(|r| r.borrow_mut().clear());
@@ -1595,6 +1608,11 @@ impl Brain {
         self.raids.side = {
             let _reader = crate::cause::Reader::new();
             crate::tape::shared(g.id, &format!("Anv_allyRaids {ally}"), || raids(ally))
+        };
+        // and what aircraft took of it, whoever of us lost it
+        self.world.air_took = {
+            let _reader = crate::cause::Reader::new();
+            crate::tape::shared(g.id, &format!("Anv_allyAirTook {ally}"), || air_took(ally)).first().map_or(0.0, |&x| x as f32)
         };
         // and what our raids did, of all four teams' together: each team learned alone that a raid brings nothing, so the
         // first of 47 teams was priced at its full worth, and of 162 raids sent to 10:00 in v1a142 to v1a154 four killed

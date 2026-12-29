@@ -7,6 +7,25 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: 40 rez bots, four gunships nobody shot at, and who gives the moves our fighters die on
+
+Owner: "40 rezbots...jesus christ" / "so you didnt even calculate their gain from the amount of resources available, right?" Right: how many the price would buy was never asked, and the memory games of a9fbc8f had smaller armies at 20:00 than before it (20,405 against 23,368 and 9,982 against 10,663) and it was played all the same. From now on what a price buys is counted minute by minute in memory before a real game.
+
+v1a240 (spectator's report: docs/spectator/v1a240.md). Our first player: 5 rez bots by 5:00, 15 by 10:00, 24 by 15:00, 40 in all; 3,120 metal of them by 15:00 beside 2,686 of fighters. 50-84% of the metal that fell lay over 1,000 from any of them. Four Wasps (1,850 metal with a fifth) razed two bases and killed 39,314 metal and three Commanders; no finished anti-air tower stood in either.
+
+- `unfallen` (econ.rs): the enemy's stream stands for wrecks only until the first one has fallen; before, it was added all game as fields in our base, 11 more rez bots of 1,830 each at 5:04.
+- `rounds` (econ.rs): energy counts while there is room for it (`Eco::room_e`, the same the builder's own pick reads), one room for all of a player's rez bots. T0's store held 1,438 of 1,500 at 5:00.
+- `air_raze` (jobs/tower.rs): aircraft raze what is nearest and go on to the next; spread over all that stands, T3's base was told 494 while the Wasps were over T1's beside it. What they took of any of us is shared (`team::air_took`).
+- `army_move`/`army_go` tell their caller to the order trace.
+
+Tests, each seen failing on the old rule: `energy_that_finds_no_room_makes_no_worker`, `their_stream_stands_only_until_one_has_fallen`, `aircraft_raze_one_base_and_then_the_next`. 682 pass.
+
+Memory, one seed, to 20:00, armies ours/theirs (before a9fbc8f; a9fbc8f; now): Angel Crossing 23,368/18,766; 20,405/19,833; 24,690/16,039. Salt Reef 10,663/23,846; 9,982/29,204; 19,293/22,558. Rez bots 16 to 20 and 43 to 38, the lab's player with an army of 2,795 at 10:00 on Angel Crossing; anti-air towers begun 3 to 17 and 10 to 16. No verdict: two games, not four. v1a240 replayed: T3 begins a Ferret at 10:00 and three Nettles by 11:24 where it began none.
+
+Whose order a fighter held when it fell (v1a240 to 24:00, v1a238 to 30:00, `tools/move_deaths.py` and the replays' `--orders`): the raid party's walk (`raid_walk`) 33 and 37% of our losses, killing 0.21 and 0.59 a metal; the army's places 14 and 6% (0.10, 0.23); the walk to a repairer 6 and 8% (0.19, 0.10; fixed e618e9b). 80 units (13,003 metal) marched toward the enemy and fell, mostly sent one or two at a time, a third of the metal turned back and forth just before (`[ANV-DITHER]`; a Rover got three orders in 7 s from an attack, the posts and a scouting). Next: the raid party.
+
+Not checked: a real game, gate.py, perf_check, four games a version. Known: each of us still counts all the map's trees.
+
 ## 2026-12-29: hurt fighters no longer turn their backs on a gun that follows them (not installed yet)
 
 v1a238 replayed with the version it was played on, each death joined to the unit's last order (to 40:00): 120,296 metal died on a plain move, half of it within 5.9 s of the order. The largest single part: 204 fighters, 44,098 metal, sent to a repairer (`Brain::mend`), median walk 48 s, dead 3.3 s after turning round, a foe at 360 (median), 36% of them at 0.8 of their health or more. The walk's time under fire (`in_reach_secs`) took every gun as standing still: a Tzar with 7 s to live was told 5.3 s under fire on a walk of 59. Now a gun that has the unit in reach follows it at its own speed; one as fast never loses it. Test `a_gun_follows_who_leaves_it` fails with guns that stand still and with guns out of reach following. 681 tests pass. Not checked: a game, or how many trips are left.

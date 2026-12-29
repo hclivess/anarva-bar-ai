@@ -1295,12 +1295,14 @@ fn workers_gain(stream: &[f32], cost: f32) -> f32 {
     stream.iter().map(|v| v - cost).take_while(|v| *v > 0.0).sum()
 }
 
-/// The metal of fighters that will come at us within `h` seconds and fall, `stream` a second, beyond the wrecks already expected
-/// (`told`). At the start nothing has fallen, and all four of us opened with Vehicle Plants, which make no rez bot (v1a237), where
-/// 17 of 19 winning 4v4 teams recorded had a Bot Lab among their first. Their whole stream stands for what falls on both sides:
-/// 15.4 a second told at 0:37 of v1a237 are 25,400 metal by 27:30, and 62,308 had fallen by 20:00 (v1a239: 15.9, 24,796)
-fn unfallen(stream: f32, h: f32, told: f32) -> f32 {
-    (stream * h - told).max(0.0)
+/// The metal of fighters that will fall within `h` seconds while nothing has fallen yet: all they can send, `stream` a second.
+/// At the start all four of us opened with Vehicle Plants, which make no rez bot (v1a237), where 17 of 19 winning 4v4 teams
+/// recorded had a Bot Lab among their first. The first wreck ends the guess, `more_wrecks` tells the rest from where they do
+/// fall. Kept on beside it, as fields in our base, it told our first player 11 Lazarus of 1,830 each at 5:04 of v1a240: it made 40 (5,200
+/// metal) that raised 3,515 metal in all, for 50 to 84% of the metal fell over 1,000 from any of them, and its army was one of 130
+/// metal at 10:00
+fn unfallen(stream: f32, h: f32, fell: &[Wreck]) -> f32 {
+    if fell.is_empty() { stream * h } else { 0.0 }
 }
 
 #[cfg(test)]
@@ -1315,12 +1317,13 @@ mod more_wrecks_tests {
         assert_eq!(workers_gain(&[], 154.0), 0.0);
     }
 
-    /// Before the first death their stream is what is expected; once as much has fallen, it adds nothing, nor where none comes
+    /// Before the first death their stream is what is expected, and where they send nothing, nothing. The first one that fell ends it:
+    /// at 5:04 of v1a240, with fights fought, it still told 11 more Lazarus of 1,830 each
     #[test]
-    fn their_stream_stands_for_what_has_not_fallen_yet() {
-        assert!((unfallen(15.0, 1600.0, 0.0) - 24000.0).abs() < 1.0);
-        assert_eq!(unfallen(15.0, 1600.0, 30000.0), 0.0);
-        assert_eq!(unfallen(0.0, 1600.0, 0.0), 0.0);
+    fn their_stream_stands_only_until_one_has_fallen() {
+        assert!((unfallen(15.0, 1600.0, &[]) - 24000.0).abs() < 1.0);
+        assert_eq!(unfallen(0.0, 1600.0, &[]), 0.0);
+        assert_eq!(unfallen(15.0, 1600.0, &[pawn(120, 0.0)]), 0.0);
     }
 
     /// A Pawn's wreck first seen at `s` seconds, at `x`
@@ -1349,6 +1352,8 @@ mod more_wrecks_tests {
 /// the stand, and how many of them are raised
 struct Fell {
     worth: f32,
+    /// of `worth`, the energy's
+    energy: f32,
     work: f32,
     len: f32,
     at: Vec3,
@@ -1356,12 +1361,13 @@ struct Fell {
 }
 
 /// What each worker after another out of one lab brings in within `h` seconds, and in how many (`reclaim_fills`), and the wrecks
-/// raised: from where it stands it goes on to the stand that pays most a second, walk and work, until none fits any more.
+/// raised. Energy counts while there is `room` for it, one budget for all of them: with 1,438 of 1,500 stored at 5:00 of v1a240 the
+/// trees were priced in full for every one of 40 Lazarus. From where it stands it goes on to the stand that pays most a second, walk and work, until none fits any more.
 /// Each stand was charged the walk from the lab, as if the worker went home after every group of trees: with 1,227 trees and
 /// 304,750 energy on Angel Crossing a rez bot, 33 energy a second at the trees for 130 metal where a Solar makes 20 for 155,
 /// came at 14:48 (v1a237); of the 80 4v4 winners recorded 46 made one, half of them by 2:36 (owner, 2026-12-29: "literally free
 /// energy and free metal you can obtain early on", "usually one of the first units to build if not the first")
-fn rounds(mut left: Vec<Fell>, speed: f32, reach: f32, h: f32) -> (Vec<(f32, f32)>, usize) {
+fn rounds(mut left: Vec<Fell>, speed: f32, reach: f32, h: f32, mut room: f32) -> (Vec<(f32, f32)>, usize) {
     let (mut out, mut raised) = (Vec::new(), 0);
     loop {
         let (mut sum, mut used) = (0.0f32, 0.0f32);
@@ -1373,11 +1379,12 @@ fn rounds(mut left: Vec<Fell>, speed: f32, reach: f32, h: f32) -> (Vec<(f32, f32
             let next = left
                 .iter()
                 .enumerate()
-                .map(|(i, f)| (i, secs(f), f.worth))
-                .filter(|x| used + x.1 <= h)
+                .map(|(i, f)| (i, secs(f), f.worth - (f.energy - room).max(0.0)))
+                .filter(|x| x.2 > 0.0 && used + x.1 <= h)
                 .max_by(|a, b| (a.2 / a.1.max(f32::EPSILON)).total_cmp(&(b.2 / b.1.max(f32::EPSILON))).then(b.0.cmp(&a.0)));
             let Some((i, t, worth)) = next else { break };
             let f = left.swap_remove(i);
+            room = (room - f.energy).max(0.0);
             (sum, used, from) = (sum + worth, used + t, Some((f.at, f.len)));
             raised += f.raised;
         }
@@ -1396,7 +1403,7 @@ mod rounds_tests {
     fn row(n: usize, gap: f32) -> Vec<Fell> {
         (0..n).map(|i| {
             let len = 1000.0 + gap * i as f32;
-            Fell { worth: 12.0 * 250.0 * 0.0172, work: 12.0 * 7.5, len, at: Vec3::new(len, 0.0, 0.0), raised: 0 }
+            Fell { worth: 12.0 * 250.0 * 0.0172, energy: 12.0 * 250.0 * 0.0172, work: 12.0 * 7.5, len, at: Vec3::new(len, 0.0, 0.0), raised: 0 }
         }).collect()
     }
 
@@ -1404,7 +1411,7 @@ mod rounds_tests {
     /// it leaves is the next worker's
     #[test]
     fn a_worker_goes_on_from_one_stand_to_the_next() {
-        let (fills, _) = rounds(row(4, 180.0), 78.0, 128.0, 300.0);
+        let (fills, _) = rounds(row(4, 180.0), 78.0, 128.0, 300.0, f32::INFINITY);
         assert_eq!(fills.len(), 2);
         assert!((fills[0].0 / 51.6 - 3.0).abs() < 0.01, "{fills:?}");
         // 12.8 s from the lab, 90 at each stand, 2.3 from one to the next
@@ -1414,9 +1421,20 @@ mod rounds_tests {
     /// Stands far from one another are walked to each time, and those out of the time (308 s and more) are nobody's
     #[test]
     fn stands_far_apart_are_no_wood() {
-        let (fills, _) = rounds(row(4, 9000.0), 78.0, 128.0, 300.0);
+        let (fills, _) = rounds(row(4, 9000.0), 78.0, 128.0, 300.0, f32::INFINITY);
         assert_eq!(fills.len(), 2);
         assert!(fills.iter().all(|f| (f.0 / 51.6 - 1.0).abs() < 0.01), "{fills:?}");
+    }
+
+    /// v1a240 5:00, the store full: with room for one stand's energy the trees feed one worker, with none nobody. The opposite: a
+    /// raised unit or a rock's metal needs no room
+    #[test]
+    fn energy_that_finds_no_room_makes_no_worker() {
+        assert_eq!(rounds(row(4, 180.0), 78.0, 128.0, 300.0, 0.0).0.len(), 0);
+        let one = rounds(row(4, 180.0), 78.0, 128.0, 300.0, 51.6).0;
+        assert!(one.len() == 1 && (one[0].0 - 51.6).abs() < 0.1, "{one:?}");
+        let metal = row(4, 180.0).into_iter().map(|f| Fell { energy: 0.0, ..f }).collect();
+        assert_eq!(rounds(metal, 78.0, 128.0, 300.0, 0.0).0.len(), 2);
     }
 }
 
@@ -2763,6 +2781,11 @@ impl Eco {
     /// to 289 metal and a Zagreus from 208 to 20,149, so it made wreck workers and no constructor (f=1500-2792)
     pub(super) fn e_worth(&self) -> f32 {
         self.p_e.min(self.e_make)
+    }
+
+    /// The energy more that finds a use within `secs`: what our spenders draw beyond the income, and what the store still holds
+    pub(super) fn room_e(&self, secs: f32) -> f32 {
+        (self.dem_e - self.e_inc).max(0.0) * secs + (self.e_sto - self.e_cur).max(0.0)
     }
 
     /// A job's value at the plan's price of metal, and at face (metal at 1), for `Pick::value` and `Pick::face`. The face
@@ -15713,7 +15736,7 @@ impl Brain {
             .filter_map(|&f| g.feature_kept(f).map(|(m1, e1, _, lk)| (m1 * lk, e1 * lk)))
             .fold((0.0f32, 0.0f32), |a, x| (a.0 + x.0, a.1 + x.1));
         let room_m = ((eco.dem_m - eco.m_inc).max(0.0) * h + (eco.m_sto - eco.m_cur).max(0.0) - coming_m).max(0.0);
-        let room_e = ((eco.dem_e - eco.e_inc).max(0.0) * h + (eco.e_sto - eco.e_cur).max(0.0) - coming_e).max(0.0);
+        let room_e = (eco.room_e(h) - coming_e).max(0.0);
         // the wrecks worth anything and free, as the log has counted them (`feats=`)
         let mut worth = 0usize;
         // ranked on what was last read of each (`feature_kept`: content, place, share left), no question asked: the share
@@ -15881,8 +15904,7 @@ impl Brain {
             // (less what the wrecks taken bring in, as `room_m` above)
             let keep_m =
                 m.min(((eco.dem_m - eco.m_inc).max(0.0) * busy + (eco.m_sto - eco.m_cur).max(0.0) - coming_m).max(0.0));
-            let keep_e =
-                e.min(((eco.dem_e - eco.e_inc).max(0.0) * busy + (eco.e_sto - eco.e_cur).max(0.0) - coming_e).max(0.0));
+            let keep_e = e.min((eco.room_e(busy) - coming_e).max(0.0));
             // and a wreck their builders walk to within the horizon is metal they take if we leave it: taking it denies
             // them all of it, whether our store has room or not (rs208: BARb's Construction Vehicles and commander reclaimed
             // about 1800 metal of wrecks on their side, a sixth of all it made, while ours were valued at the room left in
@@ -16255,8 +16277,8 @@ impl Brain {
         // to one by one from the lab, Canis River's 1,764 trees came to 189 fills of 2-3 trees each (v1a29 replayed, 1:30:
         // `armch ... reclaim=1969/189`), and every tree was a walk read
         let side = (cv.build_distance * std::f32::consts::SQRT_2).max(1.0);
-        // each cell: (value, work seconds, raised count, sum of places, count)
-        let mut cells: BTreeMap<(i32, i32), (f32, f32, usize, Vec3, f32)> = BTreeMap::new();
+        // each cell: (value, work seconds, raised count, sum of places, count, the energy's part of the value)
+        let mut cells: BTreeMap<(i32, i32), (f32, f32, usize, Vec3, f32, f32)> = BTreeMap::new();
         let t_feats = TimeOnDrop::new(self, "cv.feats");
         // what a second at the map's own rocks and trees pays: what a worker with no wreck left does
         let idle_rate = if cv.can_resurrect && cv.reclaim_speed > 0.0 {
@@ -16279,17 +16301,16 @@ impl Brain {
         }
         let more = more_wrecks(&self.fallen.borrow(), g.frame, self.horizon(g), h, cv.speed);
         let mut coming: f32 = more.iter().map(|m| m.1).sum();
-        // - and what their labs will send, past what has fallen so far (`unfallen`): each a wreck of the first kind they can
+        // - and what their labs will send, while nothing has fallen yet (`unfallen`): each a wreck of the first kind they can
         // make, in our base, a gun's reach from the one before. For one of us only, the one that speaks for its side: one lab's rez bots
         // serve the side, and all four choose in the same frame, none seeing the others' choice
         let one = self.setup.greets(g.team, g.ally);
         if let Some(d) = self.their_first_def().filter(|d| one && d.cost_m > 0.0) {
-            let told: f32 = more.iter().filter_map(|m| self.def(m.0.rez).map(|d| m.1 * d.cost_m)).sum();
-            let n = unfallen(self.their_m_inc, h, told) / d.cost_m;
+            let n = unfallen(self.their_m_inc, h, &self.fallen.borrow()) / d.cost_m;
             coming += n;
             // as many fields as workers it takes: a field is one worker's (`rounds`), cut to its horizon
             let secs = self.rez_worth(eco, cv, d).map_or(0.0, |x| x.1) + d.range_ground / cv.speed;
-            let fields = (n * secs / h).ceil().max(1.0);
+            let fields = (n * secs / h).ceil();
             for i in 0..fields as usize {
                 let at = Vec3::new(self.home.x + side * i as f32, self.home.y, self.home.z);
                 lies.push(((0.0, 0.0, 0.0, 1.0), at, d.id, n / fields, d.range_ground / cv.speed));
@@ -16320,18 +16341,19 @@ impl Brain {
                 continue;
             };
             let (v, t) = ((v + denied) * like, (t + gap) * like);
-            let c = cells.entry(((p.x / side).floor() as i32, (p.z / side).floor() as i32)).or_insert((0.0, 0.0, 0, Vec3::new(0.0, 0.0, 0.0), 0.0));
+            let c = cells.entry(((p.x / side).floor() as i32, (p.z / side).floor() as i32)).or_insert((0.0, 0.0, 0, Vec3::new(0.0, 0.0, 0.0), 0.0, 0.0));
             c.0 += v;
             c.1 += t;
             c.2 += usize::from(r);
             c.3 = Vec3::new(c.3.x + p.x, c.3.y + p.y, c.3.z + p.z);
             c.4 += 1.0;
+            c.5 += if r { 0.0 } else { e1 * eco.e_worth() * lk * like };
         }
         std::mem::drop(t_feats);
         let _t_cells = TimeOnDrop::new(self, "cv.cells");
         let n_cells = cells.len();
         let mut jobs: Vec<Fell> = Vec::new();
-        for (_, (v, t, r, sum, n)) in cells {
+        for (_, (v, t, r, sum, n, e)) in cells {
             let p = Vec3::new(sum.x / n, sum.y / n, sum.z / n);
             // over the ground for its kind where the ground knows it (a field it can't reach is none of its work)
             // (nor one no ground of its kind comes within its build reach of: a ship's trees inland, `start::works_at`)
@@ -16366,10 +16388,11 @@ impl Brain {
                 out(3);
                 continue;
             }
-            jobs.push(Fell { worth: v * work / t.max(f32::EPSILON), work, len, at: p, raised: r });
+            let part = work / t.max(f32::EPSILON);
+            jobs.push(Fell { worth: v * part, energy: e * part, work, len, at: p, raised: r });
         }
         let worked = jobs.len();
-        let (stream, done) = rounds(jobs, cv.speed, cv.build_distance, h);
+        let (stream, done) = rounds(jobs, cv.speed, cv.build_distance, h, eco.room_e(h) * eco.e_worth());
         raised += done;
         if cv.options.is_empty() {
             self.cv_note.borrow_mut().insert(

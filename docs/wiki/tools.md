@@ -630,6 +630,10 @@ ahead, so a right one reads a little high. In the overview.
 `python -I tools/mex_fate.py runs/<run>/g00/infolog.txt [to minute]`: per team the extractors built, those lost and to what, the
 builders lost and to what, and the spots ordered most often. Run by hand; it judges nothing.
 
+### `move_deaths.py`: where the fighters that fell on a move were sent, and by whom
+
+`python -P -X utf8 tools/move_deaths.py <run> <prefix> <minutes>`, with the replays' orders of the four players in `%TEMP%/<prefix>_<team>.txt` (`decide <run> --team N --orders <file>`, with the code the game was played on). Of each: whether a foe was near as it was ordered, whether it went toward or away from it, the seconds to its death, and the log lines of ours that name it at that frame. It has no test of its own yet.
+
 ### `order_trades.py`: what each side kills for the metal it loses, by the order held
 
 `python -P -X utf8 tools/order_trades.py <run> [<run> ...]`. Each fighter's death and kill is put to the order the unit held just then in the harness's track (move, attack, fight, guard, none), with each order's share of the fighters' time, for ours and theirs. Not told: which rule of ours gave the order (join a replay's `--orders` file by unit and frame for that). It has no test of its own yet and is not in `overview.py`.

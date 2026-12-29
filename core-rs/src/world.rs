@@ -394,6 +394,8 @@ pub struct World {
     /// leaves it: an ally's extractor on a patch was read as an open spot, and BAR's extractor gadget refused ours there
     /// (v2a01, the 2v1: u=16853's extractor at (1952,1760) beside its ally's at (1872,1776), `never held`)
     pub ally_bld: BTreeMap<i32, (i32, Vec3)>,
+    /// The worth aircraft took of the whole side so far, as our AIs tell each other (`team::air_took`)
+    pub air_took: f32,
     /// the extractors and labs of `ally_bld` still going up, and how far each is, read with the allies' list until they stand:
     /// BAR hands an upgrade ours begins at an ally's extractor to that ally at once, so the frame is none of `own`
     pub ally_frames: BTreeMap<i32, AllyFrame>,
