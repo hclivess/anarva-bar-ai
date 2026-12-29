@@ -897,6 +897,27 @@ impl Brain {
         }
     }
 
+    /// Their armed units in our sight or on our radar that can fire on `at` within `t` seconds, by kind
+    pub(crate) fn raiders_by(&self, at: Vec3, t: f32) -> Vec<(i32, f32)> {
+        let mut out: Vec<(i32, f32)> = Vec::new();
+        for e in self.world.enemies.values().filter(|e| e.los || e.radar) {
+            let Some(d) = self.def(e.def).filter(|d| d.mobile && d.is_armed() && d.range_ground > 0.0) else { continue };
+            // along: the straight way, the soonest it can be there
+            if e.pos.d2(&at) <= d.range_ground + d.speed * t {
+                match out.iter_mut().find(|x| x.0 == e.def) {
+                    Some(x) => x.1 += 1.0,
+                    None => out.push((e.def, 1.0)),
+                }
+            }
+        }
+        out
+    }
+
+    /// A raid by kind, for the log: how many of each
+    pub(crate) fn kinds_said(&self, raid: &[(i32, f32)]) -> String {
+        raid.iter().map(|&(k, n)| format!("{n:.1}x{}", self.def(k).map_or("-", |d| d.name.as_str()))).collect::<Vec<_>>().join("+")
+    }
+
     /// The raid behind our front: their raiders that hit ours on our side and live, by kind (`raiders_hit`), the same at
     /// every place behind it
     pub(crate) fn behind_raid(&self) -> Vec<(i32, f32)> {

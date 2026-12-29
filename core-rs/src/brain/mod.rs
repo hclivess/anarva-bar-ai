@@ -66,6 +66,8 @@ pub struct FrameMeet {
     pub grow: f32,
     pub meet: f32,
     pub lead: f32,
+    /// the seconds of building left when both are there
+    pub fin: f32,
 }
 
 impl SpotFight {
@@ -90,7 +92,27 @@ impl FrameMeet {
     pub fn new(health: f32, walk: f32, tb: f32, reach: f32) -> FrameMeet {
         let tb = tb.max(f32::EPSILON);
         let done = ((reach - walk) / tb).clamp(0.0, 1.0);
-        FrameMeet { h0: health * done, grow: health / tb, meet: reach.max(walk), lead: (walk - reach).max(0.0) }
+        FrameMeet { h0: health * done, grow: health / tb, meet: reach.max(walk), lead: (walk - reach).max(0.0), fin: tb * (1.0 - done) }
+    }
+
+    /// The chance the frame stands under a raid that does `dps` to it and that our fighters there, winning `won` of the fight, would
+    /// have killed after `kill` seconds (none there: never): the better of its two ways through.
+    /// - The raid dies first. It lives `kill` seconds less what it has already taken by the time the frame is there, its fire
+    ///   falling to nothing over that time (half of the whole, as it dies evenly), against the frame's health and what the builder
+    ///   adds meanwhile. The fight won is not the frame kept: priced by the fight alone, an extractor begun with an enemy already in
+    ///   range of it read 0.81-0.84 and 1 of 93 was finished (none near: 1,938 begun, 93% finished; sims wd, we, wf, wg, wh)
+    /// - It is done before the raid has shot it down, whoever wins. With none of ours there it read as lost for certain, whatever came:
+    ///   a Vehicle Plant of 3,000 health three quarters built was dropped for a Rover and a Tick (v1a232 T1 5:03, no lab until
+    ///   9:15), the side's one Advanced Vehicle Plant at 31% for a bomber with 11 health left (v1a233 T2 6:15)
+    pub fn kept(&self, dps: f32, kill: f32, won: f32) -> f32 {
+        let killed = if kill.is_finite() {
+            let left = (kill - self.lead).max(0.0);
+            won * if left <= 0.0 { 1.0 } else { army::share(self.h0 + self.grow * left, dps * left / 2.0) }
+        } else {
+            0.0
+        };
+        let done = if self.fin <= 0.0 { 1.0 } else { army::share(self.h0 + self.grow * self.fin, dps * self.fin) };
+        killed.max(done)
     }
 }
 
@@ -107,19 +129,27 @@ impl HeldParts {
             have = army::Force { dps: have.dps + b.dps_vs(t, &self.them), hp: have.hp + t.health };
         }
         let won = army::share(have.strength(), self.en);
-        // a frame stands only if the raid is dead before the frame is: the raid lives its health over our fighters' damage,
-        // less what it has already taken by the time the frame is there, its fire falling to nothing over that time (half of
-        // the whole, as it dies evenly), against the frame's health and what the builder adds meanwhile. The fight won is not
-        // the frame kept: priced by the fight alone, an extractor begun with an enemy already in range of it read 0.81-0.84
-        // and 1 of 93 was finished (none near: 1,938 begun, 93% finished; sims wd, we, wf, wg, wh)
-        let Some((f, dps, hp)) = self.race else { return won };
-        if have.dps <= 0.0 {
-            return 0.0;
-        }
-        let left = (hp / have.dps - f.lead).max(0.0);
-        won * if left <= 0.0 { 1.0 } else { army::share(f.h0 + f.grow * left, dps * left / 2.0) }
+        // a frame has its own race with the raid (`FrameMeet::kept`)
+        self.race.map_or(won, |(f, dps, hp)| f.kept(dps, if have.dps > 0.0 { hp / have.dps } else { f32::INFINITY }, won))
     }
 }
+#[cfg(test)]
+mod frame_meet_tests {
+    use super::FrameMeet;
+
+    /// v1a232 T1, 5:03: a Vehicle Plant (3,000 health, 66 s) three quarters built, a Rover and a Tick there (40 damage a second),
+    /// none of ours: it is done first. The opposites: an extractor (275 health, 22 s) under a Grunt (60) and a plant just begun under
+    /// ten of them are shot down; with fighters there that win at once the extractor stands
+    #[test]
+    fn a_frame_done_before_it_is_shot_down_stands() {
+        let none = f32::INFINITY;
+        assert!(FrameMeet::new(3000.0, -49.5, 66.0, 0.0).kept(40.0, none, 0.0) > 0.9);
+        assert!(FrameMeet::new(275.0, 0.0, 22.0, 0.0).kept(60.0, none, 0.0) < 0.1);
+        assert!(FrameMeet::new(3000.0, 0.0, 66.0, 0.0).kept(600.0, none, 0.0) < 0.01);
+        assert!(FrameMeet::new(275.0, 0.0, 22.0, 0.0).kept(60.0, 0.0, 0.9) > 0.85);
+    }
+}
+
 /// a spot's win-back inputs as bits: the spot, when their first raider is ready, its speed, the share held
 pub type BackKey = (u32, u32, u32, u32, u32);
 /// what a spot holds for an extractor of one kind put up by a builder of one kind this update, whoever the builder is

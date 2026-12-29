@@ -160,6 +160,8 @@ flowchart LR
 | `[ANV-HUNT] stay` | army.rs `hunt` | `n=<hunters> on #raider (<why it was weighed again>)`: no better work was found for them and they still beat what is there, so they stay (`stays_on`) | [army.md](army.md) |
 | `[ANV-HUNT] left` | army.rs:3684 | `<name> #raider at (x,z) <why>`; `no win with k of n: nearest n= t= us= them=` gives, of the sizes asked, the fight nearest to won: hunters, seconds until all are on the raider and both sides' strength there | [army.md](army.md) |
 | `[ANV-RAIDP] sent` | army.rs:2033 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at an extractor of theirs we know, its walk round their towers | [army.md](army.md) |
+| `ally=v:T2/0/legavp/341s` on a lab's option | jobs/lab.rs | what constructors from our allies' labs would be worth instead, and each lab known: team, unit id (0: coming), kind, wait | |
+| `here=` in the `[frame_risk=` part | econ.rs | the raiders in sight that can be at the site with the first (`raiders_by`) | |
 | `turn= reach= raid=` in the `[frame_risk=` part of an option | econ.rs | when a raider we see and any raider can be at the site (s), and the raid reckoned with there, by kind | |
 | `yard=` on a turret's option of `[ANV-PICK]` | jobs/nano.rs `yard_worth` | what the turret is worth to the buildings in its reach, brought sooner; the larger of it and the lab's share counts | |
 | `crew=a/b` on an energy option of `[ANV-PICK]` | jobs/energy.rs, `crew_for` in jobs/nano.rs | the build power of the mobile builders that would come to help, and what their own jobs lose by it (in the price) | |

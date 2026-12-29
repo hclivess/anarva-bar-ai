@@ -7811,8 +7811,20 @@ impl Brain {
                 0.0
             };
             let open = (p.busy - reach).max(0.0);
+            // - the raider that is there or on its way is met for itself and those that can be there with it; the rest of the raid comes
+            // as often as this game has shown. Met with every raider that has hit us anywhere, the side's one Advanced Vehicle
+            // Plant, 31% built, was left for a bomber with 11 health left: `raid=3.0xcorak+1.0xcorshad came=1.00
+            // frame_risk=138366`, the Grunts nowhere near; two other players then began their own (v1a233 T2 6:15)
+            let here = if turn < p.busy && !towered { self.raiders_by(p.pos, turn.max(p.busy - tb)) } else { Vec::new() };
             let met = won;
-            let won = stands_if_met(won, came, self.raids.stands(g.frame, won, open));
+            let else_stands = self.raids.stands(g.frame, won, open);
+            let won = if here.is_empty() {
+                stands_if_met(won, came, else_stands)
+            } else {
+                let hp = here.iter().filter_map(|&(k, n)| self.def(k).map(|d| n * d.health)).sum();
+                let race = super::FrameMeet::new(pd.health, p.busy - tb, tb, reach);
+                stands_if_met(self.spot_held(p.pos, pd, &here, hp, whole, Some(race), Some(bid), None), came, 1.0) * else_stands
+            };
             let won_place = stands_if_met(won_place, came, self.raids.stands(g.frame, won_place, open));
             let delay = ((back + p.busy) / h.max(f32::EPSILON)).min(1.0);
             // (the same shares of what the frame cost and of what the job brings, priced and at face)
@@ -7833,9 +7845,10 @@ impl Brain {
             let lost_face = off(plain.cost(pd), p.face);
             p.lose(lost, lost_face);
             p.note.push_str(&format!(
-                "[frame_risk={lost:.0} met={met:.2} came={came:.2} won={won:.2} place={won_place:.2} done={done:.2} back={back:.0} again={again:.2} tw={} turn={turn:.0} reach={reach:.0} raid={}]",
+                "[frame_risk={lost:.0} met={met:.2} came={came:.2} won={won:.2} place={won_place:.2} done={done:.2} back={back:.0} again={again:.2} tw={} turn={turn:.0} reach={reach:.0} raid={} here={}]",
                 towered as u8,
-                raid.iter().map(|&(k, n)| format!("{n:.1}x{}", self.def(k).map_or("-", |d| d.name.as_str()))).collect::<Vec<_>>().join("+")
+                self.kinds_said(&raid),
+                self.kinds_said(&here)
             ));
             // a lab done before the raid comes still meets it, standing: it is kept at the share of that fight won by
             // what is there in time - and the commander is then at its work, by home, not beside the site it stands at

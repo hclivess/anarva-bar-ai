@@ -7,6 +7,19 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: a frame is not left for a foe that can't stop it; v1a233 lost at 17:39 (Pinewood Derby, Legion v Cortex, 64f0f7a)
+
+- **v1a233:** metal made to 10:00 15,851 against 16,709, but army at 8:00 1,200 against 5,679 (v1a229, factions the other way round: 2,715 against 1,876). To 15:00 15,829 metal lost for 3,693. All four first labs stood by 2:30, ordered by the Commanders; no lab was raided, so it isn't shown that the last change did it.
+- **Three advanced plants, about 3,300 metal by 10:00, one ever stood.** Not for want of sharing: T1's own plant read `v=-9706` at 4:19 while T2's was announced. **T2 left the side's one plant at 6:15, 31% built, for a bomber with 11 health left that died soon after**; it decayed to nothing by 8:39, and T3 and T1 each began one at 6:25 and 6:27.
+- **Two faults in the odds of a frame** (`frame_risk`), the third cause left open under v1a232:
+  1. One raider at the site made the raid certain, its strength taken from every raider that had hit us anywhere (three Grunts nowhere near). **Now** the one that comes is met with those that can be there with it (`raiders_by`), the rest as often as the game has shown.
+  2. With none of our fighters there a frame had no chance at all. **Now** it also stands when it is done before it is shot down (`FrameMeet::kept`), so 3,000 health three quarters built stands against a Rover, and an extractor's frame still falls to a Grunt.
+- Replayed: T2's plant -9,633 to 64,025, builds on; v1a232's T1 at 5:03 -675 to 2,034, builds; advanced plants ordered in v1a233 3 to 1. To 17:00 extractors ordered 22 to 30 (v1a233) and 81 to 102 (v1a232), questions 1 to 2% more.
+- **At risk:** more frames begun under fire, as extractors use `kept` too; a raider shooting the builder is priced apart (`b_risk`), and read 0 beside a Rover at 5:03, not looked into. Extractors still meet the whole raid (`job_mex`).
+- Seen, not mended: T0's Commander sent to one Naval Radar 16 times and pulled off 11 (4:06 to 10:03); eight Decurions a few at a time at the bridge (2,930 for 615).
+- `[frame_risk=` shows `here=`; a lab's option shows `ally=` (what the allies' labs are worth to us, and which are known).
+- Test `a_frame_done_before_it_is_shot_down_stands`, seen failing on the old rule; `raiders_by` has none. 660 pass. Not run: memory games, gate.py, perf_check.
+
 ## 2026-12-29: a player without a lab for nine minutes; v1a232 lost at 48:38 (Salt Reef, Cortex v Armada, 001326b)
 
 - **v1a232:** metal made by 30:00 240,574 (v1a226, same setup, 371,761). To 20:00 42,407 metal lost for 22,943. Turrets 7.3 and 12.5 at 20:00-40:00 against 8.2 and 17.9 in v1a226: **the turret change brought no more of them**, on a third less metal. Energy stalls to 30:00 455 s, 270 of them one player's, against 315; after 30:00 785 s against 75, begun by the loss of two Fusion Reactors at 37:44; whether the looser hold made it longer isn't known.

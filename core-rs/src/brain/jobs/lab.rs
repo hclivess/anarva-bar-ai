@@ -564,7 +564,7 @@ impl Brain {
                     .filter_map(|&o| self.def(o).zip(self.cv_note.borrow().get(&(o, true)).cloned()))
                     .map(|(c, n)| format!(" con={}{n}", c.name))
                     .collect();
-                let note = format!("[{lab_note} asked={asked:.0} frame={done_part:.2} alt={alt:.0} ours={ours_out:.0} tur={turret:.2} cost={cost_left:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}{con_note}]", b.build_speed + spare, split_own, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
+                let note = format!("[{lab_note} asked={asked:.0} frame={done_part:.2} alt={alt:.0} ours={ours_out:.0} ally={ally_v:.0}:{} tur={turret:.2} cost={cost_left:.0} bp={:.0} free={free:.1} owed={owed:.0} disp={disp:.1} kept={kept:.0} dm={dm:.1} left={left:.0} eFree={e_free:.1} eBought={e_bought:.0} made={made:.0} split={} stakes={:.0} us={:.0} en={:.0}{eyes_note}{con_note}]", self.ally_labs.iter().map(|l| format!("T{}/{}/{}/{:.0}s", l.team, l.lab, self.def(l.def).map_or("?", |q| q.name.as_str()), l.wait)).collect::<Vec<_>>().join("+"), b.build_speed + spare, split_own, crate::brain::army::stakes_of(self), self.our_force().strength(), self.enemy_force().strength());
                 out.push(Pick {
                     def: opt,
                     pos,
