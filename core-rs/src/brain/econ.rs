@@ -2892,6 +2892,27 @@ fn e_balance(path: &[f32], thrown: &[f32], conv: &[f32], sto: f32, window: f32, 
 /// The job an assisting builder helps: its def, the frame's key (none for a lab's unit), where, and the helped unit's def
 type Helped<'a> = (&'a Def, Option<(i32, i32, i32)>, Vec3, &'a Def);
 
+/// Whether a draw on energy is begun though the store can't pay all of it: the lowest the balance gets `without` it and `with` it,
+/// below nothing only, against what the draw takes while an energy producer is put up (`waits`)
+fn bearable(without: f32, with: f32, waits: f32) -> bool {
+    without.min(0.0) - with.min(0.0) <= waits
+}
+
+#[cfg(test)]
+mod bearable_tests {
+    use super::bearable;
+
+    /// v1a231, 3:00: an Advanced Vehicle Plant 2 energy short, drawing 45 a second, with a producer 49 s away: begun. The opposites: one
+    /// that empties the store for 5,000 waits, and so does one on a store already short that it deepens by all it draws
+    #[test]
+    fn a_small_shortage_holds_nothing_up() {
+        assert!(bearable(300.0, -2.0, 45.0 * 49.0));
+        assert!(!bearable(300.0, -5000.0, 45.0 * 49.0));
+        assert!(!bearable(-1000.0, -15000.0, 45.0 * 49.0));
+        assert!(!bearable(10.0, -1.0, 0.0));
+    }
+}
+
 impl Brain {
     /// The energy a second building `d` gives from the second it stands, less what it draws from then on: its own make
     /// (`energy_rate`), and for a Construction Turret the share of a lab's units it builds, as the forecast counts it
@@ -7247,6 +7268,23 @@ impl Brain {
             })
         };
         let mut out = short(window, &all);
+        // short by less than it would draw itself while the answer is put up: to wait for that puts it off longer than the shortage
+        // does. Held for any second below nothing within the time it takes, an Advanced Vehicle Plant was refused 1,251 times in
+        // v1a231, 521 of them on a store nine tenths full, once for 2 energy 65 s ahead; one of our four never began an advanced lab
+        if out.is_some() && answer.is_finite() {
+            let deep = |draws: &[&EDraw]| {
+                let mut owed = 0.0;
+                e_low(&eco.e_path, &eco.e_thrown, &eco.e_conv, eco.e_sto, window, draws, |t| {
+                    let back = if t as f32 >= from { freed } else { 0.0 };
+                    owed += (eco.gap_e.get(t).copied().unwrap_or(0.0) - back).max(0.0);
+                    -owed
+                })
+            };
+            let without: Vec<&EDraw> = booked.iter().collect();
+            if bearable(deep(&without), deep(&all), total / secs.max(f32::EPSILON) * answer) {
+                out = None;
+            }
+        }
         // a producer is the answer to a shortage, not a draw on it: refused only where it makes the shortage deeper than
         // leaving it out would, over the time it takes to pay its own price back. Weighed as a draw alone, its make came
         // after the window: an Advanced Solar (80 energy a second) was held 46 short at 104 s on a falling store, and its

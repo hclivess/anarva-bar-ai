@@ -138,7 +138,8 @@ impl Brain {
         blasts.sort_by(|a, b| a.0.total_cmp(&b.0));
         // the anti-nukes standing or going up, and those claimed by another builder: one done is stocked (the game fills
         // it), one still a frame is ready when the rest of its build and a stock are done, one claimed when this one is
-        let tb = self.build_secs(eco, b.build_speed, d);
+        // (a building worth having pays its own cost back within the horizon at the least: what a second of it sooner is worth)
+        let (tb, _, waits) = self.crew_secs(g, eco, bid, self.home, d, d.value(self.defs.e_per_m) / h.max(f32::EPSILON));
         let mut guards: Vec<(Vec3, f32, f32)> = self
             .world
             .own
@@ -226,7 +227,7 @@ impl Brain {
         let fit = ((h - tt - tb) / w.reload.max(f32::EPSILON)).max(0.0).floor();
         let stock = if w.stock_max > 0.0 { fit.min(w.stock_max) } else { fit };
         let shot = w.cost_m + w.cost_e / self.defs.e_per_m.max(f32::EPSILON);
-        let (v, face) = eco.valued(|e| (saved - stock * shot) * e.p_m - e.cost(d));
+        let (v, face) = eco.valued(|e| (saved - stock * shot) * e.p_m - e.cost(d) - waits);
         cx.out.push(Pick {
             def: opt,
             pos,

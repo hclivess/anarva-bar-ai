@@ -489,6 +489,8 @@ pub enum Due {
     Jams,
     /// a raid party member stopped or died: the party walks on once all are there
     Gather,
+    /// a building of ours was begun: the builders on their way to other jobs are asked whether it is worth more (`call_crew`)
+    Crew(i32),
 }
 
 pub struct Brain {
@@ -4471,6 +4473,7 @@ impl Brain {
                 }
                 Due::EyeIdle(u) => self.eye_idle(g, u),
                 Due::Jams => self.jams_join(g),
+                Due::Crew(f) => self.call_crew(g, f),
                 // one look a round at whether the party stands at its leg, however many of it stopped
                 Due::Gather => {
                     if !std::mem::replace(&mut gathered, true) {
@@ -4907,6 +4910,9 @@ impl Brain {
         }
         // it draws from now: who builds first is decided again
         self.prio_due = crate::cause::now();
+        if self.def(g.unit_def(u)).is_some_and(|d| !d.mobile) {
+            self.due.push(Due::Crew(u));
+        }
         // the lab a plan's own job starts is one its economy run played to the finish
         if self.def(g.unit_def(u)).is_some_and(|d| d.factory && !d.mobile) {
             self.first_lab.get_or_insert(g.frame);

@@ -160,6 +160,7 @@ flowchart LR
 | `[ANV-HUNT] stay` | army.rs `hunt` | `n=<hunters> on #raider (<why it was weighed again>)`: no better work was found for them and they still beat what is there, so they stay (`stays_on`) | [army.md](army.md) |
 | `[ANV-HUNT] left` | army.rs:3684 | `<name> #raider at (x,z) <why>`; `no win with k of n: nearest n= t= us= them=` gives, of the sizes asked, the fight nearest to won: hunters, seconds until all are on the raider and both sides' strength there | [army.md](army.md) |
 | `[ANV-RAIDP] sent` | army.rs:2033 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at an extractor of theirs we know, its walk round their towers | [army.md](army.md) |
+| `yard=` on a turret's option of `[ANV-PICK]` | jobs/nano.rs `yard_worth` | what the turret is worth to the buildings in its reach, brought sooner; the larger of it and the lab's share counts | |
 | `crew=a/b` on an energy option of `[ANV-PICK]` | jobs/energy.rs, `crew_for` in jobs/nano.rs | the build power of the mobile builders that would come to help, and what their own jobs lose by it (in the price) | |
 | `pace=` on `[ANV-GATHER]` | army.rs `raid_gather` | the unit whose speed the party keeps to the next stop, the others guarding it; -1 on the last way to the building | [army.md](army.md) |
 | `[ANV-RAIDP] f=… blind` | army.rs `raid_party` | no attack or base call can be weighed: their Commander's kind is not known. Any other three minutes without an `[ANV-RAIDP]` line fail the gate `silent` | [army.md](army.md) |

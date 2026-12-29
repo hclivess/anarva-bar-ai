@@ -27,8 +27,8 @@ impl Brain {
             let over = super::super::econ::mean(&eco.e_thrown, 0.0, eco.run_now);
             let spill = eco.spill_m / h.max(f32::EPSILON);
             let m = (over.min(cap) * eff - spill).max(0.0);
-            let tb = self.build_secs(eco, b.build_speed, d);
-            if m * eco.p_m * (h - tb).max(0.0) - eco.cost(d) <= 0.0 {
+            let (tb, _, waits) = self.crew_secs(g, eco, o.id, self.home, d, m);
+            if m * eco.p_m * (h - tb).max(0.0) - eco.cost(d) - waits <= 0.0 {
                 // the metal it makes of thrown-away energy over the horizon left after its build does not pay its cost
                 return Then::NextOption;
             }
@@ -63,7 +63,7 @@ impl Brain {
                 opt,
                 self.home,
                 b.build_distance
-                    .max(b.speed * (h - self.build_secs(eco, b.build_speed, d)).max(0.0)),
+                    .max(b.speed * (h - tb).max(0.0)),
             ) else {
                 // no buildable site within that walk: no job
                 return Then::NextOption;
@@ -96,8 +96,8 @@ impl Brain {
             // and only the metal the store keeps is worth anything: what the forecast already throws away (`Eco::spill_m`,
             // the store full) a new converter only adds to. Valued at its whole make, 62 Energy Converters were built
             // 15:00-30:00 with the metal store full (self47 f=40000s `room=4 convert:armmakr v=59 have=980`)
-            let v = m * eco.p_m * left - eco.cost(d);
-            let face = m * left - d.value(ev);
+            let v = m * eco.p_m * left - eco.cost(d) - waits;
+            let face = m * left - d.value(ev) - waits;
             out.push(Pick { def: opt, pos, value: v, face, busy: tt + tb, what: "convert", note: format!("[over={over:.1} spill={spill:.1} have={have:.0} cap={cap:.0} m={m:.2} cost={:.0}m/{:.0}e tb={tb:.0}]", d.cost_m, d.cost_e), from: 0.0, pair: None, risk: 0.0, fight: None });
             return Then::NextOption;
         }

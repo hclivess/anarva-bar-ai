@@ -57,8 +57,7 @@ impl Brain {
                     // built with every spare builder's help and the turrets' at home, as `job_lab` weighs a lab: at the
                     // builder's own pace a Fusion took longer than the horizon and was never weighed (sim fixA 17:00-40:00:
                     // `energy and metal short: armfus,...` with 23 Advanced Constructors, 27 turrets, 0 Fusions, 67 Solars)
-                    let crew = self.crew_for(g, eco, bid, self.home, d, er * floor).0;
-                    let tb = self.build_secs(eco, b.build_speed + self.spare_bp(bid, self.home, d) + crew, d);
+                    let tb = self.crew_secs(g, eco, bid, self.home, d, er * floor).0;
                     let ratio = if eco.dem_e > 0.0 { eco.dem_m / eco.dem_e } else { 0.0 };
                     let need = |cost: f32, price: f32| if er * price > 0.0 { cost / (er * price) } else { f32::INFINITY };
                     let left = need(eco.cost(d), eco.p_e.max(floor)).min(need(d.value(ev), ratio.max(floor)));
@@ -103,9 +102,7 @@ impl Brain {
                 return Then::NextOption;
             };
             let tt = self.travel_secs(g, b, o.pos, pos);
-            // with the builders it pays to call, whose own jobs wait meanwhile (`crew_for`)
-            let (crew, waits) = self.crew_for(g, eco, bid, pos, d, er * floor);
-            let tb = self.build_secs(eco, b.build_speed + self.spare_bp(bid, pos, d) + crew, d);
+            let (tb, crew, waits) = self.crew_secs(g, eco, bid, pos, d, er * floor);
             // energy lets our spending run only for the part of the shortage still open (the demand less the income,
             // what is being built and the stock spread over the time left); beyond it, it is worth what a converter
             // makes of it

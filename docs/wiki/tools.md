@@ -524,6 +524,11 @@ hits took for each metal of it lost, and in what part of the pairs the kind told
 
 `python -P -X utf8 tools/did_close.py v1a230`: metal destroyed over metal lost as our players booked it (`did=`) and as the recorder saw it.
 
+### `turrets_close.py`: construction turrets, how many and how busy
+
+`python -I -X utf8 tools/turrets_close.py v1a230`: ours and theirs by ten minutes, the time each had work in reach, and the large
+buildings that stood in a turret's reach.
+
 ### `odds_close.py`: were an attack's odds what it was told
 
 `python -I -X utf8 tools/odds_close.py v1a228 20 30 62` (units a party at the least, from minute, to minute)

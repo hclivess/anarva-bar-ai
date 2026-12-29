@@ -111,11 +111,11 @@ impl Brain {
             return Then::NextKind;
         };
         let tt = self.travel_secs(g, b, o.pos, pos);
-        let tb = self.build_secs(eco, b.build_speed + self.spare_bp(bid, pos, d), d);
+        let (tb, crew, waits) = self.crew_secs(g, eco, bid, pos, d, of(pos, h).0 / h.max(f32::EPSILON));
         let left = (h - tt - tb).max(0.0);
         let (worth, secs, n) = of(pos, left);
         let e_shot: f32 = d.weapons.iter().map(|w| w.cost_e / w.reload.max(f32::EPSILON)).sum();
-        let (value, face) = eco.valued(|e| worth * e.p_m - secs * e_shot * e.e_worth() - e.cost(d));
+        let (value, face) = eco.valued(|e| worth * e.p_m - secs * e_shot * e.e_worth() - e.cost(d) - waits);
         cx.out.push(Pick {
             def: opt,
             pos,
@@ -123,7 +123,7 @@ impl Brain {
             face,
             busy: tt + tb,
             what: "cannon",
-            note: format!("[razes={worth:.0} in={secs:.0}s of={n} have={have} eShot={e_shot:.0} left={left:.0} tt={tt:.0} tb={tb:.0}]"),
+            note: format!("[razes={worth:.0} in={secs:.0}s of={n} have={have} eShot={e_shot:.0} left={left:.0} tt={tt:.0} tb={tb:.0} crew={crew:.0}/{waits:.0}]"),
             from: 0.0,
             pair: None, risk: 0.0, fight: None,
         });

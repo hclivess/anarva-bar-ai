@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: build power: turrets, crews and the energy hold; v1a231 lost at 46:05 (Angel Crossing, Armada v Cortex, 0f22a0a)
+
+Owner: "do you build everything with one builder?" / "you should see the reach of build towers, move them with transport whenever needed and punish yourself for wasting their build power or not having them".
+
+- **v1a231:** army 28,249 against 44,329 at 30:00 (v1a227: 14,335 against 81,405), lost 15 minutes later than it. To 20:00 48,141 metal lost for 14,374. Tier 1 was 78 % of our fighter metal from 30:00 to 40:00, 5 % of theirs. The corrected record did not mend the trade.
+- **Turrets (`tools/turrets_close.py`, new), v1a230:** ours 6, 9, 12, 10 from 10:00 to 50:00 by ten minutes, theirs 12, 27, 50, 79. Ours had work in reach 95 to 100 % of the time, theirs 53 to 75 %. Half of our large buildings stood out of every turret's reach; in v1a228 85 to 87 % from 40:00 to 60:00.
+  - *Why so few:* a turret was worth what a lab makes with it and nothing else. **Now** also what it brings the buildings in its reach sooner (`yard_worth`, `sooner_all`), the larger of the two, taken one after another; the turrets there already are in the price, so an idle one makes the next worth less. A builder's later jobs come sooner too.
+  - Replayed: v1a230 to 40:00 17 to 28 turrets ordered, advanced extractors 49 to 60; v1a231 15 and, with the hold below, 10.
+- **One builder's price:** cannons, anti-nukes and converters are priced with the turrets in reach and the builders worth calling (`crew_secs`), as power plants were. A frame begun asks the builders on their way to other jobs (`Due::Crew`, `call_crew`): v1a230's reactor at 30:00 stood 240 s with one builder. The Starfall is still never ordered in the replay. Towers, radars, jammers, storages and labs below a new tier are still one builder's.
+- **The energy hold:** a job was refused when the forecast fell below nothing in any second of its build and the answer's. v1a231: an Advanced Vehicle Plant 1,251 times, 521 on a store nine tenths full, once for 2 energy 65 s ahead. **Now** it is begun when the deepest it takes the balance down is no more than it would draw while a producer is put up (`bearable`). Replayed v1a231 to 40:00: hold lines 77,400 to 27,441, extractors ordered 171 to 215, advanced ones 66 to 70.
+  - Not solved by it: the advanced lab at 9:00 is worth 75 to 220 only, so the least change turns it.
+- **Not known until played:** whether stalls grow. To do: large buildings where the turrets reach; turrets carried by a transport (no transport code yet); the held-back pace setter (v1a230 32:19); 168 wrecks raised by them, 8 by us (78,037 metal lost to our own make).
+- Corrected: v1a230's Aegis was held on a full store 57 of 280 times, not mostly.
+- Tests `a_turret_is_worth_the_buildings_it_brings_sooner` and `a_small_shortage_holds_nothing_up`, both seen failing on broken rules. 657 pass. The call to the crew has no test. Not run: memory games, gate.py, perf_check. Some 190 lines more, 10 less.
+
 ## 2026-12-29: each of four players booked the whole of a kill they shared; v1a230 lost at 53:48 (Salt Reef, Legion v Cortex, 06a25a2)
 
 - **v1a230:** metal income 111 against 79 at 10:00, army 8,840 against 12,070; at 20:00 37,930 metal lost for 13,710. The first Fusion Reactors since the price counts builders: ten begun, eight done, first at 25:10 (v1a229 none). Told 940 of extra build power, really some 1.6 builders: 83 s told, 240 taken.

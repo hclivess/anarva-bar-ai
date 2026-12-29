@@ -162,6 +162,38 @@ fn paid(draw: f32, others: f32, inc: f32) -> f32 {
     draw * (inc / (draw + others).max(f32::EPSILON)).min(1.0)
 }
 
+/// A building of ours a builder is on or on its way to: its kind and place, the metal still to go in, the metal a second its
+/// builder and the turrets there put in, when that begins, and what a second of it sooner is worth
+pub(crate) struct YardWork {
+    def: i32,
+    at: crate::game::Vec3,
+    left: f32,
+    on: f32,
+    from: f32,
+    rate: f32,
+}
+
+/// What `mine` metal a second of build power, there from `start` on, is worth to the works `w` in its reach, each (metal left, power
+/// on it, when it begins, worth of a second sooner). It helps one at a time, as the turrets do: the time it gives one it can't give
+/// the next, so the works are taken in turn as they begin and `start` moves on with each
+fn sooner_all(mine: f32, start: f32, others: f32, inc: f32, mut w: Vec<(f32, f32, f32, f32)>) -> f32 {
+    w.sort_by(|a, b| a.2.total_cmp(&b.2).then(b.3.total_cmp(&a.3)));
+    let (mut free, mut worth) = (start, 0.0);
+    for (left, on, from, rate) in w {
+        if let Some((saved, with)) = sooner(left, on, mine, others, on, inc, (free - from).max(0.0)) {
+            worth += saved * rate;
+            free = free.max(from) + with;
+        }
+    }
+    worth
+}
+
+/// The metal a second a turret of `power` draws on the works in its `reach` of `at`, the mean over their metal
+fn near_draw(work: &[YardWork], at: crate::game::Vec3, reach: f32, power: f32, per: impl Fn(&YardWork) -> f32) -> f32 {
+    let near: Vec<(f32, f32)> = work.iter().filter(|w| w.at.d2(&at) <= reach).map(|w| (w.left, power * per(w))).collect();
+    near.iter().map(|x| x.0 * x.1).sum::<f32>() / near.iter().map(|x| x.0).sum::<f32>().max(f32::EPSILON)
+}
+
 /// The builders worth calling to a build of `left` metal that pays `rate` a second from the day it stands, on which `power` metal a
 /// second is spent without them: (the metal a second they add, what the jobs they leave lose by it). Each of `free` is (the
 /// metal a second it adds, what its own job is worth a second, its walk), and comes when the build done sooner pays more than
@@ -203,11 +235,110 @@ impl Brain {
         let (on, lost) = crew(d.cost_m, rate, power, eco.spend_m, eco.m_inc, free);
         (on / per.max(f32::EPSILON), lost)
     }
+
+    /// The buildings our builders are on or will be on by their plans, within `h` seconds (`YardWork`). A second sooner is worth what the
+    /// building brings a second, and what all the builder's later jobs bring, which come sooner by as much
+    fn yard_work(&self, eco: &Eco, h: f32) -> Vec<YardWork> {
+        let h = h.max(f32::EPSILON);
+        let mut out = Vec::new();
+        for u in self.world.own.values().filter(|u| u.done) {
+            let crate::world::Job::Build { def, pos } = u.job else { continue };
+            let Some(b) = self.def(u.def).filter(|b| b.mobile && b.build_speed > 0.0) else { continue };
+            let part = self.def(def).and_then(|d| {
+                let f = |q: &&crate::world::Own| !q.done && q.def == def && q.pos.d2(&pos) <= d.radius.max(16.0);
+                self.world.own.values().find(f).map(|q| q.progress.clamp(0.0, 1.0))
+            });
+            let later: Vec<(i32, crate::game::Vec3, f32, f32)> = self.plans.get(&u.id).map_or(Vec::new(), |p| {
+                p.jobs.iter().map(|(j, _)| (j.def, j.pos, j.value.max(0.0), j.busy)).collect()
+            });
+            let mut rest: f32 = later.iter().map(|j| j.2).sum();
+            let mut t = 0.0;
+            let now = (def, pos, u.worth.0.max(0.0), f32::NAN);
+            for (k, (kind, at, worth, busy)) in std::iter::once(now).chain(later).enumerate() {
+                let Some(d) = self.def(kind).filter(|d| d.build_time > 0.0) else { continue };
+                let left = d.cost_m * if k == 0 { 1.0 - part.unwrap_or(0.0) } else { 1.0 };
+                let on = (b.build_speed + self.spare_bp(u.id, at, d)) * d.cost_m / d.build_time;
+                // along: the straight way to the first, a planned one's walk is in its time
+                let walk = if k == 0 { if part.is_some() { 0.0 } else { u.pos.d2(&at) / b.speed.max(f32::EPSILON) } } else { (busy - self.build_secs(eco, b.build_speed, d)).max(0.0) };
+                if t + walk > h {
+                    break;
+                }
+                if k > 0 {
+                    rest -= worth;
+                }
+                out.push(YardWork { def: kind, at, left, on, from: t + walk, rate: (worth + rest) / h });
+                t += walk + left / on.max(f32::EPSILON);
+            }
+        }
+        out
+    }
+
+    /// What a turret of kind `d` at `at`, up `start` seconds from now, is worth to the buildings in its reach (`sooner_all`)
+    fn yard_worth(&self, eco: &Eco, d: &Def, at: crate::game::Vec3, start: f32, work: &[YardWork]) -> f32 {
+        let near = work.iter().filter(|w| w.at.d2(&at) <= d.build_distance);
+        // (its metal a second by the work's own price: the same power puts more metal a second into a dear, quick build)
+        let per = |w: &YardWork| self.def(w.def).map_or(0.0, |x| x.cost_m / x.build_time.max(f32::EPSILON));
+        let w: Vec<(f32, f32, f32, f32)> = near
+            .map(|w| {
+                let k = d.build_speed * per(w);
+                (w.left / k.max(f32::EPSILON), w.on / k.max(f32::EPSILON), w.from, w.rate)
+            })
+            .collect();
+        // metal binds as it does on the whole: what we spend beside it, and what comes in, by the turret's own draw
+        let mean = near_draw(work, at, d.build_distance, d.build_speed, per);
+        if mean <= 0.0 { 0.0 } else { sooner_all(1.0, start, eco.spend_m / mean, eco.m_inc / mean, w) }
+    }
+
+    /// The seconds `bid` takes to stand `d` at `pos` with all that build with it: the turrets in reach and the builders it pays to
+    /// call (`crew_for`, by the `rate` a second it brings once it stands). With them the crew's power, and what their own jobs lose,
+    /// for the price to carry. Priced as one builder's work a Starfall took 5,200 s and was refused 781 times in v1a230, and an
+    /// anti-nuke, a converter and a Basilica were as slow (owner, 2026-12-29: "do you build everything with one builder?")
+    pub(crate) fn crew_secs(&self, g: &Game, eco: &Eco, bid: i32, pos: crate::game::Vec3, d: &Def, rate: f32) -> (f32, f32, f32) {
+        let own = self.world.own.get(&bid).and_then(|o| self.def(o.def)).map_or(0.0, |b| b.build_speed);
+        let (crew, waits) = self.crew_for(g, eco, bid, pos, d, rate);
+        (self.build_secs(eco, own + self.spare_bp(bid, pos, d) + crew, d), crew, waits)
+    }
+
+    /// Whom a frame `f` of ours just begun is worth calling: every builder on its way to a job not begun yet, near enough to be
+    /// there before those on it are done, weighs it against that job (`help_given`). Asked only when it was free, a builder with a
+    /// job never came: v1a230's Fusion Reactor at 30:00 stood 240 s with nobody beside the one builder
+    pub(crate) fn call_crew(&mut self, g: &mut Game, f: i32) {
+        let Some((at, begun_by, d)) = self.world.own.get(&f).filter(|o| !o.done).and_then(|o| Some((o.pos, o.begun_by, self.def(o.def)?))) else { return };
+        let power = self.world.own.get(&begun_by).and_then(|o| self.def(o.def)).map_or(0.0, |b| b.build_speed) + self.spare_bp(begun_by, at, d);
+        let alone = d.build_time / power.max(f32::EPSILON);
+        let near = |o: &crate::world::Own| {
+            // along: the straight way, the shortest: who is late by it is late by any
+            self.def(o.def).is_some_and(|b| b.mobile && b.builder && b.speed > 0.0 && o.pos.d2(&at) / b.speed < alone)
+        };
+        let begun = |o: &crate::world::Own| match o.job {
+            crate::world::Job::Build { def, pos } => self.world.own.values().any(|q| !q.done && q.def == def && q.pos.d2(&pos) <= d.radius.max(16.0)),
+            _ => true,
+        };
+        let who: Vec<i32> = self.world.own.values().filter(|o| o.done && o.id != begun_by && near(o) && !begun(o)).map(|o| o.id).collect();
+        for b in who {
+            self.help_given(g, b);
+        }
+    }
 }
 
 #[cfg(test)]
 mod crew_tests {
-    use super::crew;
+    use super::{crew, sooner_all};
+
+    /// A turret (power 1) beside a long build on which one builder of its power works is worth the time it saves, 50 of 100 s.
+    /// Four turrets there already leave the fifth little; one work after another is helped in turn, not both at once; and one done
+    /// before it stands, or with no metal to spare, gives nothing
+    #[test]
+    fn a_turret_is_worth_the_buildings_it_brings_sooner() {
+        let one = sooner_all(1.0, 0.0, 0.0, 100.0, vec![(100.0, 1.0, 0.0, 2.0)]);
+        assert!((one - 100.0).abs() < 1e-3, "{one}");
+        let fifth = sooner_all(1.0, 0.0, 0.0, 100.0, vec![(100.0, 5.0, 0.0, 2.0)]);
+        assert!(fifth < 10.0, "{fifth}");
+        let both = sooner_all(1.0, 0.0, 0.0, 100.0, vec![(100.0, 1.0, 0.0, 2.0), (100.0, 1.0, 0.0, 2.0)]);
+        assert!(both > one && both < 2.0 * one, "{both}");
+        assert_eq!(sooner_all(1.0, 150.0, 0.0, 100.0, vec![(100.0, 1.0, 0.0, 2.0)]), 0.0);
+        assert_eq!(sooner_all(1.0, 0.0, 0.0, 0.0, vec![(100.0, 1.0, 0.0, 2.0)]), 0.0);
+    }
 
     /// v1a229 at 27:00: a Fusion Reactor (3,600 metal, 59,000 build time, 14.6 metal a second by converters) and a Construction Bot
     /// (85). Four more with little to do come, and the price carries their jobs. The opposites: those with better jobs stay, a Wind
@@ -448,6 +579,11 @@ impl Brain {
                 // at once.. if you build one by one in the earlier stages the rest gets build faster"): no new site here
                 return Then::NextOption;
             }
+            // - or by the buildings in its reach, which it helps to put up unasked: the larger of the two, for it does one at a time.
+            //   A turret was worth only what a lab made with it: v1a230 had 9 at 20:00-30:00 and 12 at 30:00-40:00 where they had
+            //   27 and 50, ours with work in reach at 95 % of the looks and more (owner, 2026-12-29: "punish yourself for wasting
+            //   their build power or not having them")
+            let work = self.yard_work(eco, h);
             let mut cands: Vec<((f32, f32), f32, String, i32, Vec3)> = Vec::new();
             for &(ld, lp) in &labs {
                 let Some(ldef) = self.def(ld) else { continue };
@@ -457,10 +593,20 @@ impl Brain {
                 }
                 let tb = self.build_secs(eco, b.build_speed, d);
                 let Some((_, _, _, note)) = worth(eco, ldef, lp, tt + tb) else { continue };
+                let yard = self.yard_worth(eco, d, lp, tt + tb, &work);
                 let v = eco.valued(|e| {
-                    worth(e, ldef, lp, tt + tb).map_or(0.0, |(made, kept, bought, _)| made - kept - e.cost(d) - bought)
+                    worth(e, ldef, lp, tt + tb).map_or(0.0, |(made, kept, bought, _)| (made - kept - bought).max(yard) - e.cost(d))
                 });
-                cands.push((v, tb, format!("[{note}]"), ld, lp));
+                cands.push((v, tb, format!("[{note} yard={yard:.0}]"), ld, lp));
+            }
+            // and beside a building going up away from every lab
+            for w in work.iter().filter(|w| labs.iter().all(|l| l.1.d2(&w.at) > d.build_distance)) {
+                // along: the straight way, the walk is asked once its site is found
+                let start = o.pos.d2(&w.at) / b.speed.max(f32::EPSILON) + self.build_secs(eco, b.build_speed, d);
+                let yard = self.yard_worth(eco, d, w.at, start, &work);
+                if yard > 0.0 {
+                    cands.push((eco.valued(|e| yard - e.cost(d)), self.build_secs(eco, b.build_speed, d), format!("[yard={yard:.0}]"), w.def, w.at));
+                }
             }
             cands.sort_by(|a, b| b.0 .0.total_cmp(&a.0 .0));
             // why no lab gave the turret a pick, said in `[ANV-BELOW] no job of` in place of `unpriced` (sim gate,
