@@ -7,6 +7,7 @@ pub mod budget;
 pub mod command;
 pub mod econ;
 pub mod escort;
+pub mod mend;
 pub mod est;
 pub mod eyes;
 pub mod ground;
@@ -5553,6 +5554,8 @@ impl Brain {
             Branch::Economy => "job",
             Branch::Production => "lab",
             Branch::Scouting => "eyes",
+            // one on its way to be mended is that part's until it is whole (`mend`): before micro, which would step it back in
+            Branch::Army if self.army.mend.contains_key(&u) => "mend",
             // a bomber is the wing's, waiting or on its run (`bomb_run`): before contact and joins, which sent them one at
             // a time (sim ka_3: 23 Thunders, none of them ever on a run of several, 0 kills, all 23 lost)
             Branch::Army if self.army.wing.contains(&u) => "bomb",
@@ -5588,7 +5591,7 @@ impl Brain {
         from == cmd
             || (from == "yard" && cmd == "job")
             || from == "cloak"
-            || (from == "aim" && matches!(cmd, "army" | "micro" | "hunt" | "raid" | "escort" | "scout" | "bomb"))
+            || (from == "aim" && matches!(cmd, "army" | "micro" | "hunt" | "raid" | "escort" | "scout" | "bomb" | "mend"))
     }
 
     /// Every order of the Brain passes here with the part that gives it, and goes out only from the unit's commander
@@ -7475,7 +7478,7 @@ impl Brain {
         let mut aims: Vec<(i32, i32, String)> = Vec::new();
         for &u in &self.army.members {
             // (the wing's bombers are flown by their run alone, `bomb_run`)
-            if self.army.wing.contains(&u) {
+            if self.army.wing.contains(&u) || self.army.mend.contains_key(&u) {
                 continue;
             }
             let Some(o) = self.world.own.get(&u) else {

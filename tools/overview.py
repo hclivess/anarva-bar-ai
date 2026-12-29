@@ -111,6 +111,8 @@ def steps(run):
         ("fight_close", "each army fight's forecast closed with what happened: what the squad sent was forecast to lose and "
          "kill, against what it lost and what died at the place (CLAUDE.md: close every forecast)",
          PY + [t("fight_close.py"), g, "--worst", "8"], ROOT, None),
+        ("mend_close", "how much of their fighters' lost health each side got back, and how our trips to a repairer ended",
+         [sys.executable, "-P", "-X", "utf8", t("mend_close.py"), run], ROOT, None),
         ("hunt_arrive", "are a hunt's hunters there together when the first meets the raider: own hunts, and those joined with allies",
          [sys.executable, "-P", "-X", "utf8", t("hunt_arrive.py"), run], ROOT, None),
         ("join_close", "each fight micro joined, closed unit by unit: the damage and loss forecast against what the fight's "

@@ -322,6 +322,8 @@ pub struct Army {
     /// fighters sent ahead of a constructor (fighter -> constructor), the escorts out (constructor -> `escort::Escort`:
     /// its trip, both courses, how many were sent), and the constructors that set out since the last round (`Brain::escort`)
     pub escort: BTreeMap<i32, i32>,
+    /// fighters on their way to be mended, or there (`Brain::mend`)
+    pub mend: BTreeMap<i32, super::mend::Mend>,
     pub escorts: BTreeMap<i32, super::escort::Escort>,
     pub escort_new: BTreeSet<i32>,
     /// the team's front line (`Brain::line_up`), what it was worked out from, and the frame it was last looked at
@@ -494,6 +496,21 @@ impl Army {
         self.lent.remove(&u);
         self.escort.remove(&u);
     }
+    /// Takes `u` off whatever the army's parts had it on while it goes to be mended: it stays a member (`Brain::mend`)
+    pub fn off_for_mend(&mut self, u: i32) {
+        let member = self.members.contains(&u);
+        self.leave(u);
+        if member {
+            self.members.insert(u);
+        }
+        self.joined.remove(&u);
+        self.hunt_guard.remove(&u);
+        self.post.remove(&u);
+        self.post_rid.remove(&u);
+        self.slot.remove(&u);
+        self.want.remove(&u);
+        self.rested.remove(&u);
+    }
     /// Whether the building the party is at has fallen: the one it was sent at, or found at a guessed spot, is no longer
     /// known (`known`). Its worth is then razed, once. A guessed spot where none was ever seen razed nothing.
     fn raid_fell(&mut self, known: impl Fn(i32) -> bool) -> bool {
@@ -524,7 +541,7 @@ impl Army {
     }
     /// out of the body's orders: on a chase, a raid, a scouting run or ahead of a constructor
     pub fn away(&self, u: &i32) -> bool {
-        self.hunt.contains_key(u) || self.goal_at(*u).is_some() || self.lent.contains_key(u) || self.escort.contains_key(u) || self.scout.is_some_and(|(s, _, _)| s == *u) || self.wing.contains(u)
+        self.mend.contains_key(u) || self.hunt.contains_key(u) || self.goal_at(*u).is_some() || self.lent.contains_key(u) || self.escort.contains_key(u) || self.scout.is_some_and(|(s, _, _)| s == *u) || self.wing.contains(u)
     }
 }
 
@@ -761,7 +778,7 @@ mod on_it_tests {
 
 /// What a hunt's hunters give up by being away, each as (its forecast worth over the horizon `h`, its own worth, its seconds
 /// away): the seconds at what our fighters really earned (`earned_rate`), as a goal's party pays
-fn time_away(hunters: &[(f32, f32, f32)], h: f32, record: (f32, f32)) -> f32 {
+pub(super) fn time_away(hunters: &[(f32, f32, f32)], h: f32, record: (f32, f32)) -> f32 {
     hunters.iter().map(|&(told, c, secs)| earned_rate(told, h, c, record) * secs).sum()
 }
 
@@ -2753,7 +2770,7 @@ impl Brain {
 
     /// What our fighters have done in this game: (the worth they destroyed, the worth of them that was in the field times
     /// its seconds there, the dead ones' too). Asked once a goal search, bounded by the units we have.
-    fn fought_record(&self, now: i32) -> (f32, f32) {
+    pub(super) fn fought_record(&self, now: i32) -> (f32, f32) {
         let ev = self.defs.e_per_m;
         let took = self.did.iter().filter(|x| self.def(x.0 .0).is_some_and(fights)).map(|x| x.1 .0).sum();
         let alive: f32 = self
@@ -8580,6 +8597,7 @@ impl Brain {
         }
         let of = |c: &str| asking.iter().any(|a| a.1 == c);
         // in the round's order: the hunt takes its members first, then the party, then the scout
+        self.mend(g);
         if of("hunt") || self.army.raid_new {
             self.hunt(g);
         }
@@ -8691,6 +8709,7 @@ impl Brain {
             self.met_cache.set(None);
         }
         self.time_part("army.start", tp);
+        self.mend(g);
         self.hunt(g);
         self.time_part("army.hunt", tp);
         if self.army.lent_new {

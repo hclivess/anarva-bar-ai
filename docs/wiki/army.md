@@ -881,6 +881,14 @@ log shows it as `front=` in a hunt's `loss_parts` and `held=` for an escort.
 A post saves the first building whole and the rest at the part of their told razing raiders have carried out this game
 (`Razes::post_save`); a Commander counts whole.
 
+## A hurt fighter goes to be mended (`brain/mend.rs`)
+
+Before the hunts are chosen, each hurt fighter of the army is weighed (`mend_send`): the worth of the health it lacks, less what it would earn until it is back, or until it dies where it is (`mend_gain`). In a fight it earns what its fire takes off its target, out of one what our fighters earned a second of this game. The repairer is the turret, or the builder at a frame that keeps it there long enough, that has it whole soonest, those before it counted. One that would die within their guns' reach on the way stays.
+
+It is then commanded by "mend" (`Brain::commander`): no hunt, post, micro or charge has it. In reach, the repairer is told to mend it before its own queue (`mend_serve`), told again when the time is over, and the trip is given up at twice the time it was told. Its health is read while it is there: worked out from its own healing, a repair of two seconds was never seen.
+
+Its life is not counted as a gain: counted, fighters with 97 to 99% of their health ran from whatever outranged them. Not yet: allies' turrets, who follows it out, and turrets built near the front for it.
+
 ## Hurt units in a fight's price
 
 A foe out of sight keeps the health last read of it, healed forward by what its kind heals (`foe_hp` in `world.rs`); one

@@ -243,7 +243,7 @@ impl Brain {
 
     /// What builder or lab `o` works on, for `priorities` and `e_unit`: the kind, how far it is built (none where nothing
     /// stands yet) and its worth per metal
-    fn work_target(&self, o: &crate::world::Own) -> Option<(i32, Option<f32>, f32)> {
+    pub(super) fn work_target(&self, o: &crate::world::Own) -> Option<(i32, Option<f32>, f32)> {
         // what one builder works on: the unfinished building at its job's site, the frame or builder it helps, or a lab's unit
         let frame_at = |def: i32, pos: Vec3| {
             let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
@@ -820,7 +820,7 @@ impl Brain {
         // an order for a unit that died or changed hands while the round was decided is not sent: its new commander's holds.
         // The army's parts are one branch: the order that makes a member the scout is told by "army" and the member is the
         // scout by the time it is sent (sims cmd1-4 f=2797, the first Rover's scouting dropped, the idle stop at 1:37)
-        let army = |p: &str| matches!(p, "army" | "micro" | "hunt" | "raid" | "escort" | "scout" | "bomb" | "aim");
+        let army = |p: &str| matches!(p, "army" | "micro" | "hunt" | "raid" | "escort" | "scout" | "bomb" | "mend" | "aim");
         acts.retain(|h| {
             // never told by any branch: kept, to be refused as a unit deciding apart
             let Some(from) = h.from else { return true };

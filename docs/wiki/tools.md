@@ -958,6 +958,10 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 
 `python -I -X utf8 tools/early_spend.py [--to MIN] <run> ...`: where each side's metal went to MIN (5:00) by class, dead or alive, frames at the share built; Commanders left out.
 
+## mend_close.py
+
+`python -P -X utf8 tools/mend_close.py <run> [<to minute>]`: the health each side's finished fighters lost and got back, how many that fell under half came back over 80%, and how our trips to a repairer (`[ANV-MEND]`) ended, their seconds against those told.
+
 ## hunt_arrive.py
 
 `python -P -X utf8 tools/hunt_arrive.py <run> ...`: the share of a hunt's hunters that are there when its first meets the raider, own hunts beside those joined with allies. The odds count them all.

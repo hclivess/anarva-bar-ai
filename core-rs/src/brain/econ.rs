@@ -175,7 +175,7 @@ fn extracts_more(new: f32, standing: impl Iterator<Item = f32>) -> f32 {
 /// health. The one answer for builders and Commanders. The walk's seconds against its seconds left where it stands (`t_die`)
 /// counted every gun to the walk's end: Commander #8883, 3.4 s from the edge of two Guards' reach, stood till dead at 4:51 beside a
 /// walk of 1,217 fire with 2,814 health (v1a224), and 25 of the 27 Commanders lost in v1a218-224 had such a look in their last minute
-fn dies_on_way(fire: f32, hp: f32) -> bool {
+pub(super) fn dies_on_way(fire: f32, hp: f32) -> bool {
     fire >= hp
 }
 
@@ -8678,7 +8678,7 @@ impl Brain {
 
     /// The fire a unit of ours is under now, as damage a second, and from whom (the attackers we know of): each shooter's
     /// hits over its own reload (`fire_rate`).
-    fn fire_on(&self, g: &Game, o: &crate::world::Own) -> (f32, Vec<i32>) {
+    pub(super) fn fire_on(&self, g: &Game, o: &crate::world::Own) -> (f32, Vec<i32>) {
         let (dps, mut who) = fire_rate(&o.hits, g.frame, |h| self.shot_gap(h.2).or_else(|| heard_gap(&o.heard, h)));
         who.retain(|a| self.world.enemies.contains_key(a));
         (dps, who)

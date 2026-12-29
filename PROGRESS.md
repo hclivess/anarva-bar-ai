@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: hurt fighters go to be mended and come back; v1a235 lost at 32:38 (Angel Crossing, Cortex v Armada, cc491c4)
+
+**v1a235** ([report](docs/spectator/v1a235.md)): income ahead to 15:00 (10:00 94 v 72, 15:00 150 v 114), army a third to a half of theirs (8:00 2,529 v 6,236; 15:00 6,656 v 20,050; 20:00 9,250 v 27,588). Extractors 26/23 at 5:00, 25/43 at 15:00, 14/58 at 20:00. Lost/killed 3,507/569 by 8:00, 23,364/6,038 by 15:00, 55,223/15,418 by 20:00. The upper left corner: first entry 2:38 by a Tick, 18,481 metal lost there to 24:00. Commanders fell at 17:07, 19:57, 25:02 and 32:31, none of theirs. The fix it was played for (hunters wait for the last): 50-52% of a joined hunt's units there at first contact, 37-41% before.
+
+**The fault: our hurt fighters are never repaired** (`tools/mend_close.py`, finished fighters to 20:00; v1a231, 232, 234, 235). Lost health given back: ours 2-7%, theirs 27-51% (7,743-14,028 metal a game against 462-2,237). Fell under half and came back over 80%: ours 0-11 a game, theirs 63-87. The spectator's 1,190 against 87,836 counted buildings going up. Players (20 1v1 and 14 4v4 replays, first 20 minutes): winners get back 10%, losers 6-9%, so it is an edge BARb has over us, not the reason players win. The page's warning "things of ours left hurt and nobody repairing" had stood 32 games in a row and was not acted on.
+
+**Now** (owner, 2026-12-26: "allow pulling back units for repair"): `brain/mend.rs`, see [army.md](docs/wiki/army.md). Found on the way, each in a memory 4v4 (Salt Reef, seed 1):
+- 798 trips, 107 whole: 360 never set out (their last place, within their own guns' reach, passed for the new one), and builders had left by the time a unit came.
+- 305, then 224 trips, 109 and 106 whole: the units were mended and we did not see it. Health was worked out from a unit's own healing between two reads.
+- 118 trips in 14 minutes, 61 of the 65 closed ones whole. 53 had no ending in the log, 42 of them sent under fire: probably caught on the way. A death on the way is logged now.
+
+Disproved: counting the unit's life as a gain (96 sent to 16:00 in v1a235 replayed, 25 of them over 90% health: flight).
+
+Not checked: compared memory games, gate.py, perf_check. No test holds the unseen repair or the walk that stopped short; the memory game showed both.
+
 ## 2026-12-29: hunters wait for the last of the hunt, an ally's too; v1a234 lost at 52:24 (Salt Reef, Armada v Cortex, a4d5c2b)
 
 - **v1a234:** one shared advanced plant, begun 6:30, done 9:00 (v1a230 15:20, v1a232 17:25); each ally had three Advanced Construction Vehicles from it by 16:00. Metal made to 20:00 145,419 against 112,035, fighters begun 57,738 against 49,369, but army 15,066 against 25,282: they were lost, not missing. Frames under fire to 20:00: extractors 17 of 31 finished (v1a232 15 of 27), the rest 21 of 28; later eight Basilicas begun at the front and never finished, about 10,200 metal. Report: docs/spectator/v1a234.md.
