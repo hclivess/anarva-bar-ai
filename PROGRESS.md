@@ -7,6 +7,22 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29, night: what keeps our army home is a forecast 17 to 250 times too fearful
+
+Owner: "you lost your lead again, sad". v1a241 led 66,900 metal of army to 37,773 at 35:00 and was behind at 45:00 (83,274 v 131,371). In those 20 minutes
+(25:00-45:00) an attack was looked for and not sent 1,139 times, and 18 went out; a player had 26-35 fighters free at the median.
+- **INVALIDATED: the front's forecast** (`front_lost`; `tools/front_close.py`, new). For each look that refused an attack: what the fronts are told to lose even
+  with our fighters there, against that player's buildings that fell in the next 300 s (worth, not metal). v1a241 25:00-45:00: 400,696 told, 3,054 fell
+  (.008). 8:00-20:00: v1a234 .022, 235 .031, 237 .036, 238 .012, 240 .059, 241 .007. 20:00-40:00: v1a234 .009, 236 .004, 238 .007.
+- Yardstick: a stake is counted over the horizon (about 600 s) and holds income too, so the true miss is some 2-4 times smaller than these; still ten and more.
+- Every front is told their army whole: 15,907, 13,500, 14,138 and 5,233 strong at four fronts in one look (T2 f=64147), and there `worth=5966 loss=1367
+  held=24527`: a won fight refused by the charge alone. That was so in 0-67% of the refused looks that would have won their fight, by game (19% in v1a241's lead):
+  the charge is the largest single fault, not the only one.
+- An attack's gain is already closed against what attacks brought (`worth=5966/18766`), a raider's razing too (`Razes::share`); the front's charge never was.
+  NEXT: the same for it, over all four of us.
+
+**Rovers as fighters late:** v1a241 made 663 (569 of them 30:00-60:00), all died, half in 58 s, 17,238 metal for 12 kills worth 4,373; v1a238 368, v1a234 276. Not fixed.
+
 ## 2026-12-29, night: no front line, and a party counts what is still ahead of it
 
 **In (army.rs, 31 lines added, 9 removed): a party on its way counts anew what stands on the way left and at its target** (`way_left`), where
