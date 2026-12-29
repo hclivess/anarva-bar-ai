@@ -539,6 +539,15 @@ impl Army {
     pub fn has(&self, u: i32) -> bool {
         self.members.contains(&u)
     }
+    /// The members out of the body's orders by what they are on, for the log: `mend/hunt/goal/lent/escort/rest`
+    pub fn away_as(&self) -> String {
+        let mut n = [0usize; 6];
+        for u in self.members.iter().filter(|u| self.away(u)) {
+            let on = [self.mend.contains_key(u), self.hunt.contains_key(u), self.goal_at(*u).is_some(), self.lent.contains_key(u), self.escort.contains_key(u)];
+            n[on.iter().position(|x| *x).unwrap_or(5)] += 1;
+        }
+        n.map(|x| x.to_string()).join("/")
+    }
     /// out of the body's orders: on a chase, a raid, a scouting run or ahead of a constructor
     pub fn away(&self, u: &i32) -> bool {
         self.mend.contains_key(u) || self.hunt.contains_key(u) || self.goal_at(*u).is_some() || self.lent.contains_key(u) || self.escort.contains_key(u) || self.scout.is_some_and(|(s, _, _)| s == *u) || self.wing.contains(u)
@@ -6238,7 +6247,15 @@ impl Brain {
         // - and none of ours an ally's goal called a moment ago: it is that goal's before our own army has read it
         let (told, led) = super::team::free_of_allies(g);
         let asked = super::team::called_to_goals(g);
-        let lent = told.into_iter().filter(|r| super::team::comes_free(r.3)).map(|r| (r.0, r.1, r.2));
+        // (who is left out, and why, told with a look that sends none: members away, allies' bound, one with a foe on it, one
+        // that would lose where it stands)
+        let allied = told.len();
+        let lent: Vec<_> = told.into_iter().filter(|r| super::team::comes_free(r.3)).map(|r| (r.0, r.1, r.2)).collect();
+        let (bound, foe_on, beaten) = (allied - lent.len(), std::cell::Cell::new(0usize), std::cell::Cell::new(0usize));
+        let left_out = |n: &std::cell::Cell<usize>, stays: bool| {
+            n.set(n.get() + !stays as usize);
+            stays
+        };
         let free: Vec<(i32, Vec3, i32, f32, f32, f32, f32)> = self
             .army
             .members
@@ -6253,16 +6270,16 @@ impl Brain {
             // `beaten where it stands` 2-10 s out); the fight at home is the army's
             // (an enemy seen or on radar: an unseen one's disc of where it may be covers the whole base by then, and with it
             // counted no member was free from 7:05 on, replayed)
-            .filter(|o| !armed.iter().any(|&(_, p, reach, speed, u)| u == 0.0 && p.d2(&o.2) <= reach + speed * tick))
+            .filter(|o| left_out(&foe_on, !armed.iter().any(|&(_, p, reach, speed, u)| u == 0.0 && p.d2(&o.2) <= reach + speed * tick)))
             // ...nor one the end check would call beaten where it stands: it reads the unseen too, by the share of the
             // disc they may have crossed, and a member sent from inside it was ended a second out and sent again from
             // the same place, 14 times a minute (sim gate 16:00-17:00, `beaten where it stands here=[corcom:0.00]`)
             .filter(|o| {
                 let h = them_at(o.2, tick);
-                h.is_empty() || {
+                left_out(&beaten, h.is_empty() || {
                     let me = [(o.1, 1.0)];
                     self.force_of(&me, &h).strength() > self.force_of(&h, &me).strength()
-                }
+                })
             })
             .filter_map(|o| {
                 self.def(o.1)
@@ -6826,11 +6843,16 @@ impl Brain {
             }
             None => {
                 g.log(&format!(
-                    "[ANV-RAIDP] f={f} none: free={} towers={} buildings={} extractors={} on spots={known} lost at={lost} worth under loss={dear} why: {why}; largest={largest}",
+                    "[ANV-RAIDP] f={f} none: free={} towers={} buildings={} extractors={} on spots={known} lost at={lost} worth under loss={dear} why: {why}; pool={}+{allied} away={}({}) bound={bound} foe={} beaten={}; largest={largest}",
                     free.len(),
                     towers.len(),
                     built.len(),
-                    built.iter().filter(|b| b.2.is_some()).count()
+                    built.iter().filter(|b| b.2.is_some()).count(),
+                    self.army.members.len(),
+                    self.army.members.iter().filter(|u| self.army.away(u)).count(),
+                    self.army.away_as(),
+                    foe_on.get(),
+                    beaten.get()
                 ));
                 self.army.raid_key = Some(armed_now);
                 // every building known now is weighed: the new ones just now, the rest before (bounded by what is known)

@@ -5952,8 +5952,8 @@ impl Brain {
         self.take_for(g, u, by, v, f32::INFINITY)
     }
 
-    /// `take` for a task that holds the unit `secs`: an economy job it interrupts is resumed after (its plan's front), so
-    /// the task has to beat only what the wait costs (`put_off`), and holds the unit at both worths while it runs
+    /// `take` for a task that holds the unit `secs`: an economy job it interrupts waits for it, so the
+    /// task has to beat only what the wait costs (`put_off`), and holds the unit at both worths while it runs
     pub(crate) fn take_for(&mut self, g: &Game, u: i32, by: &'static str, v: f32, secs: f32) -> bool {
         let Some(o) = self.world.own.get(&u) else { return true };
         let (was, was_v) = (o.by, put_off(o.by, o.task_v, secs, self.h));
@@ -5972,15 +5972,10 @@ impl Brain {
             return false;
         }
         g.log(&format!("[ANV-TAKE] f={} u={u} {by} v={v:.0} from {was} v={was_v:.0}", g.frame));
-        // a build of its plan taken from it goes back to the plan's front, resumed when the unit is given back: let go, the
-        // plan went on to its next job and the begun one stood unfinished, the commander taken to fight raiders three times
-        // and sent from build to build (sim yg1 f=19728-21152: an extractor at (2384,3808) dropped for one at (1392,5264),
-        // the unfinished stop gate at 11:45)
-        if let Job::Build { def, pos } = o.job {
+        // what is taken off its work decides anew when it is given back (`Plan::broken_off`)
+        if matches!(o.job, Job::Build { .. } | Job::Assist(_)) {
             if let Some(p) = self.plans.get_mut(&u) {
-                if let Some(i) = p.issued.take_if(|i| i.0.def == def && i.0.pos.d2(&pos) <= 1.0) {
-                    p.jobs.push_front(i);
-                }
+                p.broken_off();
             }
         }
         self.claims.retain(|c| c.2 != u);

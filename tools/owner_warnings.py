@@ -533,10 +533,12 @@ def undefended(g):
 
 @check
 def outnumbered_home(g):
-    """What fell on our half where fewer of ours met more of theirs, though the whole army weighed more"""
-    a, b = ([d for d, own, foe, all_ in company(g, at_home(g, side)) if 0 < own < foe <= all_] for side in (True, False))
+    """What fell on our half where fewer of ours met more of theirs, though our fighters on that half weighed more together. Held
+    against the whole army, wherever it stood, until v1a237, which reads the same either way: 101,595, its fighters were at home"""
+    home = lambda d, side: g.weigh([u for u in g.army(g.snap(d.f - 1), side) if (g.field.depth(u[4], u[5]) < 0.5) == side])
+    a, b = ([d for d, own, foe, all_ in company(g, at_home(g, side)) if 0 < own < foe <= all_ and foe <= home(d, side)] for side in (True, False))
     if g.cost(a) > g.cost(b):
-        return [Warn(a[0].f, f"{len(a)} things of ours fell on our half where our fighters near were too few, though our whole army outweighed those "
+        return [Warn(a[0].f, f"{len(a)} things of ours fell on our half where our fighters near were too few, though ours on that half together outweighed those "
                      f"attackers", g.cost(a))]
 
 
@@ -576,7 +578,8 @@ def edge(g):
         if did and statistics.mean(near) < statistics.mean(foes):
             x, z = (statistics.median(p[i] for p in at) for i in (0, 1))
             out.append(Warn(min(came.values()), f"{len(came)} of their fighters came through {place(g, x, z)}, first at {clock(min(came.values()))}, met there by "
-                            f"{num(statistics.mean(near))} metal of ours on average against {num(statistics.mean(foes))}; they killed {len(did)} things on our half", g.cost(did)))
+                            f"{num(statistics.mean(near))} metal of ours on average against {num(statistics.mean(foes))}; they killed {len(did)} things on our half, "
+                            f"{num(g.cost([d for d in did if inside(d.x, d.z)]))} metal of it in that strip", g.cost(did)))
     return out
 
 

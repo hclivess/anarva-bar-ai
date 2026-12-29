@@ -2771,8 +2771,7 @@ pub struct Plan {
     /// the job given last, kept until its building stands done: a builder stopped on it (a safety retreat, a raid)
     /// comes back to its own frame before the job after it. Taken off at issue, each stop moved the plan on and left the
     /// frame to decay (vs102: 16 Mohos begun, 5 done; armack #635 `[ANV-SAFE] leave` f=48840 then `next as planned`
-    /// f=48856 and f=48886, two Moho jobs gone in 2 s). Taken by another part before its frame was begun, it goes back
-    /// to the plan's front there (`Brain::take`)
+    /// f=48856 and f=48886, two Moho jobs gone in 2 s)
     pub issued: Option<(Pick, bool)>,
     /// made before their clock existed (`Brain::plan_lab` unset): weighed against the soonest the game allows their first
     /// fighter, which no player opens with. Its own lab then set their clock (they face the same choice), and the plan is
@@ -2780,6 +2779,51 @@ pub struct Plan {
     /// extractor; BARb's lab 0 at 1:00 in vs105-vs110, its first Grunt at our extractor at 2:02; the 3 same-map
     /// winners' plants at 1:09-1:21 after 2-3 extractors)
     pub blind: bool,
+}
+
+impl Plan {
+    /// The builder was taken off its work by another part (a retreat, a rescue, a shot): the jobs planned before it are let go,
+    /// and it weighs anew when it is given back, with what it has met since. The frame it has begun is still finished first
+    /// (`issued`, `follow_plan`). Put back to the plan's front at its old price, T1's Commander was sent nine times to one
+    /// extractor 5,500 off, `v=4939` each time, from 86% health to its death (v1a237, 7:46-10:02); and T2's in v1a236, called
+    /// from its first plant's frame at 2:06, went on with an older plan, an extractor worth 25 first, the plant left to 6:10.
+    /// In v1a232, 234-237 17 to 33 jobs a game were ordered three times or more at one price
+    pub(crate) fn broken_off(&mut self) {
+        self.jobs.clear();
+    }
+}
+
+#[cfg(test)]
+mod broken_off_tests {
+    use super::{Pick, Plan, Vec3};
+
+    /// Taken off its walk, the builder has nothing planned left to be sent back to; the job it was on is still known, so a
+    /// frame it began is finished first (sim yg1: an extractor begun and left for the next job)
+    #[test]
+    fn a_builder_taken_off_its_work_weighs_anew() {
+        let job = |x: f32| {
+            let pos = Vec3::new(x, 0.0, 5360.0);
+            (Pick { def: 1, pos, value: 4939.0, face: 4939.0, busy: 157.0, what: "mex", note: String::new(), from: 0.0, pair: None, risk: 0.0, fight: None }, true)
+        };
+        let mut p = Plan {
+            jobs: [job(3040.0), job(3500.0)].into(),
+            labs_due: Vec::new(),
+            wreck_gen: 0,
+            wreck_rate: None,
+            eco: (0, 0),
+            frame: 0,
+            made: 0,
+            path: None,
+            e_binds: false,
+            ally_above: false,
+            m_binds: false,
+            issued: Some(job(3040.0)),
+            blind: false,
+        };
+        p.broken_off();
+        assert!(p.jobs.is_empty());
+        assert_eq!(p.issued.map(|i| i.0.pos.x), Some(3040.0));
+    }
 }
 
 /// A job the commander weighed that carried a risk from foes out of our sight

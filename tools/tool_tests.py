@@ -2378,6 +2378,14 @@ class OwnerWarnings(unittest.TestCase):
         self.fires(ow.undefended, self.game({8000: [(0, "armpw", 3500, 2000)]}, rows=[row]), 50, "1 building of ours, 1 of them extractors")
         self.silent(ow.undefended, self.game({8000: [(0, "armpw", 600, 2000)]}, rows=[row]))
 
+    def test_too_few_near_though_more_stand_on_our_half(self):
+        row = self.death(5, 0, "armmex", 500, 2000, 4)
+        foes = [(4, "armpw", 520, 2000)] * 2
+        few = foes + [(0, "armpw", 510, 2000)]
+        self.fires(ow.outnumbered_home, self.game({8000: few + [(0, "armpw", 3500, 500)] * 3}, rows=[row]), 50)
+        self.silent(ow.outnumbered_home, self.game({8000: few + [(0, "armpw", 500, 6000)] * 3}, rows=[row]))   # the rest on their half
+        self.silent(ow.outnumbered_home, self.game({8000: few}, rows=[row]))   # nobody else
+
     def test_a_leak_down_the_edge(self):
         raid = {900: (False, 4, "armpw", [(5400, 100, 6000, 100, 42, "-"), (6000, 100, 2000, 100, 42, "-")])}
         row = self.death(4, 0, "armmex", 100, 1500, 4)

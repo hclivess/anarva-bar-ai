@@ -7,6 +7,14 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a238 lost at 58:55 (Salt Reef, Cortex v Armada, 8140eb5) with 2.5 times their army at 30:00; a builder taken off its job decides anew
+
+**v1a238**: army 26,357 v 24,989 at 20:00, 50,427 v 28,724 at 25:00, 83,614 v 32,737 at 30:00, 134,858 v 90,541 at 40:00, 108,954 v 164,381 at 48:00. From 30:00 to 40:00 we lost 131,728 for 61,778. Our losses lie at x 3,000-6,000, the middle, 24,027 v 5,992 at 28:00-30:00 and 48,598 v 12,016 at 38:00-40:00. From 24:00 most fighters were out on attacks, not at home: T0 to 29:00 had 131, 114 of them away, 74 lent to an ally's attack and 19 on its own (replayed; `pool=` in `[ANV-RAIDP] none`). Three large ones ran within four minutes at three places, each little stronger than what it was to meet: 27:36 41 units, 19,042 v 15,166; 28:00 77, 30,014 v 26,556; 31:42 87, 34,081 v 24,292. How each ended is being followed; not fixed yet.
+
+**Disproved:** that hardly any unit is free because each is tried alone against all that could be near it: that leaves out 4 or 5 of a player's.
+
+**A builder taken off its work decides anew** (`Plan::broken_off`, `take_for`). A retreat, a rescue or a shot put the job back to the plan's front at its old price, or left an older plan running. v1a237's T1 Commander was ordered nine times to one extractor 5,500 off, `v=4939` each time, until it died at 10:02; v1a236's T2 left its first plant's frame at 2:06 for a Tick and went on with an older plan to 6:10. In v1a232, 234-237 17-33 jobs a game were ordered three times or more at one price, one 33 times. Now the plan is let go and the builder weighed again; a frame it began is still finished first. v1a237's T1 replayed to 11:00: two jobs ordered three times or more before (7 and 3), none after. 51 lines added, 12 removed, tests and comments with them. 670 tests; `a_builder_taken_off_its_work_weighs_anew`. Not run: a practice game, gate.py, perf_check.
+
 ## 2026-12-29: v1a237 lost at 37:50 (Angel Crossing, Armada v Cortex, 991b5fb); a builder is led round; towers stay where they were chosen
 
 **v1a237** ([report](docs/spectator/v1a237.md)): metal made was level to 20:00 (104,650 v 108,552), but 45,398 was lost for 16,910; from 26:30 two Tzars took 24,984 and neither was killed. They raised 92 units from wrecks, we none. No nuke came; our one order for a Citadel was sent to the wrong place.
@@ -19,7 +27,7 @@ and [TACTICS.md](TACTICS.md).
 
 Checked: 669 tests, among them `a_builder_below_its_cliff_is_seen_standing`, `a_caught_builder_is_led_round`, `only_what_makes_or_stores_goes_anywhere`, each with its opposite case; new functions, so not seen failing on the old code. The replays above. Not run: a practice game, gate.py, perf_check. That a builder really gets round shows only in the next real game.
 
-**The warnings, checked by the spectator:** `edge` counts everything its units killed later, anywhere (49,609 told, 6,417 fell in the strip); `outnumbered_home` holds local attackers against our whole army. Both to be mended.
+**The warnings, checked by the spectator:** `edge` counts everything its units killed later, anywhere (49,609 told, 6,417 fell in the strip); `outnumbered_home` held local attackers against our whole army. Both mended: `edge` tells the strip's part beside the whole, and `outnumbered_home` counts only our fighters on our own half. v1a237's 101,595 (and v1a236's 76,244) stay the same: the fighters were at home, and not where the raid was.
 
 ## 2026-12-29: v1a236 lost at 72:59 to nukes (Pinewood Derby, Legion v Armada, f47cc14); repair works; an anti-nuke before the first missile
 
