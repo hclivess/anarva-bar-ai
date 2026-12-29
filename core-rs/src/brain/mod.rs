@@ -6387,6 +6387,12 @@ impl Brain {
                 self.pens.clear();
             }
         }
+        // a building their ground units took: what those who come onto our ground really raze (`raze_rate`)
+        if let Some(d) = self.world.own.get(&u).filter(|o| o.done).and_then(|o| self.def(o.def)).filter(|d| !d.mobile) {
+            if self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).is_some_and(|k| k.mobile && !k.flies) {
+                self.army.razed += d.value(self.defs.e_per_m);
+            }
+        }
         // a fighter's time in the field ends: its seconds stay in the record its kills are read against (`fought_record`)
         if let Some(o) = self.world.own.get(&u).filter(|o| o.done) {
             if let Some(d) = self.def(o.def).filter(|d| army::fights(d)) {

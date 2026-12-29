@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a226 lost at 58:15 (Salt Reef, our Cortex v Armada); a base call has to pay, and holds until its fighters are due
+
+Report: [docs/spectator/v1a226.md](docs/spectator/v1a226.md). Played on 57d4806 (a base call asks the whole side).
+
+- **Course:** our best economy on this map (income ahead at every look from 5:00 to 40:00, army 39,409 against 25,956 at 25:00), and still 73,557 lost for 35,585 by then. Large attacks were sent (95, 111, 100, 123, 136 units) and 40 of 77 attacks were called home, some within 2-4 s.
+- **What a call said it saved was no forecast** (`tools/saved_close.py`, new): with no goal to weigh, a median of 94,512 told and 0 fallen afterwards within 900 of the place (mean 76); v1a222 50,794 and 0, v1a224 26,588 and 0. The raze ran on, building after building, with nobody stopping it. Told is worth and fallen is metal, and those called saved some: neither explains a thousandfold.
+- **Changed (1):** what a call saves is at most what such a group really took so far this game (`raze_rate`: worth of our buildings their ground units took, by the worth of their fighters that came onto our own ground). A call goes only where that, and the group's own worth, is more than its cost and what the goal still has to take (`home_first`). Before, the cost was never asked: 3 foes called 66 fighters over a 99 s walk.
+- **Calls ended at once:** half within 10 s of the last order. In 327 of 400 endings theirs still stood within 700, 4,206 fighters sent off again. Replayed with the reason told, 196 of 312 ended because the one followed was "off our ground" before anyone was due: that border lies halfway between buildings, and moves when one of ours falls.
+- **Changed (2):** a call holds until its fighters are due while the one it follows lives (`awaited`); the border counts after that. `over` lines name why they ended.
+- **Checked:** 648 tests, both new ones seen failing on the old rule. v1a226 replayed. To 30:00, change (1): attacks called home 29 to 17, units ordered 2,989 to 2,041. To 40:00, change (2) on top: ended "off our ground" 198 to 40, orders 446 to 380, units 2,735 to 2,298. +105 -20 lines or so, tests included.
+- **Not run:** memory games, gate.py, perf_check, tool_tests.
+- **Not closed yet:** what a call *kills* now pays for it, and nobody has checked that forecast. A group that leaves costs its callers the rest of the walk.
+- **Disproved:** that two players take each other's called fighters. Of 1,153 called again within a minute to a place over 1,500 off, 1,144 had their first call over.
+- **Open from the report:** 164 wrecks of our make raised (killed at least 61,565); six missiles took 71,156, our one Prevailer begun at 50:25; 19 Thors met by Grunts and Thugs; the Commander's cover worked out anew at every look (507 of 772 changes under 100 apart).
+
 ## 2026-12-29: v1a225 lost at 21:25 (Pinewood Derby, our Armada v Legion); a base call asks the whole side
 
 Report: [docs/spectator/v1a225.md](docs/spectator/v1a225.md). Played on f294ed1 (a Commander walks out of the guns' reach).

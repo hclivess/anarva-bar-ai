@@ -515,6 +515,13 @@ third of v1a81's and v1a82's; until 2026-12-23 these counted as unknown foes). F
 `overrated` and `unclosed` gates and the overview. `python -I tools/fight_close.py runs/sim/fc_od104_0 [more runs]
 [--worst N]`
 
+### `saved_close.py`: does a base's call save what it says
+
+`python -I -X utf8 tools/saved_close.py v1a224 v1a226`
+
+Each call's `saved=` against the metal of our buildings that fell within 900 of the place in the time it speaks of; with how many were
+called for how many foes, and their walk.
+
 ### `onway.py`: do those called to a base die on the way
 
 `python -I -X utf8 tools/onway.py v1a222 v1a223`
