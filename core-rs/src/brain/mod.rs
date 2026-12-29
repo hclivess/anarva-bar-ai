@@ -1229,6 +1229,8 @@ pub struct Brain {
     /// fired from the dark fires again (`jobs::antinuke`; v1a66: the unseen Apocalypse's blasts at 33:07 and 36:07).
     /// Bounded by the nuke weapons there are
     pub nuked: BTreeMap<i32, i32>,
+    /// the first nuke they could have (weapon, frame), worked out at this many kinds of theirs seen (`jobs::antinuke`)
+    pub nuke_could_note: std::cell::Cell<Option<(usize, Option<(i32, i32)>)>>,
     /// idle builders waiting to weigh their jobs, one a frame (`pick_next`), with the job frame they were queued at
     pub pick_queue: std::collections::VecDeque<(i32, i32)>,
     /// the round's first half: each free builder's jobs are priced and handed up (`offers`), none given yet (`next_phase`)
@@ -2352,6 +2354,7 @@ impl Brain {
             lab_short: Default::default(),
             claims: Vec::new(),
             nuked: BTreeMap::new(),
+            nuke_could_note: std::cell::Cell::new(None),
             rescue: BTreeMap::new(),
             rescue_at: BTreeMap::new(),
             plan_next: BTreeMap::new(),

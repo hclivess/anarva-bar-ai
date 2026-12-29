@@ -111,6 +111,10 @@ def steps(run):
         ("fight_close", "each army fight's forecast closed with what happened: what the squad sent was forecast to lose and "
          "kill, against what it lost and what died at the place (CLAUDE.md: close every forecast)",
          PY + [t("fight_close.py"), g, "--worst", "8"], ROOT, None),
+        ("owner_warnings", "every remark of the owner's in issue 156 that this game can be checked for, by the metal it cost (read first)",
+         [sys.executable, "-P", "-X", "utf8", t("owner_warnings.py"), run], ROOT, None),
+        ("first_losses", "what each side lost to the other in its first ten minutes, by class, and whether it was outnumbered",
+         [sys.executable, "-P", "-X", "utf8", t("first_losses.py"), run], ROOT, None),
         ("mend_close", "how much of their fighters' lost health each side got back, and how our trips to a repairer ended",
          [sys.executable, "-P", "-X", "utf8", t("mend_close.py"), run], ROOT, None),
         ("hunt_arrive", "are a hunt's hunters there together when the first meets the raider: own hunts, and those joined with allies",

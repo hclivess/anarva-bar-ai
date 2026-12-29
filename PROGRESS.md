@@ -7,20 +7,32 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a236 lost at 72:59 to nukes (Pinewood Derby, Legion v Armada, f47cc14); repair works; an anti-nuke before the first missile
+
+**v1a236** ([report](docs/spectator/v1a236.md)): the longest 4v4 yet, army and trade even to 45:00 (40:00: army 22,568 v 14,692, killed 51,483 for 50,350). Then an Armageddon, begun 37:45 and done 55:05 at (5400,120), where no unit of ours came within 900: seven blasts from 60:58 to 71:05 took **103,057 metal**, a quarter of all we lost. We never had an Aegis. Every look read `nukes=[]`.
+
+**Repair** (`mend_close.py`, to 20:00): 29% of lost health given back, theirs 25% (v1a229 6 v 34, v1a233 2 v 56, v1a235 2 v 32). 951 trips closed: 594 whole, 151 dead, 156 too long, 50 with the repairer gone. Still wrong: 259 trips at 90% health or more, 244 out of fights where ours were 1.2 times heavier; builders fail more than turrets (29% v 12% too long).
+
+**The Aegis now** (`antinuke.rs`, `first_nuke`): with no nuke known, the first one they could have is weighed: a silo begun when a kind was first seen that tells of a builder of one, put up by that builder alone, its first missile stocked. It waits until it would be ready just in time with one try lost. Players do the same: in ten of eleven long replays with an anti-nuke, one was begun before the other side had begun a silo. Replayed on v1a236: first worth it at 33:04 (T0) and 34:02 (T1). Not known: whether they get it built, 1,500 metal and 40,000 energy.
+
+**Warnings** (owner: "everything i told you in 156 can be worked into warnings"): `tools/owner_warnings.py`, 293 points: 174 checked by 78 checks, 84 lack a record (named), 35 are not about play. It prints BARb's figures only where the same game's other side is the yardstick.
+
+**Extractors** (owner: "fix the early extractors"): on Pinewood Derby both sides had 9 at 5:00, all its 18 spots. In v1a235 T3 stopped at 3 for an Advanced Vehicle Plant from 2:10 to 5:10, worth 18,321 by its price, nearly all of it what the allies wished of its constructors. A wish counted the constructors as paid, never what they build. `crew_takes` (econ.rs): no job is done before what comes in has paid for it and all before it; a done one pays in. The wish of 62,269 becomes 27,451. One memory 4v4 each from v1a235's start (12 minutes, seed 1), before and after: extractors at 5:00 25 and 32, at 10:00 40 and 37; metal income at 5:00 56 and 78; army at 5:00 2,215 and 4,219; an advanced plant built before, none after. One seed: it shows the change acts, no more. Not run: the four compared games, gate.py, perf_check.
+
 ## 2026-12-29: early extractors are not behind; the first ten minutes are lost in trades (measured, no code)
 
 The page's warning "extractors under the same-map winners' median" (33 games in a row) compares a 4v4 player with one 1v1 replay. Counted from the engine's own lines, v1a229-235: our players have as many as BARb's at 3:00 and 5:00, and as many as players who won 4v4s (76 of them, any map: median 4 at 3:00, 7 at 5:00, 9 at 10:00). The gap opens after 8:00, when ours are shot down (v1a235: T1-T3 fall from 7/7/3 to 6/4/3 while T0 goes on to 16). The warning is to be compared within the format.
 
 What is behind is the trade. We made more metal by 10:00 than BARb in 5 of 6 games (v1a230-235: 34,558-40,766 against 27,753-32,918; v1a233 less) and had lost 4,426-8,576 against 1,063-3,202. By `tools/first_losses.py`, v1a230, 231, 232, 234, 235 together, to 10:00:
 
-| Metal lost | Ours | Theirs |
+| Metal lost to the other side | Ours | Theirs |
 |---|---|---|
-| Fighters | 21,420 | 7,973 |
-| Buildings | 9,832 | 1,731 |
-| Constructors | 5,795 | 1,156 |
-| Aircraft | 4,808 | 2,529 |
+| Fighters | 21,075 | 7,648 |
+| Buildings | 7,622 | 1,361 |
+| Constructors | 2,690 | 925 |
+| Aircraft | 511 | 413 |
 
-About half of our fighters' metal fell outnumbered by over 1.3 to 1 within 600; most buildings fell with none of our fighters near.
+(Corrected the same day: the first table also counted what the other side did not kill, extractors replaced by better ones among it, and plants as constructors: 43,246 of ours against 33,048 now; v1a235 9,756 against the engine's own 6,517.)
 
 ## 2026-12-29: hurt fighters go to be mended and come back; v1a235 lost at 32:38 (Angel Crossing, Cortex v Armada, cc491c4)
 

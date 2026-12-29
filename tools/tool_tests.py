@@ -27,6 +27,7 @@ import help_close  # noqa: E402
 import lab_close  # noqa: E402
 import share_close  # noqa: E402
 import stop_gates  # noqa: E402
+import owner_warnings as ow  # noqa: E402
 
 
 class Guard(unittest.TestCase):
@@ -2316,6 +2317,193 @@ class UnseenArmyTruth(unittest.TestCase):
     def test_too_low_is_told_apart_from_too_high(self):
         pairs = [(0, 1958, 312), (1, 100, 400), (2, 500, 400), (3, 900, 10)]  # the last: no army to speak of
         self.assertEqual(unseen_close.summary(pairs)[:4], (3, 1, 1, 1))
+
+
+class OwnerWarnings(unittest.TestCase):
+    """the owner's remarks as warnings (issue 156; owner, 2026-12-29: "everything i told you in 156 can be worked into warnings"):
+    each main check fires on the fault, and is silent on the opposite case"""
+
+    KINDS = {"armcom": dict(m=2700, builder=1, power=300, armed=1, speed=37), "armpw": dict(m=50, armed=1, speed=80, reach=180),
+             "armmex": dict(m=50), "armmoho": dict(m=600, tier=2), "armck": dict(m=100, builder=1, power=80, speed=36),
+             "armnanotc": dict(m=200, builder=1, power=200), "armalab": dict(m=2500, builder=1, power=300, lab=1, tier=2),
+             "armlab": dict(m=600, builder=1, power=150, lab=1), "armthund": dict(m=140, armed=1, air=1, speed=250), "armrl": dict(m=80, armed=1, aa=700),
+             "armllt": dict(m=90, armed=1, reach=430), "armsilo": dict(m=8000, tier=2), "armbrtha": dict(m=4500, armed=1, tier=2),
+             "armamd": dict(m=1500, tier=2, antinuke=2000),
+             "armshltx": dict(m=8000, lab=1, power=600, builder=1, tier=3)}
+    START = {0: (500, 1000), 1: (3500, 1000), 4: (500, 7000), 5: (3500, 7000)}
+
+    def game(self, looks=(), units=None, rows=(), end=20, series=None, log=None, won=()):
+        """Two of ours above, two of theirs below on a map of 4,000 x 8,000. `looks`: {frame: [(team, kind, x, z[, built])]} beside the
+        Commanders; `rows`: the recorder's; `won`: each winner's [(kind, minute finished)]"""
+        g = ow.Game("none")
+        kinds = {k: ow.Kind(**{**dict(hp=300, speed=0, reach=0, builder=0, power=0), **v}) for k, v in self.KINDS.items()}
+        flags = lambda k: (kinds[k].speed > 0) + 2 * bool(kinds[k].armed) + 8 * bool(kinds[k].builder)
+        com = [(t, "armcom", *p) for t, p in self.START.items()]
+        frames = sorted({0, end * 1800, *dict(looks)})
+        snaps = [[(u[0] < 4, u[0], u[1], flags(u[1]), u[2], u[3], 100, u[4] if len(u) > 4 else 100) for u in [*com, *dict(looks).get(f, ())]] for f in frames]
+        g.__dict__.update(teams={t: t < 4 for t in self.START}, kinds=kinds, names={k: (k, [0.0] * 10) for k in kinds}, end=end * 1800,
+                          track=(units or {}, [], end * 1800, []), rows=[r.split() for r in rows], look=(frames, snaps, (4000, 8000, 64, [[0]]), "none"),
+                          series={t: (series or {}).get(t, []) for t in self.START}, log={**{t: [] for t in ow.Game.TAGS}, **(log or {})},
+                          winners=[(60, "game", (0, 0), [(k, m * 1800, float("inf"), 5000, 5000) for k, m in w], {}, None) for w in won])
+        return g
+
+    @staticmethod
+    def death(minute, team, kind, x, z, by_team, by_kind="armpw", by=900, built=100):
+        return f"D {int(minute * 1800)} {int(minute * 1000)} {team} {kind} {x} {z} {built} {by} {by_team} {by_kind}"
+
+    def fires(self, check, g, metal=None, says=""):
+        got = check(g)
+        self.assertTrue(got, check.__name__)
+        self.assertIn(says, got[0].text)
+        if metal is not None:
+            self.assertAlmostEqual(got[0].metal, metal)
+
+    def silent(self, check, g):
+        self.assertFalse(check(g), check.__name__)
+
+    def test_the_first_ten_minutes_trade(self):
+        ours, theirs = self.death(5, 0, "armck", 500, 900, 4), self.death(6, 4, "armpw", 500, 6900, 0)
+        self.fires(ow.early_trade, self.game(rows=[ours, theirs]), 50)
+        self.silent(ow.early_trade, self.game(rows=[self.death(5, 0, "armpw", 500, 900, 4), self.death(6, 4, "armck", 500, 6900, 0)]))
+        self.silent(ow.early_trade, self.game(rows=[self.death(11, 0, "armck", 500, 900, 4)]))   # later than ten minutes
+        self.silent(ow.early_trade, self.game(rows=[self.death(5, 0, "armck", 500, 900, "-", "-")]))   # reclaimed by us: no loss to them
+
+    def test_a_player_out_takes_its_units_along_and_that_is_no_loss(self):
+        g = self.game(rows=["D 9000 1 0 armcom 500 1000 100 900 4 armpw", "D 9001 2 0 armlab 500 900 100 - - -", "D 8000 3 1 armlab 500 900 100 - - -"])
+        g.look[1][-1][:] = [u for u in g.look[1][-1] if u[1] != 0]   # its Commander is gone
+        self.assertEqual([d.id for d in g.deaths], [1, 3])
+
+    def test_a_building_lost_with_nobody_near(self):
+        row = self.death(5, 0, "armmex", 500, 2000, 4)
+        self.fires(ow.undefended, self.game({8000: [(0, "armpw", 3500, 2000)]}, rows=[row]), 50, "1 building of ours, 1 of them extractors")
+        self.silent(ow.undefended, self.game({8000: [(0, "armpw", 600, 2000)]}, rows=[row]))
+
+    def test_a_leak_down_the_edge(self):
+        raid = {900: (False, 4, "armpw", [(5400, 100, 6000, 100, 42, "-"), (6000, 100, 2000, 100, 42, "-")])}
+        row = self.death(4, 0, "armmex", 100, 1500, 4)
+        g = self.game({5900: [(4, "armpw", 100, 2000)]}, raid, [row])
+        self.fires(ow.edge, g, 50, "the upper left corner")
+        self.silent(ow.edge, self.game({5900: [(4, "armpw", 100, 2000)] + [(0, "armpw", 200, 2000)] * 2}, raid, [row]))   # met by more
+        middle = {900: (False, 4, "armpw", [(6000, 2000, 2000, 100, 42, "-")])}
+        self.silent(ow.edge, self.game({5900: [(4, "armpw", 2000, 2000)]}, middle, [row]))   # not by the edge
+
+    def test_fighters_idle_at_home(self):
+        still = lambda ours, t, z: (ours, t, "armpw", [(0, 500, z, 100, 0, "-")])
+        walks = lambda ours, t: (ours, t, "armpw", [(f, 500, 1000 + f, 100, 42, "-") for f in range(0, 6000, 60)] + [(6000, 500, 3900, 100, 42, "-")])
+        self.fires(ow.idle_home, self.game(units={1: still(True, 0, 1000), 2: walks(False, 4)}))
+        self.silent(ow.idle_home, self.game(units={1: walks(True, 0), 2: still(False, 4, 7000)}))
+        self.silent(ow.idle_home, self.game(units={1: still(True, 0, 5000), 2: walks(False, 4)}))   # it holds ground on their half
+
+    def test_a_lead_that_is_not_used(self):
+        us, them = [(0, "armpw", 500, 1000)] * 3, [(4, "armpw", 500, 2000)]
+        self.fires(ow.lead_unused, self.game({18000: us + them}, end=10))
+        self.silent(ow.lead_unused, self.game({18000: [(0, "armpw", 500, 6000)] * 3 + [(4, "armpw", 500, 7000)]}, end=10))
+        self.silent(ow.lead_unused, self.game({18000: us[:1] + them * 2}, end=10))   # no lead to use
+
+    def test_more_income_and_the_smaller_army(self):
+        at = lambda inc, army: [(1800, dict(m_inc=inc, army_m=army))]
+        self.fires(ow.income_lead, self.game(series={0: at(30, 100), 4: at(20, 500)}))
+        self.silent(ow.income_lead, self.game(series={0: at(30, 600), 4: at(20, 500)}))
+        self.silent(ow.income_lead, self.game(series={0: at(10, 100), 4: at(20, 500)}))
+
+    def test_a_hurt_fighter_never_repaired(self):
+        hurt = lambda *more: {7: (True, 0, "armpw", [(0, 500, 1500, 100, 42, "-"), (1800, 500, 1500, 40, 42, "-"), *more])}
+        turret = {1800: [(0, "armnanotc", 500, 1100)]}   # 400 away: 5 s of a Pawn's walk
+        late, soon = "D 3600 7 0 armpw 500 1500 100 900 4 armpw", "D 1860 7 0 armpw 500 1500 100 900 4 armpw"
+        self.fires(ow.repair, self.game(turret, hurt(), [late]), 50)
+        self.silent(ow.repair, self.game(turret, hurt(), [soon]))   # it had not the time
+        self.silent(ow.repair, self.game(turret, hurt((2400, 500, 1100, 95, 0, "-")), [late]))   # it was repaired
+
+    def test_one_player_far_behind_in_extractors(self):
+        won = [[("armmex", 1)] * 7] * 4
+        mex = lambda t, n: [(t, "armmex", 100 * i, 500 + 100 * t) for i in range(n)]
+        self.fires(ow.few_extractors, self.game({9000: mex(0, 10) + mex(1, 2)}, end=6, won=won), says="at 5:00 10/2")
+        g = self.game({5400: mex(0, 7) + mex(1, 7), 9000: mex(0, 7) + mex(1, 7)}, end=6, won=won)
+        self.silent(ow.few_extractors, g)
+
+    def test_each_player_its_own_advanced_plant(self):
+        labs = [(0, "armalab", 500, 900, 100), (1, "armalab", 3500, 900, 50)]
+        self.fires(ow.many_plants, self.game({9000: labs}), 1250)
+        self.silent(ow.many_plants, self.game({9000: labs[:1]}))
+        self.silent(ow.many_plants, self.game({9000: [(0, "armmoho", 500, 800)], 12000: labs}))   # the shared one had served
+
+    def test_metal_and_energy_thrown_away(self):
+        at = lambda k, over: [(36000, {k + "_excess": over, k + "_prod": 1000})]
+        for check, k, metal in ((ow.wasted_metal, "m", 300), (ow.wasted_energy, "e", None)):
+            self.fires(check, self.game(series={0: at(k, 300), 4: at(k, 10)}), metal)
+            self.silent(check, self.game(series={0: at(k, 10), 4: at(k, 300)}))
+
+    def test_metal_left_lying(self):
+        at = lambda *ms: [(1800 * i, dict(m=m)) for i, m in enumerate(ms)]
+        self.fires(ow.bank, self.game(series={0: at(*[4000] * 8), 4: at(*[500] * 8)}), 4000)
+        self.silent(ow.bank, self.game(series={0: at(4000, 0, 4000, 0, 4000, 0, 4000, 0), 4: at(*[500] * 8)}))   # it is spent each time
+
+    def test_build_power_unused_and_few_turrets(self):
+        at = lambda used: [(36000, dict(bp_s=100, bp_used_s=used))]
+        self.fires(ow.build_power, self.game(series={0: at(30), 4: at(60)}, won=[[]] * 4), says="30% of our build power")
+        self.silent(ow.build_power, self.game(series={0: at(60), 4: at(30)}, won=[[]] * 4))
+        won = [[("armnanotc", 5)] * 2] * 4
+        self.fires(ow.build_power, self.game(won=won), says="Few Construction Turrets")
+        have = [(t, "armnanotc", 100 * i, 500) for t in (0, 1) for i in range(2)]
+        self.silent(ow.build_power, self.game({m * 1800: have for m in (10, 15, 20)}, won=won))
+
+    def test_no_antiair_after_a_raid(self):
+        rows = [self.death(m, 0, "armmex", 500, 900, 4, "armthund") for m in (4, 8)]
+        self.fires(ow.antiair, self.game(rows=rows), 50, "player 0 hit from 4:00, anti-air never")
+        self.silent(ow.antiair, self.game({9000: [(0, "armrl", 500, 900)]}, rows=rows))
+        self.silent(ow.antiair, self.game(rows=rows[:1]))   # the first blow can't be known before it falls
+
+    def test_a_silo_of_theirs_and_no_antinuke(self):
+        """v1a236: "HE IS NUKING YOU AGAIN": an Armageddon stood under construction from 37:45 and none of ours had an anti-nuke"""
+        silo, guard = [(4, "armsilo", 500, 6900, 40)], [(0, "armamd", 500, 900)]
+        self.fires(ow.nuked, self.game({9000: silo}), 0, "stood from 5:00, never finished; our first anti-nuke came never")
+        self.silent(ow.nuked, self.game({9000: silo, 12000: silo + guard}))
+        self.silent(ow.nuked, self.game({9000: [(0, *silo[0][1:])]}))   # our own
+
+    def test_far_ahead_without_a_weapon_that_ends_it(self):
+        at = lambda army, inc: [(1800, dict(army_m=army, m_inc=inc))]
+        far = {0: at(9000, 90), 4: at(2000, 20)}
+        self.fires(ow.finisher, self.game(series=far), says="no nuclear silo")
+        self.silent(ow.finisher, self.game(series={0: at(3000, 90), 4: at(2000, 20)}))
+        done = [(0, "armsilo", 500, 900), (0, "armbrtha", 700, 900), (1, "armshltx", 3500, 900)]
+        self.silent(ow.finisher, self.game({9000: done}, series=far))
+
+    def test_commanders_lost_in_one_blast(self):
+        com = lambda f, t, x: f"D {f} {t} {t} armcom {x} 1000 100 900 4 armpw"
+        self.fires(ow.commanders, self.game(rows=[com(9000, 0, 500), com(9030, 1, 700)]), 5400, "2 Commanders of ours died together")
+        self.silent(ow.commanders, self.game(rows=[com(9000, 0, 500), com(9030, 1, 3500)]))   # far apart, and nobody outnumbered them
+
+    def test_a_job_ordered_and_taken_back(self):
+        ln = "[ANV-UNFINISHED] f=6000 u=7 4 builds ordered in 1258 frames, none finished: 388@1,2:f1 @t1"
+        self.fires(ow.undone, self.game(log={"[ANV-UNFINISHED]": [ln]}), says="1 times a builder")
+        self.silent(ow.undone, self.game(log={"[ANV-REPEAT]": ["[ANV-REPEAT] f=1 u=7 sent the same 5 times running @t1"]}))
+
+    def test_the_game_under_real_time(self):
+        line = lambda secs, f: f"[t=00:{secs // 60:02}:{secs % 60:02}.0][f={f:07}] [HARNESS] stats f={f} team=0"
+        run = lambda secs: self.game(log={"[HARNESS] stats": [line(100, 1800), line(100 + secs, 3600)]})
+        self.fires(ow.speed, run(120), says="0.50x at 2:00")
+        self.silent(ow.speed, run(20))
+
+    def test_too_many_questions(self):
+        ln = lambda f, n, t: f"[ANV-ASKING] f={f} frames=9 early=0 questions={n} by=ask.walk@jobs:5 @t{t}"
+        most = ow.perf_check.ALL_MAX
+        self.fires(ow.questions, self.game(log={"[ANV-ASKING]": [ln(3600, most + 1, 0), ln(3630, 9, 1)]}), says=f"all of ours {most + 10:,}")
+        self.silent(ow.questions, self.game(log={"[ANV-ASKING]": [ln(3600, most, 0), ln(3630, most, 1)]}))
+
+    def test_what_the_record_lacks_is_told_and_never_a_pass(self):
+        warned, blind = ow.warnings(self.game())
+        self.assertIn("questions", blind["no [ANV-ASKING] line in this game's log"])
+
+    def test_the_table_knows_every_point_once_and_a_new_one_is_told(self):
+        self.assertEqual(set(ow.POINTS), set(ow.CHECKS))
+        asked = {w for ws in ow.POINTS.values() for w in ws}
+        rest = [w for ws in ow.MISSING.values() for w in ws] + ow.NOT_PLAY
+        self.assertEqual(len(rest), len(set(rest)))
+        self.assertFalse(asked & set(rest))
+        body = "- a status line above\n- [ ] **Priority.** " + ow.POINTS["juno"][0] + " **Now:** never\n- [x] done\n  - [ ] \"fly to the moon\"\n- a remark without a box\n"
+        checked, wait, no, new, gone = ow.coverage(body)
+        self.assertEqual((len(checked), wait, no, new), (1, {}, [], ['"fly to the moon"', "a remark without a box"]))
+        self.assertNotIn(ow.POINTS["juno"][0], gone)
 
 
 if __name__ == "__main__":

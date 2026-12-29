@@ -12,7 +12,7 @@
 
 use crate::brain::econ::{Eco, Pick};
 use crate::brain::jobs::{JobCtx, Then};
-use crate::brain::Brain;
+use crate::brain::{Brain, FPS};
 use crate::defs::{Def, Weapon};
 use crate::game::{Game, Vec3};
 use crate::world::Job;
@@ -78,12 +78,43 @@ fn nuke_loss(mut ours: Vec<Ours>, blasts: &[(f32, &Weapon)], guards: &[(Vec3, f3
     lost
 }
 
+/// The first nuke a side could have by the kinds of it seen (`seen`: def, the frame first known): of every builder of a unit that
+/// carries one, the soonest told of - by itself, by a plant that makes it, or by a unit only such plants make - then the time that
+/// builder alone puts the launcher up in, and the weapon's stock time (weapon, frame of the first blast)
+fn first_nuke(defs: &[Def], seen: &std::collections::BTreeMap<i32, i32>) -> Option<(i32, i32)> {
+    let get = |k: i32| defs.iter().find(|d| d.id == k);
+    let plants: Vec<&Def> = defs.iter().filter(|d| d.factory).collect();
+    let mut best: Option<(i32, i32)> = None;
+    for b in defs.iter().filter(|d| d.builder && !d.factory && d.build_speed > 0.0) {
+        for l in b.options.iter().filter_map(|&o| get(o)) {
+            for w in l.weapons.iter().chain(l.dgun.iter()).filter(|w| is_nuke(w)) {
+                let makes = |p: &Def| p.options.contains(&b.id);
+                // (what plants of the tier below make too tells nothing)
+                let only = |k: i32| {
+                    let mut by = plants.iter().filter(|p| p.options.contains(&k)).peekable();
+                    by.peek().is_some() && by.all(|p| makes(p))
+                };
+                let tells = |k: i32| k == b.id || get(k).is_some_and(|d| d.factory && makes(d)) || only(k);
+                let Some(from) = seen.iter().filter(|x| tells(*x.0)).map(|x| *x.1).min() else { continue };
+                let at = from + ((l.build_time / b.build_speed + w.reload) * FPS) as i32;
+                if best.is_none_or(|x| at < x.1) {
+                    best = Some((w.id, at));
+                }
+            }
+        }
+    }
+    best
+}
+
 impl Brain {
     /// Their nukes known, per weapon: how many launchers of it. A launcher is any unit of theirs we know (seen, on radar
     /// or the ghost a blast out of the dark leaves, `hear_shot`) that carries one; a nuke that landed on ours with no
     /// launcher of it known counts as one, since the hand that fired it fires again (v1a66: the Apocalypse that fired
     /// at 33:07 was never seen, its ghost placed off the map at (38467,-3615), and it fired again at 36:07)
-    pub(crate) fn nukes_known(&self) -> Vec<(&Weapon, usize)> {
+    /// - and with none known, the one they could have (`nuke_could`)
+    ///
+    /// With each, the frame its first blast can come at: 0 for one that is known
+    pub(crate) fn nukes_known(&self) -> Vec<(&Weapon, usize, i32)> {
         let mut n: std::collections::BTreeMap<i32, usize> = std::collections::BTreeMap::new();
         for d in self.world.enemies.values().filter_map(|e| self.def(e.def)) {
             for w in d.weapons.iter().chain(d.dgun.iter()).filter(|w| is_nuke(w)) {
@@ -93,10 +124,28 @@ impl Brain {
         for w in self.nuked.keys() {
             n.entry(*w).or_insert(1);
         }
-        n.into_iter().filter_map(|(w, k)| self.defs.weapon.get(&w).map(|w| (w, k))).collect()
+        let could = if n.is_empty() { self.nuke_could() } else { None };
+        let known = n.into_iter().map(|(w, k)| (w, k, 0)).chain(could.map(|(w, f)| (w, 1, f)));
+        known.filter_map(|(w, k, f)| self.defs.weapon.get(&w).map(|w| (w, k, f))).collect()
     }
 
     /// What of ours their nukes can hit (`nuke_loss`): the metal built of each, its spent share for a frame
+    /// The first nuke they could have, by what we have seen of theirs: a silo begun when the first kind that tells of a builder of
+    /// one was seen, put up by that one builder, and its first missile stocked (weapon, frame). None seen: none. In v1a236 their
+    /// Armageddon stood from 37:45 where no unit of ours came within 900, every look read `nukes=[]`, and its missiles took 103,057
+    /// metal from 60:58 on with no Aegis of ours; silos of theirs were done in eight 4v4s before it. Players don't wait for one:
+    /// in ten of the eleven long replays with an anti-nuke one was begun before the other side had begun a silo
+    /// (runs/replays_deep.db, most from 13:00 to 31:00). Worked out anew only when a new kind of theirs is seen
+    fn nuke_could(&self) -> Option<(i32, i32)> {
+        let seen = &self.world.kind_first;
+        if let Some(k) = self.nuke_could_note.get().filter(|k| k.0 == seen.len()) {
+            return k.1;
+        }
+        let found = first_nuke(&self.defs.all, seen);
+        self.nuke_could_note.set(Some((seen.len(), found)));
+        found
+    }
+
     fn nuke_marks(&self) -> Vec<Ours> {
         self.world
             .own
@@ -128,10 +177,11 @@ impl Brain {
         // stock time of a stockpiled weapon), in time order
         let mut blasts: Vec<(f32, &Weapon)> = nukes
             .iter()
-            .flat_map(|&(nw, k)| {
+            .flat_map(|&(nw, k, from)| {
+                let from = (from - g.frame).max(0) as f32 / FPS;
                 let every = nw.reload.max(f32::EPSILON);
-                let n = (h / every).floor() as usize + 1;
-                (0..k).flat_map(move |_| (0..n).map(move |i| (i as f32 * every, nw)))
+                let n = ((h - from).max(0.0) / every).floor() as usize + 1;
+                (0..k).flat_map(move |_| (0..n).map(move |i| (from + i as f32 * every, nw)))
             })
             .filter(|b| b.0 < h)
             .collect();
@@ -175,7 +225,7 @@ impl Brain {
         let (top, top_face) = eco.valued(|e| lost * e.p_m - e.cost(d));
         if top <= 0.0 {
             let known: Vec<String> =
-                nukes.iter().map(|(nw, k)| format!("{}x{k}:aoe{:.0}:stock{:.0}", nw.name, nw.aoe, nw.reload)).collect();
+                nukes.iter().map(|(nw, k, _)| format!("{}x{k}:aoe{:.0}:stock{:.0}", nw.name, nw.aoe, nw.reload)).collect();
             cx.out.push(Pick {
                 def: opt,
                 pos: o.pos,
@@ -216,6 +266,11 @@ impl Brain {
         };
         let tt = self.travel_secs(g, b, o.pos, pos);
         let ready = tt + tb + w.reload;
+        // one that isn't needed yet waits: until it would be ready just in time if this try was lost and begun once more (v1a236:
+        // the only constructor ever sent to one died on it, 62:19)
+        if blasts.first().is_some_and(|x| x.0 > ready + tt + tb) {
+            return Then::NextOption;
+        }
         guards.extend(claimed.iter().map(|&(p, r)| (p, r, ready)));
         let without = nuke_loss(ours.clone(), &blasts, &guards);
         guards.push((pos, w.coverage, ready));
@@ -274,6 +329,29 @@ mod tests {
     #[test]
     fn no_nuke_known_loses_nothing() {
         assert_eq!(nuke_loss(base(), &[], &[]), 0.0);
+    }
+
+    /// v1a236: no silo was ever seen. A constructor of theirs that can build one, or a tank only its plant makes, tells of the
+    /// first blast there can be; the opposite: a tank a plain plant makes too tells of none
+    #[test]
+    fn a_nuke_they_could_have_is_told_by_who_builds_it() {
+        let d = |id: i32, f: &dyn Fn(&mut Def)| {
+            let mut x = Def { id, ..Default::default() };
+            f(&mut x);
+            x
+        };
+        let defs: Vec<Def> = vec![
+            d(1, &|x| (x.build_time, x.weapons) = (30_000.0, vec![Weapon { id: 9, reload: 180.0, ..nuke() }])),
+            d(2, &|x| (x.builder, x.mobile, x.build_speed, x.options) = (true, true, 100.0, vec![1])),
+            d(3, &|x| (x.builder, x.factory, x.options) = (true, true, vec![2, 5, 6])),
+            d(4, &|x| (x.builder, x.factory, x.options) = (true, true, vec![6])),
+            d(5, &|x| x.mobile = true),
+            d(6, &|x| x.mobile = true),
+        ];
+        let seen = |k: i32| first_nuke(&defs, &[(k, 1000)].into());
+        let at = 1000 + (480.0 * FPS) as i32;
+        assert_eq!([2, 3, 5].map(seen), [Some((9, at)); 3]);
+        assert_eq!([4, 6].map(seen), [None; 2]);
     }
 
     /// A blast goes where it kills the most: the whole base unguarded; what the guard leaves out once one stands

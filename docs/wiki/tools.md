@@ -969,3 +969,12 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 ## hunt_arrive.py
 
 `python -P -X utf8 tools/hunt_arrive.py <run> ...`: the share of a hunt's hunters that are there when its first meets the raider, own hunts beside those joined with allies. The odds count them all.
+
+## owner_warnings.py
+
+`python -P -X utf8 tools/owner_warnings.py <run> [--json]`: every gameplay remark of the owner (issue 156) checked over one game's record, dearest first by the metal it cost; what can't be counted in metal comes last. `--coverage [file]` counts the open points that are checked, that wait for a record (and which), that are not about play, and names those the table doesn't know, with exit code 1: give a new remark its place in `POINTS`, `MISSING` or `NOT_PLAY`.
+
+- Ours is set against the other side of the same game or the players who won games of the same format; a 4v4 is never set against a 1v1. One loss may stand in several warnings, so they are not to be added up.
+- A check whose record the game lacks is told as `NOT CHECKED`, never as fine.
+- Checked by hand on v1a235: metal killed by 10:00 (6,516 against 1,535) and thrown away (7,966) against the harness's own counters, extractors (62) and constructors (47) lost, units raised (61, 52 of them ours) and the first leak through the upper left corner (3:04) against the recorder's rows.
+- Known limits: a kill the recorder names nobody for is in no sum; the winners' positions come from their Commander's first place, as `d_start` holds 0,0 for every 4v4; `outnumbered_home` counts fighters too and so is large in every lost game.

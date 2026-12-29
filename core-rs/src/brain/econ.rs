@@ -171,6 +171,105 @@ fn extracts_more(new: f32, standing: impl Iterator<Item = f32>) -> f32 {
     (new - standing.fold(0.0, f32::max)).max(0.0)
 }
 
+/// A job a crew of builders can take: its gain, what it brings a second once done, the seconds it takes, whether our builders can
+/// do it or only the new constructors, whether it is a metal spot, and its price (metal-eq)
+#[derive(Clone, Copy, Debug)]
+struct CrewJob {
+    v: f32,
+    brings: f32,
+    secs: f32,
+    ours: bool,
+    spot: bool,
+    price: f32,
+}
+
+/// Which jobs a crew takes until the horizon `h`: (builder, job, its gain, when it is begun). Our builders are free at `frees` (the
+/// first `not_spot` of them take no spot), `new` constructors come one a lab's build time after another, each at its price; the jobs,
+/// best first, go to the next one free.
+/// A job is done no sooner than the purse (what is stored, what comes in a second) has paid for it and all before it; what is done
+/// pays in. Only the constructors were counted as paid: at 1:51 of v1a235 (Angel Crossing 4v4) T2, with some 8 metal a second,
+/// wished 62,269 of an ally's advanced constructors at 4,060 metal, for upgrades of 640 metal and 8,100 energy each. T3 put its
+/// Commander and both constructors on an Advanced Vehicle Plant from 2:10 to 5:10 with 3 extractors, had 2 at 5:00, and the side
+/// had upgraded 6 by 12:00. No side of 31 in our 4v4 replays began one with fewer than 4 of its own and 13 of the side's
+fn crew_takes(jobs: &[CrewJob], frees: &[f32], not_spot: usize, new: (usize, f32, f32), purse: (f32, f32), h: f32) -> Vec<(usize, usize, f32, f32)> {
+    let mut free = frees.to_vec();
+    let mut till = Till { at: 0.0, held: purse.0.max(0.0), inc: purse.1.max(0.0), coming: Vec::new() };
+    for i in 0..new.0 {
+        free.push((i as f32 * new.1).max(till.pay(new.2)));
+    }
+    let mut out = Vec::new();
+    for (j, x) in jobs.iter().enumerate() {
+        let from = if !x.ours { frees.len() } else if x.spot { not_spot } else { 0 };
+        let Some(i) = (from..free.len()).min_by(|&a, &b| free[a].total_cmp(&free[b])) else { continue };
+        let mut t = till.clone();
+        let at = free[i].max(t.pay(x.price) - x.secs);
+        let got = x.v * (-at / h.max(f32::EPSILON)).exp();
+        if got <= 0.0 || at >= h {
+            continue;
+        }
+        free[i] = at + x.secs.max(1.0 / FPS);
+        t.coming.push((free[i], x.brings.max(0.0)));
+        till = t;
+        out.push((i, j, got, at));
+    }
+    out
+}
+
+/// What pays a crew's jobs one after another: the time it stands at, what is held then, what comes in a second, and the incomes
+/// still to come (from when, how much)
+#[derive(Clone)]
+struct Till {
+    at: f32,
+    held: f32,
+    inc: f32,
+    coming: Vec<(f32, f32)>,
+}
+
+impl Till {
+    /// Pays `price`: the time it is paid by, for ever when nothing comes in for it
+    fn pay(&mut self, price: f32) -> f32 {
+        self.coming.sort_by(|a, b| b.0.total_cmp(&a.0));
+        loop {
+            let due = if self.held >= price { 0.0 } else if self.inc > 0.0 { (price - self.held) / self.inc } else { f32::INFINITY };
+            match self.coming.last().copied() {
+                Some((t, more)) if t < self.at + due => {
+                    self.held += self.inc * (t - self.at).max(0.0);
+                    self.at = self.at.max(t);
+                    self.inc += more;
+                    self.coming.pop();
+                }
+                _ => {
+                    self.at += due;
+                    self.held = if due.is_finite() { self.held + self.inc * due - price } else { 0.0 };
+                    return self.at;
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod crew_tests {
+    use super::{crew_takes, CrewJob};
+
+    /// v1a235 at 1:51: 100 stored, 8 metal-eq a second; four advanced constructors (700) with fifty upgrades (780, bringing 6 a second)
+    /// to do. Paid for, far fewer are done than their time allows. The opposite: a rich player's crew does what it has the time for,
+    /// and an extractor (60) is not held up by its price
+    #[test]
+    fn a_crew_does_no_more_than_is_paid_for() {
+        let job = |v: f32, brings: f32, secs: f32, price: f32| CrewJob { v, brings, secs, ours: false, spot: true, price };
+        let ups = vec![job(4000.0, 6.0, 90.0, 780.0); 50];
+        let poor = crew_takes(&ups, &[], 0, (4, 40.0, 700.0), (100.0, 8.0), 870.0);
+        let rich = crew_takes(&ups, &[], 0, (4, 40.0, 700.0), (20000.0, 200.0), 870.0);
+        let worth = |x: &[(usize, usize, f32, f32)]| x.iter().map(|t| t.2).sum::<f32>();
+        assert!(worth(&poor) * 2.0 < worth(&rich), "{} {}", worth(&poor), worth(&rich));
+        assert!(rich.len() >= 35, "{}", rich.len());
+        let mex = vec![job(1000.0, 2.0, 60.0, 60.0); 3];
+        let one = crew_takes(&mex, &[], 0, (1, 20.0, 150.0), (200.0, 8.0), 870.0);
+        assert_eq!(one.iter().map(|t| t.3 as i32).collect::<Vec<_>>(), [0, 60, 120]);
+    }
+}
+
 /// Whether a walk kills who walks it: the fire on it (`walk_fire`), each gun counted while the walk is in its reach, against its
 /// health. The one answer for builders and Commanders. The walk's seconds against its seconds left where it stands (`t_die`)
 /// counted every gun to the walk's end: Commander #8883, 3.4 s from the edge of two Guards' reach, stood till dead at 4:51 beside a
@@ -16053,7 +16152,7 @@ impl Brain {
         si: usize,
         raid: (f32, f32, f32),
         behind: bool,
-    ) -> Option<(f32, f32, f32, bool)> {
+    ) -> Option<(f32, f32, f32, bool, f32)> {
         let cv = self.def(a.cv)?;
         let ev = self.defs.e_per_m;
         let (whole, raider, ready) = raid;
@@ -16068,7 +16167,7 @@ impl Brain {
             (p.d2(&self.enemy_home), lists.fighters.iter().map(|f| f.0.d2(&p)).fold(f32::INFINITY, f32::min))
         };
         // (the spot's best job of any kind; the spot's work counted once, whatever kinds it weighs: `cv.spot`)
-        let mut best: Option<(f32, f32, f32, bool)> = None;
+        let mut best: Option<(f32, f32, f32, bool, f32)> = None;
         let mut t_spot = None;
         for &SpotKind { opt, paces, over, shared, ref open } in &a.kinds {
             let Some(d) = self.def(opt) else { continue };
@@ -16081,7 +16180,7 @@ impl Brain {
             if let Some(k) = kept {
                 if let Some((v, rate, dur)) = k {
                     if best.is_none_or(|b| v > b.0) {
-                        best = Some((v, rate, dur, shared));
+                        best = Some((v, rate, dur, shared, d.value(ev)));
                     }
                 }
                 // (only a walk with spots left to weigh asks what lies behind this one)
@@ -16267,7 +16366,7 @@ impl Brain {
             let job = (v, rate, parts[0] - a.build + tb);
             self.keep(&self.cv_spot_cache, kept_key(opt, si), Some(job));
             if best.is_none_or(|b| job.0 > b.0) {
-                best = Some((job.0, job.1, job.2, shared));
+                best = Some((job.0, job.1, job.2, shared, d.value(ev)));
             }
         }
         drop(t_spot);
@@ -16552,7 +16651,8 @@ impl Brain {
         // job alone, the second Construction Bot read `best=1266` (one extractor, 8x its cost) against a Peewee's 31x,
         // and the lab made one constructor in six minutes while 15 spots stood open (dying1 1:06; the winners on this map
         // made their second at 2:12-2:48 and 4-7 by 5:00, 18a204/ea2503/57d1df, extractors 14-18 by 6:00)
-        let mut jobs: Vec<(f32, f32, f32, bool)> = Vec::new();
+        // each job: its gain, what it brings a second once done, its seconds, whether our builders can do it too, its price
+        let mut jobs: Vec<(f32, f32, f32, bool, f32)> = Vec::new();
         // when each builder of ours is free for the next of them: now for one standing spare or helping, at its job's
         // end for one building, at the lab's build time for one being made (the shared jobs go to the first free)
         // (those whose own job list holds no extractor first: the open spots are not theirs, `no_spot`)
@@ -16629,7 +16729,7 @@ impl Brain {
                 - cv.value(ev) * (1.0 - lives(tt + tb));
             // (each second it waits is a second of its energy lost; it holds the builder for its walk and its build)
             let rate = (v + d.value(ev)).max(0.0) / left.max(f32::EPSILON);
-            jobs.push((v, rate, tt - build + tb, shared(opt)));
+            jobs.push((v, rate, tt - build + tb, shared(opt), d.value(ev)));
         }
         // its reclaim, a fill of its horizon at a time (`reclaim_fills`), lost with it if it dies first; any of our builders
         // that reclaims takes it too. Waiting loses none of a rock (it stays), a wreck a foe takes is out of the fills already
@@ -16640,7 +16740,7 @@ impl Brain {
         };
         let reclaim: f32 = fills.iter().map(|x| x.0).sum();
         for &(v, used) in &fills {
-            jobs.push((lives(build + used) * v, 0.0, used, true));
+            jobs.push((lives(build + used) * v, 0.0, used, true, 0.0));
         }
         // the best spot worked out in this call, for the note: (value, spot, its hold, [travel, kept, left, metal, worth, lost])
         let mut walk = SpotWalk::default();
@@ -16739,9 +16839,12 @@ impl Brain {
         // our builders take the jobs best first, each the next free builder's, begun later by its wait; the constructor
         // is worth what the jobs come to with it against without it (the jobs only it can build are its own). The
         // horizon bounds the wait: a job begun past it is worth nothing
-        let mut jobs: Vec<(f32, f32, f32, bool, bool)> =
-            jobs.into_iter().enumerate().map(|(i, j)| (j.0, j.1, j.2, j.3, i >= spots_from)).collect();
-        jobs.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut jobs: Vec<CrewJob> = jobs
+            .into_iter()
+            .enumerate()
+            .map(|(i, j)| CrewJob { v: j.0, brings: j.1, secs: j.2, ours: j.3, spot: i >= spots_from, price: j.4 })
+            .collect();
+        jobs.sort_by(|a, b| b.v.total_cmp(&a.v));
         // `k` new constructors from this lab, one a lab build time after another (as the lab makes them): the jobs only
         // they can build go to the first of them free. Counted as one constructor, the advanced lab's Advanced
         // Construction Bot did its upgrades one after another, each later one worth less by its wait, and the lab read
@@ -16755,33 +16858,10 @@ impl Brain {
         // read as two upgrades with 47 open: 0.4-1.0 against Bulldogs and Marauders at 2-4, 2 Moho Mines at 20:00 against
         // BARb's 11 (sim mn_1 f=30559 `new=1319>1319@0s/1057>520@90s`, lo_1; 31 of 39 same-map-kind 1v1 winners in
         // runs/replays.db made the advanced constructor first)
-        let later = |v: f32, wait: f32| v * (-wait / h.max(f32::EPSILON)).exp();
-        let sched = |k: usize| -> f32 {
-            let mut free = frees.clone();
-            let ns = free.len();
-            free.extend((0..k).map(|i| i as f32 * build));
-            let mut sum = 0.0;
-            for &(v, _, dur, sh, spot) in &jobs {
-                let from = if !sh { ns } else if spot { not_spot } else { 0 };
-                let Some((i, _)) = free
-                    .iter()
-                    .enumerate()
-                    .skip(from)
-                    .min_by(|a, b| a.1.total_cmp(b.1))
-                else {
-                    continue;
-                };
-                let got = later(v, free[i]);
-                if got <= 0.0 || free[i] >= h {
-                    continue;
-                }
-                sum += got;
-                free[i] += dur.max(1.0 / FPS);
-            }
-            sum
-        };
-        // each further constructor's gain, as long as one adds any and comes out within the horizon: bounded by the
-        // jobs there are, not by a count
+        // - and no job is done before what comes in has paid for it and those before it (`crew_takes`)
+        let purse = (eco.m_cur + eco.e_cur / ev, eco.m_inc + eco.e_inc / ev);
+        let crew = |k: usize| crew_takes(&jobs, &frees, not_spot, (k, build, cv.value(ev)), purse, h);
+        let sched = |k: usize| -> f32 { crew(k).iter().map(|t| t.2).sum() };
         let mut stream: Vec<f32> = Vec::new();
         let mut last = sched(0);
         while (stream.len() as f32) * build < h {
@@ -16797,25 +16877,10 @@ impl Brain {
         // start, the start - to see why its gain stands below its own best job: sim mn_1 `best=505` while the best Moho
         // Mine upgrade read 637-1,865)
         let new_jobs = {
-            let mut free = frees.clone();
-            let ns = free.len();
-            free.push(0.0);
-            let mut out = Vec::new();
-            for &(v, _, dur, sh, spot) in &jobs {
-                let from = if !sh { ns } else if spot { not_spot } else { 0 };
-                let Some((i, _)) = free.iter().enumerate().skip(from).min_by(|a, b| a.1.total_cmp(b.1)) else {
-                    continue;
-                };
-                let got = later(v, free[i]);
-                if got <= 0.0 || free[i] >= h {
-                    continue;
-                }
-                if i == ns && out.len() < 6 {
-                    out.push(format!("{v:.0}>{got:.0}@{:.0}{}", free[i], if sh { "s" } else { "" }));
-                }
-                free[i] += dur.max(1.0 / FPS);
-            }
-            format!("h={h:.0} new={}", out.join("/"))
+            let mine = crew(1).into_iter().filter(|t| t.0 == frees.len()).take(6);
+            let out: Vec<String> =
+                mine.map(|(_, j, got, at)| format!("{:.0}>{got:.0}@{at:.0}{}", jobs[j].v, if jobs[j].ours { "s" } else { "" })).collect();
+            format!("h={h:.0} purse={:.0}+{:.1} new={}", purse.0, purse.1, out.join("/"))
         };
         let top = jobs.len();
         // no job left for it (the builders out before it take them all, or it builds nothing: a Rector) is a job worth
