@@ -640,6 +640,8 @@ builders lost and to what, and the spots ordered most often. Run by hand; it jud
 - `tools/hands_focus.py <minutes> <run,run>`: whose guns reach a fighter when it first falls under 75% health, by the odds round it
 - `tools/hands_guns.py <minutes> <run,run>`: damage each kind deals a second with a target in reach, in our hands and in theirs, from the tapes' hits
 - `tools/hands_rounds.py <minutes> <run,run>`: a fighter's rounds in contact: how many, how each ends, health going in, own company round it
+- `tools/calls_close.py sim/a,sim/b <minutes>`: a base's calls for fighters told against what came, in memory games: theirs and ours counted, who was there at contact
+- `tools/order_losses.py sim/a,sim/b <minutes>`: under which order our fighters died and what they killed, in memory games
 - `tools/hands_track.py`: the record the `hands*.py` tools read: the track with every building added
 
 `python -P -X utf8 tools/move_deaths.py <run> <prefix> <minutes>`, with the replays' orders of the four players in `%TEMP%/<prefix>_<team>.txt` (`decide <run> --team N --orders <file>`, with the code the game was played on). Of each: whether a foe was near as it was ordered, whether it went toward or away from it, the seconds to its death, and the log lines of ours that name it at that frame. It has no test of its own yet.

@@ -7,6 +7,24 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: who our fighters die for, counted in practice games
+
+Memory games now write `live_track.txt` as real ones do (`Play::track`), so the `hands*.py` tools read them, and `raid_walk` names
+its caller. NOT installed: nothing here changes how it plays.
+- **Memory shows the real games' gap** (4 games to 15:00, Angel Crossing and Salt Reef, seeds 1-2; one of the four crashed at 8:23,
+  cause unknown, and did not when played again): health taken in contact 3.19% a second ours, 1.94% theirs; rounds ending dead 34% and 16%;
+  healed 15% and 34%.
+- **26% of our fighters' losses (18,882 of 71,839 metal, 0.46 destroyed a metal) fall under one order: lent to a base that calls or to an
+  ally's goal** (`lent_step`, `tools/order_losses.py`). 71% of that metal died outnumbered within 700.
+- **Why** (`tools/calls_close.py`, 125 calls): in the 54 where ours were the weaker at contact, theirs were told at 6.3, 13.1 stood within
+  900 and 16.2 were met; those whose guns had the one spot in reach were counted, not the body. Of 6.2 called 1.6 were there at contact.
+- **Tried, not judged yet, not on main** (`runs/kept/ahead_group_2026-12-29.patch`):
+  1. A raiding party weighs what stands on the way it has left, not only what has it in reach. Parties lost 3,032 for 7,213 and took 3,394
+     for 6,911; the whole side lost 62,261 for 58,839 and destroyed 35,372 for 43,002 (three pairs to 15:00). Long games running.
+  2. A base's call counts the whole body. Four games on the same seeds: destroyed 52,871 for 48,699, lost 86,314 for 90,756, our army at
+     15:00 57,947 for 64,772. A small step, within what seeds do.
+- v1a241's report: [docs/spectator/v1a241.md](docs/spectator/v1a241.md).
+
 ## 2026-12-29: v1a241 lost at 74:06 (Salt Reef, we Cortex, they Armada); what company does to a round of fighting
 
 - **v1a241 (111085f): LOST.** Income 337 v 134 metal a second at 22:00, army 65,612 v 37,040 at 33:00, 80,177 v 99,813 at 42:00;

@@ -325,6 +325,8 @@ fn main() {
         std::io::BufWriter::new(std::fs::File::create(format!("{g00}/LuaUI/Config/live_units_hist.txt")).expect("units"));
     let mut dhist =
         std::io::BufWriter::new(std::fs::File::create(format!("{g00}/LuaUI/Config/live_dmg_hist.txt")).expect("dmg"));
+    let mut track = std::io::BufWriter::new(std::fs::File::create(format!("{g00}/LuaUI/Config/live_track.txt")).expect("track"));
+    let mut track_read = 0usize;
     let mut started = false;
     let mut last_units = String::new();
     let _ = writeln!(summary, "tape: {tape_path}");
@@ -602,6 +604,11 @@ fn main() {
                 .map(|(u, d)| format!("{}:{}:{:.0}:{:.0}:{:.0}", u.id, d.name, u.pos[0], u.pos[2], d.weapons.iter().map(|w| w.range).fold(0.0, f32::max)))
                 .collect();
             let _ = writeln!(logs[0], "[t=00:00:00.000000][f={f:07}] [TRUTHPOS] f={f} {}", at.join(" "));
+        }
+        if f % 60 == 0 {
+            let p = w.borrow();
+            let _ = track.write_all(p.track(f, track_read).as_bytes());
+            track_read = p.truth.len();
         }
         if f % 150 == 0 {
             let mut block = format!("{f}

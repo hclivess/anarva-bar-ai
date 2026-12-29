@@ -6927,6 +6927,31 @@ impl Play {
         self.units.values().map(|u| format!("{} {:.1} {:.1} {:.3} {:.3} {:.0} {:.3}", u.id, u.pos[0], u.pos[2], u.vel[0], u.vel[2], u.hp, u.progress)).collect()
     }
 
+    /// The game's movement and deaths since truth line `from`, as the harness widget writes `live_track.txt` every 2 s: `F frame`,
+    /// `U id team kind x z health% order target`, `D frame id team kind x z built% killer its-team its-kind`. The `hands*.py` tools
+    /// read a memory game by it as they read a real one. A death's build progress is not in the truth: written as whole
+    pub fn track(&self, frame: i32, from: usize) -> String {
+        let mut o = format!("F\t{frame}\n");
+        for l in &self.truth[from..] {
+            let c: Vec<&str> = l.split(' ').collect();
+            if let ["dead", f, t, e, name, x, z, bt, by, kind] = c[..] {
+                o += &format!("D\t{f}\t{e}\t{t}\t{name}\t{x}\t{z}\t100\t{}\t{bt}\t{kind}\n", if by == "-1" { "-" } else { by });
+            }
+        }
+        for u in self.units.values().filter(|u| u.built) {
+            let Some(d) = self.def_loaded(u.def).filter(|d| d.mobile) else { continue };
+            let (cmd, at) = u.queue.front().map_or((0, Vec::new()), |q| q.id_params());
+            let to = match at[..] {
+                [x, _, z, ..] => format!("{x:.0},{z:.0}"),
+                [id] => format!("#{id:.0}"),
+                _ => "-".into(),
+            };
+            let hp = (100.0 * u.hp / d.health.max(1.0)).floor();
+            o += &format!("U\t{}\t{}\t{}\t{:.0}\t{:.0}\t{hp:.0}\t{cmd}\t{to}\n", u.id, u.team, d.name, u.pos[0], u.pos[2]);
+        }
+        o
+    }
+
     /// the units and their orders, one line each (the world's state for a trace)
     pub fn describe(&self) -> String {
         let mut o = String::new();
