@@ -22,6 +22,11 @@ Owner: "you lost your lead again, sad". v1a241 led 66,900 metal of army to 37,77
   NEXT: the same for it, over all four of us.
 
 **Rovers as fighters late:** v1a241 made 663 (569 of them 30:00-60:00), all died, half in 58 s, 17,238 metal for 12 kills worth 4,373; v1a238 368, v1a234 276. Not fixed.
+CORRECTED the same evening: called waste to the owner by their kills, which is the wrong yardstick. Their price (593 lab lines from 30:00) is highest in the fight's
+part, 1.06 a metal-equivalent of cost against the Incisor's .58, with less health and fire for it (90 hp and 1 dps for 31, against 820 and 6 for 139). What is left is the
+shots they take in place of others (inferred from the parts, not traced in the code). Where they died, from 30:00 (v1a241) or 10:00 (238, 234): five or more
+other fighters of ours within 500 for 56%, 37%, 38% (other fighters 71, 62, 50%), none for 13, 21, 18%; most named killers Thors, Fatboys, Tremors, Razorbacks.
+So part of them did stand where they soak. NOT MEASURED: what the shots spent on them were worth. No change to the price before that.
 
 ## 2026-12-29, night: no front line, and a party counts what is still ahead of it
 
