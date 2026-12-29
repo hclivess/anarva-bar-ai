@@ -7,6 +7,17 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29, night: no duty of ours holds ground, so there is no front line
+
+Owner: "you have no idea about a line of defense (front line) which you were supposed to master 2 weeks ago". What our fighters are on, 5:00-15:00, a player's mean at each
+look for an attack that sent none (`[ANV-RAIDP] away=mend/hunt/goal/lent/escort/rest`; these looks only, so attacks under way are counted low):
+- v1a240 (Angel Crossing): 5.8 free, 10.5 away: 4.4 lent to a base call, 3.3 on hunts, 1.0 mending, .9 on an attack, .8 escorting. v1a239: 4.7 free, 3.5 hunting.
+  v1a241 (Salt Reef): 12.2 free, 9.8 hunting, 6.7 lent, .4 on an attack.
+- Where they stood (share of the way to the enemy's start, by the order they were on): v1a240 59% of the time on a move order at .06, 25% attacking at .12, 12% guarding at .22;
+  v1a241 .38, .32, .44.
+- So nearly all are at home waiting or answering a raid already in. None of these six duties is to stand at our outer extractors; posts have their own book and aren't in this count.
+  NEXT: one duty for the ground ahead, in place of the posts, over all four of us.
+
 ## 2026-12-29, night: the record is linked by a tool, not by hand
 
 Owner: "are you connecting the docs casually or did you already build a logic system?" / "please build a more comprehensive logic system while i play" / "dont do
