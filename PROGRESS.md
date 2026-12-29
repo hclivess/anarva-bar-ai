@@ -7,6 +7,32 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a219 lost at 70:21 after twice their army; an attack gives up only those a base needs; cannons shoot reactors first
+
+- **v1a219** (4v4, Salt Reef, Armada against BARb's Legion, 13d6a5b): LOST at 70:21. Income 397 against 281 and army 56,241 against 25,553 metal at 25:00, 74,766
+  against 32,690 at 30:00; then 102,204 against 127,015 at 40:00. First Commander dead at 47:17. Game minutes 50 and 52 took 71 and 64 s: slower than real
+  time. Owner: "you almost had it!", "it is extremely hard for you to push and extremely easy for the barb to do it".
+- **Shown:** the share of the ground army deep in the other's half (1,000 past the middle): ours 0.0% in every ten minutes from 20:00 on, theirs 1.0% or less from 30:00 to 50:00,
+  16.2% from 60:00, largest group 56,751 metal on average.
+- **Cause 1, fixed: attacks were called home whole, for little.** 91 calls took 83% of the metal we sent out, after 33 s on average (35 fighters for 2 foes at 30:21). In 82
+  of the 91 the side had over twice the foes' metal within the time (true positions, straight ways at 0.7 of the speed), and in the two minutes after a call a median of
+  0 metal of buildings fell there. A party called home was only let go, never ordered to the base: 28 of the 91 went on the next attack within 10 s. 13d6a5b,
+  which counts only those bound there, may have made it more.
+  Now our own free fighters that can be there in time count as at hand (`comes_by`), and only the fewest of the party that win there are called, the
+  nearest first (`nearest_that_win`); the others go on where they still beat what is known at the spot.
+  Replayed to 31:00: v1a219 calls 396 of the 1,347 fighters in the parties asked (as played 990 of 990), v1a218 141 of 274 (136 of 136); calls 99 and 65 against 46 and 21 as
+  played (a replay repeats calls its units don't follow).
+- **Cause 2, open: attacks are not sent.** From 22:00 to 34:00 the search for a goal ended with none 784 times. What a party is told to take is cut to 0.4-1.5% from 21:00 on, by what the
+  parties before it took (`party_does`), and the fronts it would leave are charged up to more than all it gains.
+- **Disproved: that the parties called home spoil that record.** Left out of it, what the other parties took is told worse in all 8 games (v1a211, 213-219: missed by
+  119,177 against 73,100). They did take little: 54,994 converted worth of what they were sent for, about 9%.
+- **Cannons** (owner: "i hope you want to target their eco with them"; of advanced fusion reactors and advanced geothermals: "they EXPLODE BIG and hinder the energy income completely! they are the game changers!!!"):
+  a building of theirs is worth its price and the metal **and energy** it would still make (`taken`; a reactor counted its price alone), and the
+  target is chosen with all its explosion takes along, in a chain (`goes_up`). Not modelled: a converter's metal, the blast's exact falloff, and the
+  attacks' own goals (`building_worth`), which still count a reactor at its price. No cannon has fired in a real 4v4 yet.
+- Tests: `an_army_bound_elsewhere_is_not_coming` (fails without the free fighters), `a_base_calls_the_fewest_that_win`, `a_reactor_counts_what_it_would_make`,
+  `a_reactor_takes_its_neighbours_along` (the last three test new functions: there was no old code to fail them on). 635 pass. Not run: memory games, `gate.py`, `perf_check`. Not installed yet.
+
 ## 2026-12-29: "those bound there" are those ordered there (for v1a219); the raid forecast is not what overrates fighters
 
 - **Shown (v1a218, spectator):** a party was kept from a base under attack because "those bound there win" 32 times, and 31 times we lost more there than we

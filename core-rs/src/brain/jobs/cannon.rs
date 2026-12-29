@@ -7,7 +7,7 @@
 //! from 40:00 to 55:00 with the Basilica told as below nothing.
 
 use crate::brain::Brain;
-use crate::brain::econ::{Eco, Pick};
+use crate::brain::econ::{Eco, Pick, energy_rate};
 use crate::brain::eyes::{is_cannon, pulsed};
 use crate::brain::jobs::{JobCtx, Then};
 use crate::defs::Def;
@@ -34,10 +34,45 @@ pub(crate) fn razes(targets: &[(f32, f32)], have: f32, more: f32) -> (f32, f32) 
     take(&mut t, more)
 }
 
+/// What razing a building of theirs takes from them: its price (`value`) and what it would still have made in `h` seconds, metal
+/// and energy a second, the energy at `e_per_m` to one metal. Owner, 2026-12-29: "i hope you want to target their eco with
+/// them"; until then an extractor counted its metal and a reactor nothing beyond its price
+fn taken(value: f32, metal: f32, energy: f32, e_per_m: f32, h: f32) -> f32 {
+    value + (metal + energy.max(0.0) / e_per_m.max(f32::EPSILON)) * h
+}
+
+/// A building of theirs as an explosion finds it: place, worth, health, and its own explosion's radius and damage
+pub(crate) type Standing = (Vec3, f32, f32, f32, f32);
+
+/// What falls with building `first` of `all`: itself, each one its explosion leaves no health, and what theirs take in turn.
+/// Owner, 2026-12-29, of advanced fusion reactors and advanced geothermals: "they EXPLODE BIG and hinder the energy income
+/// completely! they are the game changers!!!". Damage falls off evenly to the edge of the blast (the least the engine's own
+/// falloff gives); one only damaged counts nothing, as it can be repaired
+pub(crate) fn goes_up(all: &[Standing], first: usize) -> f32 {
+    let mut left: Vec<f32> = all.iter().map(|b| b.2).collect();
+    let mut down = vec![first];
+    left[first] = 0.0;
+    let mut k = 0;
+    while k < down.len() {
+        let (at, _, _, aoe, damage) = all[down[k]];
+        for i in 0..all.len() {
+            let d = all[i].0.d2(&at);
+            if left[i] > 0.0 && d < aoe {
+                left[i] -= damage * (aoe - d) / aoe;
+                if left[i] <= 0.0 {
+                    down.push(i);
+                }
+            }
+        }
+        k += 1;
+    }
+    down.iter().map(|&i| all[i].1).sum()
+}
+
 impl Brain {
     /// Their buildings we know of within `d`'s reach of `at`, not taken as razed by shots of ours (`pulsed`): each one's
-    /// id, place, worth over `h` (`building_worth`) and the seconds one `d` takes to raze it
-    pub(crate) fn cannon_targets(&self, d: &Def, at: Vec3, h: f32) -> Vec<(i32, Vec3, f32, f32)> {
+    /// id, place, worth over `h` (`taken`; a converter counts its price alone) and the seconds one `d` takes to raze it
+    pub(crate) fn cannon_targets(&self, g: &Game, d: &Def, at: Vec3, h: f32) -> Vec<(i32, Vec3, f32, f32)> {
         self.world
             .enemies
             .values()
@@ -45,7 +80,8 @@ impl Brain {
             .filter_map(|e| self.def(e.def).filter(|t| !t.mobile).map(|t| (e, t)))
             .map(|(e, t)| {
                 let secs = t.health / self.dps_vs(d, &[(t.id, 1.0)]).max(f32::EPSILON);
-                (e.id, e.pos, t.value(self.defs.e_per_m) + self.mex_yield(t, &e.pos) * h, secs)
+                let ev = self.defs.e_per_m;
+                (e.id, e.pos, taken(t.value(ev), self.mex_yield(t, &e.pos), energy_rate(t, g), ev, h), secs)
             })
             .collect()
     }
@@ -69,7 +105,7 @@ impl Brain {
         let have = self.world.own.values().filter(|q| q.def == opt).count()
             + self.claims.iter().filter(|c| c.0 == opt && c.2 != bid).count();
         let of = |at: Vec3, left: f32| {
-            let t: Vec<(f32, f32)> = self.cannon_targets(d, at, left).iter().map(|x| (x.2, x.3)).collect();
+            let t: Vec<(f32, f32)> = self.cannon_targets(g, d, at, left).iter().map(|x| (x.2, x.3)).collect();
             let (worth, secs) = razes(&t, have as f32 * left, left);
             (worth, secs, t.len())
         };
@@ -104,7 +140,32 @@ impl Brain {
 
 #[cfg(test)]
 mod tests {
-    use super::razes;
+    use super::{Standing, goes_up, razes, taken};
+    use crate::game::Vec3;
+
+    /// A reactor takes the converter beside it and, by that one's own explosion, the lab beyond: the three fall for one. One that
+    /// only damages its neighbour, or stands alone, is worth itself, and so is what doesn't explode
+    #[test]
+    fn a_reactor_takes_its_neighbours_along() {
+        let at = |x: f32| Vec3::new(x, 0.0, 0.0);
+        let base: [Standing; 4] =
+            [(at(0.0), 9000.0, 7900.0, 500.0, 9500.0), (at(100.0), 400.0, 500.0, 200.0, 4000.0), (at(250.0), 2900.0, 900.0, 0.0, 0.0), (at(900.0), 50.0, 200.0, 0.0, 0.0)];
+        assert_eq!(goes_up(&base[..], 0), 12300.0);
+        assert_eq!(goes_up(&base[..], 1), 3300.0);
+        assert_eq!(goes_up(&base[..], 3), 50.0);
+        let hard: [Standing; 2] = [base[0], (at(100.0), 400.0, 60000.0, 0.0, 0.0)];
+        assert_eq!(goes_up(&hard[..], 0), 9000.0);
+    }
+
+    /// Of a reactor and a lab of one price the reactor is shot first, by what it would still make; with no time left both are
+    /// worth their price, and what only draws energy takes nothing off it
+    #[test]
+    fn a_reactor_counts_what_it_would_make() {
+        assert_eq!(taken(4000.0, 0.0, 700.0, 70.0, 600.0), 10000.0);
+        assert_eq!(taken(4000.0, 0.0, 700.0, 70.0, 0.0), 4000.0);
+        assert_eq!(taken(4000.0, 0.0, -50.0, 70.0, 600.0), 4000.0);
+        assert_eq!(taken(50.0, 2.0, 0.0, 70.0, 600.0), 1250.0);
+    }
 
     /// 600 s of one gun at a base: a lab of 2,900 razed in 60 s goes first, then an extractor, and the wall of little worth last.
     /// The opposites: a target it can't raze in the time counts nothing, guns we have take theirs first, and nothing in

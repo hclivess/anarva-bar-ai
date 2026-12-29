@@ -3,7 +3,7 @@
 //! it is taken out or added by its line here.
 
 pub(crate) mod antinuke;
-mod cannon;
+pub(crate) mod cannon;
 mod converter;
 mod energy;
 mod jammer;

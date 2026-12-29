@@ -16,6 +16,7 @@
 //!   `<unit>_juno_pulse`). A shot is worth the units of theirs it kills less ours in the blast: their metal, and for a
 //!   radar the sight of our army it gave them until they build it again.
 
+use crate::brain::jobs::cannon::{Standing, goes_up};
 use crate::brain::{Brain, FPS};
 use crate::defs::{Def, Weapon};
 use crate::game::{Game, Vec3, CMD_STOCKPILE};
@@ -647,9 +648,17 @@ impl Brain {
                 _ => {}
             }
             let Some(d) = self.def(def) else { continue };
-            let next = self
-                .cannon_targets(d, pos, h)
-                .into_iter()
+            let targets = self.cannon_targets(g, d, pos, h);
+            // with what goes up beside each when it falls: a reactor in the middle of a base before one alone
+            let near: Vec<Standing> = targets
+                .iter()
+                .map(|t| {
+                    let k = self.world.enemies.get(&t.0).and_then(|e| self.def(e.def));
+                    k.map_or((t.1, t.2, f32::INFINITY, 0.0, 0.0), |k| (t.1, t.2, k.health, k.death_aoe, k.death_damage))
+                })
+                .collect();
+            let next = (0..targets.len())
+                .map(|i| (targets[i].0, targets[i].1, goes_up(&near, i), targets[i].3))
                 .filter(|t| !self.army.cannons.iter().any(|c| *c.0 != u && c.1.0 == t.0))
                 .max_by(|a, b| (a.2 / a.3.max(f32::EPSILON)).total_cmp(&(b.2 / b.3.max(f32::EPSILON))));
             let Some((id, at, worth, secs)) = next.filter(|t| t.3.is_finite()) else {
