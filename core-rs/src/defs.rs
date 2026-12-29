@@ -213,6 +213,13 @@ impl Def {
     pub fn is_mex(&self) -> bool {
         self.extracts > 0.0
     }
+    /// Whether it does the same wherever it stands: it makes, turns or stores energy or metal and nothing else, off a spot or
+    /// a vent. What shoots, sees, hides, builds or walls is worth its place
+    pub fn does_same_anywhere(&self) -> bool {
+        let energy = self.make_e - self.upkeep_e > 0.0 || self.wind_gen > 0.0 || self.tidal_gen > 0.0;
+        let gives = energy || self.param("energyconv_capacity").is_some() || self.storage_m > 0.0 || self.storage_e > 0.0;
+        gives && !self.is_mex() && !self.need_geo && !self.factory && !self.builder && !self.is_armed()
+    }
     pub fn param(&self, k: &str) -> Option<&str> {
         self.params.get(k).map(|s| s.as_str())
     }
@@ -1615,6 +1622,25 @@ mod tests {
         assert!(defs.dps_ours_at(&com, &thud, 1.0, 358.0).abs() < 1e-6);
         thud.speed = 30.0;
         assert!((defs.dps_ours(&com, &thud) - 100.0).abs() < 1e-3);
+    }
+}
+
+#[cfg(test)]
+mod place_tests {
+    use super::Def;
+
+    /// A Solar and a store go up beside the builder; a tower, a radar, a jammer and a wall do not, nor does an extractor
+    /// that stores metal too
+    #[test]
+    fn only_what_makes_or_stores_goes_anywhere() {
+        let kind = |f: fn(&mut Def)| {
+            let mut d = Def::default();
+            f(&mut d);
+            d.does_same_anywhere()
+        };
+        assert!(kind(|d| d.upkeep_e = -20.0) && kind(|d| d.storage_m = 3000.0) && kind(|d| d.wind_gen = 25.0));
+        assert!(!kind(|d| d.range_ground = 430.0) && !kind(|d| d.radar = 2100.0) && !kind(|d| d.jammer = 500.0) && !kind(|_| ()));
+        assert!(!kind(|d| (d.extracts, d.storage_m) = (0.001, 50.0)));
     }
 }
 

@@ -1,0 +1,131 @@
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index dec533a..ef3726e 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -2321,6 +2321,18 @@ fn mex_stands((stand, fell): (&[f32], &[f32]), (all_stand, all_fell): (&[f32], &
+     stood_per_loss(stand.iter().copied(), fell.iter().copied())
+ }
+ 
++/// The seconds an extractor `out` of the way to their base stands: what those of ours at least as far out stood (`seen`: how far
++/// out, the seconds, whether it fell) per one of them lost, with one more that stood as long as ours do everywhere (`all`).
++/// One life for all of them took the safe ones at home for those at the front: over 297 extractors in v1a231, 232, 234, 235 and 237
++/// those past 30% of the way were priced to stand 333 s and stood 113, those before it 429 and 342 (`tools/kept_close.py`). v1a237's T2,
++/// in the middle of Angel Crossing, made six constructors and one Tick to 4:40 for spots their fighters stood on, and had two
++/// extractors until past 10:00
++fn life_out(all: f32, seen: &[(f32, f32, bool)], out: f32) -> f32 {
++    let far = seen.iter().filter(|x| x.0 >= out);
++    let (stood, fell) = far.fold((all, 1usize), |(s, n), x| (s + x.1, n + x.2 as usize));
++    stood / fell as f32
++}
++
+ /// The seconds of `rest` (what is left once a raider could be at a spot) an extractor brings metal where we don't hold it:
+ /// it stands until they do come, `life` seconds in the mean (`Brain::mex_life`), or we win it back for `again` seconds,
+ /// whichever is more. `there`: a tower or a defender of theirs has the spot already, so nothing stands there.
+@@ -2360,6 +2372,17 @@ mod stood_tests {
+     }
+ 
+     // v1a180 f=1441: no extractor yet, a plant and two Solars standing, nothing lost: the first is worth its metal
++    /// Two at home that stand 600 s and three at the front gone in 20: a spot at the front stands about as those did, one at home
++    /// as all do; and with none lost that far out nothing is feared there
++    #[test]
++    fn a_far_extractor_stands_as_the_far_ones_did() {
++        let seen = [(0.1, 600.0, false), (0.12, 600.0, false), (0.4, 20.0, true), (0.42, 20.0, true), (0.45, 20.0, true)];
++        let all = 1260.0 / 3.0;
++        assert!(super::life_out(all, &seen, 0.4) < all / 3.0);
++        assert!((super::life_out(all, &seen, 0.05) - all).abs() < 1.0);
++        assert!(super::life_out(all, &seen[..2], 0.4) >= all);
++    }
++
+     #[test]
+     fn the_first_extractor_is_not_worth_nothing_for_want_of_one() {
+         let life = mex_stands((&[], &[]), (&[24.0, 13.0, 2.0], &[]));
+@@ -10785,27 +10808,40 @@ impl Brain {
+     /// (`mex_stands`). Read once a frame.
+     /// Over v1a96-v1a107 (12 real 4v4s) one was lost per 1,889 s stood to 5:00, 947 to 10:00, 626 to 15:00, 411 to 20:00;
+     /// this measure told 292, 96, 57 and 59 losses against 14, 89, 95 and 136: too fearful early, near after
+-    pub(crate) fn mex_life(&self, g: &Game) -> f32 {
+-        if let Some((_, l)) = self.mex_life_at.get().filter(|x| x.0 == g.frame) {
+-            return l;
++    /// - at `at`, by those at least as far out on the way to their base (`life_out`)
++    pub(crate) fn mex_life(&self, g: &Game, at: Vec3) -> f32 {
++        let out = |p: Vec3| {
++            let d = p.d2(&self.home);
++            d / (d + p.d2(&self.enemy_home)).max(f32::EPSILON)
++        };
++        if let Some((_, all, seen)) = self.mex_life_at.borrow().as_ref().filter(|x| x.0 == g.frame) {
++            return life_out(*all, seen, out(at));
+         }
++        let mut seen: Vec<(f32, f32, bool)> = Vec::new();
+         // (whether a kind is an extractor; a unit that moves is no evidence of how long a building stands)
+         let is_mex = |def: i32| self.def(def).filter(|x| x.speed <= 0.0).map(|x| x.is_mex());
+         let (mut stand, mut fell) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
+         for o in self.world.own.values().filter(|o| o.done) {
+             if let Some(m) = is_mex(o.def) {
+                 stand[m as usize].push(seconds(g.frame - o.born));
++                if m {
++                    seen.push((out(o.pos), seconds(g.frame - o.born), false));
++                }
+             }
+         }
+         // (a frame that died was never standing: `spot_life` and `frame_deal` have those)
+         for x in self.world.deaths.iter().filter(|x| x.5 >= 1.0) {
+             if let Some(m) = is_mex(x.0) {
+                 fell[m as usize].push(seconds(x.2 - x.4));
++                if m {
++                    seen.push((out(x.1), seconds(x.2 - x.4), true));
++                }
+             }
+         }
+         let l = mex_stands((&stand[1], &fell[1]), (&stand[0], &fell[0]));
+-        self.mex_life_at.set(Some((g.frame, l)));
+-        l
++        let here = life_out(l, &seen, out(at));
++        *self.mex_life_at.borrow_mut() = Some((g.frame, l, seen));
++        here
+     }
+ 
+     /// Which raiders of a rescue that ended ran from it: alive, faster than the builder that came, and out of its reach
+@@ -16239,7 +16275,7 @@ impl Brain {
+                 // (their defenders there: they have come already, as the builder's own job reads it, `mex_facts_at`)
+                 if self.defenders(s.pos, 0.0).is_empty() { self.raid_home(s.pos, ready, raider) } else { 0.0 }
+             });
+-            let stands_for = self.mex_life(g);
++            let stands_for = self.mex_life(g, s.pos);
+             // the spot's value at a travel time `tt` (seconds to the spot plus the lab's build); `bound`: without the
+             // rebuild, the one term that can fall as the travel grows (a spot reached too late to be raided and built
+             // again owes no rebuild) - every other term falls with the travel: less time kept, more exposed
+diff --git a/core-rs/src/brain/jobs/mex.rs b/core-rs/src/brain/jobs/mex.rs
+index 76a14d9..e7f4aa5 100644
+--- a/core-rs/src/brain/jobs/mex.rs
++++ b/core-rs/src/brain/jobs/mex.rs
+@@ -81,13 +81,13 @@ impl Brain {
+             // when an ally would take it: one lost to an ally says nothing of the ones past it that no ally is near)
+             let mut lost: Vec<(Vec3, f32, f32, f32, f32, bool, f32)> = Vec::new();
+             let lists = self.own_lists();
+-            // the open spots, which a constructor builds from the nearest (`other_builder_at`), and how long one of ours stands
++            // the open spots, which a constructor builds from the nearest (`other_builder_at`)
+             let free: Vec<Vec3> = self.spots.iter().zip(&open).filter(|(_, o)| **o).map(|(s, _)| s.pos).collect();
+-            let stands_for = self.mex_life(g);
+             let guard_at = |p: Vec3| lists.fighters.iter().map(|f| f.0.d2(&p)).fold(f32::INFINITY, f32::min);
+             // the upgrades of our side's extractors met here: standing, no way there, weighed, worth taking (`[ANV-UPS]`)
+             let (mut ups, mut no_way, mut asked, mut pay) = (0, 0, 0, 0);
+             for (si, away) in near {
++                let stands_for = self.mex_life(g, self.spots[si].pos);
+                 let (s, is_open) = (&self.spots[si], open[si]);
+                 if framed.is_some() && !is_open {
+                     continue;
+diff --git a/core-rs/src/brain/mod.rs b/core-rs/src/brain/mod.rs
+index 1c57876..a151634 100644
+--- a/core-rs/src/brain/mod.rs
++++ b/core-rs/src/brain/mod.rs
+@@ -766,7 +766,9 @@ pub struct Brain {
+     /// walks to (`weigh_free`, false). It is the site of its kind for that one question
+     pub frame_up: std::cell::Cell<Option<(i32, Vec3, bool)>>,
+     /// how long an extractor of ours stands before it is lost, and the frame it was read at (`mex_life`)
+-    pub mex_life_at: std::cell::Cell<Option<(i32, f32)>>,
++    /// (with it each extractor it was read from: how far out, the seconds it stood, whether it fell)
++    #[allow(clippy::type_complexity)]
++    pub mex_life_at: std::cell::RefCell<Option<(i32, f32, Vec<(f32, f32, bool)>)>>,
+     /// set while a job under way is priced for a new foe: its fire on the way counts whatever the job is worth now
+     pub foe_asked: std::cell::Cell<bool>,
+     /// The commander's jobs as last weighed that carried a risk from foes out of sight (`Brain::jobs`): what a new radar can make safer

@@ -1218,13 +1218,27 @@ fn way_left(course: &[Vec3], site: Vec3, reach: f32, last: Option<f32>) -> Optio
     None
 }
 
+/// The walk a builder is given time for before it is looked at: the way round the engine told (`round`), else the straight
+/// line left (`near`), `best` being the shortest way left it was seen at. One that came nearer by its way is timed anew from
+/// there, so a detour costs a look and no question. Timed by the whole way round, T2's Commander stood below its hill's edge
+/// 448 from its Tidal Generator for 95 s before the first look (v1a237, 1:33: way 2,981), and four minutes in all
+fn walk_due(best: f32, round: Option<f32>, near: f32, reach: f32) -> f32 {
+    if best <= reach { 0.0 } else { round.unwrap_or(best.min(near)) }
+}
+
+/// The points a caught builder is sent to one by one: `way` up to the first from which the site is in `reach`
+fn led_by(way: &[Vec3], site: Vec3, reach: f32) -> &[Vec3] {
+    let n = way.iter().position(|p| p.d2(&site) <= reach).map_or(way.len(), |i| i + 1);
+    &way[..n]
+}
+
 /// What a late builder's walk is, by the engine's course and our own ground
 #[derive(Debug, PartialEq)]
 enum Late {
     /// The engine's course gets there: it walks on, this far
     Walks(f32),
     /// The site can be reached, this far by our ground with every building on it, but the builder does not get on: it is
-    /// caught on something, and its order is given again
+    /// caught on something, and is sent there along our way, point by point
     Caught(f32),
     /// The site can be reached, but the builder's order was given again and it gained nothing: the fault is where it
     /// stands, so the site is barred from there alone (`est::walk::NoWay::from`)
@@ -1255,7 +1269,27 @@ fn late_walk(course: &[Vec3], site: Vec3, reach: f32, last: Option<f32>, ours: O
 
 #[cfg(test)]
 mod way_left_tests {
-    use super::{Late, Vec3, late_walk, way_left};
+    use super::{Late, Vec3, late_walk, led_by, walk_due, way_left};
+
+    /// v1a237 1:44: the site 448 off below the cliff, 2,981 by the way round: looked at after the straight line's time. The
+    /// opposite: one the engine leads round has the time of that way, and one in reach none
+    #[test]
+    fn a_builder_below_its_cliff_is_seen_standing() {
+        assert_eq!(walk_due(2981.0, None, 448.0, 200.0), 448.0);
+        assert_eq!(walk_due(2981.0, Some(2981.0), 448.0, 200.0), 2981.0);
+        assert_eq!(walk_due(180.0, None, 448.0, 200.0), 0.0);
+    }
+
+    /// The way round the hill to that Tidal Generator is walked by its points, up to the first with the site in reach; and
+    /// a site in reach of the first point needs that one only
+    #[test]
+    fn a_caught_builder_is_led_round() {
+        let at = |x: f32, z: f32| Vec3::new(x, 0.0, z);
+        let site = at(5576.0, 2168.0);
+        let way = [at(4592.0, 2595.0), at(4589.0, 2496.0), at(5260.0, 2035.0), at(5425.0, 2080.0), site];
+        assert_eq!(led_by(&way, site, 200.0).len(), 4);
+        assert_eq!(led_by(&way[3..], site, 200.0).len(), 1);
+    }
 
     /// Salt Reef 29:07: the engine's course ends far short of the extractor, our ground has a way: caught, not shut out
     #[test]
@@ -8421,9 +8455,11 @@ impl Brain {
         back_pays(more, worth, walk, self.horizon(g)).then_some(walk)
     }
 
-    /// Where a job goes up after one at `from`: beside the builder's stand when the ground there takes its kind,
-    /// read off the ground we hold (its water depth, a unit fact's least depth, a vent for a Geothermal), else at
-    /// its own site. The order and the plan want only the walk, none to a site within reach; the site itself is
+    /// Where a job goes up after one at `from`: one that does the same anywhere beside the builder's stand when the ground
+    /// there takes its kind; every other at the place it was weighed for. Until 2026-12-29 all but extractors and labs moved:
+    /// 181 of 227 towers that were a plan's later job in v1a232-237 were ordered over 300 from their place (v1a234 f=7006, a
+    /// Sentry for (2944,2688) sent to (1488,2032)), and v1a237's one Citadel 2,878 from the middle it was to guard, reach 2,000.
+    /// The ground is read off what we hold (its water depth, a unit fact's least depth). The order and the plan want only the walk, none to a site within reach; the site itself is
     /// the engine's when the job is issued, searched from the stand (`next as planned`), and no other part reads
     /// a plan's later sites. Asked of the engine for each pair the order takes, 10 of a 45 ms frame's 16 searches
     /// (gate23 replayed f=10561, a new Construction Bot's first pick: Solars and Radars after extractors as far as
@@ -8431,9 +8467,7 @@ impl Brain {
     fn beside(&self, def: i32, own: Vec3, from: Vec3) -> Vec3 {
         let fits = self.def(def).is_some_and(|d| {
             let depth = self.ground.get().map_or(0.0, |gr| gr.depth_at(from));
-            !d.is_mex()
-                && !d.factory
-                && !d.need_geo
+            d.does_same_anywhere()
                 && if d.min_water > 0.0 { depth >= d.min_water } else { depth <= 0.0 || d.in_water }
         });
         if fits { from } else { own }
@@ -11356,8 +11390,8 @@ impl Brain {
             })
             .collect();
         let mut stuck: Vec<(i32, i32, Vec3, f32, f32, Option<Vec3>, String)> = Vec::new();
-        // late, with a way to the site: the order is given again (`Late::Caught`)
-        let mut caught: Vec<(i32, Vec3)> = Vec::new();
+        // late, with a way to the site: it is led there by these points (`Late::Caught`)
+        let mut caught: Vec<(i32, Vec3, Vec<Vec3>)> = Vec::new();
         for (id, pos, at, def, reach, speed, pt, hit, since, near) in walkers {
             // one fighting or hit since is held by the fight or the safety check, not by the ground; and a walk is timed
             // from its order: one given the same site again after the safety check sent it off kept the best from before
@@ -11375,8 +11409,8 @@ impl Brain {
             //   minutes of each of the gate's 4 games in memory against BARb_det (hf_0-3, ts_0-3, 2026-12-21). A walk
             //   that came nearer is seen at that time, not at once, and its time starts again from there
             let due = |e: (Vec3, f32, i32, Option<f32>)| {
-                // along: `e.1`, the best walk left, is over the ground (`path_len`, else `walk_len`), as `rest` below
-                let rest = if e.1 <= reach { 0.0 } else { e.3.unwrap_or(e.1) };
+                // along: the straight line left on purpose (`walk_due`), as `rest` below
+                let rest = walk_due(e.1, e.3, near, reach);
                 rest > 0.0 && g.frame - e.2 > (rest / speed * FPS) as i32 + self.order_delay
             };
             if !fresh && !kept.is_some_and(due) {
@@ -11399,7 +11433,7 @@ impl Brain {
             };
             let (best, from, round) = (e.1, e.2, e.3);
             // by the engine's way round our buildings once it was asked (`way_left`), else by the ground's
-            let rest = if best <= reach { 0.0 } else { round.unwrap_or(best) };
+            let rest = walk_due(best, round, near, reach);
             // and still walking: one at work, or waiting on its order, stands (rs189 f=2100-2190: the commander built a
             // Solar from 185 off its centre, the reach counted to the footprint's corner, at speed 0)
             // asked last, of one that has way left and is past the time it takes: asked first, of every standing
@@ -11412,7 +11446,7 @@ impl Brain {
             // ... but one standing beside a frame of its job is at work: it builds from past the reach counted here
             // (sim self124 with standing counted: 81 stuck, the commander at its extractor frame from 180-365 off; rs189).
             // The walled-in commander had no frame at its site
-            // along: `rest` is the walk left over the ground (`path_len`, else `walk_len`)
+            // along: the straight line left on purpose, or the engine's way round (`walk_due`)
             let late = rest > 0.0 && g.frame - from > (rest / speed * FPS) as i32 + self.order_delay;
             // the walk and `near` are measured from the position the world last read, and the world reads a builder's only
             // near something (world.rs `refresh`): a walker past its time is read where it is before it is called stuck,
@@ -11473,10 +11507,10 @@ impl Brain {
                     } else {
                         self.ground.get().and_then(|w| w.way(pt, at, pos, goal)).filter(|w| w.1).map(|w| {
                             let from = std::iter::once(&at).chain(&w.0);
-                            from.zip(&w.0).map(|(a, b)| a.d2(b)).sum::<f32>()
+                            (from.zip(&w.0).map(|(a, b)| a.d2(b)).sum::<f32>(), w.0)
                         })
                     };
-                    let verdict = late_walk(&course, pos, reach, round, ours);
+                    let verdict = late_walk(&course, pos, reach, round, ours.as_ref().map(|w| w.0));
                     wedged = (verdict == Late::Wedged).then_some(at);
                     match verdict {
                         Late::Walks(left) => {
@@ -11489,7 +11523,7 @@ impl Brain {
                             let end = course.last().map_or(-1.0, |p| p.d2(&pos));
                             g.log(&format!("[ANV-CAUGHT] f={} #{id} site ({:.0},{:.0}) best={best:.0} left={left:.0} at ({:.0},{:.0}) course={} ends={end:.0} off", g.frame, pos.x, pos.z, at.x, at.z, course.len()));
                             self.walk_best.insert(id, (pos, dist, g.frame, Some(left)));
-                            caught.push((id, pos));
+                            caught.push((id, pos, ours.map_or(Vec::new(), |w| led_by(&w.1, pos, goal).to_vec())));
                             continue;
                         }
                         Late::Wedged | Late::Shut => {}
@@ -11499,12 +11533,12 @@ impl Brain {
                     format!(" at ({:.0},{:.0}) near={near:.0} reach={reach:.0} frame={frame_here}", at.x, at.z)));
             }
         }
-        // the same job, ordered anew: the engine then looks for the way from where the builder stands. The two Construction
-        // Vehicles held 96 and 81 s against the Advanced Solar on Salt Reef drove off at their next order
-        for (u, pos) in caught {
+        // the same job, led there by our own way: from where the engine's course ends below a cliff, the same order given again
+        // ends there again (T2's Commander, v1a237 3:08: `course=2 ends=438 off`)
+        for (u, pos, by) in caught {
             let Some(Job::Build { def, .. }) = self.world.own.get(&u).map(|o| o.job.clone()) else { continue };
             self.stop_unit(g, u, "job");
-            self.build_order(g, u, def, pos);
+            self.build_order_by(g, u, def, pos, &by);
         }
         for (u, pt, pos, best, secs, wedged, inputs) in stuck {
             g.log(&format!("[ANV-STUCK] f={} #{u} site ({:.0},{:.0}) best={best:.0} for {secs:.0} s: out of reach{inputs}{}", g.frame, pos.x, pos.z,

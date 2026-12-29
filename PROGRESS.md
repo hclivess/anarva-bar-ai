@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a237 lost at 37:50 (Angel Crossing, Armada v Cortex, 991b5fb); a builder is led round; towers stay where they were chosen
+
+**v1a237** ([report](docs/spectator/v1a237.md)): metal made was level to 20:00 (104,650 v 108,552), but 45,398 was lost for 16,910; from 26:30 two Tzars took 24,984 and neither was killed. They raised 92 units from wrecks, we none. No nuke came; our one order for a Citadel was sent to the wrong place.
+
+**A builder below a cliff is led round** (`econ.rs` `walk_due`, `led_by`; `site.rs` `build_order_by`). T2's Commander stood on its own hill from 1:44 to 9:42 and T2 had two extractors to past 10:00. Its Tidal Generator lay 448 off below the edge, 2,981 by the way round, which our ground knew and had priced. The engine's own course ended where it stood. It was first looked at after the time of the whole way round, 95 s, and then given the same order again. Now it is looked at after the straight line's time and sent along our way's points. Our Radar Tower at (5280,2592) then likely closed the way back; why its site was allowed is not traced.
+
+**A plan's later jobs stay where they were weighed** (`econ.rs` `beside`, `defs.rs` `does_same_anywhere`). Every kind but extractors, labs and geothermals was moved beside the builder's last stand, towers, radars, anti-nukes and cannons too: 181 of 227 towers ordered as a later job in v1a232, 234-237 went up over 300 from their place, and v1a237's Citadel 2,878 from the middle it was to guard, with a reach of 2,000. Owner: "the placement is fucking ridiculous". Only what makes, converts or stores moves now. v1a234 replayed to 20:00: towers moved over 300 20 of 22 before, 1 of 20 after.
+
+**How long an extractor stands** (`tools/kept_close.py`, new; 301 begun 1:00-15:00 in v1a231, 232, 234-237): priced 403 s, stood 283 s. `held` tells nothing (rank correlation 0.08: priced at under 10% held they stood 264 s, at over 75% 300 s). Best of the measured ones: how long all four players' extractors at least that far out have stood (0.40, mean miss 201 s, against 0.26 and 227 s now). The distance alone gives 0.51. Not changed yet. **Disproved:** the same life by one player's own extractors only (`runs/kept/life_out_2026-12-29.patch`): no lab choice of v1a237's T2 to 8:00 changed, prices by 1%.
+
+Checked: 669 tests, among them `a_builder_below_its_cliff_is_seen_standing`, `a_caught_builder_is_led_round`, `only_what_makes_or_stores_goes_anywhere`, each with its opposite case; new functions, so not seen failing on the old code. The replays above. Not run: a practice game, gate.py, perf_check. That a builder really gets round shows only in the next real game.
+
+**The warnings, checked by the spectator:** `edge` counts everything its units killed later, anywhere (49,609 told, 6,417 fell in the strip); `outnumbered_home` holds local attackers against our whole army. Both to be mended.
+
 ## 2026-12-29: v1a236 lost at 72:59 to nukes (Pinewood Derby, Legion v Armada, f47cc14); repair works; an anti-nuke before the first missile
 
 **v1a236** ([report](docs/spectator/v1a236.md)): the longest 4v4 yet, army and trade even to 45:00 (40:00: army 22,568 v 14,692, killed 51,483 for 50,350). Then an Armageddon, begun 37:45 and done 55:05 at (5400,120), where no unit of ours came within 900: seven blasts from 60:58 to 71:05 took **103,057 metal**, a quarter of all we lost. We never had an Aegis. Every look read `nukes=[]`.

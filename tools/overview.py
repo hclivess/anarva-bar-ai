@@ -115,6 +115,8 @@ def steps(run):
          [sys.executable, "-P", "-X", "utf8", t("owner_warnings.py"), run], ROOT, None),
         ("first_losses", "what each side lost to the other in its first ten minutes, by class, and whether it was outnumbered",
          [sys.executable, "-P", "-X", "utf8", t("first_losses.py"), run], ROOT, None),
+        ("kept_close", "how long our extractors stood against what they were priced to",
+         PY + [t("kept_close.py"), run], ROOT, None),
         ("mend_close", "how much of their fighters' lost health each side got back, and how our trips to a repairer ended",
          [sys.executable, "-P", "-X", "utf8", t("mend_close.py"), run], ROOT, None),
         ("hunt_arrive", "are a hunt's hunters there together when the first meets the raider: own hunts, and those joined with allies",

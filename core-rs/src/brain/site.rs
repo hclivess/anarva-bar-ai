@@ -2427,11 +2427,21 @@ impl Brain {
     /// the points in reach of the site, the nearest to where it would have stopped that lies outside every yard, found
     /// by turning about the site one builder's width at a time; the build follows behind the move (shift)
     pub fn build_order(&self, g: &mut Game, u: i32, def: i32, pos: Vec3) -> i32 {
+        self.build_order_by(g, u, def, pos, &[])
+    }
+
+    /// The same order, walked to by the points `by` first, one after another: for a builder the engine finds no way for
+    /// (`Late::Caught`)
+    pub fn build_order_by(&self, g: &mut Game, u: i32, def: i32, pos: Vec3, by: &[Vec3]) -> i32 {
         let facing = self.facing_for(def, pos);
-        let opt = self.stand_clear(g, u, def, pos);
+        let mut opt = if by.is_empty() { self.stand_clear(g, u, def, pos) } else { 0 };
         // the economy's order: refused if the builder was handed to another part (`chain`)
         if !self.chain(g, u, "job") {
             return -1;
+        }
+        for p in by {
+            g.move_to(u, *p, opt);
+            opt = crate::game::OPT_SHIFT;
         }
         // written down for what the queue later shows (`first_sent`)
         let mut sends = self.order_sends.borrow_mut();

@@ -958,6 +958,10 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 
 `python -I -X utf8 tools/early_spend.py [--to MIN] <run> ...`: where each side's metal went to MIN (5:00) by class, dead or alive, frames at the share built; Commanders left out.
 
+## kept_close.py
+
+`python -I -X utf8 tools/kept_close.py <run> ...`: how long our extractors stood against the seconds they were priced to be kept, by `held` and by how far out, and which measure would have told it better (rank correlation, mean miss, share within half to twice).
+
 ## first_losses.py
 
 `python -P -X utf8 tools/first_losses.py <run> ...`: what each side lost by 10:00 in metal, by class and killer, and whether it was outnumbered within 600 when it died.
