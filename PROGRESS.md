@@ -7,6 +7,30 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a221 lost at 34:46; a base orders fighters to it, and no lab opens onto the map's edge
+
+- **v1a221** (4v4, Pinewood Derby, Legion against BARb's Armada, 3c4b1cc): LOST at 34:46. Metal made level to 25:00 (68,115 against 66,349), army 4,510 against 12,846 at 20:00; metal lost 57,146 against
+  15,347 at 30:00. Report: docs/spectator/v1a221.md. The ten games of the series are played: 10 lost, 0 won.
+- **Eight Telchines (4,800 metal) stood in our own base from 16:00 on**, and the rest of T3's army guarded them. **Cause:** the Advanced Bot Lab at (728,136) faced north. Its door is 64 from the map's edge,
+  and the Telchine's move class is 9 squares (72) wide in the engine (`footprint` 5, doubled, less one; the report's test took 5). Nothing asked whether the door's lane lies on the map.
+- **Fix:** a facing whose lane has less map than the widest unit made is wide counts as shut, like a metal spot in the door (`edge_shuts`, `door_key`). Of the last nine 4v4s' lab sites facing north or west
+  this was the only one; south and east edges were not counted. Test `a_door_onto_the_maps_edge_is_shut_for_what_cannot_pass`, fails without the rule.
+- **A base's call orders its fighters** (`home_send`, `home_follow`, `lent_step`): the nearest that win there, those of the attack and free ones alike; asked also when no attack is found. "At hand" are only those
+  whose guns reach it or whose order ends there. Allies of the attack are told by the calls they read already.
+- **Replays to 24:00:** ended with the sight of the group, half the calls of v1a220 were over within 8 s; held for its last place until those called are due there, half last over 23 s. Attacks sent 23 (21 as played).
+  389 calls of 1,079 units: far more than played, because replayed units never arrive, so a base asks again. Test `a_base_call_follows_its_group_until_it_is_gone`; `an_army_bound_elsewhere_is_not_coming` fails on the old rule.
+- **Known to be missing:** a player whose army has no look at an attack asks nothing; allies' free fighters are not called; an ally's hunt still takes units given to an attack in the same frame (v1a221 6:57: 6 of 8 allied
+  units left after 0.8 s); a Commander's job is priced once and not again on the way (T0 walked out at 17% health).
+- Not run: memory games, `gate.py`, `perf_check`.
+
+## 2026-12-29: our fighters stand near a base that falls and don't come: nobody orders them
+
+- **Measured (`tools/home_close.py`, places with 3 or more foes, straight distances):** in v1a220 at all 66 places (34 calls home, 32 "those at hand win") we had more fighters' metal within 2,500 than they
+  had at the place. Calls home, a place on average: theirs 3,054; ours at it 607 at the call, 417 after 30 s, 573 after 60 s; 9,448 of ours 700-2,500 off. "At hand": 2,177; 569, 815, 972; 8,048.
+- v1a219: 79 calls, theirs 4,641, ours at it 1,651 and 2,858 after 60 s, 32,481 near. v1a218: 15 calls, 4,970, 1,181 and 1,679, 10,774 near.
+- **Cause, from the code:** those called home are only let go of by their attack; free fighters counted as "at hand" are told nothing. Both wait for the next look to give them other work.
+- **Coded in the entry above:** a threatened base calls its units the way an ally's attack does (`Army::calls`, `lent_step` walks and aims them), the nearest that win, free ones and those of the attack alike.
+
 ## 2026-12-29: an attack waits where all of it has room, not one unit
 
 - **Shown (v1a220 17:20-18:45):** an attack waited 85 s at (6428,4445), 635 from an Overwatch that reaches 620. 30 fighters fell within 1,200 of that place: 2,508 metal to towers, 1,363 to units, 985 to

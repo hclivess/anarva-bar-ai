@@ -515,6 +515,12 @@ third of v1a81's and v1a82's; until 2026-12-23 these counted as unknown foes). F
 `overrated` and `unclosed` gates and the overview. `python -I tools/fight_close.py runs/sim/fc_od104_0 [more runs]
 [--worst N]`
 
+### `home_close.py`: do our fighters come to a threatened base
+
+`python -I -X utf8 tools/home_close.py v1a219 v1a220`
+
+At each call home and each "those at hand win" with 3 or more foes: the metal of ground fighters at the place (within 700) and near it (700-2,500, straight), at the call, 30 s and 60 s on, and what we lost there.
+
 ### `join_close.py`: micro's fights, forecast against what happened, unit by unit
 Micro prices a fight before it sends free units to it (`[ANV-JOIN]`: the clump, every unit of ours in it, its damage, its
 first shot and its death as forecast; `[ANV-STEP] ... joins`). From a memory game's `truth.txt` this closes each one over

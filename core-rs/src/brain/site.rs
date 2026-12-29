@@ -1140,10 +1140,18 @@ pub fn in_door(stand: &[(&Def, Vec3, i32)], l: &Rect2) -> usize {
 /// before all else: past a building in the way units still squeeze or it is taken down, a step stays as long as the plant.
 /// v1a200 T1's Vehicle Plant at (7600,2720) faced north onto a step of 0.161, which its cars and tanks (0.109) never took;
 /// facing south it was 0.075 and west 0.016. A place steep on all four sides is still taken, so a side never goes without.
-/// `metal`: a metal spot lies in the doorway (`metal_in_door`), which stays as long as the plant too: an extractor stands on
-/// its metal or nowhere, and is never taken down
-fn door_key(step: Option<f32>, max: f32, metal: bool, blocked: usize, path: f32) -> (bool, usize, f32) {
-    (metal || step.is_some_and(|s| s > max), blocked, path)
+/// `shut`: a metal spot lies in the doorway (`metal_in_door`), which stays as long as the plant too - an extractor stands on
+/// its metal or nowhere, and is never taken down - or the map ends there (`edge_shuts`)
+fn door_key(step: Option<f32>, max: f32, shut: bool, blocked: usize, path: f32) -> (bool, usize, f32) {
+    (shut || step.is_some_and(|s| s > max), blocked, path)
+}
+
+/// Whether the map's edge shuts a door that opens on lane `l` in `facing`: less of the lane lies on the map (`map`, its size) than
+/// the widest unit the lab makes is wide (`wide`). v1a221 T3's Advanced Bot Lab at (728,136) faced north, 64 from the edge, and
+/// the Telchine takes 72: eight of them (4,800 metal) stood in that strip from 16:00 on, and the army guarded them
+fn edge_shuts(l: &Rect2, facing: i32, map: (f32, f32), wide: f32) -> bool {
+    let on = if dir(facing).0 != 0.0 { l.x1.min(map.0) - l.x0.max(0.0) } else { l.z1.min(map.1) - l.z0.max(0.0) };
+    on < wide
 }
 
 /// Whether an extractor on one of `spots` (`Brain::spot_grounds`), standing or still to come, is in the way of a door that
@@ -2387,7 +2395,10 @@ impl Brain {
                 },
                 step.unwrap_or(0.0)
             ));
-            let key = door_key(step, max, metal_in_door(&metal, &l), blocked, path);
+            let wide = d.options.iter().filter_map(|&o| self.def(o)).filter(|u| u.mobile && !u.flies);
+            let wide = wide.map(|u| u.xsize.max(u.zsize).max(u.move_xsize)).max().unwrap_or(0) as f32 * 8.0;
+            let shut = metal_in_door(&metal, &l) || edge_shuts(&l, facing, g.map_size(), wide);
+            let key = door_key(step, max, shut, blocked, path);
             if best.as_ref().is_none_or(|b| key < b.0) {
                 best = Some((key, p, facing));
             }
@@ -2627,6 +2638,19 @@ mod door_tests {
         assert!(north(0.412) < south(0.412));
         // no step known (the ground isn't levelled): judged as before
         assert!(door_key(None, 0.109, false, 0, 1.0) < door_key(None, 0.109, false, 1, 0.0));
+    }
+
+    /// v1a221 T3's Advanced Bot Lab at (728,136): north the map ends 64 from its door and its Telchine is 72 wide, south it is
+    /// free. The opposite: a lab that makes only units 40 wide may face that edge, and one further in may face it with any
+    #[test]
+    fn a_door_onto_the_maps_edge_is_shut_for_what_cannot_pass() {
+        let lab = Def { id: LAB, factory: true, xsize: 18, zsize: 18, ..Default::default() };
+        let shut = |z: f32, face: i32, wide: f32| edge_shuts(&lane(&lab, Vec3::new(728.0, 0.0, z), face), face, (10240.0, 8192.0), wide);
+        assert!(shut(136.0, 2, 72.0));
+        assert!(!shut(136.0, 0, 72.0));
+        assert!(!shut(136.0, 2, 40.0));
+        assert!(!shut(400.0, 2, 72.0));
+        assert!(door_key(None, 0.4, shut(136.0, 0, 72.0), 2, 9000.0) < door_key(None, 0.4, shut(136.0, 2, 72.0), 0, 1.0));
     }
 
     /// v1a215 T3's Bot Lab at (1888,3200): east, towards their base, opens onto the metal spot at (1984,3200), so any other

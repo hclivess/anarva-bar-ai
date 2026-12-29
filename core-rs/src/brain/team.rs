@@ -1645,6 +1645,7 @@ impl Brain {
         }
         let (ally, team, frame) = (g.ally, g.team, g.frame);
         self.each_goal(|b| b.goal_allies(g));
+        self.home_follow(g);
         self.tell_calls(g);
         let told = {
             let _reader = crate::cause::Reader::new();
