@@ -1012,7 +1012,7 @@ def version(run):
 _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and the API answers from
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
-FORM = "v10"          # the form of the kept copies: an older one is worked out again
+FORM = "v11"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):
@@ -1367,6 +1367,7 @@ def _data(run):
              wtiers=winner_tiers(mapname(run)), topics=topics(run, sd), stances=stances(run, text, dec["names"]), tape=tape(run),
              issues=issue_view(run, text, rows, result, sd), map=mapname(run), version=None, winners=winners(run), **dec)
     D["own"] = owns(run, text, teams, dec["names"]) if n_anv > 1 else {}
+    D["first_labs"] = first_labs(text, D["own"])
     D["reach"] = reach_of(run, sensors(run)[0])
     D["deaths"] = deaths(run, sd, rows)
     D["story"] = story(run, D, D["deaths"])
@@ -3188,6 +3189,15 @@ def flat(P, back=300):
     return [(a, b, *(tuple(made(x, k) for k in ("us", "them")) for x in (a - back, b))) for a, b in runs if b - a >= 60]
 
 
+def first_labs(text, teams):
+    """When each player of ours had its first lab standing, in seconds; None for one that has none yet. By team, a team game only."""
+    T, out = techdefs(), {str(n): None for n in teams}
+    for u, t, who in as_log(text).all(r"\[ANV\] built (\S+) t=(\d+)s(?: @t(\d+))?", "ANV"):
+        if who in out and out[who] is None and T.get(u, (1, False, False))[1]:
+            out[who] = int(t)
+    return out
+
+
 def flags(D):
     """What is wrong in this game, read off the page's own views (owner, 2026-12-08: "everything that is displayed on the web
     interface should be available through some api so you can read it because obviously you need guidance"). Each flag:
@@ -3220,6 +3230,14 @@ def flags(D):
     for a, b, was, now in flat(P):
         out.append({"part": "economy", "what": "our economy stood still while theirs grew", "when": mm(a),
                     "evidence": f"until {mm(b)}: metal made a minute {was[0]:,.0f} to {now[0]:,.0f}, theirs {was[1]:,.0f} to {now[1]:,.0f}"})
+    # one player far behind the others with its first lab: it makes no unit till then and its metal lies there. v1a232's T1 at 9:15,
+    # the others by 1:13; v1a231's T3 at 5:50, the others by 1:20; the four within 1:15 of each other in v1a228-230
+    L, now = D.get("first_labs") or {}, max((p["t"] for p in P), default=0)
+    late = sorted((now if v is None else v, n, v) for n, v in L.items())
+    if len(late) > 1 and late[-2][2] is not None and late[-1][0] > 2 * max(late[-2][0], 120):
+        t, n, v = late[-1]
+        out.append({"part": "labs", "what": f"player {n} had no lab long after the others", "when": mm(late[-2][0]),
+                    "evidence": (f"its first at {mm(t)}" if v is not None else f"none by {mm(t)}") + f", the others' by {mm(late[-2][0])}"})
     # the heavier army stayed at home (owner, 2026-12-26: "you tend to stand passively the whole game"): over the points where
     # ours was at least a fifth heavier (as watch.py counts it), less of it was on their half than of theirs on ours
     H = [p for p in P if (p.get("us") or {}).get("fwd") is not None and (p.get("them") or {}).get("fwd") is not None

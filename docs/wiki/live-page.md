@@ -131,6 +131,8 @@ and `totals`. The in-memory runs (`play.rs`) don't write these fields yet.
 
 A Decoy Commander is named as one and listed with the fighters (`live.decoy`): the game itself calls it "Commander".
 
+A flag names a player of ours whose first lab came more than twice as late as the next slowest's (`first_labs`, v1a231 and v1a232).
+
 *Churn* begins with *Game speed* (owner, 2026-12-28: "add a new chart on the live page: game speed (a multiple of real time) to see
 the impact of churn"; `speed` in `data.json`, `/api/view/speed`: [minute's end, times real time, the same had only our AIs' work
 taken time, real seconds, our seconds], `live.pace`): from the clock each log line begins with. Builds and other programs on the

@@ -7,6 +7,18 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: a player without a lab for nine minutes; v1a232 lost at 48:38 (Salt Reef, Cortex v Armada, 001326b)
+
+- **v1a232:** metal made by 30:00 240,574 (v1a226, same setup, 371,761). To 20:00 42,407 metal lost for 22,943. Turrets 7.3 and 12.5 at 20:00-40:00 against 8.2 and 17.9 in v1a226: **the turret change brought no more of them**, on a third less metal. Energy stalls to 30:00 455 s, 270 of them one player's, against 315; after 30:00 785 s against 75, begun by the loss of two Fusion Reactors at 37:44; whether the looser hold made it longer isn't known.
+- **The largest fault: T1 had its first lab at 9:15** (the others by 1:13) and 2,400 to 4,200 metal lying in store. v1a231's T3 the same, first lab at 5:50, seen only now. Three causes, each read in the log:
+  1. *1:11: the plan of the commander lost its plant and four power plants to a constructor just made, 132 s of walking away*, which went for extractors and dropped it at 2:01. The split takes a site from a busy builder's plan, and took needs (a lab, energy) as well, against its own comment. **Now** a need stays (`lets_go`). Replayed to 20:00: jobs taken out of plans 430 to 117, 551 to 141, 588 to 196 (v1a232, 231, 230); T1's plant given at 1:11 and not 2:41. v1a231 T3's stays at 1:32, still a 134 s trip.
+  2. *3:11: the commander beside the plant's site was in no fight for it.* A commander holds no spot against a raider faster than it, so the list left it out, and a builder close by was taken to be in the list. One Tick made the plant worth 0 (`won=0.00 frame_risk=8755`). **Now** it is counted (`left_out`): 8,526, its first choice.
+  3. *5:03: a Rover (31 metal) came in sight and the plant was dropped at the site* (`v=-447 risk=3267`). NOT mended: a frame with none of our fighters near has no chance at all, though the builder adds health faster than a Rover takes it; but the raider shoots the builder too (820 health), so the plain sum isn't enough.
+- Disproved: that the odds took a larger group's strength for the Rover's (the raid was the Tick and the Rover, now logged as `raid=`); that energy alone kept the plant from being built at 5:03 (the foe came first, the hold only then); a first version that compared when each builder would be done (40 lines, moved no lab, taken out).
+- **Flag** "player N had no lab long after the others" (`first_labs`): fires on v1a231 and v1a232, not on v1a230.
+- Seen, not mended: its own Solar walled in the planned plant's site at 1:07; the commander sent from the plant at 2:47 to save an extractor worth 15,117 from two Ticks it can't catch; the price of energy spreads the banked metal over minutes while the hold looks 40 s ahead.
+- Tests `a_plan_keeps_its_lab_and_lets_go_of_a_site`, `a_commander_at_its_own_frame_is_in_the_fight_for_it`, `test_a_player_without_a_lab_is_told`; the first two seen failing on the old rules. 659 pass. Not run: memory games, gate.py, perf_check.
+
 ## 2026-12-29: build power: turrets, crews and the energy hold; v1a231 lost at 46:05 (Angel Crossing, Armada v Cortex, 0f22a0a)
 
 Owner: "do you build everything with one builder?" / "you should see the reach of build towers, move them with transport whenever needed and punish yourself for wasting their build power or not having them".

@@ -7833,8 +7833,9 @@ impl Brain {
             let lost_face = off(plain.cost(pd), p.face);
             p.lose(lost, lost_face);
             p.note.push_str(&format!(
-                "[frame_risk={lost:.0} met={met:.2} came={came:.2} won={won:.2} place={won_place:.2} done={done:.2} back={back:.0} again={again:.2} tw={}]",
-                towered as u8
+                "[frame_risk={lost:.0} met={met:.2} came={came:.2} won={won:.2} place={won_place:.2} done={done:.2} back={back:.0} again={again:.2} tw={} turn={turn:.0} reach={reach:.0} raid={}]",
+                towered as u8,
+                raid.iter().map(|&(k, n)| format!("{n:.1}x{}", self.def(k).map_or("-", |d| d.name.as_str()))).collect::<Vec<_>>().join("+")
             ));
             // a lab done before the raid comes still meets it, standing: it is kept at the share of that fight won by
             // what is there in time - and the commander is then at its work, by home, not beside the site it stands at

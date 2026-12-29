@@ -1078,6 +1078,17 @@ class LivePage(unittest.TestCase):
         self.assertEqual(told(1300, 1000, 60.0, 5.0), [])
         self.assertEqual(told(1000, 1300, 0.0, 55.0), [])
 
+    def test_a_player_without_a_lab_is_told(self):
+        """v1a232: player 1's first lab stood at 9:15, the others' by 1:13, and no flag said so. Four that come within a minute or two
+        of each other (v1a228) are not that fault, nor is a game too young to tell."""
+        def told(labs, now=3000):
+            pts = [{"t": now, "us": {}, "them": {}}]
+            return [f["evidence"] for f in self.live.flags({"pts": pts, "first_labs": labs}) if "no lab" in f["what"]]
+        self.assertEqual(told({"0": 56, "1": 555, "2": 73, "3": 70}), ["its first at 9:15, the others' by 1:13"])
+        self.assertEqual(told({"0": 56, "1": None, "2": 73, "3": 70}, 400), ["none by 6:40, the others' by 1:13"])
+        self.assertEqual(told({"0": 44, "1": 63, "2": 78, "3": 125}), [])
+        self.assertEqual(told({"0": 56, "1": None, "2": 73, "3": 70}, 100), [])
+
     def test_an_economy_that_stands_still_is_told(self):
         """v1a165 from 40:40: our metal a minute fell while theirs rose, and no flag said so. Both growing, both standing, or
         ours alone growing is not that fault; nor is one wreck reclaimed, which lifts the total once."""

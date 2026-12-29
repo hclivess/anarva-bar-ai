@@ -39,6 +39,29 @@ fn rate(j: &Pick) -> f32 {
     j.value / j.busy.max(1.0 / FPS)
 }
 
+/// Whether the plan of busy builder `u` lets go of work `w` that the split gave to `owner`: a site another one gets, never a need (a lab,
+/// energy). The free ones' prices count what the busy ones plan, so theirs is one more. Let go of too, the commander lost the
+/// Vehicle Plant beside it and four power plants to a new constructor 132 s of walking away, which dropped the plant at 2:01: no
+/// lab until 9:15 (v1a232 T1 1:11, `freed=5`; v1a231 T3 at 1:32, its first lab at 5:50)
+fn lets_go(w: Work, owner: Option<i32>, u: i32) -> bool {
+    matches!(w, Work::Site(..)) && owner.is_some_and(|o| o != u)
+}
+
+#[cfg(test)]
+mod lets_go_tests {
+    use super::{lets_go, Work};
+
+    /// A lab stays in the plan it is in whoever else is given one. The opposite: an extractor's spot goes to who gets it, and stays
+    /// where the same builder or nobody does
+    #[test]
+    fn a_plan_keeps_its_lab_and_lets_go_of_a_site() {
+        assert!(!lets_go(Work::Role("lab"), Some(2), 1));
+        assert!(lets_go(Work::Site(624, 384), Some(2), 1));
+        assert!(!lets_go(Work::Site(624, 384), Some(1), 1));
+        assert!(!lets_go(Work::Site(624, 384), None, 1));
+    }
+}
+
 /// The job worth most a second to a builder where it stands, and the seconds it takes: of equals the last, none that no
 /// way leads to. `pay`: what each is worth, its seconds to build, and the least its walk can take (the line); `walk(i)`
 /// the seconds of the walk itself. Worth over the least seconds is the most a job can come to, so they are walked to from
@@ -718,7 +741,7 @@ impl Brain {
         for (u, p) in self.plans.iter_mut().filter(|(u, _)| held.contains_key(u)) {
             let n = p.jobs.len();
             let mut k = keys[u].iter();
-            p.jobs.retain(|_| !k.next().and_then(|w| owner.get(w)).is_some_and(|w| w != u));
+            p.jobs.retain(|_| !k.next().is_some_and(|w| lets_go(*w, owner.get(w).copied(), *u)));
             freed += n - p.jobs.len();
         }
         let own = &self.world.own;

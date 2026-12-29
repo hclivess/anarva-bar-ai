@@ -46,6 +46,26 @@ fn mustered(units: &[(Vec3, &Def, u32)], at: Vec3, mut len: impl FnMut(&Def, Vec
         .collect()
 }
 
+/// Whether the armed builder of a frame, `walk` seconds from it, is missing from the fighters counted there within `t_kill`
+/// seconds: it is not there in time by its way now, or it is of a kind that holds no spot against this raid (`holds`)
+fn left_out(walk: f32, t_kill: f32, holds: bool) -> bool {
+    walk > t_kill || !holds
+}
+
+#[cfg(test)]
+mod left_out_tests {
+    use super::left_out;
+
+    /// v1a232 T1, 3:11: the commander beside its Vehicle Plant, a Tick there it can't catch: in no list, so it is added. The
+    /// opposites: one that holds the spot and is there in time is counted already, never twice; one still on its way is added
+    #[test]
+    fn a_commander_at_its_own_frame_is_in_the_fight_for_it() {
+        assert!(left_out(0.0, 5.0, false));
+        assert!(!left_out(0.0, 5.0, true));
+        assert!(left_out(9.0, 5.0, true));
+    }
+}
+
 #[cfg(test)]
 mod muster_tests {
     use super::*;
@@ -469,14 +489,20 @@ impl Brain {
         // pond read as 1043 away and every Tidal frame there `won=0.00` (rs258 f=1080 `energy:armtide@1576,1016
         // [frame_risk=227 won=0.00]`), while the Hooked winner on our start built two there with its commander at
         // 0:54 and 1:20 (1415ee.. TM_SlickLikeVik, d_unit armtide done_f)
+        // - and one close by that `spot_fight` left out: a commander holds no spot against a raider faster than it
+        // (`holds_spot`), for it works elsewhere, but here the spot is its work. Taken as counted already, the commander beside its own
+        // Vehicle Plant was in no fight for it: one Tick made the plant `won=0.00 frame_risk=8755` (v1a232 T1 3:11), the
+        // player had no lab until 9:20 and 2,400-4,200 metal lay unspent
         if let Some((_, ud)) = builder
             .and_then(|id| self.world.own.get(&id))
             .and_then(|u| self.def(u.def).map(|ud| (u, ud)))
             .filter(|(u, ud)| {
                 ud.is_armed()
                     && !ud.flies
-                    && self.walk_own(ud, u.pos, at, ud.range_ground)
-                        > t_kill
+                    && {
+                        let walk = self.walk_own(ud, u.pos, at, ud.range_ground);
+                        left_out(walk, t_kill, self.holds_spot(walk, ud, them))
+                    }
             })
         {
             let f = self.force_of(&[(ud.id, 1.0)], &them);
