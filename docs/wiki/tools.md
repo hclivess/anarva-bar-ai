@@ -630,6 +630,10 @@ ahead, so a right one reads a little high. In the overview.
 `python -I tools/mex_fate.py runs/<run>/g00/infolog.txt [to minute]`: per team the extractors built, those lost and to what, the
 builders lost and to what, and the spots ordered most often. Run by hand; it judges nothing.
 
+### `fights.py`: every fight, both sides measured alike
+
+`python -P -X utf8 tools/fights.py <run> [<run> ...]`. Owner, 2026-12-29: "stop dividing the battlefield into halfs ... start an objective comprehensive analysis". A fight is a chain of deaths of armed mobile units within 1,000 and 20 s of one another. For each side: the metal that came, how much of it stood there at once, how much had a foe in its range, health, range, unit cost, what killed it. Then what each side kills for a metal lost, by the odds it fought at. Written to `runs/sim/fights.json`. Not seen: buildings' share of the metal there, hills and shots blocked; a long battle in one place counts as one fight. Not yet in `overview.py`.
+
 ### `watch.py`: the game as a person sees it, on the map
 
 `python -P -X utf8 tools/watch.py <run>` (`--no-pics`: the text only). Owner, 2026-12-26: "im taken aback how bad the spectator

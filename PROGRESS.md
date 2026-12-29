@@ -7,6 +7,38 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: the wrecks still to fall are counted, and one of us opens with a Bot Lab for them
+
+Owner: "yes you mostly just ignore wrecks" / "apply whatever fixes needed and play the next game" / "your losses are immense compared to barb which means that either barb is better at defending or youre much worse at attack planning and execution".
+
+**Measured.**
+- Fallen on both sides by 10:00 in v1a234-239: 4,800 to 10,700 metal; by 15:00 9,400 to 34,600, of which we reclaimed 7-14% as much.
+- Of 19 winning 4v4 teams recorded (with units on record) 17 had a Bot Lab among their first labs, and all 19 made a rez bot, the team's first at 2:05 (median).
+
+**Changed** (econ.rs, mod.rs):
+- `Brain::fallen`, `more_wrecks`: wrecks go on falling as often as they did so far. A comment had left them out, as "a player builds one when there are wrecks to raise"; the records say otherwise.
+- `unfallen`: before anything has fallen, their labs' stream (`their_m_inc`, 15.4 a second at 0:37 of v1a237) stands for it: 25,400 metal over the horizon, where 62,308 had fallen by 20:00. Only the one of us that speaks for the side counts it (`Setup::greets`).
+- Our allies' rez bots count as workers of the same field.
+- `rez=` in `lab kinds`: the opening search adds what a lab's rez bots bring over their cost. It read nothing of them before.
+
+**Checked.**
+- 680 tests, four of them new. The new ones are of new functions, so there was no old code for them to fail on.
+- Replayed openings: on Angel Crossing (v1a237) T0 takes a Bot Lab (98,012 against 92,055), the other three Vehicle Plants, where all four took plants. On Salt Reef (v1a238) all four take Bot Labs, two of them by under 3%.
+- Memory 4v4s of 20 minutes, seed 1, without and with the count of what has fallen (before the opening's part): raises 8 and 26 on Angel Crossing, 50 and 135 on Salt Reef; our army at 20:00 23,368 and 20,405, 10,663 and 9,982. So more is raised, and that it helps is **not** shown: one seed a map, and both armies were smaller.
+
+- One memory 4v4 on Angel Crossing with all of it (14 minutes, seed 1): the first Lazarus ordered at 2:02, the first raise at 3:00 (10:20 without), 34 raises by 14:00, no panic.
+
+**Known faults.** Each of us counts all the map's trees as its own, which is what tips Salt Reef's last two labs. The first rez bots' forecast (about 4,900 each) is not closed against what they bring; v1a240 is the first game to close it on.
+
+**Every fight measured, both sides alike** (owner: "stop dividing the battlefield into halfs ... start an objective comprehensive analysis"). Every fight of v1a234-239 (`tools/fights.py`, 765 fights, all armed mobile units; ours lost 1,686,413 metal, theirs 790,757):
+- Bad fights: 65% of ours fell in fights where we had under 0.8 of their metal there at once.
+- Worse fighting: at like odds (0.8 to 1.25) we kill 0.61 metal for each lost, they 1.63. At 2 to 4 times their metal we still kill only 0.61, they 2.93.
+- Of the metal there at once 15% of ours has a foe in its range, 29% of theirs. Mean range 511 and 699; a unit costs 278 and 646.
+- At odds of 0.8 and better: 0.30 with a range under 0.6 of theirs, 0.62 at 0.6 to 0.9, 1.02 at a like range, 4.53 at 1.6 and up (few and small).
+- Ten fights are 67% of all lost; in all ten our range (0.54 to 0.86 of theirs) was the shorter, and in nine a smaller share of us fired.
+- Killed by ground units 80%, towers 7%, aircraft 3%, nobody named 10%.
+- Not proven: which of these is the cause. They go together (a fit of the kill ratio on odds, range, unit cost and share firing explains 19%, odds and share firing carry it, range by itself nothing). Fights within 1,000 and 20 s of one another count as one, so the largest are whole battles of up to 35 minutes.
+
 ## 2026-12-29: v1a239 lost; a wreck may now be raised, a rezbot is priced on its whole round, and the trees are known before the first lab
 
 **v1a239** ([report](docs/spectator/v1a239.md)): Pinewood Derby, Legion against Armada, commit 0f977fe, LOST at 27:29. Army, ours and theirs: 2,930 and 3,211 at 10:00, 2,475 and 9,669 at 20:00, though our income was mostly the higher from 12:00 to 22:00. About 8,900 metal went into tier 2 up to 20:00 (they had none until 24:10). They raised 82 units, 53 of them our dead, and those of Legion make killed 19,542 metal. We raised none.

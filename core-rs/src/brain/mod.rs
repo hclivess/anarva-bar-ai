@@ -966,6 +966,9 @@ pub struct Brain {
     /// (`feature_kept`), and wrecks come through `feats_known`
     pub map_feats: std::cell::RefCell<Vec<i32>>,
     pub map_feats_read: std::cell::Cell<bool>,
+    /// Each wreck the looks have shown since the map's own features were read, in the order it was first seen: what falls in the
+    /// time ahead is told from it (`econ::more_wrecks`). One gone and older than a horizon is let go (`read_wrecks`)
+    pub fallen: std::cell::RefCell<Vec<econ::Wreck>>,
     /// Wrecks we knew that a later look covering their place found gone (reclaimed, raised, burnt out): the only way a
     /// wreck opens ground. A site search that found none is kept until our base or this changes (`Brain::site`)
     pub wrecks_gone: std::cell::Cell<u64>,
@@ -2249,6 +2252,7 @@ impl Brain {
             feats_known: Default::default(),
             map_feats: Default::default(),
             map_feats_read: Default::default(),
+            fallen: Default::default(),
             wrecks_gone: Default::default(),
             feats_frame: Default::default(),
             cv_open: memo::Memo::new("cv_open", memo::Forget::Frame),

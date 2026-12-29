@@ -1262,6 +1262,89 @@ mod raise_tests {
     }
 }
 
+/// One wreck seen this game (`Brain::fallen`): the frame it was first seen, its place, its metal, energy and reclaim time whole,
+/// and the unit it raises into (-1: none)
+#[derive(Clone, Copy, Debug)]
+pub struct Wreck {
+    pub id: i32,
+    pub frame: i32,
+    pub at: Vec3,
+    pub whole: (f32, f32, f32),
+    pub rez: i32,
+}
+
+/// The wrecks still to fall within `h` seconds, told from those of the last `window` seconds of the game so far: each stands
+/// for so many like it (they fall on as often as they did), with the seconds from the wreck before it at `speed`, for a worker
+/// walks from each to the next. None fell, none is expected. They were left out as "a player builds one when there are wrecks
+/// to raise": 19 of 19 winning 4v4 teams recorded made a rez bot, the first at 2:05 (median), while in our six last games 4,800
+/// to 11,000 metal had fallen by 10:00 and 9,400 to 36,000 by 15:00, and we made none before 14:48 on Angel Crossing (v1a237).
+/// More falls later than earlier, so this tells too little rather than too much
+fn more_wrecks(fell: &[Wreck], now: i32, window: f32, h: f32, speed: f32) -> Vec<(Wreck, f32, f32)> {
+    let span = (now as f32 / 30.0).min(window).max(1.0);
+    let of_late: Vec<&Wreck> = fell.iter().filter(|w| (now - w.frame) as f32 / 30.0 <= span).collect();
+    of_late
+        .iter()
+        .enumerate()
+        // along: from one wreck to the next, a worker's shortest way between two places in one field
+        .map(|(i, w)| (**w, h / span, i.checked_sub(1).map_or(0.0, |p| of_late[p].at.d2(&w.at) / speed.max(f32::EPSILON))))
+        .collect()
+}
+
+/// What the workers of `stream` (each one's gain, the best first) bring over `cost` each: those that bring more than they cost
+fn workers_gain(stream: &[f32], cost: f32) -> f32 {
+    stream.iter().map(|v| v - cost).take_while(|v| *v > 0.0).sum()
+}
+
+/// The metal of fighters that will come at us within `h` seconds and fall, `stream` a second, beyond the wrecks already expected
+/// (`told`). At the start nothing has fallen, and all four of us opened with Vehicle Plants, which make no rez bot (v1a237), where
+/// 17 of 19 winning 4v4 teams recorded had a Bot Lab among their first. Their whole stream stands for what falls on both sides:
+/// 15.4 a second told at 0:37 of v1a237 are 25,400 metal by 27:30, and 62,308 had fallen by 20:00 (v1a239: 15.9, 24,796)
+fn unfallen(stream: f32, h: f32, told: f32) -> f32 {
+    (stream * h - told).max(0.0)
+}
+
+#[cfg(test)]
+mod more_wrecks_tests {
+    use super::{more_wrecks, unfallen, workers_gain, Vec3, Wreck};
+
+    /// The opening counts each rez bot that brings more than it costs, and none after the first that does not
+    #[test]
+    fn a_lab_is_worth_the_wreck_workers_that_pay() {
+        assert_eq!(workers_gain(&[5727.0, 823.0, 100.0], 154.0), 5573.0 + 669.0);
+        assert_eq!(workers_gain(&[100.0], 154.0), 0.0);
+        assert_eq!(workers_gain(&[], 154.0), 0.0);
+    }
+
+    /// Before the first death their stream is what is expected; once as much has fallen, it adds nothing, nor where none comes
+    #[test]
+    fn their_stream_stands_for_what_has_not_fallen_yet() {
+        assert!((unfallen(15.0, 1600.0, 0.0) - 24000.0).abs() < 1.0);
+        assert_eq!(unfallen(15.0, 1600.0, 30000.0), 0.0);
+        assert_eq!(unfallen(0.0, 1600.0, 0.0), 0.0);
+    }
+
+    /// A Pawn's wreck first seen at `s` seconds, at `x`
+    fn pawn(s: i32, x: f32) -> Wreck {
+        Wreck { id: s, frame: s * 30, at: Vec3::new(x, 0.0, 0.0), whole: (30.0, 0.0, 60.0), rez: 1 }
+    }
+
+    /// Ten wrecks in the first 5 minutes are 45 more in the 22.5 to come, each a walk from the one before
+    #[test]
+    fn what_fell_so_far_goes_on_falling() {
+        let fell: Vec<Wreck> = (0..10).map(|i| pawn(30 * i, 780.0 * i as f32)).collect();
+        let more = more_wrecks(&fell, 9000, 1650.0, 1350.0, 78.0);
+        assert!((more.iter().map(|m| m.1).sum::<f32>() - 45.0).abs() < 0.01, "{more:?}");
+        assert!((more[1].2 - 10.0).abs() < 0.01 && more[0].2 == 0.0, "{more:?}");
+    }
+
+    /// Where nobody died nothing is expected, and a fight long over is no sign of the next
+    #[test]
+    fn a_quiet_game_promises_no_wrecks() {
+        assert!(more_wrecks(&[], 9000, 1650.0, 1350.0, 78.0).is_empty());
+        assert!(more_wrecks(&[pawn(60, 0.0)], 90000, 1650.0, 1350.0, 78.0).is_empty());
+    }
+}
+
 /// The trees, rocks and wrecks in reach of one stand: what they are worth, the seconds of work, the walk to there from the lab,
 /// the stand, and how many of them are raised
 struct Fell {
@@ -12002,6 +12085,23 @@ impl Brain {
             g.log(&format!("[ANV-MAPFEATS] f={} features={} metal={m:.0} energy={e:.0} map={w:.0}x{h:.0}", g.frame, feats.len()));
             *self.map_feats.borrow_mut() = feats;
         }
+        // what fell since: each wreck once, at the first look that shows it. Asked nothing the pick's own search does not ask of
+        // the same list (`features_in`, `feature_kept`), and the unit it raises into, once a wreck
+        if !self.map_feats_read.get() {
+            return;
+        }
+        let mut fell = self.fallen.borrow_mut();
+        let known: std::collections::BTreeSet<i32> = fell.iter().map(|w| w.id).chain(self.map_feats.borrow().iter().copied()).collect();
+        for f in g.features_in(o.pos, r, |_| true) {
+            if known.contains(&f) {
+                continue;
+            }
+            // (a burnt tree is a new feature too, and no wreck)
+            let Some(((m, e, t, _), at)) = g.feature_held(f).filter(|x| x.0 .0 > 0.0) else { continue };
+            fell.push(Wreck { id: f, frame: g.frame, at, whole: (m, e, t), rez: g.feature_rez_def(f) });
+        }
+        let old = g.frame - (self.horizon(g) * 30.0) as i32;
+        fell.retain(|w| w.frame >= old || g.feature_held(w.id).is_some());
     }
 
     /// The next queued idle builder weighs its jobs and takes the best (`builders` queues them at the slow update). One
@@ -13077,6 +13177,22 @@ impl Brain {
                     });
                     fighters_worth(curve, *step, made)
                 };
+                // what a lab's wreck workers gain over their cost, one after another as long as each does (`wreck_stream`): no part
+                // of its fighters nor of its constructors' spots, so the opening read nothing of them. With a first rez bot worth
+                // 5,727 at f=2 of v1a237 the Bot Lab stood at 79,501 against the Vehicle Plant's 92,055 to the last figure as before,
+                // and all four of us opened with the plant, where 17 of 19 winning 4v4 teams recorded had a Bot Lab
+                let rez_w_memo: std::cell::RefCell<BTreeMap<i32, f32>> = Default::default();
+                let rez_w = |ld: i32, at: Vec3| -> f32 {
+                    *rez_w_memo.borrow_mut().entry(ld).or_insert_with(|| {
+                        let Some(d) = self.def(ld) else { return 0.0 };
+                        d.options
+                            .iter()
+                            .filter_map(|&o| self.def(o))
+                            .filter(|c| c.options.is_empty() && c.can_resurrect && c.mobile)
+                            .map(|c| workers_gain(&self.constructor_stream(g, &eco, d, at, c, 0.0), eco.cost(c)))
+                            .fold(0.0, f32::max)
+                    })
+                };
                 let lab_m = best
                     .iter()
                     .copied()
@@ -13758,7 +13874,12 @@ impl Brain {
                     // constructors' spots (`x=`) and what it spills, so a lab's place shows which term moved it (vs113
                     // f=196 in memory: the lab 8th after six Solars at 525648, first at 452800, `x` 34993 against 17413)
                     let base = got;
-                    let got = got + expand - spill;
+                    // - and its lab's rez bots, from when it stands
+                    let wrecks = lab.map_or(0.0, |l| {
+                        let stands = out.done.get(k0 + l).copied().unwrap_or(h).min(h);
+                        rez_w(def_of(order[l]), jobs[live[order[l]]].pos) * (1.0 - stands / h)
+                    });
+                    let got = got + expand + wrecks - spill;
                     let held = -got;
                     if clock && !free {
                         let lab_done = lab.map_or(f32::INFINITY, |l| out.done[k0 + l]);
@@ -13780,7 +13901,7 @@ impl Brain {
                     Some((
                         held,
                         format!(
-                            "lab{lab_at} b{} made={made:.0} v={base:.0} x={expand:.0} spill={spill:.0} wm={lost_m:.0} ws={sunk:.0} we={lost_e:.0} to={end:.0} xt={promised} ",
+                            "lab{lab_at} b{} made={made:.0} v={base:.0} x={expand:.0} rez={wrecks:.0} spill={spill:.0} wm={lost_m:.0} ws={sunk:.0} we={lost_e:.0} to={end:.0} xt={promised} ",
                             out.builders
                         ) + &out.done[k0..]
                             .iter()
@@ -15491,10 +15612,17 @@ impl Brain {
     /// the energy the raise draws (`Defs::rez_e` of its energy cost), and the seconds it takes (its build time over the
     /// builder's resurrect speed, as Recoil's `CBuilder` steps it). Only a whole wreck: a part reclaimed is left to reclaim
     fn rez_of(&self, g: &Game, eco: &Eco, b: &Def, f: i32, share: f32) -> Option<(f32, f32)> {
-        if !b.can_resurrect || b.rez_speed <= 0.0 || share < 1.0 {
+        if share < 1.0 {
             return None;
         }
-        let d = self.def(g.feature_rez_def(f))?;
+        self.rez_worth(eco, b, self.def(g.feature_rez_def(f))?)
+    }
+
+    /// What a resurrector `b` gains by raising a unit `d` from its wreck, and the seconds it works at it
+    fn rez_worth(&self, eco: &Eco, b: &Def, d: &Def) -> Option<(f32, f32)> {
+        if !b.can_resurrect || b.rez_speed <= 0.0 {
+            return None;
+        }
         let v = d.value(self.defs.e_per_m) * eco.p_m - d.cost_e * self.defs.rez_e * eco.e_worth();
         (v > 0.0).then_some((v, d.build_time / b.rez_speed))
     }
@@ -16070,8 +16198,7 @@ impl Brain {
     /// Each further wreck worker's gain (a builder with no build options: a Lazarus, a Graverobber), out of the lab at `lab`
     /// after `build` seconds: the wrecks known now that no builder of ours has taken and no foe reaches first, each raised
     /// (`rez_of`) or reclaimed, whichever pays more a second, the best first; each worker takes them until its horizon is
-    /// spent, the next worker the rest. Wrecks still to come (the fights ahead) are not counted: a player builds one when
-    /// there are wrecks to raise
+    /// spent, the next worker the rest. The wrecks still to come are among them (`more_wrecks`)
     fn wreck_stream(&self, g: &Game, eco: &Eco, lab: Vec3, cv: &Def, build: f32, h: f32) -> Vec<f32> {
         let fills = self.reclaim_fills(g, eco, lab, cv, build, h);
         // the wreck workers we have (made or being made) fill their horizons first: the next one's gain is what is left
@@ -16081,7 +16208,10 @@ impl Brain {
             .world
             .own
             .values()
-            .filter(|q| self.def(q.def).is_some_and(|d| d.mobile && d.options.is_empty() && (d.can_resurrect || d.can_reclaim)))
+            .map(|q| q.def)
+            // - and our allies' work the same field: one lab's rez bots serve the whole team
+            .chain(self.world.ally_mob.values().copied())
+            .filter(|&q| self.def(q).is_some_and(|d| d.mobile && d.options.is_empty() && (d.can_resurrect || d.can_reclaim)))
             .count();
         fills.into_iter().skip(have).map(|x| x.0).collect()
     }
@@ -16136,26 +16266,51 @@ impl Brain {
         } else {
             0.0
         };
+        // each: its content and share, its place, the unit it raises into, how many like it, the seconds from the one before
+        let mut lies: Vec<((f32, f32, f32, f32), Vec3, i32, f32, f32)> = Vec::new();
         for f in feats {
             // a rock the world read found gone holds nothing (its id stays in the map's list)
-            let Some(((m1, e1, t1, lk), p)) = g.feature_held(f) else { continue };
+            let Some((held, p)) = g.feature_held(f) else { continue };
             if taken.iter().any(|t| t.d2(&p) <= f32::EPSILON) {
                 out(0);
                 continue;
             }
+            lies.push((held, p, g.feature_rez_def(f), 1.0, 0.0));
+        }
+        let more = more_wrecks(&self.fallen.borrow(), g.frame, self.horizon(g), h, cv.speed);
+        let mut coming: f32 = more.iter().map(|m| m.1).sum();
+        // - and what their labs will send, past what has fallen so far (`unfallen`): each a wreck of the first kind they can
+        // make, in our base, a gun's reach from the one before. For one of us only, the one that speaks for its side: one lab's rez bots
+        // serve the side, and all four choose in the same frame, none seeing the others' choice
+        let one = self.setup.greets(g.team, g.ally);
+        if let Some(d) = self.their_first_def().filter(|d| one && d.cost_m > 0.0) {
+            let told: f32 = more.iter().filter_map(|m| self.def(m.0.rez).map(|d| m.1 * d.cost_m)).sum();
+            let n = unfallen(self.their_m_inc, h, told) / d.cost_m;
+            coming += n;
+            // as many fields as workers it takes: a field is one worker's (`rounds`), cut to its horizon
+            let secs = self.rez_worth(eco, cv, d).map_or(0.0, |x| x.1) + d.range_ground / cv.speed;
+            let fields = (n * secs / h).ceil().max(1.0);
+            for i in 0..fields as usize {
+                let at = Vec3::new(self.home.x + side * i as f32, self.home.y, self.home.z);
+                lies.push(((0.0, 0.0, 0.0, 1.0), at, d.id, n / fields, d.range_ground / cv.speed));
+            }
+        }
+        lies.extend(more.into_iter().map(|(w, n, gap)| ((w.whole.0, w.whole.1, w.whole.2, 1.0), w.at, w.rez, n, gap)));
+        for ((m1, e1, t1, lk), p, rez, like, gap) in lies {
             if lab.d2(&p) > cv.speed * h {
                 out(1);
                 continue;
             }
             let reclaim = (cv.can_reclaim && cv.reclaim_speed > 0.0)
                 .then(|| ((m1 * eco.p_m + e1 * eco.e_worth()) * lk, t1 * lk / cv.reclaim_speed));
-            let raise = self.rez_of(g, eco, cv, f, lk);
+            let unit = self.def(rez);
+            let raise = unit.filter(|_| lk >= 1.0).and_then(|d| self.rez_worth(eco, cv, d));
             // raised, where that gives more than its reclaim over the whole horizon at what the map's own rocks and trees pay a
             // second: a worker has more seconds than wrecks. Whichever paid more a second, not one of the 664 lines read of
             // v1a237-239 raised any
             // - and either way it is no unit of theirs, as the builder's own pick counts it (`reclaim_best`, `deny`): twice a wreck's
             //   scrap, and left out here, so few rez bots were made while theirs raised 102 of our dead (v1a238)
-            let denied = if self.their_rez_line(p) <= h { self.def(g.feature_rez_def(f)).map_or(0.0, |d| d.value(self.defs.e_per_m)) * eco.p_m * lk } else { 0.0 };
+            let denied = if self.their_rez_line(p) <= h { unit.map_or(0.0, |d| d.value(self.defs.e_per_m)) * eco.p_m * lk } else { 0.0 };
             let Some((v, t, r)) = (match (reclaim.filter(|x| x.0 > 0.0), raise) {
                 (Some(c), Some(u)) if u.0 - c.0 > idle_rate * (u.1 - c.1) => Some((u.0, u.1, true)),
                 (Some(c), _) => Some((c.0, c.1, false)),
@@ -16164,7 +16319,7 @@ impl Brain {
                 out(2);
                 continue;
             };
-            let v = v + denied;
+            let (v, t) = ((v + denied) * like, (t + gap) * like);
             let c = cells.entry(((p.x / side).floor() as i32, (p.z / side).floor() as i32)).or_insert((0.0, 0.0, 0, Vec3::new(0.0, 0.0, 0.0), 0.0));
             c.0 += v;
             c.1 += t;
@@ -16220,7 +16375,7 @@ impl Brain {
             self.cv_note.borrow_mut().insert(
                 (cv.id, eco.p_m == 1.0),
                 format!(
-                    "[wrecks={known} cells={n_cells} worth={worked} raised={raised} h={h:.0} stream={} out=taken:{} far:{} naught:{} foe:{}]",
+                    "[wrecks={known} more={coming:.0} cells={n_cells} worth={worked} raised={raised} h={h:.0} stream={} out=taken:{} far:{} naught:{} foe:{}]",
                     stream.iter().map(|v| format!("{:.0}", v.0)).collect::<Vec<_>>().join("/"),
                     drop.get()[0],
                     drop.get()[1],
