@@ -388,6 +388,9 @@ fn main() {
                 c.length(w, h, &c.field(w, h, end)?, from, end).map(|l| l + end.d2(&to))
             });
             let fine = ground.length(d.path_type, from, to, 0.0, n as i32);
+            // (and whether it gets out of where it starts to within its reach, as a lab's site is judged: `leads_out`)
+            let out = c.as_ref().map(|c| c.gets_at(w, h, from, to, d.range_ground));
+            eprintln!("{} {} leads there={out:?} max_slope={:.3} path_type={}", n, d.name, d.max_slope, d.path_type);
             println!("{} {:.1} {:.1} {:.0} {:.1} {:.1}", n, pieces.unwrap_or(-1.0), fine.unwrap_or(-1.0), d.build_distance, d.speed, d.turn_rate);
         }
         return;
