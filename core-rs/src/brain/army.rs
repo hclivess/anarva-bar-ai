@@ -6152,29 +6152,7 @@ impl Brain {
             .filter_map(|e| self.def(e.def).filter(|d| !d.mobile && d.is_armed()).map(|d| (e.pos, d.range_ground, d.id)))
             .collect();
         let (mw, mh) = g.map_size();
-        // the walk from `from` to `to`: past each tower whose reach the line crosses, a step beside it, just out of its
-        // reach (`pad`, the walker's own half width: a weapon reaches the body's edge). A tower over the spot itself is
-        // fought there (`them_at`), not walked round, and one already on us is walked out of, not round
-        let route = |from: Vec3, to: Vec3, pad: f32| -> Vec<Vec3> {
-            let (dx, dz) = (to.x - from.x, to.z - from.z);
-            let len = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
-            let mut steps: Vec<(f32, Vec3)> = towers
-                .iter()
-                .filter(|t| t.0.d2(&to) > t.1 + pad && t.0.d2(&from) > t.1 + pad)
-                .filter_map(|t| {
-                    let along = (((t.0.x - from.x) * dx + (t.0.z - from.z) * dz) / len).clamp(0.0, len);
-                    let q = Vec3::new(from.x + dx * along / len, to.y, from.z + dz * along / len);
-                    let off = q.d2(&t.0);
-                    (off < t.1 + pad).then(|| {
-                        let (nx, nz) = if off > f32::EPSILON { ((q.x - t.0.x) / off, (q.z - t.0.z) / off) } else { (-dz / len, dx / len) };
-                        let r = t.1 + 2.0 * pad;
-                        (along, Vec3::new((t.0.x + nx * r).clamp(0.0, mw), to.y, (t.0.z + nz * r).clamp(0.0, mh)))
-                    })
-                })
-                .collect();
-            steps.sort_by(|a, b| a.0.total_cmp(&b.0));
-            steps.into_iter().map(|x| x.1).chain(std::iter::once(to)).collect()
-        };
+        let route = |from: Vec3, to: Vec3, pad: f32| round_towers(&towers, (mw, mh), from, to, pad);
         // the tower fire on a walk at `v` (damage, every tower not over its end): each one's dps on the walker for the
         // time the walk is in its reach
         let walk_fire = |from: Vec3, path: &[Vec3], md: i32, v: f32| -> f32 {
@@ -6424,7 +6402,7 @@ impl Brain {
                 let picked = &cands[..k];
                 let hs = picked.iter().map(|p| p.3).fold(f32::MAX, f32::min);
                 let slow = picked.iter().min_by(|a, b| a.3.total_cmp(&b.3)).map_or(0, |p| p.2);
-                let pad = picked.iter().map(|p| p.6).fold(0.0, f32::max);
+                let pad = crowd_half(picked.iter().map(|p| p.6));
                 let c = picked.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, p| s.add(&p.1)).scale(1.0 / k as f32);
                 let c = picked.iter().map(|p| p.1).min_by(|a, b| a.d2(&c).total_cmp(&b.d2(&c))).unwrap_or(c);
                 let mut path = self.legs_on_ground(c, route(c, at, pad), &picked.iter().map(|p| p.2).collect::<Vec<_>>());
@@ -6615,7 +6593,7 @@ impl Brain {
                 let pc = party.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, p| s.add(&p.2)).scale(1.0 / party.len().max(1) as f32);
                 let (ours, allies): (Vec<_>, Vec<_>) = party.iter().copied().partition(|p| self.world.own.contains_key(&p.0));
                 g.log(&format!(
-                    "[ANV-RAIDP] f={f} sent n={} of {} to ({:.0},{:.0}) v={v:.1} {note} allies={} from=({:.0},{:.0}) here=[{}] largest={largest} units={:?}",
+                    "[ANV-RAIDP] f={f} sent n={} of {} to ({:.0},{:.0}) v={v:.1} {note} allies={} from=({:.0},{:.0}) here=[{}] legs=[{}] largest={largest} units={:?}",
                     party.len(),
                     free.len(),
                     at.x,
@@ -6628,6 +6606,8 @@ impl Brain {
                         .map(|&(k, w)| format!("{}:{w:.2}", self.def(k).map_or("?", |d| d.name.as_str())))
                         .collect::<Vec<_>>()
                         .join(","),
+                    // each place it waits at and how far that lies out of the nearest known gun's reach
+                    path.iter().map(|&p| format!("({:.0},{:.0}):{:.0}", p.x, p.z, clear_of(&towers, p))).collect::<Vec<_>>().join(","),
                     // who goes, allies' too: `stop_gates.raids_closed` tells one sent to two goals
                     party.iter().map(|p| p.0).collect::<Vec<_>>()
                 ));
@@ -12263,6 +12243,69 @@ struct Goal {
 /// that a hunt never answers one
 fn goal_mark(building: i32) -> i32 {
     -1 - building
+}
+
+/// The half width of a party standing together: the ground its members' bodies cover, as one disc. The least it can be: some 50
+/// at a leg stood half of them within 180-240 of their middle (v1a220 17:30-18:15), where this tells about 130
+fn crowd_half(halves: impl Iterator<Item = f32>) -> f32 {
+    halves.map(|r| r * r).sum::<f32>().sqrt()
+}
+
+/// The walk of a party of half width `pad` from `from` to `to`: past each tower (place, reach, def) whose reach the line
+/// crosses, a step beside it, out of its reach by the party's whole width. The party waits at the step for its last, so all of it
+/// must have room there: stepped by its widest member's body, 29 waited 85 s at 635 from an Overwatch that reaches 620, and
+/// towers took 2,508 of the 4,856 metal that fell there (v1a220 17:20-18:45). A tower over either end is fought there
+/// (`them_at`) or walked out of, not round. Each tower is stepped round alone: a step may lie in another's reach (`legs=` tells)
+fn round_towers(towers: &[(Vec3, f32, i32)], map: (f32, f32), from: Vec3, to: Vec3, pad: f32) -> Vec<Vec3> {
+    let (dx, dz) = (to.x - from.x, to.z - from.z);
+    let len = (dx * dx + dz * dz).sqrt().max(f32::EPSILON);
+    let mut steps: Vec<(f32, Vec3)> = towers
+        .iter()
+        .filter(|t| t.0.d2(&to) > t.1 && t.0.d2(&from) > t.1)
+        .filter_map(|t| {
+            let along = (((t.0.x - from.x) * dx + (t.0.z - from.z) * dz) / len).clamp(0.0, len);
+            let q = Vec3::new(from.x + dx * along / len, to.y, from.z + dz * along / len);
+            let off = q.d2(&t.0);
+            (off < t.1 + pad).then(|| {
+                let (nx, nz) = if off > f32::EPSILON { ((q.x - t.0.x) / off, (q.z - t.0.z) / off) } else { (-dz / len, dx / len) };
+                let r = t.1 + 2.0 * pad;
+                (along, Vec3::new((t.0.x + nx * r).clamp(0.0, map.0), to.y, (t.0.z + nz * r).clamp(0.0, map.1)))
+            })
+        })
+        .collect();
+    steps.sort_by(|a, b| a.0.total_cmp(&b.0));
+    steps.into_iter().map(|x| x.1).chain(std::iter::once(to)).collect()
+}
+
+/// How far `p` lies out of the reach of the nearest known tower's gun, below nothing inside it (`legs=` of a party sent)
+fn clear_of(towers: &[(Vec3, f32, i32)], p: Vec3) -> f32 {
+    towers.iter().map(|t| t.0.d2(&p) - t.1).fold(f32::INFINITY, f32::min)
+}
+
+#[cfg(test)]
+mod round_towers_tests {
+    use super::{clear_of, crowd_half, round_towers};
+    use crate::game::Vec3;
+
+    /// The step beside an Overwatch (reach 620) leaves room for all forty that wait there, and one raider alone still slips
+    /// past it closely
+    #[test]
+    fn a_party_waits_where_all_of_it_has_room() {
+        let at = |x, z| Vec3::new(x, 0.0, z);
+        let tower = [(at(2000.0, 300.0), 620.0, 0)];
+        let step = |n: usize| {
+            let pad = crowd_half(std::iter::repeat_n(18.0, n));
+            let path = round_towers(&tower, (9000.0, 9000.0), at(0.0, 400.0), at(4000.0, 400.0), pad);
+            assert_eq!(path.len(), 2);
+            (clear_of(&tower, path[0]), pad)
+        };
+        let (many, pad) = step(40);
+        assert!(many - pad >= 100.0, "{many} clear for a party {pad} wide");
+        let (one, _) = step(1);
+        assert!((30.0..50.0).contains(&one), "{one}");
+        // nothing in the way: straight there
+        assert_eq!(round_towers(&tower, (9000.0, 9000.0), at(0.0, 4000.0), at(4000.0, 4000.0), 100.0).len(), 1);
+    }
 }
 
 /// Whether an ally's unit bound to `on` (`team::bound_to`) is still the goal's that called it: bound to nothing yet, or to what

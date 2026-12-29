@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: an attack waits where all of it has room, not one unit
+
+- **Shown (v1a220 17:20-18:45):** an attack waited 85 s at (6428,4445), 635 from an Overwatch that reaches 620. 30 fighters fell within 1,200 of that place: 2,508 metal to towers, 1,363 to units, 985 to
+  unseen killers.
+- **Cause:** the step beside a tower was laid out of its reach by the half width of the party's widest member, and the whole party waits there.
+- **Fix:** the half width of the whole crowd by the ground its bodies cover (`crowd_half`); the detour is a function of its own now (`round_towers`). One unit alone goes as close as before.
+  Measured crowd: half of some 50 units within 180-240 of their middle, where the rule tells about 130, so it is a lower bound.
+- **Replay of v1a220, same attack (T3 f=27127, 67 units):** its stops lie 249 and 189 clear of every known gun. Test `a_party_waits_where_all_of_it_has_room` fails on the old rule; 638 pass.
+- **New in the log:** `legs=[(x,z):clear,…]` on `[ANV-RAIDP] … sent`.
+- **Known to be missing:** each tower is stepped round alone, so 3 stops of the replayed attacks of 8 or more (four teams, to 25:00) still lie 16, 85 and 203 inside another's reach. Stops 100 apart are each waited at.
+  The way to the first gather is still timed straight (`gather` in `weigh`): one Pounder that walked round a lake held 80 units for 2:46.
+- **The hands fix replayed (93ccaaf, T1):** nobody leaves for a building any more; the attack of 17:57 isn't sent in that replay, so that very case isn't shown there.
+- Not run: memory games, `gate.py`, `perf_check`.
+
 ## 2026-12-29: v1a220 lost at 38:57; allied hands left an attack because its target was out of sight
 
 - **v1a220** (4v4, Angel Crossing, Cortex against BARb's Armada, d082a26): LOST at 38:57. Income 106 against 72 at 10:00, 142 against 177 at 20:00, 175 against 378 at 30:00; army 20,532 against 19,607
