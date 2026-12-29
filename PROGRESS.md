@@ -7,6 +7,33 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29, evening: our extractors stand open, and the forecast that should tell so tells nothing
+
+Six real 4v4s (v1a234, 235, 237, 238, 240, 241), to 15:00:
+- **Lost: 40-56 extractors and 17-48 constructors a game of ours; 2-10 and 1-12 of theirs** (`tools/ext_lost.py`). On Angel Crossing 45% of
+  the metal we lose by then is buildings and builders. Standing there at 15:00: 25-29 extractors against 40-45.
+- **At 10:00 83-94% of theirs stand in reach of a tower of their own, 13-64% of ours** (`tools/ext_guard.py`); towers 3,105-4,330 metal
+  against 700-4,415, on Angel Crossing 700-1,830. The 20 4v4s of the library (none on these two maps): winners 1,055 metal in
+  towers at 5:00, 2,122 at 8:00, 2,370 at 10:00, 5,350 at 15:00 (medians), the lowest quarter 540, 1,620, 1,720, 3,045.
+- **INVALIDATED: the extractor job's `held`** (`tools/mex_held.py`, 258 extractors ordered by 10:00). Told held 0.95-1.00: 35% gone within 3
+  minutes; told under 0.50: 24%. Within 10 minutes 50% and 57%. The tower beside an extractor and the tower job are weighed on that raid
+  model, so a tower was among the jobs a builder was shown in 50 of 299 choices of v1a240 (2:00-10:00). NEXT TO FIX.
+- Our raids: 9-28 parties of two units on average by 15:00, all four players together; they took 26-1,638 (v1a240 a Commander), and
+  most ended beaten or on an empty spot.
+
+What the fighters' losses are not (practice, 4 games of seeds 3-4 to 15:00, destroyed for each metal lost; as it was 0.47):
+- Healed for free at 2% and at 6% of their health a second once 4 s out of fire: 0.53 and 0.53. Repair is worth little at most.
+- Every fighter under 60% health sent to be repaired: 0.53.
+- The odds they fight at: ours and theirs spend the same share of their time at each odds, and ours fall 1.4-2.2 times as fast at every
+  one (`tools/hands_odds.py`). Nor the chase: hurt ones that turn away have as many guns on them on both sides; 310 of ours turned, 589 of
+  theirs (`tools/hands_chase.py`).
+- **WITHDRAWN: a base's call counting the whole body.** The gain told from four games was the seeds: over eight games 0.54, as it was 0.57.
+- **Tried, taken out: the called wait out of reach until those there win.** 0.48 against 0.62 on the same three games, 100 lines more. They are
+  called from 970 away at the median, with no room to gather (`runs/kept/ahead_group_hold_2026-12-29.patch`).
+- **Practice on Angel Crossing can't judge a change**: BARb makes 76-98 metal a second there at 25:00, 229-363 in real games. Salt Reef is near
+  (295 against 179-292).
+- The practice game Salt Reef, seed 1, can end in BARb's own library (`hosted AI +0x313a15`), not in ours.
+
 ## 2026-12-29: who our fighters die for, counted in practice games
 
 Memory games now write `live_track.txt` as real ones do (`Play::track`), so the `hands*.py` tools read them, and `raid_walk` names

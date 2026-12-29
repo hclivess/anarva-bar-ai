@@ -1,0 +1,422 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 1f03766..37f7d29 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -236,6 +236,8 @@ pub struct Army {
+     pub ally_on: Vec<(i32, Hunter, Vec3)>,
+     /// ...and whom of its party each called to a goal guards on the way (`raid_pace`)
+     pub paced: BTreeMap<i32, i32>,
++    /// how far from the place an ally's base calls them to those of ours wait for the others (`Home::ring`)
++    pub rings: BTreeMap<i32, f32>,
+     /// our units that answered such a call (unit -> raider). They stand in `hunt` too, which orders them; the ally that
+     /// called them weighs that hunt, so ours neither weighs nor ends it
+     pub joined: BTreeMap<i32, i32>,
+@@ -439,8 +441,8 @@ fn siege_worth(worth: f32, ours: (f32, f32), theirs: (f32, f32)) -> f32 {
+ 
+ impl Army {
+     /// Whom of our allies' our joint hunts and joint posts call, told to them at each world read (`read_calls`): unit,
+-    /// raider, the meeting's x and z and the frame it is over (-1 for a hunt with no meeting), and whom it guards on its way
+-    /// there (-1 for nobody)
++    /// raider, the meeting's x and z and the frame it is over (-1 for a hunt with no meeting), whom it guards on its way
++    /// there (-1 for nobody), and how far from the place it waits for the others a base called (`Home::ring`; 0: it doesn't)
+     pub fn calls(&self) -> Vec<f64> {
+         let hunts = self.led.iter().flat_map(|(&e, (met, us))| us.iter().map(move |&u| (u, e, *met, None)));
+         let posts = self.post_led.borrow();
+@@ -451,14 +453,15 @@ impl Army {
+             p.raid_allies.keys().map(move |&u| (u, goal_mark(e), Some(to), p.raid_pace))
+         });
+         // and a base's: whoever of them its call took off a goal of ours (`home_send`)
+-        let home = self.home.iter().flat_map(|h| h.us.iter().map(move |&u| (u, goal_mark(h.foe), Some((h.at, 0)), None)));
++        let home = self.home.iter().flat_map(|h| h.us.iter().map(move |&u| (u, goal_mark(h.foe), Some((h.at, 0)), None, h.ring)));
+         hunts
+             .chain(posts)
+             .chain(goal)
++            .map(|(u, e, met, pace)| (u, e, met, pace, 0.0))
+             .chain(home)
+-            .flat_map(|(u, e, met, pace)| {
++            .flat_map(|(u, e, met, pace, ring)| {
+                 let (at, until) = met.unwrap_or((Vec3::default(), -1));
+-                [u as f64, e as f64, at.x as f64, at.z as f64, until as f64, pace.unwrap_or(-1) as f64]
++                [u as f64, e as f64, at.x as f64, at.z as f64, until as f64, pace.unwrap_or(-1) as f64, ring as f64]
+             })
+             .collect()
+     }
+@@ -1158,6 +1161,34 @@ fn beaten_odds(foes: &[(i32, f32)], beats: impl Fn(&[(i32, f32)]) -> bool) -> f3
+     1.0 - none * (1.0 - all)
+ }
+ 
++/// Those of theirs (where each stands, its reach) that fight as one, by their places in the list: each has its guns on another
++/// of the group, or another's on it. Counted by who has the one spot in reach that is asked about, a body spread over a few
++/// hundred was told at 6.3 where 13.1 stood within 900 and 16.2 were met, in the 54 of 125 calls to a base where ours
++/// came out the weaker; so grouped 16.8. The other 71: told 4.0, grouped 3.2, met 4.6 (sims walk_*, 4 games to 15:00)
++fn groups(foes: &[(Vec3, f32)]) -> Vec<Vec<usize>> {
++    let mut left: Vec<usize> = (0..foes.len()).collect();
++    let mut out = Vec::new();
++    while !left.is_empty() {
++        let mut group = vec![left.remove(0)];
++        let mut k = 0;
++        while k < group.len() {
++            let a = foes[group[k]];
++            let (with, rest) = left.into_iter().partition(|&i| foes[i].0.d2(&a.0) <= foes[i].1.max(a.1));
++            left = rest;
++            group.extend::<Vec<usize>>(with);
++            k += 1;
++        }
++        out.push(group);
++    }
++    out
++}
++
++/// The way a party still has to walk from `from`: by the leg it is on and those after it to its target
++fn way_left(from: Vec3, leg: Option<Vec3>, legs: impl Iterator<Item = Vec3>, to: Vec3) -> Vec<(Vec3, Vec3)> {
++    let mut a = from;
++    leg.into_iter().chain(legs).chain([to]).map(|b| (std::mem::replace(&mut a, b), b)).filter(|l| l.0.d2(&l.1) > 0.0).collect()
++}
++
+ /// Whether a party on its way turns back: what its spot is worth, for the chance it isn't beaten, is no more than what the
+ /// party is worth, for the chance it is
+ fn turns_back(odds: f32, worth: f32, party: f32) -> bool {
+@@ -1192,7 +1223,7 @@ mod still_held_tests {
+ 
+ #[cfg(test)]
+ mod turns_back_tests {
+-    use super::{beaten_odds, turns_back};
++    use super::{beaten_odds, groups, seg_dist, short_of, turns_back, way_left, Vec3};
+ 
+     /// Kind 1 beats the party alone, kind 2 only where two or more of it stand, or one beside a kind 3
+     fn beats(l: &[(i32, f32)]) -> bool {
+@@ -1225,6 +1256,40 @@ mod turns_back_tests {
+         assert_eq!(beaten_odds(&[(2, 0.9)], beats), 0.0);
+         assert!((beaten_odds(&[(2, 1.0), (3, 0.4)], beats) - 0.4).abs() < 1e-4);
+     }
++
++    // called to a base from two sides they wait out of the group's reach, each on its own way. The opposite: with no ring they go all
++    // the way, and one that stands inside it is not walked back out
++    #[test]
++    fn the_called_wait_short_of_the_group_and_none_walks_back() {
++        let (at, far, near) = (Vec3::new(0.0, 0.0, 0.0), Vec3::new(2000.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 400.0));
++        assert_eq!(short_of(far, at, 500.0).x, 500.0);
++        assert_eq!(short_of(near, at, 500.0).z, 400.0);
++        assert_eq!(short_of(far, at, 0.0).x, 0.0);
++    }
++
++    // a body strung out over 900 is one group though no gun reaches from end to end. The opposite: a lone raider stays one, however
++    // many stand elsewhere, and is not counted with them
++    #[test]
++    fn a_strung_out_body_is_one_group_and_a_lone_raider_is_one() {
++        let at = |x: f32| (Vec3::new(x, 0.0, 0.0), 300.0);
++        assert_eq!(groups(&[at(0.0), at(900.0), at(250.0), at(500.0), at(700.0)]).iter().map(Vec::len).collect::<Vec<_>>(), [5]);
++        assert_eq!(groups(&[at(0.0), at(2000.0), at(2200.0)]), [vec![0], vec![1, 2]]);
++        // one that shoots far stands with those it covers
++        assert_eq!(groups(&[at(0.0), (Vec3::new(800.0, 0.0, 0.0), 900.0)]).len(), 1);
++    }
++
++    // v1a241 34:19: their army stands across the way still ahead, out of its reach of the party now. The opposite: one behind the
++    // party, or beside a leg it has walked already, meets it no more
++    #[test]
++    fn a_party_counts_what_stands_on_the_way_left() {
++        let at = |x: f32, z: f32| Vec3::new(x, 0.0, z);
++        let way = way_left(at(1000.0, 0.0), Some(at(3000.0, 0.0)), [at(3000.0, 3000.0)].into_iter(), at(5000.0, 3000.0));
++        let near = |p: Vec3| way.iter().any(|&(a, b)| seg_dist(p, a, b) <= 500.0);
++        assert!(near(at(2900.0, 2000.0)), "on the second leg");
++        assert!(near(at(5200.0, 3000.0)), "at its target");
++        assert!(!near(at(0.0, 0.0)), "behind it");
++        assert!(!near(at(2000.0, 1200.0)), "off the way, though near the straight line to its target");
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -5633,7 +5698,7 @@ impl Brain {
+         }
+         let near = self.army.home.iter().position(|h| h.at.d2(&call.at) <= h.reach);
+         let i = near.unwrap_or_else(|| {
+-            self.army.home.push(Home { foe: call.foe, at: call.at, reach: call.reach, until: call.until, us: BTreeSet::new() });
++            self.army.home.push(Home { foe: call.foe, at: call.at, reach: call.reach, until: call.until, ring: f32::INFINITY, us: BTreeSet::new() });
+             self.army.home.len() - 1
+         });
+         let h = &mut self.army.home[i];
+@@ -5659,7 +5724,7 @@ impl Brain {
+         }
+         let mut homes = std::mem::take(&mut self.army.home);
+         let foes = self.foes_on_our_ground(true);
+-        let mut changed = false;
++        let (mut changed, mut coming) = (false, None);
+         homes.retain_mut(|h| {
+             h.us.retain(|u| self.world.own.contains_key(u) || self.world.ally_mob.contains_key(u));
+             let seen: Vec<(i32, Vec3)> = foes.iter().map(|x| (x.0, x.1)).collect();
+@@ -5680,13 +5745,36 @@ impl Brain {
+                 let next = foes.iter().map(|x| x.1.d2(&h.at)).fold(f32::INFINITY, f32::min);
+                 g.log(&format!("[ANV-HOME] f={} over at ({:.0},{:.0}), {} still on it: {why}, next={next:.0} reach={:.0} due={}", g.frame, h.at.x, h.at.z, h.us.len(), h.reach, (h.until - g.frame) / FPS as i32));
+             }
+-            changed |= moved;
++            let ring = if h.ring > 0.0 && next.is_some() { self.home_ring(h, &foes, coming.get_or_insert_with(|| super::team::side_of_base(g).0)) } else { h.ring };
++            changed |= moved || ring != h.ring;
++            h.ring = ring;
+             next.is_some()
+         });
+         self.army.home = homes;
+         self.army.lent_new |= changed;
+     }
+ 
++    /// How far from the place those called to base `h` wait for each other: out of reach of the whole group there (`foes`: theirs on
++    /// our ground), a look's walk of theirs added; 0 once those of ours who stand that near with an order there, ours and our
++    /// allies' (`coming`), win with the towers that cover it, and from then on nobody waits. Each walked straight in: of the 6.2
++    /// called to the 54 places where ours came out the weaker, 1.6 were there when the first met them, and those lent fell for
++    /// 0.46 of what they cost (sims walk_*, 4 games to 15:00). A group gone from sight leaves the ring as it was
++    fn home_ring(&self, h: &Home, foes: &[(i32, Vec3, &Def)], coming: &[(i32, Vec3, Vec3)]) -> f32 {
++        let parts = groups(&foes.iter().map(|x| (x.1, x.2.range_ground)).collect::<Vec<_>>());
++        let Some(group) = parts.into_iter().find(|p| p.iter().any(|&i| foes[i].0 == h.foe)) else { return h.ring };
++        let group: Vec<(Vec3, &Def)> = group.into_iter().map(|i| (foes[i].1, foes[i].2)).collect();
++        let ring = group.iter().map(|(p, d)| p.d2(&h.at) + d.range_ground + d.speed * super::SLOW as f32 / FPS).fold(0.0, f32::max);
++        // (at its place as `raid_told` reads it: within its own reach of it)
++        let near = |p: Vec3, to: Vec3, d: &Def| p.d2(&h.at) <= ring + d.range_ground.max(d.radius) && to.d2(&h.at) <= h.reach;
++        let mine = self.army.members.iter().filter_map(|u| Some((self.world.own.get(u)?, self.bound_for(*u)?))).map(|(o, to)| (o.def, o.pos, to));
++        let ready = mine.chain(coming.iter().copied()).filter_map(|(k, p, to)| self.def(k).filter(|d| d.is_armed() && near(p, to, d))).map(|d| (d.id, 1.0));
++        let built = self.world.own.values().filter(|o| o.done).map(|o| (o.def, o.pos)).chain(self.world.ally_bld.values().copied());
++        let towers = built.filter_map(|(k, p)| self.def(k).filter(|d| !d.mobile && d.is_armed() && p.d2(&h.at) <= d.range_ground)).map(|d| (d.id, 1.0));
++        let us = super::econ::merge_kinds(&ready.chain(towers).collect::<Vec<_>>());
++        let them = super::econ::merge_kinds(&group.iter().map(|x| (x.1.id, 1.0)).collect::<Vec<_>>());
++        if self.force_of(&us, &them).strength() > self.force_of(&them, &us).strength() { 0.0 } else { ring }
++    }
++
+     /// The worth of ours that fell to a worth of theirs on our ground, over this game: what a base's call can save at most. The
+     /// raze alone, one building after the next with nobody stopping it, told a median of 94,512 saved for calls at places where
+     /// 76 metal then fell on average (524 calls of v1a226 with no goal to weigh; v1a222 50,794 and 77, v1a224 26,588 and 112;
+@@ -5740,10 +5828,12 @@ impl Brain {
+         if old.len() != lent.len() {
+             g.log(&format!("[ANV-LENT] f={} {} of ours to an ally's goal or a base, {} before", g.frame, lent.len(), old.len()));
+         }
+-        for (u, (e, p)) in lent {
++        for (u, (e, at)) in lent {
+             let Some(o) = self.world.own.get(&u).filter(|_| self.commander(u) == "raid") else { continue };
++            let ring = self.army.home.iter().find(|h| h.us.contains(&u)).map(|h| h.ring).or(self.army.rings.get(&u).copied()).unwrap_or(0.0);
++            let p = short_of(o.pos, at, ring);
+             let Some(d) = self.def(o.def) else { continue };
+-            let prey = self.world.enemies.get(&e).filter(|x| x.pos.d2(&p) <= d.radius && x.pos.d2(&o.pos) <= d.range_ground);
++            let prey = self.world.enemies.get(&e).filter(|x| x.pos.d2(&at) <= d.radius && x.pos.d2(&o.pos) <= d.range_ground);
+             let still = !g.order_on_way(u) && g.unit_order_count(u) == 0;
+             if prey.is_some() {
+                 self.aim_unit(g, u, e, "raid");
+@@ -6128,8 +6218,17 @@ impl Brain {
+                 .collect();
+             let c = party.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, p| s.add(&p.1)).scale(1.0 / party.len() as f32);
+             let us = super::econ::merge_kinds(&party.iter().map(|p| (p.2, 1.0)).collect::<Vec<_>>());
+-            // what meets it where it stands now: the enemies whose reach covers it this tick
+-            let here = them_at(c, tick);
++            let target = walker.or_else(|| at_spot(spot));
++            let raze_s = target.and_then(|t| self.world.enemies.get(&t.0)).and_then(|e| self.def(e.def)).map_or(0.0, |md| {
++                let dps: f32 = party.iter().filter_map(|m| self.def(m.2)).map(|d| self.defs.dps(d, md)).sum();
++                md.health / dps.max(f32::EPSILON)
++            });
++            // what meets it from here on, by what is known now: counted as it was when it was sent (`weigh`), over the walk left and
++            // at its target until that falls. Counted only where it stood, a party learnt that it was beaten once their guns had
++            // it: v1a241's of 34:19 left at us=30950 them=30238 and met their army four minutes later, and of the ten largest
++            // parties 385 of 388 units died, 91,050 metal for 36,350
++            let ahead = way_left(c, self.army.raid_leg, self.army.raid_legs.iter().copied(), spot);
++            let here = them_in(&[(c, tick), (spot, raze_s)], &ahead);
+             let beats = |foes: &[(i32, f32)]| self.force_of(&us, foes).strength() <= self.force_of(foes, &us).strength();
+             // the odds asked only where the foes as expected beat it, so a party never turns back that did not before
+             // (while it musters its members walk to it one by one, and it stands nowhere yet: each meets what it meets alone)
+@@ -6144,7 +6243,6 @@ impl Brain {
+                     party.len(), c.x, c.z, spot.x, spot.z
+                 ));
+             }
+-            let target = walker.or_else(|| at_spot(spot));
+             // (a spot their chain claimed, unseen: walked to until it is in sight, then fired on or found empty)
+             let empty = target.is_none() && !self.army.raid_hunt
+                 && self.spots.iter().find(|s| s.pos.d2(&spot) <= f32::EPSILON).is_some_and(|s| s.looked >= self.army.raid_sent);
+@@ -6156,15 +6254,11 @@ impl Brain {
+             // sent for less what it razed, the same sum it was held against before it set out. By its buildings' worth alone
+             // a goal sent at 745 was called home at 237 a second later (v1a205 replayed, T3 f=22537-22567)
+             let to_take = self.army.raid_open.as_ref().map_or(0.0, |o| (o.0 - self.army.raid_razed).max(0.0)) + self.army.raid_prize;
+-            let raze_s = target.and_then(|t| self.world.enemies.get(&t.0)).and_then(|e| self.def(e.def)).map_or(0.0, |md| {
+-                let dps: f32 = party.iter().filter_map(|m| self.def(m.2)).map(|d| self.defs.dps(d, md)).sum();
+-                md.health / dps.max(f32::EPSILON)
+-            });
+             let all: Vec<(i32, Vec3, i32)> = party.iter().map(|m| (m.0, m.1, m.2)).collect();
+             let home = if beaten {
+                 None
+             } else {
+-                let asked = self.home_calls(f, &all, spot, raze_s, to_take, |p, legs| them_in(&[(p, tick)], legs), || super::team::side_of_base(g));
++                let asked = self.home_calls(f, &all, spot, raze_s, to_take, |at, legs| them_in(&at.iter().map(|&p| (p, tick)).collect::<Vec<_>>(), legs), || super::team::side_of_base(g));
+                 self.home_asked(f, g, asked)
+             };
+             // those called are let go; the others go on where they still beat what is known at the spot, else all come home
+@@ -6779,7 +6873,7 @@ impl Brain {
+         let (to, takes_m) = best.as_ref().map_or((Vec3::default(), 0.0), |b| (b.at, b.weighed.0));
+         let md = best.as_ref().and_then(|b| self.world.enemies.get(&b.id)).map_or(mex_id, |e| e.def);
+         let raze_s = raze.get(&md).copied().unwrap_or(0.0);
+-        let call = self.home_calls(f, &all, to, raze_s, takes_m, |p, legs| them_in(&[(p, tick)], legs), || super::team::side_of_base(g)).ok();
++        let call = self.home_calls(f, &all, to, raze_s, takes_m, |at, legs| them_in(&at.iter().map(|&p| (p, tick)).collect::<Vec<_>>(), legs), || super::team::side_of_base(g)).ok();
+         let held_home = call.as_ref().filter(|h| h.called.iter().any(|u| all.iter().any(|m| m.0 == *u)));
+         if let Some(h) = &call {
+             g.log(&format!("[ANV-RAIDP] f={f} {} {}", if held_home.is_some() { "kept" } else { "home" }, h.said));
+@@ -7023,7 +7117,7 @@ impl Brain {
+         spot: Vec3,
+         raze_s: f32,
+         to_take: f32,
+-        them: impl Fn(Vec3, &[(Vec3, Vec3)]) -> Vec<(i32, f32)>,
++        them: impl Fn(&[Vec3], &[(Vec3, Vec3)]) -> Vec<(i32, f32)>,
+         allies: impl Fn() -> (Vec<(i32, Vec3, Vec3)>, Vec<(i32, Vec3, i32)>),
+     ) -> Result<HomeCall, Option<(&'static str, String)>> {
+         let foes = self.foes_on_our_ground(true);
+@@ -7071,17 +7165,14 @@ impl Brain {
+             .chain(self.world.ally_bld.values().copied())
+             .filter_map(|(k, p)| self.def(k).filter(|d| !d.mobile).map(|d| (p, d)))
+             .collect();
+-        let mut told: Vec<(Vec3, f32)> = Vec::new();
+-        for &(foe_id, at, d) in &foes {
+-            // (one group is asked about once: those within its guns' reach stand with it)
+-            if told.iter().any(|t| t.0.d2(&at) <= t.1) {
+-                continue;
+-            }
+-            told.push((at, d.range_ground));
++        // one group is asked about once, and counted whole
++        for group in groups(&foes.iter().map(|x| (x.1, x.2.range_ground)).collect::<Vec<_>>()) {
++            let (foe_id, at, d) = foes[group[0]];
++            let stand: Vec<Vec3> = group.iter().map(|&i| foes[i].1).collect();
+             let now = self.walk_secs(lead.1, lead.0, at, lead.1.range_ground, lead.1.speed);
+             // (those in reach now: counting all who could be there by `now` told over twice who came in 62-94% of the asks of
+             // v1a220-222, and 29 calls were left of 185)
+-            let foe = them(at, &[]);
++            let foe = them(&stand, &[]);
+             let walk = |d: &Def, a: Vec3, b: Vec3, t: f32| {
+                 if self.line_own(d, a, b, d.range_ground) > t { f32::INFINITY } else { self.walk_own(d, a, b, d.range_ground) }
+             };
+@@ -7110,8 +7201,8 @@ impl Brain {
+             //   and 189 of the 428 of v1a223 fell short of it, where other guns stood already when they were called
+             let count = |foe: &[(i32, f32)]| foe.iter().map(|x| x.1).sum::<f32>();
+             let may: Vec<(i32, Vec3, i32)> = party.iter().chain(may).copied().collect();
+-            let (may, clear) = clear_first(may, at, |leg| count(&them(at, &[leg])) > count(&foe));
+-            let met = |some: &[(i32, Vec3, i32)]| them(at, &some.iter().map(|m| (m.1, at)).collect::<Vec<_>>());
++            let (may, clear) = clear_first(may, at, |leg| count(&them(&stand, &[leg])) > count(&foe));
++            let met = |some: &[(i32, Vec3, i32)]| them(&stand, &some.iter().map(|m| (m.1, at)).collect::<Vec<_>>());
+             let with = |some: &[(i32, Vec3, i32)]| near.iter().copied().chain(some.iter().map(|m| (m.2, 1.0))).collect::<Vec<_>>();
+             // what a call of these costs: their share of the fight, all at hand and called in it, and their time away
+             let cost = |some: &[(i32, Vec3, i32)]| {
+@@ -12204,12 +12295,26 @@ struct HomeCall {
+     until: i32,
+ }
+ 
++/// Where one at `from` that is sent to `at` waits `ring` short of it: on the straight line there, or where it stands when it is as near
++fn short_of(from: Vec3, at: Vec3, ring: f32) -> Vec3 {
++    let d = from.d2(&at);
++    if ring <= 0.0 {
++        at
++    } else if d <= ring {
++        from
++    } else {
++        at.add(&from.sub(&at).scale(ring / d))
++    }
++}
++
+ /// Fighters ordered to a base of our side (`home_send`), ours and allies': against the group about `foe` at `at`, `reach` wide
+ pub struct Home {
+     pub foe: i32,
+     pub at: Vec3,
+     pub reach: f32,
+     pub until: i32,
++    /// how far from `at` they wait for each other, 0 once they go in (`Brain::home_ring`)
++    pub ring: f32,
+     pub us: BTreeSet<i32>,
+ }
+ 
+@@ -12505,7 +12610,7 @@ mod home_first_tests {
+         let mut army = Army { out: vec![party(1, 31, 100.0, 70), party(2, 41, 200.0, 80)], ..Default::default() };
+         assert!(army.away(&1) && army.away(&2) && !army.away(&3));
+         assert_eq!((army.goal_at(1), army.goal_at(2), army.goal_at(3)), (Some(at(100.0)), Some(at(200.0)), None));
+-        let called: Vec<i32> = army.calls().chunks(6).map(|c| c[0] as i32).collect();
++        let called: Vec<i32> = army.calls().chunks(7).map(|c| c[0] as i32).collect();
+         assert_eq!(called, vec![70, 80]);
+         let led: BTreeSet<i32> = [goal_mark(51)].into();
+         let aimed = |id: i32| is_aimed(army.goals(), &led, id, at(0.0));
+@@ -14046,8 +14151,8 @@ mod hunt_tests {
+         a.led.insert(55, (None, vec![7]));
+         let at = Vec3 { x: 1352.0, y: 0.0, z: 4264.0 };
+         a.post_led.borrow_mut().insert((66, Some(3)), (at, 1500, vec![(8, 1), (9, 1)]));
+-        let hunt = [7.0, 55.0, 0.0, 0.0, -1.0, -1.0];
+-        assert_eq!(a.calls(), [hunt, [8.0, 66.0, 1352.0, 4264.0, 1500.0, -1.0], [9.0, 66.0, 1352.0, 4264.0, 1500.0, -1.0]].concat());
++        let hunt = [7.0, 55.0, 0.0, 0.0, -1.0, -1.0, 0.0];
++        assert_eq!(a.calls(), [hunt, [8.0, 66.0, 1352.0, 4264.0, 1500.0, -1.0, 0.0], [9.0, 66.0, 1352.0, 4264.0, 1500.0, -1.0, 0.0]].concat());
+         assert_eq!(a.called_to_posts(), BTreeSet::from([8, 9]));
+         a.post_led.borrow_mut().clear();
+         assert_eq!(a.calls(), hunt);
+diff --git a/core-rs/src/brain/team.rs b/core-rs/src/brain/team.rs
+index 476af91..630030a 100644
+--- a/core-rs/src/brain/team.rs
++++ b/core-rs/src/brain/team.rs
+@@ -572,7 +572,7 @@ pub fn raids_are(ally: i32, team: i32, sums: [f64; 4]) {
+ const FREE_ROW: usize = 5;
+ /// A fighter called: unit, raider, the meeting's x and z, the frame the raider leaves it, -1 when it is run down, and whom
+ /// it guards on its way (`raid_pace`), -1 for nobody
+-const CALL_ROW: usize = 6;
++const CALL_ROW: usize = 7;
+ 
+ /// A fighter and its order: kind, its x and z, and the x and z it is sent to (`Brain::bound_for`)
+ const AIM_ROW: usize = 5;
+@@ -742,12 +742,12 @@ mod side_of_base_tests {
+         let base = army::goal_mark(900) as f64;
+         let free = [[1.0, 7.0, 10.0, 10.0, -1.0], [2.0, 7.0, 20.0, 20.0, -1.0], [3.0, 7.0, 30.0, 30.0, 55.0], [4.0, 7.0, 40.0, 40.0, -9.0]].concat();
+         let aims = vec![(7, p(10.0), p(500.0)), (7, p(30.0), p(600.0))];
+-        let (coming, mates) = coming_and_free(aims.clone(), &free, &[2.0, base, 800.0, 800.0, 0.0, -1.0]);
++        let (coming, mates) = coming_and_free(aims.clone(), &free, &[2.0, base, 800.0, 800.0, 0.0, -1.0, 0.0]);
+         assert_eq!(mates.iter().map(|m| m.0).collect::<Vec<_>>(), [1]);
+         assert_eq!(coming.len(), 3);
+         assert!(coming.iter().any(|c| c.1.x == 20.0 && c.2.x == 800.0));
+         // called while on its way elsewhere: counted once, at the place it is called to
+-        let (coming, mates) = coming_and_free(aims, &free, &[1.0, base, 800.0, 800.0, 0.0, -1.0]);
++        let (coming, mates) = coming_and_free(aims, &free, &[1.0, base, 800.0, 800.0, 0.0, -1.0, 0.0]);
+         assert_eq!((coming.len(), mates.len(), mates[0].0), (2, 1, 2));
+         assert!(coming.iter().any(|c| c.1.x == 10.0 && c.2.x == 800.0));
+     }
+@@ -1748,6 +1748,7 @@ impl Brain {
+         self.army.ally_on = on.filter(|x| self.world.ally_mob.contains_key(&x.1.id)).collect();
+         let mut called = std::collections::BTreeMap::new();
+         let mut paced = std::collections::BTreeMap::new();
++        let mut rings = std::collections::BTreeMap::new();
+         for r in told.as_chunks::<CALL_ROW>().0.iter().filter(|r| self.world.own.contains_key(&(r[0] as i32))) {
+             let met = (r[4] >= 0.0).then_some((Vec3 { x: r[2] as f32, y: 0.0, z: r[3] as f32 }, r[4] as i32));
+             // the first ally that calls it has it
+@@ -1756,6 +1757,9 @@ impl Brain {
+             if new && r[5] >= 0.0 {
+                 paced.insert(r[0] as i32, r[5] as i32);
+             }
++            if new && r[6] > 0.0 {
++                rings.insert(r[0] as i32, r[6] as f32);
++            }
+         }
+         let who = |m: &std::collections::BTreeMap<i32, (i32, Option<(Vec3, i32)>)>| -> Vec<(i32, i32)> {
+             m.iter().filter(|c| super::army::goal_of(c.1 .0).is_none()).map(|(&u, c)| (u, c.0)).collect()
+@@ -1765,12 +1769,13 @@ impl Brain {
+             let to = |c: &(i32, Option<(Vec3, i32)>)| c.1.map_or((0, 0), |p| (p.0.x as i32, p.0.z as i32));
+             m.iter().filter(|c| super::army::goal_of(c.1 .0).is_some()).map(|(&u, c)| (u, c.0, to(c).0, to(c).1)).collect()
+         };
+-        self.army.lent_new |= goals(&called) != goals(&self.army.called) || paced != self.army.paced;
++        self.army.lent_new |= goals(&called) != goals(&self.army.called) || paced != self.army.paced || rings != self.army.rings;
+         if who(&called) != who(&self.army.called) {
+             self.army.raid_new = true;
+         }
+         self.army.called = called;
+         self.army.paced = paced;
++        self.army.rings = rings;
+     }
+ 
+     /// Where a new lab may stand about: our own home, and once our labs have fallen (`rebuilds`) our allies' homes too,
+@@ -1927,7 +1932,7 @@ mod team_tests {
+     #[test]
+     fn a_call_reaches_the_allies_until_it_is_old() {
+         forget();
+-        CALLS.with(|r| tell_rows(r, 0, 1, 900, vec![7.0, 55.0, 100.0, 200.0, 1500.0, -1.0]));
++        CALLS.with(|r| tell_rows(r, 0, 1, 900, vec![7.0, 55.0, 100.0, 200.0, 1500.0, -1.0, 0.0]));
+         assert_eq!(calls_told(0, 2, 930).len(), CALL_ROW);
+         assert!(calls_told(0, 1, 930).is_empty(), "its own");
+         assert!(calls_told(1, 5, 930).is_empty(), "the other side");
+@@ -1943,7 +1948,7 @@ mod team_tests {
+     fn a_unit_a_goal_calls_is_that_goals_in_the_same_frame() {
+         forget();
+         let goal = -1.0 - 31.0;
+-        CALLS.with(|r| tell_rows(r, 0, 1, 900, vec![7.0, goal, 100.0, 200.0, 1500.0, 9.0, 8.0, 55.0, 100.0, 200.0, 1500.0, -1.0]));
++        CALLS.with(|r| tell_rows(r, 0, 1, 900, vec![7.0, goal, 100.0, 200.0, 1500.0, 9.0, 8.0, 55.0, 100.0, 200.0, 1500.0, -1.0, 0.0]));
+         assert_eq!(goal_calls(&calls_told(0, 2, 900)), [7].into());
+         assert!(goal_calls(&calls_told(0, 1, 900)).is_empty(), "its own goal keeps its hands");
+         CALLS.with(|r| tell_rows(r, 0, 1, 930, Vec::new()));
