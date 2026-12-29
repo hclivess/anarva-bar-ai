@@ -7,6 +7,19 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29, night: a stronger guard near an extractor does not save it, for it does not shoot the raider
+
+Asked before manning the line: does a guard keep an extractor? `tools/raid_met.py` (new), six 4v4s (v1a234, 235, 237, 238, 240, 241), 3:00-15:00. A raid: ground fighters come within 900 of a
+finished extractor with none there in the 30 s before; fell: gone a minute later (an upgrade under way stands).
+- Ours, open: nobody near 42% fell of 118; a stronger guard within 900 34% of 178 (Angel Crossing 37% and 37%). With a tower in reach and a stronger guard 8% of 85; with a tower alone 35% of 26.
+- Theirs: open with a stronger guard 14% of 65; with nobody near 5% of 20, with a tower and nobody 0% of 25: our raiders hardly take one even unguarded (few cases).
+- Raiders are small: 113 metal on average where our guard was stronger.
+- Why (171 raids of ours, 58 of theirs, open, stronger guard): when the raid is seen one of the guard has a raider in reach in 27% (theirs 52%), after 20 s 15% (24%), of raids with a raider still
+  alive; raiders dead within 60 s 55% (88%). Our guards' order 5 s later: move 370, attack 164, guard another unit 159.
+- So a line of more fighters would not hold by itself: those already near walk on. FIRST: the nearest that win go for the raider at once; then man the line. Which part gave the move orders is not traced yet.
+- The front fix's first long game (Salt Reef seed 4, 36:00): army 55,925 v 24,167 at 25:00, 79,603 v 78,587 at 35:00; lost 265,304, destroyed 123,586; 118 attacks (88 and 61 in two
+  games without it, other seeds). No clear gain; three seeds and two games to compare with to come.
+
 ## 2026-12-29, night: no duty of ours holds ground, so there is no front line
 
 Owner: "you have no idea about a line of defense (front line) which you were supposed to master 2 weeks ago". What our fighters are on, 5:00-15:00, a player's mean at each
