@@ -11,7 +11,7 @@ FAIL with what it read:
   start      it chose its own start (`[ANV-START]`) before frame 0
   builds     its builders took jobs (`[ANV-PICK]`, `[ANV-ORDER]`) and its lab made units (`[ANV-FAC]`)
   economy    the economy model ran (`[ANV-SIM]`) and the per-minute checklist line came (`[ANV-CHECK]`)
-  army       the army was commanded (`[ANV-ARMY]`)
+  army       the army was commanded: its body (`[ANV-ARMY]`) or the parties it sent (`[ANV-RAIDP] sent`)
   orders     resent orders are not, most of them, "held" the frame after their resend: that is a stale queue, every order
              read as lost and the slowest order climbing 2 frames a time (e2e001: 17 of 19, 30 to 64). One late order
              landing just after its resend happens (e2e003: 1 of 4, a Solar at 46 frames; delays 30 33 44 46 49, as
@@ -74,7 +74,8 @@ def check(g, a):
     put('start', bool(pre), f'{len(st)} [ANV-START] lines, {len(pre)} before frame 0')
     put('builds', n('PICK') > 0 and n('ORDER') > 0 and n('FAC') > 0, f'PICK={n("PICK")} ORDER={n("ORDER")} FAC={n("FAC")}')
     put('economy', n('SIM') > 0 and n('CHECK') > 0, f'SIM={n("SIM")} CHECK={n("CHECK")}')
-    put('army', n('ARMY') > 0, f'ARMY={n("ARMY")}')
+    sent = parties_sent(tags.get('RAIDP', []))
+    put('army', n('ARMY') > 0 or sent > 0, f'ARMY={n("ARMY")} parties sent={sent}')
     resent = {}
     for l in tags.get('ORDER', []):
         m = re.search(r'f=(\d+) u=(\d+) build \S+ resent', l)
@@ -114,6 +115,12 @@ def check(g, a):
     ok = all(o for _, o in res)
     print(f'{"PASS" if ok else "FAIL"}: {sum(o for _, o in res)} of {len(res)} checks ({g})')
     return ok
+
+
+def parties_sent(lines):
+    """How many attack parties were sent: with every fighter out in one there is no body to log (v1a229's install, 6 minutes:
+    16 lines of parties, none of the body, and the army told as not commanded)"""
+    return sum(1 for l in lines if re.search(r'\[ANV-RAIDP\] f=\d+ sent n=', l))
 
 
 def edited(core):

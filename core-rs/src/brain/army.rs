@@ -5798,7 +5798,7 @@ impl Brain {
         ));
         if let Some(p) = next {
             let pace = self.army.raid_pace;
-            for u in there {
+            for u in sent_on(there, pace.filter(|s| self.world.own.contains_key(s) && self.commander(*s) == "raid")) {
                 if self.raid_walk(g, u, p, pace) && pace.is_some_and(|s| s != u) {
                     self.army.raid_wait.insert(u);
                 }
@@ -12545,6 +12545,14 @@ mod gone_tests {
     }
 }
 
+/// Who of ours is sent on from a stop: those standing there with no order, and the one that sets the pace (`slow`, ours) whatever it
+/// does. One still shooting has an order, so it got none: v1a229 27:17, Tremor #4865 fired on at its stop, four of the six others came
+/// back up to 460 to stand round it, and it went on alone and died at 28:53
+fn sent_on(there: Vec<i32>, slow: Option<i32>) -> Vec<i32> {
+    let late = slow.filter(|s| !there.contains(s));
+    late.into_iter().chain(there).collect()
+}
+
 /// Who sets a party's pace: its slowest (unit, speed), the lowest number of equals
 fn pace_of(party: impl Iterator<Item = (i32, f32)>) -> Option<i32> {
     party.min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).map(|p| p.0)
@@ -13458,6 +13466,14 @@ mod hunt_tests {
         assert_eq!(left, [false, false, false, true]);
         assert!(field_from(3, &mut left, &b, 40.0, 50.0).0.is_empty());
     }
+    /// The pace setter still shooting at the stop is sent on with the rest, first and once; an ally's is its own army's to send
+    #[test]
+    fn a_pace_setter_that_shoots_is_sent_on() {
+        assert_eq!(sent_on(vec![7, 8], Some(9)), [9, 7, 8]);
+        assert_eq!(sent_on(vec![7, 8], Some(8)), [7, 8]);
+        assert_eq!(sent_on(vec![7, 8], None), [7, 8]);
+    }
+
     /// v1a228's parties mixed speeds from 46 to 168 and died strung out. The slowest sets the pace, whoever's it is, and the call
     /// tells an ally's unit whom to guard; while they gather nobody does
     #[test]

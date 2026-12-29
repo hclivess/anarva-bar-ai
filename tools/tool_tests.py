@@ -1576,6 +1576,16 @@ class AnyCore(unittest.TestCase):
         self.assertIn("f.write(any_core(", inspect.getsource(run_match))
 
 
+class ArmyCommanded(unittest.TestCase):
+    """The install check's army: a party sent counts, one that ended or a look that sent nobody doesn't"""
+
+    def test_parties_sent(self):
+        import e2e
+        sent = '[ANV-RAIDP] f=10567 sent n=2 of 2 to (5920,8816) v=0.0'
+        self.assertEqual(e2e.parties_sent([sent, '[ANV-RAIDP] f=10567 end n=1 at (2516,3242)']), 1)
+        self.assertEqual(e2e.parties_sent(['[ANV-RAIDP] f=60 none: free=4', '[ANV-RAIDP] f=9 blind']), 0)
+
+
 class OneHeadlessGame(unittest.TestCase):
     """The short game after an install waits for a headless game of ours, never for the owner's own (2026-12-23: be33501
     could not be checked while the owner played)."""

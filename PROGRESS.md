@@ -7,6 +7,15 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a229 lost at 58:40 (Pinewood Derby, Cortex v Legion, 12ad18c)
+
+- **Parties keep together:** three attacks of ten and more; farthest unit from the party's middle 206 between stops (v1a228: 433, with larger parties). Real odds where they died 0.5 of told 1.6 for 10+ (two cases). A thin test: no attack of 20.
+- **Fault of the pace, fixed:** a pace setter that was shooting got no order at a stop while the others were told to guard it (27:17, Tremor #4865: four came back up to 460, it went on alone, six of seven were dead by 29:47). Now it is sent on whatever it does (`sent_on`); an ally's is its own army's to send. Test `a_pace_setter_that_shoots_is_sent_on`; the old rule had no such function, so it was not seen failing on it.
+- **Install check reworked:** `army` failed because it counted only the body's lines, and every fighter was out in parties. A party sent counts too (`e2e.parties_sent`, test `ArmyCommanded`).
+- **Largest fault: energy.** By 40:00 we had 11,607 metal in energy, they 28,040. No Fusion Reactor in 58 minutes, though it was the first choice of a look 73 times of 93 priced: worth more than nothing 17 times. It is priced as built by one constructor, 410 to 940 s, which leaves 89 to 905 s of the horizon to earn in. Our own notes of 2026-12-28 say why others aren't counted: they don't come. To do: the plan chooses the building and its crew as one.
+- Others: tier 1 fighters to the end (65 % of ours after 40:00, 10 % of theirs), constructors 23,033 metal lost against 2,185, one anti-air tower at 30:00 against Strongholds (14,745 lost).
+- 653 Rust tests pass. Not run: memory games, gate.py, perf_check.
+
 ## 2026-12-29: a party walks at its slowest one's speed (large attacks died strung out)
 
 - **The attack's forecast is invalid** (`tools/odds_close.py`, new). v1a228, 30:00 to 62:00, 33 attacks of 20 and more: told 1.7 to 1 at the median; where they died, 0.2 of the metal that stood against them, at least even in 3 of 22; 2 % of our army was there. The first died 73 s out, the last 109 s after the first. v1a226: told 1.0, really 0.2 (5 attacks).
