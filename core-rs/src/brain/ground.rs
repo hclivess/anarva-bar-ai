@@ -1858,7 +1858,26 @@ impl Coarse {
     /// of ground army never left the start)
     pub fn gets_at(&self, w: usize, h: usize, from: Vec3, to: Vec3, reach: f32) -> bool {
         let Some((q, _)) = self.snap(w, h, from, &|_| true) else { return false };
-        self.parts_by(w, h, to, reach).contains(&self.part[q as usize])
+        self.part_by(w, h, self.part[q as usize], to, reach)
+    }
+
+    /// Whether part `c` of the ground comes within `reach` of `to` (`parts_by`, asked of one part): out of its bounds' reach at
+    /// once, else over the fewer of its own squares and those around `to`. A flagship's 2,450 is 94,000 squares around each target
+    fn part_by(&self, w: usize, h: usize, c: u32, to: Vec3, reach: f32) -> bool {
+        let Some((sq, (x0, z0, x1, z1))) = self.part_sq.get(&c) else { return false };
+        let off = |a: f32, lo: isize, hi: isize| a - a.clamp(lo as f32 * SQ, (hi + 1) as f32 * SQ);
+        let by = |x0, z0, x1, z1| off(to.x, x0, x1).powi(2) + off(to.z, z0, z1).powi(2) <= reach * reach;
+        if !by(*x0, *z0, *x1, *z1) {
+            return false;
+        }
+        let r = (reach / SQ).ceil() as usize;
+        if (2 * r + 1).pow(2) < sq.len() {
+            return self.parts_by(w, h, to, reach).contains(&c);
+        }
+        sq.iter().any(|&i| {
+            let (x, z) = ((i as usize % w) as isize, (i as usize / w) as isize);
+            by(x, z, x, z)
+        })
     }
 
     /// Where a walk between `other` and the field's end `root` ends instead, when no ground joins the two: the nearest
@@ -2161,6 +2180,19 @@ mod walk_tests {
         assert!(!c.works_at(g.w, g.h, ship, pond, 150.0), "a tree beside another water");
     }
 
+    // A raid of ours is priced on what its guns get to. The failure it holds off: v1a210, 40:06-54:57, three Dreadnoughts and
+    // an Epoch of 29,900 metal from a yard in a closed lake, bought for buildings no ship gets near. The opposite: what stands
+    // by its water is its target, and a longer gun has more of them
+    #[test]
+    fn a_ship_raids_only_what_its_guns_get_to() {
+        let (g, c) = shore();
+        let ship = Vec3::new(500.0, 0.0, 1500.0);
+        let at = [1100.0, 2000.0, 3000.0].map(|x| (Vec3::new(x, 0.0, 1500.0), 1, 50.0, 100.0)).to_vec();
+        let prey = super::super::army::Prey { at, guards: Vec::new() };
+        let n = |reach: f32| prey.there(|p| c.gets_at(g.w, g.h, ship, p, reach)).count();
+        assert_eq!((n(50.0), n(300.0), n(1000.0), n(2450.0)), (0, 1, 2, 3));
+    }
+
     // The opposite case: what stands on the shore within its reach is the ship's work, also from a job on the shore; and a
     // bot still works at a place it can't stand on (a ledge) from the ground beside it
     #[test]
@@ -2227,6 +2259,13 @@ mod walk_tests {
         let inland = Vec3::new(80.0 * SQ, 0.0, 1500.0);
         assert!(c.gets_at(g.w, g.h, inland, Vec3::new(300.0, 0.0, 300.0), 100.0), "a ship from the shore's water");
         assert!(!c.gets_at(g.w, g.h, inland, Vec3::new(2000.0, 0.0, 1500.0), 150.0), "and not to a spot inland");
+        // one part asked alone answers as all the parts within reach do, near and far, short guns and long
+        for (x, reach) in [(300.0, 100.0), (1500.0, 150.0), (1500.0, 900.0), (2000.0, 150.0), (2000.0, 2450.0)] {
+            let to = Vec3::new(x, 0.0, 1500.0);
+            for &p in c.part_sq.keys() {
+                assert_eq!(c.part_by(g.w, g.h, p, to, reach), c.parts_by(g.w, g.h, to, reach).contains(&p), "{x} {reach}");
+            }
+        }
     }
 
     // One search answers the way to the nearest of many places as a walk to each of them does: never shorter than the

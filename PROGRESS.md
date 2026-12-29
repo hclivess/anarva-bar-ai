@@ -7,6 +7,47 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: Why we lose 2.3 times what we destroy, counted in full (14 4v4s, v1a228-241, to 15:00)
+
+Owner: "stop guessing and start analysing properly". The same day the owner was told that short range, cheap units and arriving in
+pieces were the cause: those were things seen beside the losses, not tested. Withdrawn. What the count says:
+
+- **Not the units.** 80% of our fighters' metal is in kinds they fielded too. In our hands those destroyed 0.24 a metal fielded; the
+  same mix at their rate 0.52. Thugs 0.21 v 0.90, Pounders 0.28 v 1.17, Maces 0.19 v 0.91; Blitzes equal, 0.52 v 0.53. (`hands.py`)
+- **Not getting there.** An enemy is in own reach 11.3% of our units' life, 11.1% of theirs; at every local odds theirs destroy 2-3
+  times as much in that time. Ours are shot at with nothing in reach 11.6% of their life, theirs 5.0%. (`hands_reach.py`)
+- **The gap split in three, 1.27 x 1.17 x 1.54 = 2.29** (`hands_damage.py`): metal-time of all guns with a target in reach 1.27; damage
+  dealt in it 1.17; damage that ends in a death 1.54, the largest: 93% of theirs, 60% of ours.
+- **Why the last:** of the health we take off them they win back 33%, we 9% (`hands_heal.py`). Fighters under 150 metal 32% v 7%,
+  150-400 metal 37% v 8%. 30% of our damage falls on units that live, 10% of theirs.
+- Kills under a move order: 744 metal a 1,000 metal-minutes in reach, under an attack order 1,691; theirs 1,869 and 2,777. The units
+  differ in what they were sent at, so this alone names no cause.
+- **Limits:** kills go to the last hit; 10-20% name nobody; samples every 2 s; healing is health won back after a first hit, so it holds
+  the engine's own slow healing too. Tests of the four tools are owed.
+- **Open, to be measured before any code:** where and by whom their units are healed, and what ours do at the same health.
+
+## 2026-12-29: A ship is worth only what its guns get to (v1a210's lake)
+
+Owner: "you built 4 flagships and attacked no one?". v1a210 (Angel Crossing) made three Dreadnoughts and an Epoch in a closed
+lake, 29,900 metal; 18, 0, 2 and 25 ground units of theirs ever came in their reach.
+
+- **Cause:** a raid of ours was priced on every building we know of theirs. A walk's length ends at the nearest ground the unit can
+  stand on, so a building no ship gets near read as reached; the siege of a base the same.
+- **Now:** a raid counts only targets the unit's guns get to from our start (`Prey::there`), a siege only a target they get to, and
+  the fight with their army and the raid on ours count for the share of the map's metal spots the kind gets its guns to
+  (`start::map_share`, one place; the lab's purchase had its own factor, taken out).
+- **Tried first and not enough:** that share over the whole price in the lab's pick. The Epoch fell from 1.355 to 0.078 and was still
+  ordered three times: with metal overflowing, anything above nothing is made.
+- **v1a210's second player replayed to 48:00:** Epochs 2 -> 0 (its price now below nothing), Dreadnoughts 1 -> 2 and one Missile Ship,
+  each at 0.02-0.10 a metal while the store overflowed: worth about 90 for guarding the lake, no longer thousands.
+- **Opposite case:** v1a238 and v1a234 (Salt Reef) replayed still make land fighters. The mix moved: v1a238's second player to 24:00
+  Pounders 23 -> 16, Thugs 8 -> 20; v1a234's first to 20:00 Blitzes 46 -> 38.
+- **Test:** `a_ship_raids_only_what_its_guns_get_to` (without the fix 3, 3, 3, 3 targets for four guns; with it 0, 1, 2, 3).
+- **Not checked:** four games a version in memory, `perf_check`, `gate.py`. What the changed mix does to the army is counted in memory
+  before it is played.
+- **Also found, not fixed:** the Epoch was not firing nonstop. 55:05-55:20 with 2-4 of theirs within 2,450 its whole team dealt 0-600
+  damage a 5 s. Whether the targets were seen is not known. Its secondary guns reach only 830.
+
 ## 2026-12-29: 40 rez bots, four gunships nobody shot at, and who gives the moves our fighters die on
 
 Owner: "40 rezbots...jesus christ" / "so you didnt even calculate their gain from the amount of resources available, right?" Right: how many the price would buy was never asked, and the memory games of a9fbc8f had smaller armies at 20:00 than before it (20,405 against 23,368 and 9,982 against 10,663) and it was played all the same. From now on what a price buys is counted minute by minute in memory before a real game.

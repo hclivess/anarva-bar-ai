@@ -1082,6 +1082,8 @@ pub struct Brain {
     /// to know it: a few places a game): the mean seconds from the start to the metal spots and the
     /// share of them it reaches, a fact of the map and the kind, kept for the game
     pub map_reach: memo::Memo<(i32, bool, i32, i32), (f32, f32)>,
+    /// The share of the map each kind gets its guns to (`start::map_share`)
+    pub map_share: memo::Memo<(i32, bool, i32, i32), f32>,
     /// what each commander kind builds on the way in the start model (`start::places`), made once from fixed facts: one
     /// entry a commander kind
     pub places_kept: memo::Memo<i32, std::rc::Rc<(Vec<start::Item>, f32)>>,
@@ -2299,6 +2301,7 @@ impl Brain {
             their_route: Default::default(),
             route_walks: memo::Memo::new("route_walks", memo::Forget::Never),
             start_walks: memo::Memo::new("start_walks", memo::Forget::Never),
+            map_share: memo::Memo::new("map_share", memo::Forget::Never),
             map_reach: memo::Memo::new("map_reach", memo::Forget::Never),
             places_kept: memo::Memo::new("places_kept", memo::Forget::Never),
             ground: Default::default(),

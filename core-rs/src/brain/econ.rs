@@ -8896,12 +8896,12 @@ impl Brain {
                     // Halberd 0.103) and the constructors a lab makes chose the lab: the Hovercraft Platform for 12
                     // Construction Hovercraft (`split=armhp 12xarmch`) where the 3 same-map winners on Comet Catcher built
                     // a Vehicle Plant. A unit is of use from its walk to the fights (`map_reach`: the mean walk from our
-                    // start to the map's spots at the kind's speed over the ground, `reached` the share of spots it gets
-                    // to at all) and its turn to face them, `arrive`, until the span ends; made evenly over the span, the
+                    // start to the map's spots at the kind's speed over the ground; the share of them it gets to is in
+                    // its force already, `map_share`) and its turn to face them, `arrive`, until the span ends; made evenly over the span, the
                     // army stands at the fights for ((span - arrive) / span)^2 of what it would if it stood there the
                     // moment it was made (the integral of span - t - arrive over the units' birth times t, against that of
                     // span - t). A big map takes more from a slow kind, a hill shuts out the kinds that can't climb it
-                    let (secs, reached) = super::start::map_reach(self, g, d, false);
+                    let secs = super::start::map_reach(self, g, d, false).0;
                     // and turning to face a fight from any side, half a turn off on the mean: 90 degrees at the kind's
                     // turn rate. A vehicle turns 2-4 times slower than a bot (Stumpy 56, Janus 45 deg/s; Pawn 200, Hammer
                     // 207) (owner, 2026-11-24: "are you aware of the unit turning rates and how they negatively impact
@@ -8910,7 +8910,7 @@ impl Brain {
                     let turn = if d.turn_rate > 0.0 { 90.0 / d.turn_rate } else { 0.0 };
                     let _ = lasts;
                     let stand = ((span - secs - turn) / span.max(f32::EPSILON)).max(0.0);
-                    let present = reached * stand * stand;
+                    let present = stand * stand;
                     // - and by what the kind has done against what they field now (`did_rel`), as the lab's own pick weighs
                     // it (`fighters_gain`): one price for a kind, whether a lab is bought for it or makes it. Left out here,
                     // the Advanced Vehicle Plant's units counted at their forecast while their record against Karganeths,

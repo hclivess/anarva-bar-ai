@@ -631,6 +631,10 @@ ahead, so a right one reads a little high. In the overview.
 builders lost and to what, and the spots ordered most often. Run by hand; it judges nothing.
 
 ### `move_deaths.py`: where the fighters that fell on a move were sent, and by whom
+- `tools/hands.py <minutes> <run,run>`: the same unit kind in our hands and in theirs: metal destroyed and lost per metal fielded, pooled over games
+- `tools/hands_reach.py <minutes> <run,run>`: share of each side's life with a target in reach or under fire, and kills in it by the odds around the unit
+- `tools/hands_damage.py <minutes> <run,run>`: damage dealt per metal-minute with a target in reach, and kills by order held and by moving or standing
+- `tools/hands_heal.py <minutes> <run,run>`: health taken off each side, how much of it was won back and how much ended in a death, by class
 
 `python -P -X utf8 tools/move_deaths.py <run> <prefix> <minutes>`, with the replays' orders of the four players in `%TEMP%/<prefix>_<team>.txt` (`decide <run> --team N --orders <file>`, with the code the game was played on). Of each: whether a foe was near as it was ordered, whether it went toward or away from it, the seconds to its death, and the log lines of ours that name it at that frame. It has no test of its own yet.
 

@@ -889,9 +889,16 @@ pub struct ForceCtx {
 
 /// Their side as our raid meets it: each building or held spot (place, kind, its cost, its worth with what it makes over
 /// the horizon), their towers and their commander where it was last seen (else at home)
-struct Prey {
-    at: Vec<(Vec3, i32, f32, f32)>,
-    guards: Vec<(Vec3, i32)>,
+pub(super) struct Prey {
+    pub(super) at: Vec<(Vec3, i32, f32, f32)>,
+    pub(super) guards: Vec<(Vec3, i32)>,
+}
+
+impl Prey {
+    /// The targets a raid of ours can be for: those its guns get to (`gets`, the ground's answer from our start)
+    pub(super) fn there(&self, gets: impl Fn(Vec3) -> bool) -> impl Iterator<Item = &(Vec3, i32, f32, f32)> {
+        self.at.iter().filter(move |x| gets(x.0))
+    }
 }
 
 impl ForceCtx {
@@ -3280,7 +3287,7 @@ impl Brain {
                 / 2.0
         };
         (
-            stakes_of(self) * (held(with, far_with, met, tw_with) - held(c.ours, c.ours, base, tw_base))
+            super::start::map_share(self, d, false) * stakes_of(self) * (held(with, far_with, met, tw_with) - held(c.ours, c.ours, base, tw_base))
                 + self.raid_value_in(&c, d, n)
                 // (the raid and the siege take the same buildings: the one worth more, never both)
                 + self.our_raid_in(&c, d, n).max(self.siege_in(&c, d, n)),
@@ -3347,8 +3354,9 @@ impl Brain {
         with.push((d.id, n));
         let with = super::econ::merge_kinds(&with);
         let on = |us: &[(i32, f32)]| (self.force_of(us, &s.them).strength(), self.force_of(&s.them, us).strength());
+        let gets = super::start::gets_at(self, d.path_type, self.home, s.at, d.range_ground);
         let ((a0, b0), (a1, b1)) = (on(&s.us), on(&with));
-        let v = siege_worth(s.worth, (a0, a1), (b0, b1));
+        let v = if gets { siege_worth(s.worth, (a0, a1), (b0, b1)) } else { 0.0 };
         c.took.borrow_mut().insert(key, v);
         v
     }
@@ -3462,8 +3470,11 @@ impl Brain {
         let beaten = self.force_of(&c.them, &whole).strength() > self.force_of(&whole, &c.them).strength();
         let chaser = chaser.filter(|_| beaten);
         let mut left: Vec<(Vec3, f32, f32, f32, &Def)> = prey
-            .at
-            .iter()
+            .there(|p| super::start::gets_at(self, d.path_type, self.home, p, d.range_ground))
+            // Only what its guns get to from our start: a walk's length ends at the nearest ground it can stand on, so v1a210's
+            // yard in the closed lake of Angel Crossing priced a Dreadnought at `raid=3622 prey=511` and made three and an Epoch,
+            // 29,900 metal, with 0, 2, 18 and 25 ground units of theirs ever in reach (owner, 2026-12-29: "you bulit 4 flagships
+            // and attacked noone?")
             // (a Solar closes under the fire and takes near twice as long: `Def::kill_secs`)
             .filter_map(|&(p, b, cost, v)| self.def(b).map(|bd| (p, bd.kill_secs(bd.health, k * self.defs.dps(d, bd)), cost, v, bd)))
             .filter(|x| x.1.is_finite())
@@ -3642,8 +3653,9 @@ impl Brain {
                 - share(r.ours.strength(), theirs.strength()));
         // what the raid takes where our commander is not: there the army meets it alone, and only a unit that outruns it
         // meets it there (`raid_ctx`, `speed`)
+        let there = super::start::map_share(self, d, false);
         if r.far <= 0.0 || d.speed <= r.speed {
-            return near;
+            return there * near;
         }
         let with = Force {
             dps: r.alone.dps + n * self.dps_vs(d, &r.whole),
@@ -3652,7 +3664,7 @@ impl Brain {
         let mut against = r.army.clone();
         against.push((d.id, n));
         let theirs = self.force_of(&r.whole, &against).strength();
-        near + r.far * (share(with.strength(), theirs) - share(r.alone.strength(), theirs))
+        there * (near + r.far * (share(with.strength(), theirs) - share(r.alone.strength(), theirs)))
     }
 
     /// What the forecast raid takes of ours with the army as it stands, and all it could take: the forecast the labs weigh

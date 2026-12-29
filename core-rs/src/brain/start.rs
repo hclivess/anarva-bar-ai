@@ -1340,6 +1340,22 @@ pub(super) fn reached(spots: impl Iterator<Item = Vec3>, gets: impl Fn(Vec3) -> 
     spots.filter(|&p| gets(p)).filter_map(walk).collect()
 }
 
+/// The share of the map's metal spots a kind gets its guns to from its side's start (`gets_at`): 1 for what
+/// flies. Of the ground read once and kept, so its price asks nothing (`Brain::force_value_t`)
+pub(super) fn map_share(b: &Brain, d: &Def, theirs: bool) -> f32 {
+    if d.flies || d.path_type < 0 || b.spots.is_empty() || b.ground.get().is_none() {
+        return 1.0;
+    }
+    let home = if theirs { b.enemy_home } else { b.home };
+    let key = (d.id, theirs, home.x as i32, home.z as i32);
+    b.map_share.peek(&key).unwrap_or_else(|| {
+        let n = b.spots.iter().filter(|s| gets_at(b, d.path_type, home, s.pos, d.range_ground)).count();
+        let v = n as f32 / b.spots.len() as f32;
+        b.map_share.put(key, v);
+        v
+    })
+}
+
 /// How far this map is for a unit kind of ours, or of `theirs`: the mean seconds `d` takes from its side's start to the
 /// map's metal spots over the ground read once (its climb limit and its terrain's pace, `ground::speed_mod`), and the
 /// share of the spots it gets within its weapon's range of at all (`Coarse::gets_at`: a start shut in by cliffs reaches
@@ -1369,7 +1385,7 @@ pub fn map_reach(b: &Brain, g: &Game, d: &Def, theirs: bool) -> (f32, f32) {
         let lens = reached(b.spots.iter().map(|s| s.pos), |p| gets_at(b, d.path_type, home, p, d.range_ground), walk);
         // along: `lens` are the ground's walks from the field
         let secs = lens.iter().sum::<f32>() / lens.len().max(1) as f32 / d.speed;
-        (secs, lens.len() as f32 / n as f32)
+        (secs, map_share(b, d, theirs))
     };
     // against the straight line at full speed: what the ground (climb, terrain) adds for this kind
     // along: the line only to log what the ground adds over it, timing nothing
