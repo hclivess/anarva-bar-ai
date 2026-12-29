@@ -7,6 +7,19 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a223 lost at 35:02 (Comet Catcher, our Cortex v Legion); a base call weighs the way to it
+
+Report: [docs/spectator/v1a223.md](docs/spectator/v1a223.md). Played on 4c1d5e3 (enough called, only to a base; hunts claim).
+
+- **Course:** 90 metal a second against 54 at 8:00, yet 8,212 lost for 2,000 killed by 10:00; behind in income from 20:00.
+- **Calls in v1a223:** 285 orders of 820 units (v1a222: 347 of 1,214); 428 dead within 90 s, 52% (66%). The place still lost more than it killed in 237 of 285. Other map and factions: no proof that the change helped.
+- **Why the called die** (`tools/onway.py`, new): 562 of 796 in v1a222 and 256 of 428 in v1a223 fell over 700 short of the place. At 456 and 189 of those spots other guns of theirs, mostly towers (395, 120), stood when the call went out. The call weighed only the group at the base.
+- **Changed:** those with a clear way are asked first and alone (`clear_first`); the rest only where the clear ones don't win, with the guns on their way counted in the fight (`them_in` with legs, as a goal's party has). `first_worth_most` replaces `nearest_worth_most`. New in the log: `met=`.
+- **Checked:** 643 tests; `those_with_a_clear_way_are_called_first` seen failing on the old order, and it found that the halving search stepped over the clear ones. v1a223 replayed to 24:00, before and after: 214 orders of 483 units against 163 of 353; 46 of the 163 still meet somebody, knowingly. A replay doesn't show whether they win.
+- **Disproved:** (1) towers kill our early fighters: to 12:00 they did 14% of it in v1a223, 10% in v1a222, 2% in v1a221, though many fell near one. (2) The called die because they arrive one by one: only 17-18% of the dead of calls of three or more fell ahead of their group.
+- **Not run:** memory games, gate.py, perf_check, tool_tests.
+- **Open from the report:** Commanders fell in two pairs, T2's blast killed T1's; 142 extractors lost to 20:00 against 10; seven of eleven allied hands left an attack for hunts; T0's base was left by its fighters before it fell.
+
 ## 2026-12-29: our thinking time in ms holds waiting, so games are not comparable by it
 
 - `[ANV-TIME]` is wall time. Since our AIs think on threads (seats), it holds the wait for the engine's thread too, and grows when the machine is busy.

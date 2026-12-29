@@ -515,6 +515,13 @@ third of v1a81's and v1a82's; until 2026-12-23 these counted as unknown foes). F
 `overrated` and `unclosed` gates and the overview. `python -I tools/fight_close.py runs/sim/fc_od104_0 [more runs]
 [--worst N]`
 
+### `onway.py`: do those called to a base die on the way
+
+`python -I -X utf8 tools/onway.py v1a222 v1a223`
+
+Of the called fighters dead within 90 s: how many fell within 700 of the place, how many short of it, and at how many of those spots
+other guns of theirs stood already when the call went out. True places, not what our AI saw. 4v4 only.
+
 ### `outweighed.py`: in what fights our fighters fall
 
 `python -I -X utf8 tools/outweighed.py v1a220 v1a222 [--to 30]`

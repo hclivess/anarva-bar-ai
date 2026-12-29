@@ -6039,7 +6039,7 @@ impl Brain {
             let home = if beaten {
                 None
             } else {
-                let asked = self.home_calls(f, &all, spot, raze_s, to_take, |p| them_at(p, tick), || super::team::aims_of_allies(g));
+                let asked = self.home_calls(f, &all, spot, raze_s, to_take, |p, legs| them_in(&[(p, tick)], legs), || super::team::aims_of_allies(g));
                 self.home_asked(f, g, asked)
             };
             // those called are let go; the others go on where they still beat what is known at the spot, else all come home
@@ -6646,7 +6646,7 @@ impl Brain {
         let (to, takes_m) = best.as_ref().map_or((Vec3::default(), 0.0), |b| (b.at, b.weighed.0));
         let md = best.as_ref().and_then(|b| self.world.enemies.get(&b.id)).map_or(mex_id, |e| e.def);
         let raze_s = raze.get(&md).copied().unwrap_or(0.0);
-        let call = self.home_calls(f, &all, to, raze_s, takes_m, |p| them_at(p, tick), || super::team::aims_of_allies(g)).ok();
+        let call = self.home_calls(f, &all, to, raze_s, takes_m, |p, legs| them_in(&[(p, tick)], legs), || super::team::aims_of_allies(g)).ok();
         let held_home = call.as_ref().filter(|h| h.called.iter().any(|u| all.iter().any(|m| m.0 == *u)));
         if let Some(h) = &call {
             g.log(&format!("[ANV-RAIDP] f={f} {} {}", if held_home.is_some() { "kept" } else { "home" }, h.said));
@@ -6884,7 +6884,7 @@ impl Brain {
         spot: Vec3,
         raze_s: f32,
         to_take: f32,
-        them: impl Fn(Vec3) -> Vec<(i32, f32)>,
+        them: impl Fn(Vec3, &[(Vec3, Vec3)]) -> Vec<(i32, f32)>,
         allies: impl Fn() -> Vec<(i32, Vec3, Vec3)>,
     ) -> Result<HomeCall, Option<(&'static str, String)>> {
         let foes = self.foes_on_our_ground();
@@ -6929,7 +6929,7 @@ impl Brain {
             let now = self.walk_secs(lead.1, lead.0, at, lead.1.range_ground, lead.1.speed);
             // (those in reach now: counting all who could be there by `now` told over twice who came in 62-94% of the asks of
             // v1a220-222, and 29 calls were left of 185)
-            let foe = them(at);
+            let foe = them(at, &[]);
             let walk = |d: &Def, a: Vec3, b: Vec3, t: f32| {
                 if self.line_own(d, a, b, d.range_ground) > t { f32::INFINITY } else { self.walk_own(d, a, b, d.range_ground) }
             };
@@ -6945,26 +6945,34 @@ impl Brain {
                 .chain(untold)
                 .chain(ours.iter().filter(|(p, d)| d.is_armed() && p.d2(&at) <= d.range_ground).map(|(_, d)| (d.id, 1.0)))
                 .collect();
-            let wins = |us: &[(i32, f32)]| {
+            let wins = |us: &[(i32, f32)], foe: &[(i32, f32)]| {
                 let us = super::econ::merge_kinds(us);
-                self.force_of(&us, &foe).strength() > self.force_of(&foe, &us).strength()
+                self.force_of(&us, foe).strength() > self.force_of(foe, &us).strength()
             };
             // whom it can call: the party, and our free ones there as soon as it (those with their guns on it already are at hand)
             let may = idle.iter().filter(|m| {
                 self.def(m.2).is_some_and(|d| m.1.d2(&at) > d.range_ground && walk(d, m.1, at, now) <= now)
             });
+            // - those whose way is clear first, then the nearest; whom the others meet on their way is fought too (as a goal's
+            //   party weighs its legs). Weighed against the group at the base alone, 456 of the 796 called that died in v1a222
+            //   and 189 of the 428 of v1a223 fell short of it, where other guns stood already when they were called
+            let count = |foe: &[(i32, f32)]| foe.iter().map(|x| x.1).sum::<f32>();
             let may: Vec<(i32, Vec3, i32)> = party.iter().chain(may).copied().collect();
-            let with = |some: &[i32]| near.iter().copied().chain(some.iter().map(|&k| (k, 1.0))).collect::<Vec<_>>();
+            let (may, clear) = clear_first(may, at, |leg| count(&them(at, &[leg])) > count(&foe));
+            let met = |some: &[(i32, Vec3, i32)]| them(at, &some.iter().map(|m| (m.1, at)).collect::<Vec<_>>());
+            let with = |some: &[(i32, Vec3, i32)]| near.iter().copied().chain(some.iter().map(|m| (m.2, 1.0))).collect::<Vec<_>>();
             // what a call of these costs: their share of the fight, all at hand and called in it, and their time away
-            let cost = |some: &[i32]| {
-                let us = super::econ::merge_kinds(&with(some));
+            let cost = |some: &[(i32, Vec3, i32)]| {
+                let (us, foe) = (super::econ::merge_kinds(&with(some)), met(some));
                 let (a, b) = (self.force_of(&us, &foe).strength(), self.force_of(&foe, &us).strength());
                 let m: f32 = us.iter().filter_map(|x| self.def(x.0).map(|d| d.value(ev) * x.1)).sum();
-                let gone: Vec<(f32, f32, f32)> = some.iter().filter_map(|&k| self.def(k)).map(|d| (self.fighter_value(d).max(0.0), d.value(ev), now)).collect();
+                let gone: Vec<(f32, f32, f32)> = some.iter().filter_map(|m| self.def(m.2)).map(|d| (self.fighter_value(d).max(0.0), d.value(ev), now)).collect();
                 m * even_loss(a, b) + time_away(&gone, self.h, record)
             };
-            let called = nearest_worth_most(at, &may, |some| wins(&with(some)), cost);
-            let count = foe.iter().map(|x| x.1).sum::<f32>();
+            let called = first_worth_most(&may, clear, |some| wins(&with(some), &met(some)), cost);
+            // (those met on the way, told with the call: what came of it closes them)
+            let count_on = |us: &[i32]| count(&met(&may.iter().filter(|m| us.contains(&m.0)).copied().collect::<Vec<_>>())) - count(&foe);
+            let count = count(&foe);
             let said = format!(
                 "n={} at=({:.0},{:.0}) foes={count:.0} near={:.0} of {} now={now:.0}s",
                 party.len(), at.x, at.z, near.iter().map(|x| x.1).sum::<f32>().abs(), sent.len()
@@ -6974,7 +6982,7 @@ impl Brain {
                     stays = Some((count, why, said.clone()));
                 }
             };
-            if wins(&near) {
+            if wins(&near, &foe) {
                 stay("those at hand win");
                 continue;
             }
@@ -7012,7 +7020,7 @@ impl Brain {
             let ours_go = called.iter().any(|u| party.iter().any(|m| m.0 == *u));
             let (after, to_take) = if ours_go { (after, to_take) } else { (f32::INFINITY, 0.0) };
             if let Some(saved) = home_first(&falls, now, after, to_take) {
-                let said = format!("{said} after={after:.0}s saved={saved:.0} left={to_take:.0} called={}", called.len());
+                let said = format!("{said} after={after:.0}s saved={saved:.0} left={to_take:.0} called={} met={:.0}", called.len(), count_on(&called));
                 let until = f.saturating_add((now * FPS) as i32);
                 return Ok(HomeCall { said, called, foe: foe_id, at, reach: d.range_ground, until });
             }
@@ -12005,17 +12013,25 @@ fn even_loss(a: f32, b: f32) -> f32 {
     if a > b { 1.0 - (1.0 - (b / a).powi(2)).sqrt() } else { 1.0 }
 }
 
-/// Those of `party` (id, place, kind) that a base calls, the nearest first: at least the fewest that win at `at` by `wins`, asked with
-/// their kinds, and as many more as lower what the call costs (`cost`), as a hunt picks its hunters (`hunters_sent`); none where
-/// all of them lose. Called home whole, 131 fighters turned back for 10 foes (v1a219 replayed, 24:22). The fewest alone is an even
-/// fight, which costs most of them: 197 of v1a222's 347 calls sent one or two, and 796 of the 1,214 sent were dead 90 s on
-fn nearest_worth_most(at: Vec3, party: &[(i32, Vec3, i32)], wins: impl Fn(&[i32]) -> bool, cost: impl Fn(&[i32]) -> f32) -> Vec<i32> {
-    let mut near: Vec<(f32, i32, i32)> = party.iter().map(|m| (m.1.d2(&at), m.0, m.2)).collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    let kinds: Vec<i32> = near.iter().map(|m| m.2).collect();
-    let want = fewest_that_win(near.len(), |k| wins(&kinds[..k]));
-    let n = if want == 0 { 0 } else { hunters_sent(want, near.len(), |k| -cost(&kinds[..k])) };
-    near[..n].iter().map(|m| m.1).collect()
+/// `party` (id, place, kind) in the order a base at `at` asks them: those whose way to it is under no gun (`met`) first, and the
+/// nearest first among each; and how many have a clear way
+fn clear_first(party: Vec<(i32, Vec3, i32)>, at: Vec3, met: impl Fn((Vec3, Vec3)) -> bool) -> (Vec<(i32, Vec3, i32)>, usize) {
+    // along: straight, as the legs of a goal's party are
+    let mut asked: Vec<(bool, f32, (i32, Vec3, i32))> = party.into_iter().map(|m| (met((m.1, at)), m.1.d2(&at), m)).collect();
+    asked.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.0.cmp(&b.2.0)));
+    let clear = asked.iter().filter(|m| !m.0).count();
+    (asked.into_iter().map(|m| m.2).collect(), clear)
+}
+
+/// The first of `party` (id, place, kind; in the order they are asked) that a base calls: at least the fewest that win by `wins`, and
+/// as many more as lower what the call costs (`cost`), as a hunt picks its hunters (`hunters_sent`); none where all of them
+/// lose. Called home whole, 131 fighters turned back for 10 foes (v1a219 replayed, 24:22). The fewest alone is an even fight,
+/// which costs most of them: 243 of v1a222's 347 calls sent three or fewer, and 796 of the 1,214 sent were dead 90 s on
+fn first_worth_most(party: &[(i32, Vec3, i32)], clear: usize, wins: impl Fn(&[(i32, Vec3, i32)]) -> bool, cost: impl Fn(&[(i32, Vec3, i32)]) -> f32) -> Vec<i32> {
+    // (the `clear` ones alone, else all: halved from all of them the search steps over the size without a tower's fire)
+    let of = |top: usize| Some((fewest_that_win(top, |k| wins(&party[..k])), top)).filter(|x| x.0 > 0);
+    let n = of(clear).or_else(|| of(party.len())).map_or(0, |(want, top)| hunters_sent(want, top, |k| -cost(&party[..k])));
+    party[..n].iter().map(|m| m.0).collect()
 }
 
 /// A base's call: as the log tells it, the units called, and the group they go against: one of it, where, and its guns' reach
@@ -12073,21 +12089,42 @@ mod home_first_tests {
         assert!(hit_before(Some(1500.0), 400.0, 60.0, 30.0));
     }
 
+    /// v1a222: a base called its nearest fighters past towers. The near one behind a tower is asked after the far one with a clear
+    /// way, and goes only where the fight with that tower in it is won; with no tower the nearest is asked first
+    #[test]
+    fn those_with_a_clear_way_are_called_first() {
+        let at = Vec3::new(0.0, 0.0, 0.0);
+        let party = vec![(1, Vec3::new(500.0, 0.0, 0.0), 7), (2, Vec3::new(0.0, 0.0, 900.0), 7), (3, Vec3::new(0.0, 0.0, 700.0), 7)];
+        let tower = |leg: (Vec3, Vec3)| leg.0.x > 0.0;
+        let ids = |v: &[(i32, Vec3, i32)]| v.iter().map(|m| m.0).collect::<Vec<_>>();
+        assert_eq!(ids(&clear_first(party.clone(), at, tower).0), [3, 2, 1]);
+        assert_eq!(ids(&clear_first(party.clone(), at, |_| false).0), [1, 3, 2]);
+        // one foe at the base, the tower as strong as five: the one behind it is left where it is, or goes with enough
+        let foes = |k: &[(i32, Vec3, i32)]| 1.0 + 5.0 * k.iter().any(|m| tower((m.1, at))) as i32 as f32;
+        let call = |p: Vec<(i32, Vec3, i32)>| {
+            let (p, clear) = clear_first(p, at, tower);
+            first_worth_most(&p, clear, |k| k.len() as f32 > foes(k), |k| k.len() as f32 * 100.0 * even_loss(k.len() as f32, foes(k)))
+        };
+        assert_eq!(call(party), [3, 2]);
+        let many: Vec<(i32, Vec3, i32)> = (0..20).map(|i| (i, Vec3::new(500.0, 0.0, 0.0), 7)).collect();
+        assert!(call(many).len() > 6);
+    }
+
     /// Two foes at a base call neither the two of 20 that just win, an even fight, nor all 20: as many as lower the loss by more
     /// than their time costs. One that takes all calls all, and one that beats them all calls nobody
     #[test]
     fn a_base_calls_enough_and_not_everybody() {
-        let party: Vec<(i32, Vec3, i32)> = (0..20).map(|i| (i, Vec3::new(2000.0 - 100.0 * i as f32, 0.0, 0.0), 7)).collect();
-        let at = Vec3::new(0.0, 0.0, 0.0);
+        let party: Vec<(i32, Vec3, i32)> = (0..20).map(|i| (i, Vec3::new(100.0 * i as f32, 0.0, 0.0), 7)).collect();
+        type Some<'a> = &'a [(i32, Vec3, i32)];
         // 100 of metal each, foes as strong as 1.9 of them, 2 of metal a fighter for its time
-        let cost = |foes: f32, time: f32| move |k: &[i32]| k.len() as f32 * (100.0 * even_loss(k.len() as f32, foes) + time);
-        let got = nearest_worth_most(at, &party, |k| k.len() >= 2, cost(1.9, 2.0));
-        assert_eq!(got[..2], [19, 18]);
+        let cost = |foes: f32, time: f32| move |k: Some| k.len() as f32 * (100.0 * even_loss(k.len() as f32, foes) + time);
+        let got = first_worth_most(&party, 20, |k| k.len() >= 2, cost(1.9, 2.0));
+        assert_eq!(got[..2], [0, 1]);
         assert!((4..15).contains(&got.len()), "{}", got.len());
         // their time dear, the fewest go
-        assert_eq!(nearest_worth_most(at, &party, |k| k.len() >= 2, cost(1.0, 500.0)).len(), 2);
-        assert_eq!(nearest_worth_most(at, &party, |k| k.len() >= 20, cost(19.0, 2.0)).len(), 20);
-        assert!(nearest_worth_most(at, &party, |_| false, cost(1.9, 2.0)).is_empty());
+        assert_eq!(first_worth_most(&party, 20, |k| k.len() >= 2, cost(1.0, 500.0)).len(), 2);
+        assert_eq!(first_worth_most(&party, 20, |k| k.len() >= 20, cost(19.0, 2.0)).len(), 20);
+        assert!(first_worth_most(&party, 20, |_| false, cost(1.9, 2.0)).is_empty());
     }
 
     /// Those called to a base stay at the place while the group is about it, go after it when it moves on over our ground, take
