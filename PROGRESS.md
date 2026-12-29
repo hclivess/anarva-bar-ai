@@ -16,7 +16,13 @@ look for an attack that sent none (`[ANV-RAIDP] away=mend/hunt/goal/lent/escort/
 - Where they stood (share of the way to the enemy's start, by the order they were on): v1a240 59% of the time on a move order at .06, 25% attacking at .12, 12% guarding at .22;
   v1a241 .38, .32, .44.
 - So nearly all are at home waiting or answering a raid already in. None of these six duties is to stand at our outer extractors; posts have their own book and aren't in this count.
-  NEXT: one duty for the ground ahead, in place of the posts, over all four of us.
+- CORRECTED within the hour: a duty for the ground ahead does exist, the main body on `defend`, which picks among the stretches of `line.rs`
+  (docs/wiki/front-line.md). What is missing is the men: the body was 2 fighters a player at the median in v1a240, 3 in v1a241; the rest are lent or on hunts.
+- `tools/line_manned.py` (new), 5:00-15:00: the stretches that hold up half of the line's worth had none of our ground fighters in reach 64% of the time in v1a240 and 83% in v1a235
+  (Angel Crossing), 23% in v1a237, 53% in v1a234, 25% in v1a241, 14% in v1a238, 0% in v1a239 (one stretch). Of all our ground fighters 18-43% stood on any stretch.
+- The single posts are all but unused: 5 sent in v1a240 from 5:00 to 15:00.
+- To watch: the front charge corrected by what falls (runs/kept/front_fell_2026-12-29.patch, being judged) makes leaving the line cheaper, for hunts too. It may empty the line further.
+  NEXT: man the stretches worth most first, across the four of us, before a fighter is lent or sent to hunt; the posts go.
 
 ## 2026-12-29, night: the record is linked by a tool, not by hand
 

@@ -651,6 +651,7 @@ builders lost and to what, and the spots ordered most often. Run by hand; it jud
 - `tools/fighters_where.py <run,run>`: how far out each side's fighters stand, how many alone, their orders
 - `tools/ext_hazard.py <minutes> <run,run>`: extractors lost for the time stood, open or by a tower, by how far out
 - `tools/front_close.py <from> <to> <run,run> [seconds]`: what the fronts were told to lose at each refused attack, against what fell
+- `tools/line_manned.py <from> <to> <run,run>`: who stands on the front line the plan drew: how often the stretches worth most have nobody there
 - `tools/logic.py check | list <kind> | why <words>`: the logic of the record. Links the owner's remarks (issue 156), findings (PROGRESS.md), changes (git), tests and real games by itself, and tells what stands open; `why front line` prints a remark's whole chain. Nothing is kept by hand; run by every push and by `gate.py`
 - `tools/hands_track.py`: the record the `hands*.py` tools read: the track with every building added
 
