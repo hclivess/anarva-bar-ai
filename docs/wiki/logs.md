@@ -160,6 +160,7 @@ flowchart LR
 | `[ANV-HUNT] stay` | army.rs `hunt` | `n=<hunters> on #raider (<why it was weighed again>)`: no better work was found for them and they still beat what is there, so they stay (`stays_on`) | [army.md](army.md) |
 | `[ANV-HUNT] left` | army.rs:3684 | `<name> #raider at (x,z) <why>`; `no win with k of n: nearest n= t= us= them=` gives, of the sizes asked, the fight nearest to won: hunters, seconds until all are on the raider and both sides' strength there | [army.md](army.md) |
 | `[ANV-RAIDP] sent` | army.rs:2033 | `n= of <free> to (x,z) v= <note>`: a raiding party sent at an extractor of theirs we know, its walk round their towers | [army.md](army.md) |
+| `[ANV-RAIDP] f=… blind` | army.rs `raid_party` | no attack or base call can be weighed: their Commander's kind is not known. Any other three minutes without an `[ANV-RAIDP]` line fail the gate `silent` | [army.md](army.md) |
 | `[ANV-RAIDP] sent` note | army.rs | `t_c=` seconds the extractor is forecast to stay gone (their builder's walk and build time) | [raid-model.md](raid-model.md) |
 | `[ANV-CLAIM] f=` | mod.rs (`their_inc`) | `n= at=x,z,second;… eager= looked= taken=`: their extractors forecast, when their number changes | [raid-model.md](raid-model.md) |
 | `legs=[(x,z):clear,…]` on `[ANV-RAIDP] … sent` | army.rs `raid_party` | each place the party waits at on its way, the goal last, and how far it lies out of the nearest known tower's reach (below nothing: inside it) | [army.md](army.md) |

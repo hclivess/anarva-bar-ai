@@ -1423,23 +1423,26 @@ impl Brain {
 
     /// What their labs make: the labs seen, once the scout has seen one - a player who sees a Vehicle Plant expects
     /// vehicles, not bots, at a Gator's speed (rs187: the scout saw their base at 2:01, the mix stayed every unit of their
-    /// tier 1 and the raid forecast flat at 1.0/26 while a Gator burnt our base 2:59-3:51); before that, all of tier 1
+    /// tier 1 and the raid forecast flat at 1.0/26 while a Gator burnt our base 2:59-3:51); and all of tier 1 while a player of
+    /// theirs still lives of whom no lab is known (`made_by_them`)
     pub fn their_options(&self) -> Vec<i32> {
-        let mut labs: Vec<i32> = self
-            .world
-            .enemies
-            .values()
-            .filter_map(|e| self.def(e.def))
-            .filter(|d| d.factory)
-            .flat_map(|d| d.options.iter().copied())
-            .collect();
-        labs.sort_unstable();
-        labs.dedup();
-        if labs.is_empty() {
-            self.their_t1.clone()
-        } else {
-            labs
-        }
+        let labs: Vec<(i32, &[i32])> =
+            self.world.enemies.values().filter_map(|e| Some((e.team, self.def(e.def).filter(|d| d.factory)?.options.as_slice()))).collect();
+        let theirs: Vec<i32> =
+            self.their_teams.iter().copied().filter(|t| !self.coms_dead.contains(t)).collect();
+        made_by_them(&labs, &theirs, &self.their_t1)
+    }
+
+    /// Who of theirs builds again what we raze: the quickest constructor on the ground their labs make, else their Commander. The
+    /// labs alone named nobody once only an Aircraft Plant was seen, and no attack or base call was weighed for 18 of the 31
+    /// minutes of v1a227
+    fn their_rebuilder(&self) -> Option<&Def> {
+        self.their_options()
+            .into_iter()
+            .filter_map(|i| self.def(i))
+            .filter(|d| d.mobile && d.builder && !d.flies)
+            .max_by(|a, b| a.build_speed.total_cmp(&b.build_speed))
+            .or(self.def(self.their_com))
     }
 
     /// The enemy's fighting mix as (def, count): their armed mobile non-builders we know of (towers stand where they
@@ -3357,12 +3360,7 @@ impl Brain {
         let mex = self.def(self.their_com).and_then(|c| {
             c.options.iter().filter_map(|&o| self.def(o)).filter(|d| d.is_mex()).min_by(|a, b| a.cost_m.total_cmp(&b.cost_m))
         });
-        let con = self
-            .their_options()
-            .into_iter()
-            .filter_map(|i| self.def(i))
-            .filter(|d| d.mobile && d.builder && !d.flies)
-            .max_by(|a, b| a.build_speed.total_cmp(&b.build_speed));
+        let con = self.their_rebuilder();
         if let (Some(mex), Some(con)) = (mex, con) {
             let cost = mex.value(ev);
             for (_, p, rate) in self.unseen_mexes() {
@@ -5860,14 +5858,9 @@ impl Brain {
                 .min_by(|a, b| a.cost_m.total_cmp(&b.cost_m))
                 .map(|d| ((d.xsize.max(d.zsize) * 8) as f32, d.build_time, d.id, d.value(ev)))
         });
-        let con = self
-            .their_options()
-            .into_iter()
-            .filter_map(|i| self.def(i))
-            .filter(|d| d.mobile && d.builder && !d.flies)
-            .max_by(|a, b| a.build_speed.total_cmp(&b.build_speed))
-            .cloned();
+        let con = self.their_rebuilder().cloned();
         let (Some((footprint, mex_bt, mex_id, mex_v)), Some(con_d)) = (mex, con) else {
+            g.log(&format!("[ANV-RAIDP] f={f} blind: their Commander's kind is not known"));
             self.army.raid.clear();
             return;
         };
@@ -8437,8 +8430,7 @@ impl Brain {
             .filter_map(|e| self.def(e.def))
             .map(|d| d.build_speed)
             .sum();
-        let kinds = self.their_options().into_iter().filter_map(|i| self.def(i)).filter(|k| k.mobile && k.builder && !k.flies);
-        let con = kinds.max_by(|a, b| a.build_speed.total_cmp(&b.build_speed)).or(self.def(self.their_com));
+        let con = self.their_rebuilder();
         TheirBuild {
             all: seen + self.def(self.their_com).map_or(0.0, |c| c.build_speed),
             one: con.map_or(0.0, |k| k.build_speed),
@@ -12105,6 +12097,19 @@ pub struct Home {
     pub us: BTreeSet<i32>,
 }
 
+/// What their side can make: what the labs we know make (their player, the kinds), and all of tier 1 while one of `theirs`, the
+/// players still alive, has no lab known. One player's lab says nothing of another's: T6's Aircraft Plant, the only one seen in
+/// v1a227 from 2:44 to 17:05, read as four players who fly and nothing else
+fn made_by_them(labs: &[(i32, &[i32])], theirs: &[i32], t1: &[i32]) -> Vec<i32> {
+    let mut made: Vec<i32> = labs.iter().flat_map(|l| l.1.iter().copied()).collect();
+    if labs.is_empty() || theirs.iter().any(|t| !labs.iter().any(|l| l.0 == *t)) {
+        made.extend(t1);
+    }
+    made.sort_unstable();
+    made.dedup();
+    made
+}
+
 /// Whether a call is held for the one it follows though that one is not on our ground: while those called are still due there
 /// (`until`) and it lives (`seen`: whether we see it now, None when dead), in sight or not. Our ground ends halfway to their nearest
 /// building, so a building that falls moves it past the group: 196 of the 312 calls of v1a226 replayed ended on "off our ground"
@@ -12137,6 +12142,17 @@ fn comes_by(from: Vec3, to: Option<Vec3>, at: Vec3, reach: f32, t: f32, walk: im
 #[cfg(test)]
 mod home_first_tests {
     use super::*;
+
+    /// v1a227: one Aircraft Plant seen of four players leaves the others' tier 1 to be expected; seen of each player still alive, or
+    /// of the only one, what the labs make is all there is
+    #[test]
+    fn one_lab_seen_is_not_the_whole_side() {
+        let (t1, air, cars) = ([1, 2, 3, 4], [3, 9], [2]);
+        assert_eq!(made_by_them(&[(6, &air)], &[4, 5, 6, 7], &t1), vec![1, 2, 3, 4, 9]);
+        assert_eq!(made_by_them(&[(6, &air)], &[6], &t1), vec![3, 9]);
+        assert_eq!(made_by_them(&[(4, &cars), (6, &air)], &[4, 6], &t1), vec![2, 3, 9]);
+        assert_eq!(made_by_them(&[], &[4, 5], &t1), t1.to_vec());
+    }
 
     /// v1a226: the raider in sight steps past the edge of our ground, 10 s into a walk of 99: the call holds till they are due, and
     /// no longer; and one dead is waited for by nobody

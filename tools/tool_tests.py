@@ -314,6 +314,26 @@ class ShortSight(unittest.TestCase):
         self.assertIn("shortsight", stop_gates.GATES)
 
 
+class Silent(unittest.TestCase):
+    """`silent`: attacks not weighed for three minutes are told (v1a227: none from 2:35 to 17:05), a gap of two is not"""
+
+    def told(self, *frames):
+        """the gates failed by a log with an attack weighed at each frame"""
+        class Fails(list):
+            def fail(self, *a):
+                self.append(a[0])
+        w = Fails()
+        stop_gates.silent(w, "".join(f"[ANV-RAIDP] f={f} none\n" for f in frames))
+        return list(w)
+
+    def test_a_long_silence_is_told(self):
+        self.assertEqual(self.told(4650, 30750), ["silent"])
+
+    def test_a_short_one_and_the_end_are_not(self):
+        self.assertEqual(self.told(2880, 6750, 9000), [])
+        self.assertIn("silent", stop_gates.GATES)
+
+
 class Asking(unittest.TestCase):
     """`asking` and `calls_gate` refuse questions in more than one frame of any 30 (owner, 2026-12-24: "did you already make
     it illegal to send questions every frame??? do that now,1 per 30 max gate")"""

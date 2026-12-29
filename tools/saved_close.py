@@ -12,7 +12,7 @@ def main():
     for run in sys.argv[1:]:
         calls, fell = [], []
         for l in open(f"runs/{run}/g00/infolog.txt", encoding="utf8", errors="replace"):
-            m = re.search(r"RAIDP\] f=(\d+) (home|kept) n=(\d+) at=\((-?\d+),(-?\d+)\) foes=(\d+) .*now=(\d+)s after=(\w+)s saved=(\d+) left=(\d+) called=(\d+)", l)
+            m = re.search(r"RAIDP\] f=(\d+) (home|kept) n=(\d+) at=\((-?\d+),(-?\d+)\) foes=(\d+) .*now=(\d+)s after=(\w+)s saved=(\d+)(?: kills=\d+ cost=\d+)? left=(\d+) called=(\d+)", l)
             if m:
                 g = m.groups()
                 calls.append((int(g[0]), int(g[3]), int(g[4]), int(g[5]), int(g[6]), None if g[7] == "inf" else int(g[7]), int(g[8]), int(g[9]), int(g[10])))

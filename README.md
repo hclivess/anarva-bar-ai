@@ -199,6 +199,7 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `overpaid` | a lab made a constructor told to be worth more than the jobs it is listed for |
 | `shortsight` | the plan's look-ahead collapses and comes back within a minute |
 | `asking` | the game is asked questions in more than 1 frame of 30 |
+| `silent` | no attack or base call was weighed for 3 minutes |
 | `lean` | too many calculations are made in a game minute |
 | `unanswered` | the simulated world had no answer to a question |
 | `line` | a walk is timed as a straight line, ignoring the ground |

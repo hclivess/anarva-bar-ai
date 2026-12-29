@@ -1085,6 +1085,8 @@ pub struct Brain {
     /// how many players the other side has (the start script), at least one: each walks from their own start
     /// (`their_homes`)
     pub their_n: usize,
+    /// ...and who they are
+    pub their_teams: Vec<i32>,
     /// the enemy players whose Commander we saw die: the last one's death ends their side (`their_com_takes`)
     pub coms_dead: BTreeSet<i32>,
     /// how far from its spot an extractor still mines it (`Game::extractor_radius`, a map fact read once)
@@ -2270,6 +2272,7 @@ impl Brain {
             their_eager: std::cell::Cell::new((1.0, [usize::MAX; 5])),
             their_claims: std::cell::RefCell::new(Vec::new()),
             their_n: 1,
+            their_teams: Vec::new(),
             coms_dead: Default::default(),
             mine_r: reach_m,
             claims_told: 0,
@@ -2505,7 +2508,8 @@ impl Brain {
             g.log(&format!("[ANV-THEIRSTART] likeliest: {}", top.join(" ")));
             g.log(&format!("[ANV-THEIRSTART] box centre ({:.0},{:.0}) assumed start ({:.0},{:.0}) v={v:.0} cands={n}", theirs.center().x, theirs.center().z, b.enemy_home.x, b.enemy_home.z));
         }
-        b.their_n = b.setup.team_ally.values().filter(|&&a| a != g.ally).count().max(1);
+        b.their_teams = b.setup.team_ally.iter().filter(|(_, &a)| a != g.ally).map(|(&t, _)| t).collect();
+        b.their_n = b.their_teams.len().max(1);
         // a start the script places is no guess: every player saw their commander's marker before the game, and the first
         // scout looks there. Guessed with no box at all, their home was the map's centre: the puppet of Liduric's game
         // (runs/puppet/lid_g1, Comet Catcher, starts set before the game, no boxes) sent its first Tick to (4096,3072)

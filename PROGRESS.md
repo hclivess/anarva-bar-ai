@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a227 lost at 30:43 (Angel Crossing, our Legion v Armada); one Aircraft Plant seen switched every attack off
+
+Report: [docs/spectator/v1a227.md](docs/spectator/v1a227.md). Played on 2a0d9ed.
+
+- **Shown:** no attack and no base call was weighed from 2:35 to 17:05 and from 23:25 to 27:05, 18 of 31 minutes (`[ANV-RAIDP]`; v1a224 and v1a226 have lines in every minute until their last ones). `raid_party` needs a constructor of theirs that walks, from what the labs we know make. T6's Aircraft Plant was the only one seen, and it makes none: the function returned without a word.
+- **Behind it:** one lab was read as all that four players make, by 15 askers: raids expected, fighters expected, the horizon. Right in a 1v1 and wrong in a 4v4.
+- **Changed:** all of tier 1 stays expected while a living player of theirs has no lab known (`made_by_them`); who builds again what we raze is asked in one place, their Commander when no lab names one (`their_rebuilder`, in place of three copies); an attack that can't be weighed says so (`blind`).
+- **Changes with it:** in every 4v4, until each of their players' labs is seen, more kinds are expected than before. Nothing changes once all are seen, nor in a 1v1 after its first lab.
+- **Gate added:** `silent`, three minutes without an attack weighed.
+- **Replayed to 31:00:** v1a227 has lines in every minute, both silences gone, attacks sent 19 to 132 (a replay repeats orders that aren't carried out: read the minutes, not the count). v1a226 attacks sent 42 to 55, units ordered to bases 1,687 to 1,876.
+- **The base calls of 2a0d9ed**, on the 39 lines there are: a call holds (called again within 60 s to a far place: 1 unit of 84; v1a226 1,153 of 5,805), came or there in 90 s 85 % (45 %). `saved=` told a median of 271 (v1a226 94,512), really 0 to 50. **`kills=` misses:** told a median of 1,296, really 610: it counts the whole group as killed, so "costs more than it saves" refused nothing. Next on the list.
+- **Verdict on v1a227:** it judges neither the calls nor the attacks. It isn't shown that the silence lost it: v1a224 stood much the same at 15:00.
+- **Checked:** 649 tests, the new one seen failing on the old rule; the gate's own tests. **Not run:** memory games, gate.py, perf_check.
+- **Open from the report:** 7,335 metal in labs against 2,410 by 8:00, two Advanced Vehicle Plants by 8:50; the upper left corner 28,672 lost from 16:00 to 24:00.
+
 ## 2026-12-29: v1a226 lost at 58:15 (Salt Reef, our Cortex v Armada); a base call has to pay, and holds until its fighters are due
 
 Report: [docs/spectator/v1a226.md](docs/spectator/v1a226.md). Played on 57d4806 (a base call asks the whole side).
