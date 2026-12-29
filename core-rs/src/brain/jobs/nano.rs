@@ -162,6 +162,68 @@ fn paid(draw: f32, others: f32, inc: f32) -> f32 {
     draw * (inc / (draw + others).max(f32::EPSILON)).min(1.0)
 }
 
+/// The builders worth calling to a build of `left` metal that pays `rate` a second from the day it stands, on which `power` metal a
+/// second is spent without them: (the metal a second they add, what the jobs they leave lose by it). Each of `free` is (the
+/// metal a second it adds, what its own job is worth a second, its walk), and comes when the build done sooner pays more than
+/// its job waiting: the rule by which it comes once the frame stands (`assist_lab`)
+fn crew(left: f32, rate: f32, power: f32, others: f32, inc: f32, mut free: Vec<(f32, f32, f32)>) -> (f32, f32) {
+    free.sort_by(|a, b| (a.1 / a.0).total_cmp(&(b.1 / b.0)).then(a.2.total_cmp(&b.2)));
+    let (mut on, mut lost) = (0.0, 0.0);
+    for (mine, own, tt) in free {
+        let Some((saved, with)) = sooner(left, power + on, mine, others, 0.0, inc, tt) else { continue };
+        let puts_off = own * (tt + with);
+        if rate * saved > puts_off {
+            on += mine;
+            lost += puts_off;
+        }
+    }
+    (on, lost)
+}
+
+impl Brain {
+    /// The mobile builders that would help `bid` build `d` at `pos`, a building that pays `rate` a second once it stands (`crew`):
+    /// (their build power, what their own jobs lose by it, for the price to carry).
+    /// One crew has one project: none is counted while another builder of ours is on a longer build, or on one as long. Every pick
+    /// of a round once counted the same free builders at no cost, and each frame was built by one (`spare_bp`, sims kn_0-3)
+    pub(crate) fn crew_for(&self, g: &Game, eco: &Eco, bid: i32, pos: crate::game::Vec3, d: &Def, rate: f32) -> (f32, f32) {
+        let Some(b) = self.world.own.get(&bid).and_then(|o| self.def(o.def)) else { return (0.0, 0.0) };
+        let longer = |u: &crate::world::Own| matches!(u.job, crate::world::Job::Build { def, .. } if self.def(def).is_some_and(|x| x.build_time >= d.build_time));
+        if d.build_time <= 0.0 || self.world.own.values().any(|u| u.id != bid && longer(u)) {
+            return (0.0, 0.0);
+        }
+        let h = self.horizon(g).max(f32::EPSILON);
+        let per = d.cost_m / d.build_time;
+        let of = |u: &crate::world::Own| {
+            let ud = self.def(u.def).filter(|x| x.mobile && x.builder && x.build_speed > 0.0 && x.speed > 0.0)?;
+            // along: the straight way, a builder's walk is asked when it is called
+            Some((ud.build_speed * per, u.worth.0.max(0.0) / h, u.pos.d2(&pos) / ud.speed))
+        };
+        let free: Vec<_> = self.world.own.values().filter(|u| u.done && u.id != bid).filter_map(of).collect();
+        let power = (b.build_speed + self.spare_bp(bid, pos, d)) * per;
+        let (on, lost) = crew(d.cost_m, rate, power, eco.spend_m, eco.m_inc, free);
+        (on / per.max(f32::EPSILON), lost)
+    }
+}
+
+#[cfg(test)]
+mod crew_tests {
+    use super::crew;
+
+    /// v1a229 at 27:00: a Fusion Reactor (3,600 metal, 59,000 build time, 14.6 metal a second by converters) and a Construction Bot
+    /// (85). Four more with little to do come, and the price carries their jobs. The opposites: those with better jobs stay, a Wind
+    /// Turbine stands before anybody comes, and with no metal to spare nobody is called
+    #[test]
+    fn a_reactor_calls_the_builders_it_pays_for() {
+        let per = 3600.0 / 59000.0;
+        let bots = |own: f32| vec![(85.0 * per, own, 30.0); 4];
+        let (on, lost) = crew(3600.0, 14.6, 85.0 * per, 10.0, 60.0, bots(1.0));
+        assert!((on - 4.0 * 85.0 * per).abs() < 1e-2 && lost > 0.0, "{on} {lost}");
+        assert_eq!(crew(3600.0, 14.6, 85.0 * per, 10.0, 60.0, bots(20.0)), (0.0, 0.0));
+        assert_eq!(crew(43.0, 0.19, 85.0 * 43.0 / 1680.0, 10.0, 60.0, vec![(2.2, 0.1, 30.0)]), (0.0, 0.0));
+        assert_eq!(crew(3600.0, 14.6, 85.0 * per, 60.0, 0.0, bots(1.0)), (0.0, 0.0));
+    }
+}
+
 /// What a builder brings a frame others are building, `left` metal still to go in: (the seconds it is done sooner, the
 /// seconds the builder is on it), none when the frame is done before it gets there. `crew` and `mine` are the metal a second
 /// drawn by those on it and by this builder, `others` what else we spend with this builder's own job left out, `own` that
@@ -675,15 +737,16 @@ impl Brain {
             })
         };
         let h = self.horizon(g).max(f32::EPSILON);
-        // the frame of our first lab of a tier above, done sooner. The split gives a building to one builder, and another
+        // a frame of ours, done sooner. The split gives a building to one builder, and another
         // went to a lab's frame only when none of its own jobs paid, while the lab was priced with every builder of ours on
         // it (`job_lab`): in v1a102 (Salt Reef, 4v4) at `bp=630`, 254 s, and one Construction Bot did most of it in 347,
         // 8:26-14:13; five of the six 4v4s before it had a first one over twice its forecast (the gate `slowlab`)
         // - worth, a second, what the builder on it was given it for, over the horizon: the measure the job put off is
         //   held to below. A frame nobody holds is a job of its own (`job_lab` resumes it)
-        // - only the first lab of its tier: any other building is one builder's (`spare_bp`)
+        // - any building's, not the first lab of a tier's alone: a power plant is priced with the crew that comes by this same
+        //   measure (`crew_for`). v1a229 built no Fusion Reactor in 58 minutes, each priced at one builder's 410 to 940 s
         for q in self.world.own.values().filter(|q| !q.done && q.id != bid) {
-            let Some(ldef) = self.def(q.def).filter(|d| self.tier_above(d) && d.build_time > 0.0) else {
+            let Some(ldef) = self.def(q.def).filter(|d| !d.mobile && d.build_time > 0.0) else {
                 continue;
             };
             let holds = |u: &crate::world::Own| matches!(u.job, crate::world::Job::Build { def, pos } if def == q.def && pos.d2(&q.pos) <= ldef.radius);
@@ -693,10 +756,6 @@ impl Brain {
             let Some(worth) = self.world.own.values().filter(|u| holds(u)).map(|u| u.worth.0).max_by(f32::total_cmp) else {
                 continue;
             };
-            let tt = self.travel_secs(g, b, o.pos, q.pos);
-            if !tt.is_finite() {
-                continue;
-            }
             // those on it or on their way there, this one left out: it is weighed again while it helps
             let crew: f32 = self
                 .world
@@ -711,9 +770,17 @@ impl Brain {
             let others = (eco.spend_m - crew * per - o.spend).max(0.0);
             // the store is spent over the seconds the frame still takes its crew
             let inc = eco.m_inc + eco.m_cur * crew * per / left.max(f32::EPSILON);
-            let Some((saved, with)) = sooner(left, crew * per, b.build_speed * per, others, o.spend, inc, tt) else {
+            let at = |tt: f32| sooner(left, crew * per, b.build_speed * per, others, o.spend, inc, tt);
+            // along: the straight way is the shortest there is, so a frame that gains too little by it needs no walk asked
+            let straight = o.pos.d2(&q.pos) / b.speed.max(f32::EPSILON);
+            if at(straight).is_none_or(|(saved, _)| {
+                let v = worth / h * saved;
+                v <= 0.0 || beaten(best.as_ref().map(|x| (x.short, x.over)), v)
+            }) {
                 continue;
-            };
+            }
+            let tt = self.travel_secs(g, b, o.pos, q.pos);
+            let Some((saved, with)) = Some(tt).filter(|t| t.is_finite()).and_then(at) else { continue };
             let v = worth / h * saved - self.help_risk(g, eco, bid, q.pos, with);
             if v <= 0.0 || beaten(best.as_ref().map(|x| (x.short, x.over)), v) {
                 continue;

@@ -7,6 +7,15 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: a power plant is priced with the builders that come to it (no Fusion Reactor in 58 minutes)
+
+- **Found (v1a229):** a Fusion Reactor priced 93 times, worth more than nothing 17 times. One builder needs 410 to 940 s, and the horizon's rest is all it earns in. At 27:00: alone 754 s, 472 s left, v 1,539; six builders of the same power would leave it some 1,100 s.
+- **Why nobody was counted:** counted at no cost, every pick of a round took the same free builders and each frame was built by one (sims kn_0-3, `spare_bp`). And nobody could come: helping a frame was open only for the first lab of a tier.
+- **Changed:** a mobile builder helps on any frame of ours when that pays (`assist_lab`, the limit to a tier's first lab taken out). The energy price counts those who would come by that same rule, and carries what their own jobs lose (`crew_for`, `crew`). One crew has one project: none is counted while another builder of ours is on a build as long or longer. The straight way is tried before a walk is asked.
+- **Replayed, v1a229 to 40:00, four players, old and new:** a Fusion Reactor priced 30 and 112 times, pays 9 and 35, ordered 0 and 2 (first at 27:00). Advanced extractors 16 and 16, extractors 30 and 40. Questions 1.39 and 1.44 million. Helpers walk 1 to 20 s and save 6 to 74 s at the median by kind. In a replay no frame rises, so the same help is told again and again: read what is chosen, not how often.
+- **Not known until played:** whether they come, and whether helps on small frames cost more walking than they save. A price is still made without our allies' builders. The other dear buildings (gantry, cannons, silo) are still priced alone.
+- Test `a_reactor_calls_the_builders_it_pays_for`, seen failing when a helper's own job costs nothing. The wider help on frames has no test of its own. 654 pass. Not run: memory games, gate.py, perf_check. Some 85 lines more, 3 less.
+
 ## 2026-12-29: v1a229 lost at 58:40 (Pinewood Derby, Cortex v Legion, 12ad18c)
 
 - **Parties keep together:** three attacks of ten and more; farthest unit from the party's middle 206 between stops (v1a228: 433, with larger parties). Real odds where they died 0.5 of told 1.6 for 10+ (two cases). A thin test: no attack of 20.

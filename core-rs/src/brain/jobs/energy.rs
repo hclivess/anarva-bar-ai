@@ -57,7 +57,8 @@ impl Brain {
                     // built with every spare builder's help and the turrets' at home, as `job_lab` weighs a lab: at the
                     // builder's own pace a Fusion took longer than the horizon and was never weighed (sim fixA 17:00-40:00:
                     // `energy and metal short: armfus,...` with 23 Advanced Constructors, 27 turrets, 0 Fusions, 67 Solars)
-                    let tb = self.build_secs(eco, b.build_speed + self.spare_bp(bid, self.home, d), d);
+                    let crew = self.crew_for(g, eco, bid, self.home, d, er * floor).0;
+                    let tb = self.build_secs(eco, b.build_speed + self.spare_bp(bid, self.home, d) + crew, d);
                     let ratio = if eco.dem_e > 0.0 { eco.dem_m / eco.dem_e } else { 0.0 };
                     let need = |cost: f32, price: f32| if er * price > 0.0 { cost / (er * price) } else { f32::INFINITY };
                     let left = need(eco.cost(d), eco.p_e.max(floor)).min(need(d.value(ev), ratio.max(floor)));
@@ -102,7 +103,9 @@ impl Brain {
                 return Then::NextOption;
             };
             let tt = self.travel_secs(g, b, o.pos, pos);
-            let tb = self.build_secs(eco, b.build_speed + self.spare_bp(bid, pos, d), d);
+            // with the builders it pays to call, whose own jobs wait meanwhile (`crew_for`)
+            let (crew, waits) = self.crew_for(g, eco, bid, pos, d, er * floor);
+            let tb = self.build_secs(eco, b.build_speed + self.spare_bp(bid, pos, d) + crew, d);
             // energy lets our spending run only for the part of the shortage still open (the demand less the income,
             // what is being built and the stock spread over the time left); beyond it, it is worth what a converter
             // makes of it
@@ -117,7 +120,7 @@ impl Brain {
             // the energy that fills the gap at the price of a second energy binds (`Eco::p_e_bind`): `short` holds its
             // share of the time already (sim shot5 f=32601: a Solar `v=-216` at `pE=0.017`, `short=79.8`, the stall at 18:28)
             // (the frame's risk where it stands and the commander's are priced below, for every job alike)
-            let v = (useful * eco.p_e_bind + (er - useful) * floor) * left - eco.cost(d);
+            let v = (useful * eco.p_e_bind + (er - useful) * floor) * left - eco.cost(d) - waits;
             // at face: the metal it lets be spent, one for one
             let ratio = if eco.dem_e > 0.0 {
                 eco.dem_m / eco.dem_e
@@ -125,7 +128,7 @@ impl Brain {
                 0.0
             };
             let face = (useful * ratio.max(floor) + (er - useful) * floor) * left
-                - d.value(ev);
+                - d.value(ev) - waits;
             // when it has to stand: when the energy runs short
             let from = due(&eco.gap_e, er, tt + tb, self.plans.len());
             out.push(Pick {
@@ -135,7 +138,7 @@ impl Brain {
                 face,
                 busy: tt + tb,
                 what: "energy",
-                note: format!("[er={er:.1} short={short:.1} pE={:.3} bind={:.3} floor={floor:.3} over={over:.0} due={from:.0} left={left:.0} tt={tt:.0} tb={tb:.0} cost={:.0}]", eco.p_e, eco.p_e_bind, eco.cost(d)),
+                note: format!("[er={er:.1} short={short:.1} pE={:.3} bind={:.3} floor={floor:.3} over={over:.0} due={from:.0} left={left:.0} tt={tt:.0} tb={tb:.0} crew={crew:.0}/{waits:.0} cost={:.0}]", eco.p_e, eco.p_e_bind, eco.cost(d)),
                 from,
                 pair: None, risk: 0.0, fight: None,
             });
