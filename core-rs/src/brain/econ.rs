@@ -17443,10 +17443,10 @@ impl Brain {
                 *self.eco_at.borrow_mut() = None;
                 self.eco_own.borrow_mut().clear();
                 g.log(&format!(
-                    "[ANV-FAC] f={} {} {} {} v={:.3} face={:.3} pM={:.2} useM={:.2} over={:.1} room={:.0} raid={:.0} far={:.0} meet={:.0} lives={} dead={} held={:.2} en={:.0} {} | {}{}",
+                    "[ANV-FAC] f={} {} {} {} v={:.3} face={:.3} pM={:.2} useM={:.2} over={:.1} room={:.0} raid={:.0} far={:.0} takes={:.0}/{:.0} meet={:.0} lives={} dead={} held={:.2} en={:.0} {} | {}{}",
                     g.frame, if ahead { "next" } else { "execute" }, self.def(def).map(|d| d.name.as_str()).unwrap_or("?"), what, v, faces.get(&def).copied().unwrap_or(v), eco.p_m, eco.use_m,
                     (eco.m_inc - eco.dem_m).max(0.0), (eco.m_sto - eco.m_cur).max(0.0),
-                    raid, self.raid_far(), self.meet_secs(),
+                    raid, self.raid_far(), self.raid_expects().0, self.raid_expects().1, self.meet_secs(),
                     self.world.own.values().filter(|o| o.done && self.def(o.def).is_some_and(|d| d.builder && d.mobile && !d.commander)).count(), self.world.builder_dead, self.spot_hold(g).0, self.enemy_force().strength(), self.prior_note.borrow(), line.join(" "), scout_note
                 ));
             }

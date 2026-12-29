@@ -916,6 +916,8 @@ struct RaidCtx {
     far: f32,
     /// the raid's speed, its slowest kind's: only what outruns it meets it where the army meets it alone
     speed: f32,
+    /// all our buildings and what they would make over the horizon: what the raid could take at most (told, `raid_expects`)
+    owned: f32,
 }
 
 /// A force as the square law sees it: total damage per second against the other side, total health.
@@ -3597,6 +3599,16 @@ impl Brain {
         near + r.far * (share(with.strength(), theirs) - share(r.alone.strength(), theirs))
     }
 
+    /// What the forecast raid takes of ours with the army as it stands, and all it could take: the forecast the labs weigh
+    /// fighters by, to be closed with what raids really took (`raid_value_in` counts what one more fighter keeps of it)
+    pub(crate) fn raid_expects(&self) -> (f32, f32) {
+        self.force_ctx().raid.as_ref().map_or((0.0, 0.0), |r| {
+            let near = r.stake * (1.0 - share(r.ours.strength(), self.force_of(&r.inv, &r.mine).strength()));
+            let far = r.far * (1.0 - share(r.alone.strength(), self.force_of(&r.whole, &r.army).strength()));
+            (near + far, r.owned)
+        })
+    }
+
     /// What the forecast raid takes where our commander is not (`RaidCtx::far`), for the lab's log line
     pub(crate) fn raid_far(&self) -> f32 {
         self.force_ctx().raid.as_ref().map_or(0.0, |r| r.far)
@@ -3912,6 +3924,7 @@ impl Brain {
             alone,
             far,
             speed,
+            owned: worth.iter().map(|w| w.2).sum(),
         })
     }
 
@@ -11831,16 +11844,15 @@ fn beyond(stand: &[(i32, f32)], told: impl Iterator<Item = i32>) -> Vec<(i32, f3
 }
 
 /// Whether a fighter at `from` whose order takes it to `to` has its guns (`reach`) on `at` within `t` seconds, `walk` being
-/// the seconds from one place to another or INFINITY past the time given: it reaches it already, or goes where it was sent
-/// and from there. One sent elsewhere is no help, however near it stands
+/// the seconds from one place to another or INFINITY past the time given: it reaches it already, or its order ends with its
+/// guns on it. One sent elsewhere is no help, however near it stands, nor where it could go on from there: nobody orders
+/// that. Counted so, "those bound there win" kept help away 32 times in v1a218 and we lost more there than we killed in 31 of
+/// them, four times with 37 to 70 of ours counted where 0 to 240 metal of fighters stood
 fn comes_by(from: Vec3, to: Option<Vec3>, at: Vec3, reach: f32, t: f32, walk: impl Fn(Vec3, Vec3, f32) -> f32) -> bool {
     if from.d2(&at) <= reach {
         return true;
     }
-    to.is_some_and(|to| {
-        let first = walk(from, to, t);
-        first <= t && first + walk(to, at, t - first) <= t
-    })
+    to.is_some_and(|to| to.d2(&at) <= reach && walk(from, at, t) <= t)
 }
 
 #[cfg(test)]
@@ -11922,6 +11934,8 @@ mod home_first_tests {
         assert!(comes_by(stands, Some(p(6700.0, 700.0)), base, 300.0, 60.0, open));
         assert!(!comes_by(stands, Some(p(6700.0, 700.0)), base, 300.0, 20.0, open));
         assert!(comes_by(p(6700.0, 850.0), Some(p(1168.0, 4880.0)), base, 300.0, 5.0, open));
+        // ordered to a place it could go on from in time, but nobody orders it on (v1a218)
+        assert!(!comes_by(stands, Some(p(6700.0, 1500.0)), base, 300.0, 60.0, open));
     }
 
     /// A base falling while the goal is far away calls the party home (v1a205 11:30: two bases fell, the goal went on)

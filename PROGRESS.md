@@ -7,6 +7,23 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: "those bound there" are those ordered there (for v1a219); the raid forecast is not what overrates fighters
+
+- **Shown (v1a218, spectator):** a party was kept from a base under attack because "those bound there win" 32 times, and 31 times we lost more there than we
+  killed; four calls counted 37 to 70 of ours where 0 to 240 metal of fighters stood. 80,530 metal of our fighters died for 35,359 to 30:00.
+- **Cause.** `comes_by` counted a fighter that could walk to the end of its order and on from there to the base in time. Nobody orders the second walk.
+- **Fix:** it is bound there when its order ends with its guns on the place, in time (or it stands in reach already). One walk asked instead of two.
+- **Replayed to 22:00** (v1a211, 213 to 218): calls "those bound there win" 98 against 145 in the games as played, fighters counted a median 5 against 14, "lost
+  with the party too" 160 against 76, parties called home 0.62 of those sent against 0.40. A replay repeats an order its units don't follow, so the numbers
+  run high; whether home is called too often is for the real game to show.
+- **Disproved:** that the labs overrate fighters since the raid forecast is too large. `[ANV-FAC] takes=` (new: what the forecast raid takes of ours with the army
+  as it stands, and all it could take) told 38% of what we own, 195 looks of the seven games from 3:00 to 12:00; 56% of it was lost within 10 minutes. (The
+  forecast looks further ahead than that, and what was built in between and lost is in the 56%.)
+- **Shown** (`unit_close.py`, to 25:00, the seven games): basic fighters told worth 3.55 to 5.92 over their cost, killed 0.22 to 0.46 for each metal of them
+  lost; the raid part is the largest in each game. What is left to check is how much one more fighter keeps of that loss (`raid_value_in`).
+- Test: a new case in `an_army_ordered_to_the_base_is_coming`, which fails on the old rule and passes now. Not run: memory games,
+  `gate.py`, `perf_check`.
+
 ## 2026-12-29: v1a218 lost at 35:30 with the better income; an ally's wish has the time left once the lab stands (not played yet)
 
 - **v1a218** (Legion x4 v Cortex x4, Comet Catcher Remake, e9fdb79): lost at 35:30 (0 won, 7 lost). All four opened with a ground lab. Metal income 145 against 112
