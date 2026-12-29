@@ -1,6 +1,6 @@
 import sys,collections; sys.path.insert(0,'tools')
-import numpy as np, watch, fights
-D=fights.defs(); T0=float(sys.argv[1])*1800; G=sys.argv[2].split(',')
+import numpy as np, hands_track
+D=hands_track.D; T0=float(sys.argv[1])*1800; G=sys.argv[2].split(',')
 kinds={}
 A={s:collections.defaultdict(float) for s in (0,1)}
 def cls(k):
@@ -11,9 +11,9 @@ def cls(k):
     return 'fighter' if d[4] else 'constructor'
 sets=[]
 for g in G:
-    try: u,ds,last,_=watch.track(g)
+    try: u,ds,last,gone=hands_track.track(g)
     except Exception as e: continue
-    T=min(T0,last); dead={x[1]:x[0] for x in ds}
+    T=min(T0,last); dead=gone
     ids=[i for i,v in u.items() if v[2] in D and v[3]]
     step=60; fr=np.arange(1800,T,step)
     P=np.full((len(ids),len(fr),2),np.nan,np.float32)

@@ -7,24 +7,31 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
-## 2026-12-29: Why we lose 2.3 times what we destroy, counted in full (14 4v4s, v1a228-241, to 15:00)
+## 2026-12-29: Why we lose 2.3 times what we destroy, counted in full (13 4v4s, v1a228-240, to 15:00)
 
 Owner: "stop guessing and start analysing properly". The same day the owner was told that short range, cheap units and arriving in
-pieces were the cause: those were things seen beside the losses, not tested. Withdrawn. What the count says:
+pieces were the cause: those were things seen beside the losses, not tested. Withdrawn.
 
-- **Not the units.** 80% of our fighters' metal is in kinds they fielded too. In our hands those destroyed 0.24 a metal fielded; the
-  same mix at their rate 0.52. Thugs 0.21 v 0.90, Pounders 0.28 v 1.17, Maces 0.19 v 0.91; Blitzes equal, 0.52 v 0.53. (`hands.py`)
-- **Not getting there.** An enemy is in own reach 11.3% of our units' life, 11.1% of theirs; at every local odds theirs destroy 2-3
-  times as much in that time. Ours are shot at with nothing in reach 11.6% of their life, theirs 5.0%. (`hands_reach.py`)
-- **The gap split in three, 1.27 x 1.17 x 1.54 = 2.29** (`hands_damage.py`): metal-time of all guns with a target in reach 1.27; damage
-  dealt in it 1.17; damage that ends in a death 1.54, the largest: 93% of theirs, 60% of ours.
-- **Why the last:** of the health we take off them they win back 33%, we 9% (`hands_heal.py`). Fighters under 150 metal 32% v 7%,
-  150-400 metal 37% v 8%. 30% of our damage falls on units that live, 10% of theirs.
-- Kills under a move order: 744 metal a 1,000 metal-minutes in reach, under an attack order 1,691; theirs 1,869 and 2,777. The units
-  differ in what they were sent at, so this alone names no cause.
-- **Limits:** kills go to the last hit; 10-20% name nobody; samples every 2 s; healing is health won back after a first hit, so it holds
-  the engine's own slow healing too. Tests of the four tools are owed.
-- **Open, to be measured before any code:** where and by whom their units are healed, and what ours do at the same health.
+**Corrected the same evening.** The first count (f08bdc0) read two columns of the unit table the wrong way round (flies, stands) and had
+nearly no buildings, as the track holds none: construction turrets and most towers were missing. `tools/hands_track.py` now reads both.
+Changed by it: damage dealt while a target is in reach 1.40, not 1.17; time in reach 1.06, not 1.27; "shot at with nothing in reach
+11.6% v 5.0%" was wrong, it is 3.5% v 3.1%. The largest factor stood.
+
+- **Not the units.** 77% of our fighters' metal is in kinds they fielded too. In our hands those destroyed 0.23 a metal fielded; the
+  same mix at their rate 0.50. Thugs 0.18 v 0.87, Pounders 0.28 v 1.14, Maces 0.19 v 0.89; Blitzes 0.52 v 0.55. (`hands.py`)
+- **Not getting there.** A target is in own reach 13.1% of our units' life, 12.4% of theirs. (`hands_reach.py`)
+- **The gap, 1.06 x 1.40 x 1.54 = 2.28** (`hands_damage.py`): time with a target in reach, damage dealt in it, damage that ends in a
+  death (94% of theirs, 61% of ours).
+- **Healing** (`hands_heal.py`): of the health we take off their units they win back 33%, we 9%. By whom (`hands_mend.py`): theirs
+  turrets 43%, constructors 20%, rez bots 13%, nobody near 24%; ours turrets 35%, constructors 14%, nobody near 48%. They built 147
+  Construction Turrets by 15:00, we 50; rez bots 112 v 59.
+- **What a hurt unit does** (`hands_turn.py`), the first time a ground fighter falls under 75% health: dead in 20 s 74% of ours, 47% of
+  theirs. At equal odds round it too: under 0.5 89% v 70%; 0.5-0.8 83% v 49%; 0.8-1.25 65% v 39%; 1.25-2 47% v 37%; over 2 41% v 21%.
+  Four seconds on, 41% of ours and 75% of theirs have turned away from the foe. Of ours that turned 37% died, of the rest 64%.
+- **Limits:** kills go to the last hit; 10-20% name nobody; who turns may have stood farther out, so 37% v 64% is no proof alone of what
+  turning saves; healing holds the engine's own slow healing.
+- **What it says of our code:** the pull-back (f47cc14) is kept from units in an attack (0f977fe) and from units a gun follows
+  (e618e9b): to be weighed anew against this. Tests of the six tools are owed.
 
 ## 2026-12-29: A ship is worth only what its guns get to (v1a210's lake)
 

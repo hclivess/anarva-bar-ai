@@ -1,12 +1,12 @@
 import sys,collections; sys.path.insert(0,'tools')
-import numpy as np, watch, fights
-D=fights.defs(); T0=float(sys.argv[1])*1800; G=sys.argv[2].split(',')
+import numpy as np, hands_track
+D=hands_track.D; T0=float(sys.argv[1])*1800; G=sys.argv[2].split(',')
 A={s:collections.defaultdict(float) for s in (0,1)}
 O={10:'move',20:'attack',0:'none',25:'guard',16:'fight',15:'patrol'}
 for g in G:
-    try: u,ds,last,_=watch.track(g)
+    try: u,ds,last,gone=hands_track.track(g)
     except Exception: continue
-    T=min(T0,last); dead={x[1]:x[0] for x in ds}
+    T=min(T0,last); dead=gone
     ids=[i for i,v in u.items() if v[2] in D and v[3]]; fr=np.arange(1800,T,60)
     P=np.full((len(ids),len(fr),2),np.nan,np.float32); HP=np.full((len(ids),len(fr)),np.nan,np.float32); R=np.zeros((len(ids),len(fr)),np.int16)
     for a,i in enumerate(ids):

@@ -1,16 +1,16 @@
 # same unit kind in our hands and in theirs: metal killed (by last hit) and lost per metal fielded, pooled over games
 import sys,collections; sys.path.insert(0,'tools')
-import watch,fights
-D=fights.defs(); G=sys.argv[2].split(','); T=float(sys.argv[1])*1800
+import hands_track
+D=hands_track.D; G=sys.argv[2].split(','); T=float(sys.argv[1])*1800
 F=collections.defaultdict(lambda:[0.,0.,0.,0]) # (side,kind)->made,lost,killed,n
 tot=collections.Counter()
 for g in G:
-    try: u,ds,last,_=watch.track(g)
+    try: u,ds,last,gone=hands_track.track(g)
     except Exception as e: print(g,'unreadable',e); continue
     for i,v in u.items():
         if v[2] not in D or not v[3]: continue
         d=D[v[2]]
-        if d[2] or not d[4] or v[3][0][0]>T: continue
+        if d.building or not d.armed or v[3][0][0]>T: continue
         c=F[(v[0],v[2])]; c[0]+=d[0]; c[3]+=1
     for x in ds:
         f,uid,ours,kind,built,kk=x[0],x[1],x[2],x[4],x[7],x[9]

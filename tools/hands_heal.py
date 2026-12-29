@@ -1,7 +1,7 @@
 # where damage goes: health lost and won back by each side's units (metal-worth = cost x health share), by class; died or lived
 import sys,collections; sys.path.insert(0,'tools')
-import watch,fights
-D=fights.defs(); T0=float(sys.argv[1])*1800
+import hands_track
+D=hands_track.D; T0=float(sys.argv[1])*1800
 A=collections.defaultdict(lambda:[0.]*5) # hurt, healed, dead cost, hurt of those that died, seconds hurt(cost-weighted)
 def cls(k):
     d=D[k]
@@ -10,11 +10,11 @@ def cls(k):
     if d[3]: return 'aircraft'
     return ('fighter <150' if d[0]<150 else 'fighter 150-400' if d[0]<400 else 'fighter 400+') if d[4] else 'constructor'
 for g in sys.argv[2].split(','):
-    try: u,ds,last,_=watch.track(g)
+    try: u,ds,last,gone=hands_track.track(g)
     except Exception: continue
     dead={x[1]:x for x in ds if x[0]<=T0}
     for i,v in u.items():
-        if v[2] not in D or not v[3] or v[3][0][0]>T0: continue
+        if v[2] not in D or D[v[2]].building or not v[3] or v[3][0][0]>T0: continue
         m=D[v[2]][0]; a=A[(bool(v[0]),cls(v[2]))]; hp=None; h=0.
         full=False
         for q in v[3]:
