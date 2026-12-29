@@ -515,6 +515,13 @@ third of v1a81's and v1a82's; until 2026-12-23 these counted as unknown foes). F
 `overrated` and `unclosed` gates and the overview. `python -I tools/fight_close.py runs/sim/fc_od104_0 [more runs]
 [--worst N]`
 
+### `odds_close.py`: were an attack's odds what it was told
+
+`python -I -X utf8 tools/odds_close.py v1a228 20 30 62` (units a party at the least, from minute, to minute)
+
+The told odds against the metal of both sides that stood where the party died, the seconds to its first death and over how long
+they died, and the share of our army that was there.
+
 ### `saved_close.py`: does a base's call save what it says
 
 `python -I -X utf8 tools/saved_close.py v1a224 v1a226`

@@ -556,8 +556,9 @@ pub fn raids_are(ally: i32, team: i32, sums: [f64; 4]) {
 
 /// A fighter told as free: unit, kind, x, z, and the raider of the ally's hunt it is on already, -1 for none
 const FREE_ROW: usize = 5;
-/// A fighter called: unit, raider, the meeting's x and z, and the frame the raider leaves it, -1 when it is run down
-const CALL_ROW: usize = 5;
+/// A fighter called: unit, raider, the meeting's x and z, the frame the raider leaves it, -1 when it is run down, and whom
+/// it guards on its way (`raid_pace`), -1 for nobody
+const CALL_ROW: usize = 6;
 
 /// A fighter and its order: kind, its x and z, and the x and z it is sent to (`Brain::bound_for`)
 const AIM_ROW: usize = 5;
@@ -727,12 +728,12 @@ mod side_of_base_tests {
         let base = army::goal_mark(900) as f64;
         let free = [[1.0, 7.0, 10.0, 10.0, -1.0], [2.0, 7.0, 20.0, 20.0, -1.0], [3.0, 7.0, 30.0, 30.0, 55.0], [4.0, 7.0, 40.0, 40.0, -9.0]].concat();
         let aims = vec![(7, p(10.0), p(500.0)), (7, p(30.0), p(600.0))];
-        let (coming, mates) = coming_and_free(aims.clone(), &free, &[2.0, base, 800.0, 800.0, 0.0]);
+        let (coming, mates) = coming_and_free(aims.clone(), &free, &[2.0, base, 800.0, 800.0, 0.0, -1.0]);
         assert_eq!(mates.iter().map(|m| m.0).collect::<Vec<_>>(), [1]);
         assert_eq!(coming.len(), 3);
         assert!(coming.iter().any(|c| c.1.x == 20.0 && c.2.x == 800.0));
         // called while on its way elsewhere: counted once, at the place it is called to
-        let (coming, mates) = coming_and_free(aims, &free, &[1.0, base, 800.0, 800.0, 0.0]);
+        let (coming, mates) = coming_and_free(aims, &free, &[1.0, base, 800.0, 800.0, 0.0, -1.0]);
         assert_eq!((coming.len(), mates.len(), mates[0].0), (2, 1, 2));
         assert!(coming.iter().any(|c| c.1.x == 10.0 && c.2.x == 800.0));
     }
@@ -1708,10 +1709,15 @@ impl Brain {
             crate::tape::shared(g.id, &format!("Anv_allyCalls {ally}"), || calls_told(ally, team, frame))
         };
         let mut called = std::collections::BTreeMap::new();
+        let mut paced = std::collections::BTreeMap::new();
         for r in told.as_chunks::<CALL_ROW>().0.iter().filter(|r| self.world.own.contains_key(&(r[0] as i32))) {
             let met = (r[4] >= 0.0).then_some((Vec3 { x: r[2] as f32, y: 0.0, z: r[3] as f32 }, r[4] as i32));
             // the first ally that calls it has it
+            let new = !called.contains_key(&(r[0] as i32));
             called.entry(r[0] as i32).or_insert((r[1] as i32, met));
+            if new && r[5] >= 0.0 {
+                paced.insert(r[0] as i32, r[5] as i32);
+            }
         }
         let who = |m: &std::collections::BTreeMap<i32, (i32, Option<(Vec3, i32)>)>| -> Vec<(i32, i32)> {
             m.iter().filter(|c| super::army::goal_of(c.1 .0).is_none()).map(|(&u, c)| (u, c.0)).collect()
@@ -1721,11 +1727,12 @@ impl Brain {
             let to = |c: &(i32, Option<(Vec3, i32)>)| c.1.map_or((0, 0), |p| (p.0.x as i32, p.0.z as i32));
             m.iter().filter(|c| super::army::goal_of(c.1 .0).is_some()).map(|(&u, c)| (u, c.0, to(c).0, to(c).1)).collect()
         };
-        self.army.lent_new |= goals(&called) != goals(&self.army.called);
+        self.army.lent_new |= goals(&called) != goals(&self.army.called) || paced != self.army.paced;
         if who(&called) != who(&self.army.called) {
             self.army.raid_new = true;
         }
         self.army.called = called;
+        self.army.paced = paced;
     }
 
     /// Where a new lab may stand about: our own home, and once our labs have fallen (`rebuilds`) our allies' homes too,
@@ -1882,7 +1889,7 @@ mod team_tests {
     #[test]
     fn a_call_reaches_the_allies_until_it_is_old() {
         forget();
-        CALLS.with(|r| tell_rows(r, 0, 1, 900, vec![7.0, 55.0, 100.0, 200.0, 1500.0]));
+        CALLS.with(|r| tell_rows(r, 0, 1, 900, vec![7.0, 55.0, 100.0, 200.0, 1500.0, -1.0]));
         assert_eq!(calls_told(0, 2, 930).len(), CALL_ROW);
         assert!(calls_told(0, 1, 930).is_empty(), "its own");
         assert!(calls_told(1, 5, 930).is_empty(), "the other side");
@@ -1898,7 +1905,7 @@ mod team_tests {
     fn a_unit_a_goal_calls_is_that_goals_in_the_same_frame() {
         forget();
         let goal = -1.0 - 31.0;
-        CALLS.with(|r| tell_rows(r, 0, 1, 900, vec![7.0, goal, 100.0, 200.0, 1500.0, 8.0, 55.0, 100.0, 200.0, 1500.0]));
+        CALLS.with(|r| tell_rows(r, 0, 1, 900, vec![7.0, goal, 100.0, 200.0, 1500.0, 9.0, 8.0, 55.0, 100.0, 200.0, 1500.0, -1.0]));
         assert_eq!(goal_calls(&calls_told(0, 2, 900)), [7].into());
         assert!(goal_calls(&calls_told(0, 1, 900)).is_empty(), "its own goal keeps its hands");
         CALLS.with(|r| tell_rows(r, 0, 1, 930, Vec::new()));

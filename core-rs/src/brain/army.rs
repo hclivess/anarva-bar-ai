@@ -93,6 +93,8 @@ pub struct Party {
     /// longer for an ally's unit, and is not judged beaten before while it `raid_musters`
     pub raid_until: i32,
     pub raid_musters: bool,
+    /// the party's slowest, ours or an ally's, between its stops: it walks and the rest guard it (`raid_walk`)
+    pub raid_pace: Option<i32>,
     /// whether `goal_allies` has said that the allies' units are at the leg: said once a leg
     pub raid_met: bool,
 }
@@ -222,6 +224,8 @@ pub struct Army {
     pub post_no: std::cell::RefCell<BTreeMap<i32, i32>>,
     /// our units an ally's hunt calls, as last read: unit -> (raider, the meeting and the frame it leaves there)
     pub called: BTreeMap<i32, (i32, Option<(Vec3, i32)>)>,
+    /// ...and whom of its party each called to a goal guards on the way (`raid_pace`)
+    pub paced: BTreeMap<i32, i32>,
     /// our units that answered such a call (unit -> raider). They stand in `hunt` too, which orders them; the ally that
     /// called them weighs that hunt, so ours neither weighs nor ends it
     pub joined: BTreeMap<i32, i32>,
@@ -423,25 +427,26 @@ fn siege_worth(worth: f32, ours: (f32, f32), theirs: (f32, f32)) -> f32 {
 
 impl Army {
     /// Whom of our allies' our joint hunts and joint posts call, told to them at each world read (`read_calls`): unit,
-    /// raider, the meeting's x and z and the frame it is over (-1 for a hunt with no meeting)
+    /// raider, the meeting's x and z and the frame it is over (-1 for a hunt with no meeting), and whom it guards on its way
+    /// there (-1 for nobody)
     pub fn calls(&self) -> Vec<f64> {
-        let hunts = self.led.iter().flat_map(|(&e, (met, us))| us.iter().map(move |&u| (u, e, *met)));
+        let hunts = self.led.iter().flat_map(|(&e, (met, us))| us.iter().map(move |&u| (u, e, *met, None)));
         let posts = self.post_led.borrow();
-        let posts = posts.iter().flat_map(|(k, (at, until, us))| us.iter().map(move |u| (u.0, k.0, Some((*at, *until)))));
+        let posts = posts.iter().flat_map(|(k, (at, until, us))| us.iter().map(move |u| (u.0, k.0, Some((*at, *until)), None)));
         // the goal's: told by a building's id below zero, which no hunt reads as its raider
         let goal = self.goals().filter_map(|p| Some((p, *p.raid.values().next()?, p.raid_prey?))).flat_map(|(p, at, e)| {
             let to = (p.raid_leg.unwrap_or(at), p.raid_until.max(0));
-            p.raid_allies.keys().map(move |&u| (u, goal_mark(e), Some(to)))
+            p.raid_allies.keys().map(move |&u| (u, goal_mark(e), Some(to), p.raid_pace))
         });
         // and a base's: whoever of them its call took off a goal of ours (`home_send`)
-        let home = self.home.iter().flat_map(|h| h.us.iter().map(move |&u| (u, goal_mark(h.foe), Some((h.at, 0)))));
+        let home = self.home.iter().flat_map(|h| h.us.iter().map(move |&u| (u, goal_mark(h.foe), Some((h.at, 0)), None)));
         hunts
             .chain(posts)
             .chain(goal)
             .chain(home)
-            .flat_map(|(u, e, met)| {
+            .flat_map(|(u, e, met, pace)| {
                 let (at, until) = met.unwrap_or((Vec3::default(), -1));
-                [u as f64, e as f64, at.x as f64, at.z as f64, until as f64]
+                [u as f64, e as f64, at.x as f64, at.z as f64, until as f64, pace.unwrap_or(-1) as f64]
             })
             .collect()
     }
@@ -5486,6 +5491,31 @@ impl Brain {
         self.army.raid_leg = leg;
         self.army.raid_until = f.saturating_add((secs * FPS) as i32);
         self.army.raid_met = false;
+        self.army.raid_pace = self.pace_setter();
+    }
+
+    /// Who sets the party's pace between two stops (`pace_of`): nobody while it gathers, nor on its last way to the building
+    fn pace_setter(&self) -> Option<i32> {
+        if self.army.raid_musters || self.army.raid_leg.is_none() {
+            return None;
+        }
+        let ours = self.army.raid.keys().filter_map(|u| self.world.own.get(u)).map(|o| (o.id, o.def));
+        let all = ours.chain(self.army.raid_allies.iter().map(|(&u, a)| (u, a.0)));
+        pace_of(all.filter_map(|(u, def)| Some((u, self.def(def)?.speed))))
+    }
+
+    /// Sends a party's member on its way to the stop `p`: the one that sets the pace walks, the others guard it. A guard takes the
+    /// speed of the one it guards (Recoil `CMobileCAI::StartSlowGuard`), so the party comes as one. Each walked at its own speed,
+    /// from 46 to 168 in one party, and where v1a228's attacks of 20 and more died they had 0.2 of the metal that stood against
+    /// them, told 1.7 to 1 (`tools/odds_close.py`)
+    fn raid_walk(&mut self, g: &mut Game, u: i32, p: Vec3, pace: Option<i32>) -> bool {
+        let Some(slow) = pace.filter(|&s| s != u) else { return self.army_move(g, u, p, "raid") };
+        if !self.chain(g, u, "raid") {
+            return false;
+        }
+        g.guard(u, slow, 0);
+        self.army.moved_at.insert(u, (g.frame, p));
+        true
     }
 
     /// Whether every ally's unit called to the goal stands at the leg, by where its army last told it to be
@@ -5509,6 +5539,10 @@ impl Brain {
         let called = !self.army.raid_allies.is_empty();
         if called {
             self.army.raid_allies = self.goal_told(g);
+        }
+        // the one that set the pace is dead or gone: the next slowest does
+        if self.army.raid_pace.is_some_and(|s| !self.world.own.contains_key(&s) && !self.army.raid_allies.contains_key(&s)) {
+            self.army.raid_pace = self.pace_setter();
         }
         // (with no ally called, only the time: our own say by going idle that they are there)
         if !self.army.raid_met && (g.frame >= self.army.raid_until || called && self.goal_met(leg)) {
@@ -5670,7 +5704,8 @@ impl Brain {
             if prey.is_some() {
                 self.aim_unit(g, u, e, "raid");
             } else if !self.raid_told(u, p) || still && o.pos.d2(&p) > d.range_ground.max(d.radius) {
-                self.army_move(g, u, p, "raid");
+                let pace = self.army.paced.get(&u).copied();
+                self.raid_walk(g, u, p, pace);
             }
         }
     }
@@ -5709,9 +5744,14 @@ impl Brain {
         };
         let (late, there): (Vec<i32>, Vec<i32>) =
             free.into_iter().filter(|&u| self.commander(u) == "raid").partition(|&u| told_again(waits, self.raid_told(u, leg), at_leg(u)));
+        let pace = self.army.raid_pace.filter(|s| self.world.own.contains_key(s) || self.army.raid_allies.contains_key(s));
         for u in late {
-            if self.army_move(g, u, leg, "raid") {
-                walking.push(u);
+            if self.raid_walk(g, u, leg, pace) {
+                if pace.is_some_and(|s| s != u) {
+                    self.army.raid_wait.insert(u);
+                } else {
+                    walking.push(u);
+                }
             }
         }
         let left = |u: i32| {
@@ -5733,7 +5773,9 @@ impl Brain {
         }
         // the time is over with the last of them still held up: those that guard it there walk on without it. Asked only once
         // none was walking, it never came to that: a stuck Tick held T3's 22 fighters to the end, 27 minutes (v1a210)
-        let there: Vec<i32> = if waits { there } else { there.into_iter().chain(std::mem::take(&mut self.army.raid_wait)).collect() };
+        // (and behind an ally's unit all of ours go on once the allies are there, asked below)
+        let led = pace.is_some_and(|s| !self.world.own.contains_key(&s));
+        let there: Vec<i32> = if waits && !led { there } else { there.into_iter().chain(std::mem::take(&mut self.army.raid_wait)).collect() };
         if there.is_empty() {
             return;
         }
@@ -5742,20 +5784,24 @@ impl Brain {
             return;
         }
         let next = self.army.raid_legs.pop_front();
+        self.army.raid_musters = false;
+        self.raid_leg_to(g.frame, next);
         g.log(&format!(
-            "[ANV-GATHER] f={} n={} at ({:.0},{:.0}) -> {} legs left={}",
+            "[ANV-GATHER] f={} n={} at ({:.0},{:.0}) -> {} legs left={} pace={}",
             g.frame,
             party.len(),
             leg.x,
             leg.z,
             next.map_or("the spot".to_string(), |p| format!("({:.0},{:.0})", p.x, p.z)),
-            self.army.raid_legs.len()
+            self.army.raid_legs.len(),
+            self.army.raid_pace.unwrap_or(-1)
         ));
-        self.army.raid_musters = false;
-        self.raid_leg_to(g.frame, next);
         if let Some(p) = next {
+            let pace = self.army.raid_pace;
             for u in there {
-                self.army_move(g, u, p, "raid");
+                if self.raid_walk(g, u, p, pace) && pace.is_some_and(|s| s != u) {
+                    self.army.raid_wait.insert(u);
+                }
             }
         }
     }
@@ -12395,7 +12441,7 @@ mod home_first_tests {
         let mut army = Army { out: vec![party(1, 31, 100.0, 70), party(2, 41, 200.0, 80)], ..Default::default() };
         assert!(army.away(&1) && army.away(&2) && !army.away(&3));
         assert_eq!((army.goal_at(1), army.goal_at(2), army.goal_at(3)), (Some(at(100.0)), Some(at(200.0)), None));
-        let called: Vec<i32> = army.calls().chunks(5).map(|c| c[0] as i32).collect();
+        let called: Vec<i32> = army.calls().chunks(6).map(|c| c[0] as i32).collect();
         assert_eq!(called, vec![70, 80]);
         let led: BTreeSet<i32> = [goal_mark(51)].into();
         let aimed = |id: i32| is_aimed(army.goals(), &led, id, at(0.0));
@@ -12497,6 +12543,11 @@ mod gone_tests {
         assert_eq!(gone_for(300.0, 40.0, 66.0, 900.0), 300.0);
         assert_eq!(gone_for(0.6, 40.0, 4000.0, 900.0), 900.0);
     }
+}
+
+/// Who sets a party's pace: its slowest (unit, speed), the lowest number of equals
+fn pace_of(party: impl Iterator<Item = (i32, f32)>) -> Option<i32> {
+    party.min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).map(|p| p.0)
 }
 
 /// What a goal pays a second over its `t`: its gain (the buildings razed and the defenders killed) less what we lose and what
@@ -13407,6 +13458,22 @@ mod hunt_tests {
         assert_eq!(left, [false, false, false, true]);
         assert!(field_from(3, &mut left, &b, 40.0, 50.0).0.is_empty());
     }
+    /// v1a228's parties mixed speeds from 46 to 168 and died strung out. The slowest sets the pace, whoever's it is, and the call
+    /// tells an ally's unit whom to guard; while they gather nobody does
+    #[test]
+    fn the_slowest_sets_the_partys_pace() {
+        assert_eq!(pace_of([(7, 168.0), (70, 46.0), (8, 62.0)].into_iter()), Some(70));
+        assert_eq!(pace_of([(9, 46.0), (8, 46.0)].into_iter()), Some(8));
+        assert_eq!(pace_of([].into_iter()), None);
+        let mut army = Army::default();
+        army.raid.insert(7, Vec3::default());
+        army.raid_prey = Some(0);
+        army.raid_allies.insert(70, (5, Vec3::default()));
+        assert_eq!(army.calls()[5], -1.0);
+        army.raid_pace = Some(7);
+        assert_eq!(army.calls()[5], 7.0);
+    }
+
     /// v1a199's four armies together outweighed what stood by an enemy field at every minute looked at, and none ever
     /// asked another. A goal's call reaches the ally's unit with the party's leg, not the building, while they gather; a
     /// hunt's call is never read as a goal's, nor a goal's as a hunt's; and a unit lent is away from its own army
@@ -13784,8 +13851,8 @@ mod hunt_tests {
         a.led.insert(55, (None, vec![7]));
         let at = Vec3 { x: 1352.0, y: 0.0, z: 4264.0 };
         a.post_led.borrow_mut().insert((66, Some(3)), (at, 1500, vec![(8, 1), (9, 1)]));
-        let hunt = [7.0, 55.0, 0.0, 0.0, -1.0];
-        assert_eq!(a.calls(), [hunt, [8.0, 66.0, 1352.0, 4264.0, 1500.0], [9.0, 66.0, 1352.0, 4264.0, 1500.0]].concat());
+        let hunt = [7.0, 55.0, 0.0, 0.0, -1.0, -1.0];
+        assert_eq!(a.calls(), [hunt, [8.0, 66.0, 1352.0, 4264.0, 1500.0, -1.0], [9.0, 66.0, 1352.0, 4264.0, 1500.0, -1.0]].concat());
         assert_eq!(a.called_to_posts(), BTreeSet::from([8, 9]));
         a.post_led.borrow_mut().clear();
         assert_eq!(a.calls(), hunt);

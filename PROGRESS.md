@@ -7,6 +7,16 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: a party walks at its slowest one's speed (large attacks died strung out)
+
+- **The attack's forecast is invalid** (`tools/odds_close.py`, new). v1a228, 30:00 to 62:00, 33 attacks of 20 and more: told 1.7 to 1 at the median; where they died, 0.2 of the metal that stood against them, at least even in 3 of 22; 2 % of our army was there. The first died 73 s out, the last 109 s after the first. v1a226: told 1.0, really 0.2 (5 attacks).
+- **Why:** between stops each unit had its own move order, at its own speed (46 to 168 in one party at the median). 65 % of those parties were our allies' units, each sent by its own army alone.
+- **Changed:** once a party has gathered, its slowest walks and the rest guard it, our allies' too (`raid_walk`, `raid_pace`; the call tells whom, a sixth column). A guard takes the guarded one's speed (Recoil `StartSlowGuard`; an AI can't set a speed itself). Nobody sets it while they gather or on the last way to the building. `[ANV-GATHER]` tells `pace=`.
+- **Costs:** none in the time forecast, which counts the slowest already. Fast units now come later than they could.
+- **Checked:** 652 tests, the new one seen failing without the pace in the call; v1a228 replayed to 45:00, 97 of 112 stops have a pace. **A replay moves no unit: whether they keep together is not shown yet.** Not run: memory games, gate.py, perf_check. About 65 lines more, tests and comments included.
+- **Corrected:** I told the owner most large attacks arrived with nothing and died on the way. Of their 1,395 units 378 died within 900 of the goal, 257 on the way, 250 after a new order.
+- **Also shown, not fixed:** 24 of the 33 had another such attack elsewhere within a minute. Joining only pays on a forecast that holds, so the string comes first.
+
 ## 2026-12-29: v1a228 lost at 102:25 (Comet Catcher, our Armada v Cortex) after an army four times theirs; towers priced by what falls, no lab in a crater
 
 Report: [docs/spectator/v1a228.md](docs/spectator/v1a228.md). Played on 7bbf4e7. Owner: "wow such overwhelming advantage lost".
