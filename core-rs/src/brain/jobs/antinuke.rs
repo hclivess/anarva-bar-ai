@@ -129,11 +129,10 @@ impl Brain {
         known.filter_map(|(w, k, f)| self.defs.weapon.get(&w).map(|w| (w, k, f))).collect()
     }
 
-    /// What of ours their nukes can hit (`nuke_loss`): the metal built of each, its spent share for a frame
     /// The first nuke they could have, by what we have seen of theirs: a silo begun when the first kind that tells of a builder of
     /// one was seen, put up by that one builder, and its first missile stocked (weapon, frame). None seen: none. In v1a236 their
     /// Armageddon stood from 37:45 where no unit of ours came within 900, every look read `nukes=[]`, and its missiles took 103,057
-    /// metal from 60:58 on with no Aegis of ours; silos of theirs were done in eight 4v4s before it. Players don't wait for one:
+    /// metal from 60:58 on with no Aegis of ours; silos of theirs were done in six 4v4s before it (v1a209 to v1a230). Players don't wait for one:
     /// in ten of the eleven long replays with an anti-nuke one was begun before the other side had begun a silo
     /// (runs/replays_deep.db, most from 13:00 to 31:00). Worked out anew only when a new kind of theirs is seen
     fn nuke_could(&self) -> Option<(i32, i32)> {
@@ -146,6 +145,7 @@ impl Brain {
         found
     }
 
+    /// What of ours their nukes can hit (`nuke_loss`): the metal built of each, its spent share for a frame
     fn nuke_marks(&self) -> Vec<Ours> {
         self.world
             .own
