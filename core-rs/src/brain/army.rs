@@ -5612,8 +5612,14 @@ impl Brain {
     /// The worth of ours that fell to a worth of theirs on our ground, over this game: what a base's call can save at most. The
     /// raze alone, one building after the next with nobody stopping it, told a median of 94,512 saved for calls at places where
     /// 76 metal then fell on average (524 calls of v1a226 with no goal to weigh; v1a222 50,794 and 77, v1a224 26,588 and 112;
-    /// `tools/saved_close.py`). Without end while none has come
-    fn raze_rate(&self) -> f32 {
+    /// `tools/saved_close.py`); and what a tower on the line keeps standing behind it (`razable`). Without end while none has come
+    pub(super) fn raze_rate(&self) -> f32 {
+        let came = self.army.came_on_us.borrow().1;
+        if came > 0.0 { self.army.razed / came } else { f32::INFINITY }
+    }
+
+    /// Counts those of theirs on our own ground who weren't counted yet (`raze_rate`), once a look of the army
+    fn count_comers(&self) {
         let ev = self.defs.e_per_m;
         let mut came = self.army.came_on_us.borrow_mut();
         came.0.retain(|e| self.world.enemies.contains_key(e));
@@ -5622,7 +5628,6 @@ impl Brain {
                 came.1 += d.value(ev);
             }
         }
-        if came.1 > 0.0 { self.army.razed / came.1 } else { f32::INFINITY }
     }
 
     /// Their armed ground units seen on ground our side holds (id, place, kind), or we ourselves (not `side`): what a base may
@@ -6948,6 +6953,7 @@ impl Brain {
             .filter_map(|(p, to, k, ally)| self.def(k).filter(|d| d.is_armed() && !d.commander).map(|d| (p, to, d, ally)))
             .collect();
         let record = self.fought_record(f);
+        self.count_comers();
         let rate = self.raze_rate();
         let ev = self.defs.e_per_m;
         let ours: Vec<(Vec3, &Def)> = self
@@ -12097,6 +12103,14 @@ pub struct Home {
     pub us: BTreeSet<i32>,
 }
 
+/// What of `behind` a group of theirs worth `group` takes once past our line: all of it at the most, and no more than such a worth
+/// took of ours so far this game (`rate`, `raze_rate`). Read as all of it, a Pit Bull was weighed by the 323,050 that lay behind it,
+/// while our whole side lost some 5,000 metal of buildings in five minutes: heavy towers went from 30,000 metal to 107,000 from
+/// 48:00 to 57:00 of v1a228, our army being over twice theirs, and our Bulls had gone from 44 to 24
+pub(super) fn razable(behind: f32, rate: f32, group: f32) -> f32 {
+    behind.min(rate * group)
+}
+
 /// What their side can make: what the labs we know make (their player, the kinds), and all of tier 1 while one of `theirs`, the
 /// players still alive, has no lab known. One player's lab says nothing of another's: T6's Aircraft Plant, the only one seen in
 /// v1a227 from 2:44 to 17:05, read as four players who fly and nothing else
@@ -12142,6 +12156,16 @@ fn comes_by(from: Vec3, to: Option<Vec3>, at: Vec3, reach: f32, t: f32, walk: im
 #[cfg(test)]
 mod home_first_tests {
     use super::*;
+
+    /// v1a228 51:46: an army worth 60,000 whose like took a tenth of its worth so far doesn't flatten 323,050 behind a line; one that
+    /// razes in earnest is still met for all it takes, a small base is lost whole, and before any came all of it is at stake
+    #[test]
+    fn an_army_takes_what_its_like_took() {
+        assert_eq!(razable(323_050.0, 0.1, 60_000.0), 6_000.0);
+        assert_eq!(razable(323_050.0, 4.0, 60_000.0), 240_000.0);
+        assert_eq!(razable(2_000.0, 0.1, 60_000.0), 2_000.0);
+        assert_eq!(razable(323_050.0, f32::INFINITY, 60_000.0), 323_050.0);
+    }
 
     /// v1a227: one Aircraft Plant seen of four players leaves the others' tier 1 to be expected; seen of each player still alive, or
     /// of the only one, what the labs make is all there is

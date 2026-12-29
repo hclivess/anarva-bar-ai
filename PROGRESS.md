@@ -7,6 +7,22 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a228 lost at 102:25 (Comet Catcher, our Armada v Cortex) after an army four times theirs; towers priced by what falls, no lab in a crater
+
+Report: [docs/spectator/v1a228.md](docs/spectator/v1a228.md). Played on 7bbf4e7. Owner: "wow such overwhelming advantage lost".
+
+- **Course:** army 34,120 against 21,182 at 30:00, 72,814 / 20,454 at 39:00, 95,713 / 22,771 at 45:00, 76,662 / 36,446 at 54:00, 77,595 / 97,655 at 63:00. Two of their Commanders fell (41:44, 46:05), none of ours before 98:51. No `silent` gap: 7bbf4e7's fix holds.
+- **Walls while ahead:** some 181,000 metal went into towers from 45:00 to 60:00, and 253,456 of 261,831 in towers was lost by the end. One Pit Bull at 51:46: `line=323050 come=1.00 have=25833 en=43274`, all that lies behind the line taken as lost to their whole army, while the side lost about 5,000 metal of buildings in five minutes.
+- **Changed (1):** what lies behind a line counts as far as such a group took of ours this game (`razable`, with `raze_rate`, the number base calls use already). What a tower guards itself keeps its price.
+- **A lab in a crater:** T0's Vehicle Plant at (2880,960) from 38:50 made 453 fighters (39,307 metal), none of whom got out. The search asked how long the walk to their base is, and from a shut-in start that is measured from the nearest ground that leads there.
+- **Changed (2):** a lab's ground must lead to their base (`leads_out`, asking `gets_at`), unless our start's doesn't either.
+- **Replayed:** v1a228 to 57:00, tower jobs from 40:00 on 339 to 140, extractor and energy jobs up; the crater is not chosen again. Opposite case, games we were overrun in: v1a224 to 28:00 60 to 76 tower jobs, v1a227 from 10:00 to 28:00 68 to 55. A replay repeats jobs that aren't carried out: shares, not counts.
+- **Checked:** 651 tests, both new ones seen failing on the old rule. **Not run:** memory games, gate.py, perf_check.
+- **Where the metal went, 30:00 to 60:00:** 430 attacks, 377 at extractors. The 347 of one to four units lost 22,114 metal within three minutes, the 21 of thirty and more 117,408 (504 of 1,097 units dead). The small raids are not the loss.
+- **Not fixed, next:** large attacks go in by parts. Of 38 of 20 and more, 11 arrived; at most a third of the army stood at their front. All 66 of ten and more were told odds of 2.0 to 1 at the median, and 159 of 545 base fights reckoned won were won.
+- **Speed:** minutes 89 and 90 ran at 0.96x: a 4v4 below real time again. In minute 89 tower pricing was 9.3 and 10.6 s of the 13.1 and 15.5 s of jobs in the two players read. The hunt log's 937,092 lines cost 1 ms a minute: not the cause. Skipping capped sites earlier showed no gain in the replays (61.7 and 68.3 s, run four at a time).
+- **Also open:** Basilisks killed 257,513, and none of 20 was felled; 344 wrecks raised; calls and attacks still count units that can't get out; `kills=` counts the whole group, of which 32 % dies, 30 % leaves and 38 % stays.
+
 ## 2026-12-29: v1a227 lost at 30:43 (Angel Crossing, our Legion v Armada); one Aircraft Plant seen switched every attack off
 
 Report: [docs/spectator/v1a227.md](docs/spectator/v1a227.md). Played on 2a0d9ed.

@@ -1135,6 +1135,13 @@ pub fn in_door(stand: &[(&Def, Vec3, i32)], l: &Rect2) -> usize {
     stand.iter().filter(|(d, at, f)| body(d, *at, *f).overlaps(l)).count()
 }
 
+/// Whether a lab's units get out to fight from its site: its ground leads to their base (`site`), or our own start's doesn't
+/// either (an island), where no site is better. v1a228: T0's Vehicle Plant went up in the crater at (2880,960) at 38:45 and made 453
+/// fighters, 39,307 metal, none of whom came farther than 514 from its middle, while calls and attacks counted on them
+fn leads_out(site: bool, home: impl FnOnce() -> bool) -> bool {
+    site || !home()
+}
+
 /// How good a lab's facing is, least first: a door its units can climb out of (`step` over `max`, what the least climbing of
 /// them takes: `build::Sites::door_slope`), then the squares in the way before it, then the walk to their base. A step comes
 /// before all else: past a building in the way units still squeeze or it is taken down, a step stays as long as the plant.
@@ -2344,12 +2351,16 @@ impl Brain {
             }
             !held
         });
+        // and ground our walkers can't leave is no site (`leads_out`): the walk to their base, asked below for the facing alone, is
+        // measured from the nearest ground that leads there when the start is shut in
+        let gets = |from: Vec3| super::start::gets_at(self, pt, from, self.enemy_home, reach);
+        let open = |p: Vec3| air || leads_out(gets(p), || gets(self.home));
         cands.retain(|&(p, facing)| {
             let b = block(g, d, p, facing);
-            !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.shuts_site(&ours, b, &walkers)
+            open(p) && !spot_ground.iter().any(|s| s.overlaps(&b)) && !self.shuts_site(&ours, b, &walkers)
         });
         if cands.is_empty() {
-            if let Some(p) = self.site(g, def, at, radius) {
+            if let Some(p) = self.site(g, def, at, radius).filter(|&p| open(p)) {
                 // (each facing off the spots too: `site` tested the body facing 0 alone)
                 cands.extend(
                     (0..if air { 1 } else { 4 })
@@ -2638,6 +2649,15 @@ mod door_tests {
         assert!(north(0.412) < south(0.412));
         // no step known (the ground isn't levelled): judged as before
         assert!(door_key(None, 0.109, false, 0, 1.0) < door_key(None, 0.109, false, 1, 0.0));
+    }
+
+    /// v1a228's Vehicle Plant in a crater whose rim no tank climbs is no site; one on the open ground is, and on an island, where
+    /// home leads nowhere either, any is
+    #[test]
+    fn a_lab_goes_where_its_units_get_out() {
+        assert!(!leads_out(false, || true));
+        assert!(leads_out(true, || true));
+        assert!(leads_out(false, || false));
     }
 
     /// v1a221 T3's Advanced Bot Lab at (728,136): north the map ends 64 from its door and its Telchine is 72 wide, south it is

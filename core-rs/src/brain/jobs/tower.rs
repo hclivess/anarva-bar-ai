@@ -628,8 +628,11 @@ impl Brain {
                 if quiet(&site) {
                     continue;
                 }
+                // what lies behind the stretch, as far as such a group takes it (`razable`)
+                let comes: f32 = site.raid.iter().filter_map(|&(k, n)| self.def(k).map(|r| r.value(ev) * n)).sum();
+                let line_worth = crate::brain::army::razable(site.line_worth, self.raze_rate(), comes);
                 // (priced just now: what stands behind it is known from here on)
-                if !can_win(best_at, site.worth + site.line_worth - price(ci), ci) {
+                if !can_win(best_at, site.worth + line_worth - price(ci), ci) {
                     continue;
                 }
                 let (raid, vs_raid, stands) = if now { (&behind, &behind, &site.stands) } else { (&site.raid, &site.vs_raid, &site.stands) };
@@ -647,7 +650,6 @@ impl Brain {
                 // stake at every look, 5,551 a site against 1,285 at the front (v1a192 to 14:00)
                 let razed = if now { self.army.razes.share(g.frame, site.worth) } else { 1.0 };
                 let worth = site.worth * chance * razed;
-                let line_worth = site.line_worth;
                 let kind_dps = std::cell::RefCell::new(if now { Default::default() } else { site.kind_dps.clone() });
                 let tower = |t: &Def| Force {
                     dps: *kind_dps

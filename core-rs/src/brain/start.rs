@@ -1689,7 +1689,7 @@ pub(super) fn works_at(b: &Brain, pt: i32, from: Vec3, to: Vec3, reach: f32) -> 
 
 /// Whether a unit of move type `pt` starting at `from` gets within `reach` of `to` (`Coarse::gets_at`). A move type the
 /// ground doesn't know is left to the walk's own answer
-fn gets_at(b: &Brain, pt: i32, from: Vec3, to: Vec3, reach: f32) -> bool {
+pub(super) fn gets_at(b: &Brain, pt: i32, from: Vec3, to: Vec3, reach: f32) -> bool {
     let Some(ground) = b.ground.get().filter(|g| g.knows(pt)) else { return true };
     pieces_of(b, ground, ground.canon(pt)).is_some_and(|c| c.gets_at(ground.w, ground.h, from, to, reach))
 }
