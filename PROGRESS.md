@@ -7,6 +7,15 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: our thinking time in ms holds waiting, so games are not comparable by it
+
+- `[ANV-TIME]` is wall time. Since our AIs think on threads (seats), it holds the wait for the engine's thread too, and grows when the machine is busy.
+- **To 7:00, ms a game minute an AI:** v1a219 685, v1a220 461, v1a221 226, v1a222 679, v1a223 334. `[ANV-SEAT] waited=`: 1,331, 1,049, 389, 1,217, 533. The waits don't follow the questions: 51,931, 37,534, 50,908, 37,740, 50,879 a minute.
+- `w.econ`, called about as often in each (92-109 a minute over the whole game), took 94 ms in v1a220, 5 in v1a221 and 140 in v1a222.
+- **Likely cause, not proven:** test builds and replays run beside the game. v1a223 had none to 7:00. Other maps, factions and fights differ too.
+- **So:** "5.8, 4.8 and 8.9 times BARb's" (v1a220-222) are no measure of the code between versions. We are still not leaner than BARb in any game measured.
+- **From now on:** nothing heavy runs while a real game plays whose speed is to be judged. Missing: processor time a thread in `[ANV-TIME]`, which leaves the waits out.
+
 ## 2026-12-29: v1a222 lost at 38:26 (Salt Reef, our Armada v Cortex); a base call sends enough, and only to a base
 
 Report: [docs/spectator/v1a222.md](docs/spectator/v1a222.md). Played on 9a36d4d.
