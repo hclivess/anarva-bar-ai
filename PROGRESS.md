@@ -7,6 +7,18 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-30: help called to a raid is told as one group and comes in pieces, over 80 seconds
+
+Owner: "if 3 units go past your frontline you should react to it" / "you have no idea about a line of defense (front line)". `tools/stay_close.py` (new) closes each base's call, and each "no call",
+six 4v4s (v1a234, 235, 237, 238, 240, 241), 3:00-15:00, against who really stood within 500 of the raiders:
+- **INVALIDATED: "those at hand win"** (129 times). Told 6.9 of ours at hand; there: 1.1 fighters (nobody in 43%) and no tower. By the time all were due (74 s at the mean) 8.2 different ones
+  had come, never more than 4.2 at once. Raiders dead a minute later 46%; a time we lost 302 metal of units and 59 of buildings for 166.
+- Called (306 times): due in 82 s; 10.5 came, at most 5.3 at once; raiders dead in a minute 38%; a time 535 metal of units and 60 of buildings lost for 279.
+- So the count of who comes is about right and "together" is wrong: the win is weighed as if all stood there at once. Making the called wait for each other was tried and gave nothing
+  (earlier entry): 75-80 s of walk is already longer than the minute in which a third to two fifths of raided open extractors fall.
+- The fighters walking past raids (v1a240, 64 orders): 38 on an attack or an ally's, 17 on their own player's base call, 9 on an ally's call.
+- DECIDED: help must stand there before the raid. Man the line's stretches worth most first (`line_manned.py`: they stand empty 14-83% of the time).
+
 ## 2026-12-29, night: a stronger guard near an extractor does not save it, for it does not shoot the raider
 
 Asked before manning the line: does a guard keep an extractor? `tools/raid_met.py` (new), six 4v4s (v1a234, 235, 237, 238, 240, 241), 3:00-15:00. A raid: ground fighters come within 900 of a
