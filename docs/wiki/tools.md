@@ -958,6 +958,10 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 
 `python -I -X utf8 tools/early_spend.py [--to MIN] <run> ...`: where each side's metal went to MIN (5:00) by class, dead or alive, frames at the share built; Commanders left out.
 
+## first_losses.py
+
+`python -P -X utf8 tools/first_losses.py <run> ...`: what each side lost by 10:00 in metal, by class and killer, and whether it was outnumbered within 600 when it died.
+
 ## mend_close.py
 
 `python -P -X utf8 tools/mend_close.py <run> [<to minute>]`: the health each side's finished fighters lost and got back, how many that fell under half came back over 80%, and how our trips to a repairer (`[ANV-MEND]`) ended, their seconds against those told.

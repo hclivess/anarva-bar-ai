@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: early extractors are not behind; the first ten minutes are lost in trades (measured, no code)
+
+The page's warning "extractors under the same-map winners' median" (33 games in a row) compares a 4v4 player with one 1v1 replay. Counted from the engine's own lines, v1a229-235: our players have as many as BARb's at 3:00 and 5:00, and as many as players who won 4v4s (76 of them, any map: median 4 at 3:00, 7 at 5:00, 9 at 10:00). The gap opens after 8:00, when ours are shot down (v1a235: T1-T3 fall from 7/7/3 to 6/4/3 while T0 goes on to 16). The warning is to be compared within the format.
+
+What is behind is the trade. We made more metal by 10:00 than BARb in 5 of 6 games (v1a230-235: 34,558-40,766 against 27,753-32,918; v1a233 less) and had lost 4,426-8,576 against 1,063-3,202. By `tools/first_losses.py`, v1a230, 231, 232, 234, 235 together, to 10:00:
+
+| Metal lost | Ours | Theirs |
+|---|---|---|
+| Fighters | 21,420 | 7,973 |
+| Buildings | 9,832 | 1,731 |
+| Constructors | 5,795 | 1,156 |
+| Aircraft | 4,808 | 2,529 |
+
+About half of our fighters' metal fell outnumbered by over 1.3 to 1 within 600; most buildings fell with none of our fighters near.
+
 ## 2026-12-29: hurt fighters go to be mended and come back; v1a235 lost at 32:38 (Angel Crossing, Cortex v Armada, cc491c4)
 
 **v1a235** ([report](docs/spectator/v1a235.md)): income ahead to 15:00 (10:00 94 v 72, 15:00 150 v 114), army a third to a half of theirs (8:00 2,529 v 6,236; 15:00 6,656 v 20,050; 20:00 9,250 v 27,588). Extractors 26/23 at 5:00, 25/43 at 15:00, 14/58 at 20:00. Lost/killed 3,507/569 by 8:00, 23,364/6,038 by 15:00, 55,223/15,418 by 20:00. The upper left corner: first entry 2:38 by a Tick, 18,481 metal lost there to 24:00. Commanders fell at 17:07, 19:57, 25:02 and 32:31, none of theirs. The fix it was played for (hunters wait for the last): 50-52% of a joined hunt's units there at first contact, 37-41% before.
