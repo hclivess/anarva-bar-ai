@@ -5505,12 +5505,21 @@ impl Brain {
 
     /// The goal's allied hands still its own, and where their armies tell them to be (`goal_allies`)
     fn goal_told(&self, g: &Game) -> BTreeMap<i32, (i32, Vec3)> {
-        let ours = |on: i32| {
-            super::team::comes_free(on)
-                || on >= 0 && self.world.enemies.get(&on).is_none_or(|e| self.def(e.def).is_some_and(|d| !d.mobile))
-        };
+        let ours = |on: i32| at_goal(on, self.world.enemies.get(&on).and_then(|e| self.def(e.def)).map(|d| d.mobile));
         let told = super::team::free_of_allies(g).0;
-        told.into_iter().filter(|r| self.army.raid_allies.contains_key(&r.0) && ours(r.3)).map(|r| (r.0, (r.1, r.2))).collect()
+        let had = &self.army.raid_allies;
+        let mine: Vec<_> = told.into_iter().filter(|r| had.contains_key(&r.0)).collect();
+        let left: BTreeMap<i32, (i32, Vec3)> = mine.iter().filter(|r| ours(r.3)).map(|r| (r.0, (r.1, r.2))).collect();
+        // whom the goal lost since the last read, and by which of the two (a goal of 34 was one unit a second after it was sent,
+        // and nothing said so: v1a220 17:57)
+        if left.len() < had.len() {
+            let on: Vec<String> = mine.iter().filter(|r| !ours(r.3)).take(4).map(|r| format!("#{}:{}", r.0, r.3)).collect();
+            g.log(&format!(
+                "[ANV-LENT] f={} {} of {} allied hands left the goal: {} not told free any more, {} bound to a raider [{}]",
+                g.frame, had.len() - left.len(), had.len(), had.len() - mine.len(), mine.len() - left.len(), on.join(",")
+            ));
+        }
+        left
     }
 
     /// The members an ally's goal has called (`called`, a building's `goal_mark`) go where it says: they are lent to it until
@@ -12254,6 +12263,30 @@ struct Goal {
 /// that a hunt never answers one
 fn goal_mark(building: i32) -> i32 {
     -1 - building
+}
+
+/// Whether an ally's unit bound to `on` (`team::bound_to`) is still the goal's that called it: bound to nothing yet, or to what
+/// isn't known to move (`moves`: `None` for one gone or of a kind not known). Only a raider takes it away. A building out of our
+/// sight has no known kind: read as a raider, the goal's own extractor took all 33 allied hands off an attack of 34 one second
+/// after they set out, and one unit went on alone (v1a220 17:57, and 7 of 7 at 15:56)
+fn at_goal(on: i32, moves: Option<bool>) -> bool {
+    super::team::comes_free(on) || on >= 0 && moves != Some(true)
+}
+
+#[cfg(test)]
+mod at_goal_tests {
+    use super::at_goal;
+
+    /// Hands stay at a building seen, unseen or razed, and those not yet told where they go; one sent after a raider, or at a post,
+    /// has left
+    #[test]
+    fn hands_stay_at_a_building_out_of_sight() {
+        assert!(at_goal(1389, None));
+        assert!(at_goal(1389, Some(false)));
+        assert!(at_goal(-1, None));
+        assert!(!at_goal(25357, Some(true)));
+        assert!(!at_goal(-15969, None));
+    }
 }
 
 /// The building a call is for, where the call is a goal's (`goal_mark`)

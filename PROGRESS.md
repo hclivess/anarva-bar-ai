@@ -7,6 +7,22 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a220 lost at 38:57; allied hands left an attack because its target was out of sight
+
+- **v1a220** (4v4, Angel Crossing, Cortex against BARb's Armada, d082a26): LOST at 38:57. Income 106 against 72 at 10:00, 142 against 177 at 20:00, 175 against 378 at 30:00; army 20,532 against 19,607
+  at 20:00. To 10:00 we lost 7,470 metal for 1,859. Report: docs/spectator/v1a220.md.
+- **The claim works:** 26 units bound to two goals at once against 1,732 in v1a219 (spectator).
+- **Shown:** at 17:56 T1 sent 34 units, 33 of them allies'. The allies lent 8, 6 and 19 at f=32317 and had 1, 2 and 0 lent at f=32347. One unit walked on alone and was beaten.
+- **Cause, by a replay that tells it:** the hands were "bound to a raider", and the raider was the goal's own target, a Metal Extractor (#1389) out of sight. `goal_told` let go
+  of whoever is bound to what isn't known to stand; the kind of a building out of sight reads unknown (`def -1`). At 15:55 7 of 7 went the same way.
+- **Fix:** only what is known to move takes a hand away (`at_goal`). New log line: `[ANV-LENT] … allied hands left the goal`, with the reason; nothing told it before.
+  Test `hands_stay_at_a_building_out_of_sight` (fails on the old rule). 637 pass. Not installed yet. Not run: memory games, `gate.py`, `perf_check`.
+- **Disproved while looking:** that hunts weigh the loss to a whole group against the gain of one raider. `saved` holds the whole pack (`pt[2]`), by the share such hunts killed so far.
+- **Open, from the report, next first:** (1) attacks gather in the wrong place: one waited 85 s at a leg 424 to 924 from six of their towers and was lost, one 2:46 beside T2's base while that base fell; the
+  walk's price has the fire on the way, not the wait. (2) "those at hand win" was wrong 35 times of 46: nobody orders those free fighters to the place (tonight's rule; "those bound there win" was wrong 105 of
+  147 in v1a219 and 31 of 32 in v1a218). (3) All four Commanders died while safety said `stay`. (4) The upper left corner lets them through from 7:50: 28,362 metal, 28 extractors; the middle
+  cost 121,873. (5) Our cannons never fired: two Basilisks were left at 11% and 81%.
+
 ## 2026-12-29: what they build with, and their reactors, are worth what is gone until it stands again (after v1a220 began)
 
 - **Owner:** "also you should destroy build power - very valuable"; of advanced fusion reactors and advanced geothermals: "they are the game changers!!!".
