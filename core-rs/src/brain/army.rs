@@ -5156,6 +5156,13 @@ impl Brain {
                 ));
             }
         }
+        // a hunter newly sent is this hunt's only once claimed, as a goal's are: an ally's goal that took one of them in this same
+        // moment has it, and is going already; without it the hunt isn't the one that was weighed
+        let taken = hunts_taken(&new, &was, |us| self.world.ally_home.is_empty() || self.takes(g, us));
+        for e in &taken {
+            g.log(&format!("[ANV-HUNT] f={f} claimed #{e}: an ally's goal took some of its hunters first"));
+        }
+        new.retain(|n| !taken.contains(&n.1));
         self.army.hunt.extend(new);
         // The hunters this round gave nothing stay on their raider while they still beat all that is there (`stays_on`): a
         // hunt ends with its raider dead or gone, its hunters beaten, or better work for them. Let go because the rest of
@@ -5525,6 +5532,13 @@ impl Brain {
             ));
         }
         left
+    }
+
+    /// Whether `units` are ours to order now: claimed in the book our AIs share (`team::claim`), all of them or none
+    fn takes(&self, g: &Game, units: &[i32]) -> bool {
+        let key = format!("Anv_claim {}", units.iter().map(i32::to_string).collect::<Vec<_>>().join(","));
+        let got = crate::tape::shared(g.id, &key, || vec![f64::from(super::team::claim(g.ally, g.team, g.frame, units))]);
+        got.first() != Some(&0.0)
     }
 
     /// Orders those a base calls to it (`home_calls`): ours are lent to the base at once, our allies are told (`Army::calls`).
@@ -6641,10 +6655,7 @@ impl Brain {
         // again at the next look, with those left
         if let Some(b) = best.as_ref().filter(|_| held_home.is_none()) {
             let units: Vec<i32> = b.party.iter().map(|p| p.0).collect();
-            let got = crate::tape::shared(g.id, &format!("Anv_claim {}", units.iter().map(i32::to_string).collect::<Vec<_>>().join(",")), || {
-                vec![f64::from(super::team::claim(g.ally, g.team, f, &units))]
-            });
-            if got.first() == Some(&0.0) {
+            if !self.takes(g, &units) {
                 g.log(&format!("[ANV-RAIDP] f={f} claimed n={} to ({:.0},{:.0}): an ally's goal took some of them first", units.len(), b.at.x, b.at.z));
                 return;
             }
@@ -12362,6 +12373,36 @@ struct Goal {
     field: std::collections::VecDeque<(i32, Vec3, f32)>,
     path: Vec<Vec3>,
     note: String,
+}
+
+/// The raiders whose new hunt is off: `claim` refused the hunters newly given to them (`new` and `was`: hunter, raider), one of
+/// which an ally's goal took in the same moment. A hunter already on its raider is claimed by nobody again. v1a221 6:57: T3 sent
+/// 11 at a Vehicle Plant, 8 of them allies', and T0 and T2 gave six of those to hunts of their own in the same frame: gone after 0.8 s
+fn hunts_taken(new: &[(i32, i32)], was: &BTreeMap<i32, i32>, claim: impl Fn(&[i32]) -> bool) -> BTreeSet<i32> {
+    let mut by: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+    for (u, e) in new.iter().filter(|(u, e)| was.get(u) != Some(e)) {
+        by.entry(*e).or_default().push(*u);
+    }
+    by.into_iter().filter(|(_, us)| !claim(us)).map(|(e, _)| e).collect()
+}
+
+#[cfg(test)]
+mod hunts_taken_tests {
+    use super::*;
+
+    /// A hunt whose hunter an ally's goal has just taken is off, the others go, and one already on its raider asks nothing. The
+    /// goal in turn doesn't get a unit a hunt has just taken
+    #[test]
+    fn a_hunt_and_an_attack_never_take_the_same_unit() {
+        let (ally, f) = (77, 5000);
+        assert!(super::super::team::claim(ally, 3, f, &[10, 11, 12]));
+        let new = [(10, 900), (20, 900), (21, 901), (12, 902)];
+        let was = BTreeMap::from([(12, 902)]);
+        let taken = hunts_taken(&new, &was, |us| super::super::team::claim(ally, 0, f, us));
+        assert_eq!(taken, BTreeSet::from([900]));
+        assert!(!super::super::team::claim(ally, 3, f, &[21, 30]));
+        assert!(super::super::team::claim(ally, 3, f, &[20, 30]));
+    }
 }
 
 /// How a goal's building is told among the calls (`Army::calls`): its id below zero, where a raider's stands as it is, so

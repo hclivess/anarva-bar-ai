@@ -7,6 +7,14 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: a hunt claims its new hunters, as an attack does
+
+- **Shown (v1a221 6:57):** T3 sent 11 at a Vehicle Plant, 8 of them allies'; T0 and T2 gave six of those to hunts of their own in the same moment, gone after 0.8 s. Over the game 8 of 45 allied units left
+  an attack within 3 s of its start, six of them from this one, so it is a smaller fault than attacks not being sent.
+- **Fix:** hunters newly given to a raider are claimed in the book the attacks use (`hunts_taken`, `takes`); a hunt that lost one is off for this round. In turn an attack is refused units a hunt took within
+  the last second and asks again at its next look: `[ANV-RAIDP] claimed` and `[ANV-HUNT] claimed` count both. Test `a_hunt_and_an_attack_never_take_the_same_unit`. 641 pass.
+- Not replayed: each AI is replayed alone, so a race between them can't show. Not run: memory games, `gate.py`, `perf_check`. Not installed yet.
+
 ## 2026-12-29: v1a221 lost at 34:46; a base orders fighters to it, and no lab opens onto the map's edge
 
 - **v1a221** (4v4, Pinewood Derby, Legion against BARb's Armada, 3c4b1cc): LOST at 34:46. Metal made level to 25:00 (68,115 against 66,349), army 4,510 against 12,846 at 20:00; metal lost 57,146 against

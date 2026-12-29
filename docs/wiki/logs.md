@@ -162,6 +162,7 @@ flowchart LR
 | `[ANV-RAIDP] sent` note | army.rs | `t_c=` seconds the extractor is forecast to stay gone (their builder's walk and build time) | [raid-model.md](raid-model.md) |
 | `[ANV-CLAIM] f=` | mod.rs (`their_inc`) | `n= at=x,z,second;… eager= looked= taken=`: their extractors forecast, when their number changes | [raid-model.md](raid-model.md) |
 | `legs=[(x,z):clear,…]` on `[ANV-RAIDP] … sent` | army.rs `raid_party` | each place the party waits at on its way, the goal last, and how far it lies out of the nearest known tower's reach (below nothing: inside it) | [army.md](army.md) |
+| `[ANV-HUNT] f=… claimed #raider: …` | army.rs `hunt` | a hunt that is off for this round: an ally's goal took one of its new hunters in the same moment (`team::claim`) | [army.md](army.md) |
 | `[ANV-HOME] f=… N ordered to (x,z) units=[…]`, `… over at (x,z), N still on it` | army.rs `home_send`, `home_follow` | fighters ordered to a threatened base, and the end of that call: its group gone from our ground, or out of sight past the time they were due there | [army.md](army.md) |
 | `[ANV-LENT] f=… N of M allied hands left the goal` | army.rs `goal_told` | allies' units a goal lost since the last read: how many their armies tell free no more (dead, or other work), how many are bound to a raider, with up to four of those as `#unit:raider` | [army.md](army.md) |
 | `[ANV-RAIDP] f=… claimed n= to (x,z)` | army.rs (`team::claim`) | a goal was not sent, as another of our AIs took some of its units in the same moment; weighed again at the next look | [army.md](army.md) |
