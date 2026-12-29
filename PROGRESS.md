@@ -7,6 +7,25 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: Our guns are as good as theirs; our units live a third less long in contact and are not mended
+
+Read before any code was written for the pull-back; the same 13 4v4s to 15:00. It narrows the entry below.
+
+- **Retreat alone is not it.** v1a238 sent 1,657 hurt fighters to repairers; its fighters turned away as often as theirs (63% v 61%), and
+  67% were still dead in 20 s (about 76% in v1a228-235, which had no pull-back). (`hands_turn.py`, a game at a time)
+- **45% of ours are dead 4 s after the first fall under 75% health, 32% of theirs;** at even odds 32% v 18%, with the same share of the
+  foe's gun metal reaching them (36% both). (`hands_focus.py`)
+- **The guns are not the fault.** From every hit the engine tells our AIs of, with its shooter (tape events 17 and 9): the same kind deals
+  33.6 damage a second with a target in reach in our hands, 33.2 in theirs; no hit within 4 s 39% v 38% of that time. All mobile ground
+  fighters: 224 v 243 damage a 1,000 metal-seconds in reach. The 1.40 below is towers and aircraft in the sum, not our units' fire.
+  (`hands_guns.py`)
+- **What is left:** a unit of theirs is 22.4 s in contact over its life, one of ours 16.5 (Thugs 24.4 v 9.4, Pounders 19.8 v 6.4,
+  Rocketeers 57 v 21; Blitzes 8.1 v 7.2, and those trade alike in both hands), and they win back 33% of the health they lose, we 9%.
+- **Disproved, not to be tried as a cause again:** our guns holding fire in general; our mix of kinds; the pull-back's absence alone.
+- **Open:** whether theirs last by coming back mended for another round, or by taking less fire while there.
+- **The damage chart's shooter** is always "-": BAR's widget manager passes a user widget 5 of UnitDamaged's 10 values and keeps user
+  widgets from the manager on purpose. Not worked round. The tapes hold each hit with its shooter and are the source from now on.
+
 ## 2026-12-29: Why we lose 2.3 times what we destroy, counted in full (13 4v4s, v1a228-240, to 15:00)
 
 Owner: "stop guessing and start analysing properly". The same day the owner was told that short range, cheap units and arriving in
