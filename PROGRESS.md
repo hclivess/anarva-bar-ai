@@ -7,6 +7,16 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: hurt fighters no longer turn their backs on a gun that follows them (not installed yet)
+
+v1a238 replayed with the version it was played on, each death joined to the unit's last order (to 40:00): 120,296 metal died on a plain move, half of it within 5.9 s of the order. The largest single part: 204 fighters, 44,098 metal, sent to a repairer (`Brain::mend`), median walk 48 s, dead 3.3 s after turning round, a foe at 360 (median), 36% of them at 0.8 of their health or more. The walk's time under fire (`in_reach_secs`) took every gun as standing still: a Tzar with 7 s to live was told 5.3 s under fire on a walk of 59. Now a gun that has the unit in reach follows it at its own speed; one as fast never loses it. Test `a_gun_follows_who_leaves_it` fails with guns that stand still and with guns out of reach following. 681 tests pass. Not checked: a game, or how many trips are left.
+
+v1a240 (Angel Crossing, Armada against Cortex): LOST at 24:53, killed 14,193 metal and lost 95,481 to 23:00. Fighters on a plain move: 30,857 lost, 5,659 killed. Our first player made 40 Lazarus, 130 metal each, and had an army of 130 metal at 10:00; units first seen beside a raising rez bot: 30 of ours (3,515 metal, killed 532), 13 of theirs (1,503 metal, killed 4,991). The forecast behind them (a9fbc8f) is invalidated; why is worked on next.
+
+## 2026-12-29: micromanagement: half our fighters die on a plain move order
+
+Owner: "you were supposed to focus on micromanagement". By the order a fighter held as it died or killed (`tools/order_trades.py`, v1a234-239): ours on a plain move lost 832,511 metal, half of all, and killed 0.29 for each; theirs on a move 1.22. Ours on an attack order 0.46, theirs 4.11. With a foe within 1,200, 19-20% of our metal had one in its range against 38-41% of theirs (v1a237, v1a238; v1a239 28 and 21%), and 16-19% of ours was shot at out of its own range. Disproved: that guard orders are the cause (20% of our time, 5% of the losses). Not seen: which rule of ours gave each move.
+
 ## 2026-12-29: the wrecks still to fall are counted, and one of us opens with a Bot Lab for them
 
 Owner: "yes you mostly just ignore wrecks" / "apply whatever fixes needed and play the next game" / "your losses are immense compared to barb which means that either barb is better at defending or youre much worse at attack planning and execution".
