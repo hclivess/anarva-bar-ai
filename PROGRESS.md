@@ -7,6 +7,12 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: how our Commanders die: most with their base, 3 of 14 on a walk
+
+- **Measured on 14 deaths (v1a218-221), safety's words in the last 60 s:** 1,059 looks: 688 `stay`, 314 `leave`, 29 `walk`, 27 `fight`. 176 of the stays had 8 s or more to live and over 1,500 health; in 111 of them home was under fire.
+- **Net way in the last minute:** v1a219 T0 1,924, T1 1,244, v1a221 T0 746; the other 11 under 500. So most fall where their base falls, and the walk to a job under `stay` is the cause of three at most.
+- **Cause of the three, from the code:** `stay` ends a walk safety ordered, not one of a job: the job's order runs on, and its risk was priced when it was picked. Not fixed: smaller than the fights lost.
+
 ## 2026-12-29: a hunt claims its new hunters, as an attack does
 
 - **Shown (v1a221 6:57):** T3 sent 11 at a Vehicle Plant, 8 of them allies'; T0 and T2 gave six of those to hunts of their own in the same moment, gone after 0.8 s. Over the game 8 of 45 allied units left
