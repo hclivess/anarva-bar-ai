@@ -7,6 +7,17 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: each of four players booked the whole of a kill they shared; v1a230 lost at 53:48 (Salt Reef, Legion v Cortex, 06a25a2)
+
+- **v1a230:** metal income 111 against 79 at 10:00, army 8,840 against 12,070; at 20:00 37,930 metal lost for 13,710. The first Fusion Reactors since the price counts builders: ten begun, eight done, first at 25:10 (v1a229 none). Told 940 of extra build power, really some 1.6 builders: 83 s told, 240 taken.
+- **The labs' forecast of which kind is better is no forecast** (`tools/kind_close.py`, new): over v1a226, v1a228, v1a229 and v1a230 the kind told as better did better in 0.50 of the pairs, by the metal lost. To 30:00, metal taken for metal lost: kinds to 400 metal 0.44, above 900 1.93; told 4.6 to 4.9 and 3.9.
+- **Cause (`tools/did_close.py`, new):** the record that should tell (`did`) shared the whole worth of a kill among one player's own kinds. The engine tells a player its own hits only, so a foe three players shot was three kills, against losses booked once. The record said 0.79 (v1a230) and 1.09 (v1a228) destroyed for a metal lost; true 0.35 and 0.40. In a 1v1 the two are the same, so it never showed there.
+- **Changed:** a kind's part is what it landed over the foe's health, or over all that landed when it was mended (`kill_shares`). Replayed to 30:00 the record says 0.31 and 0.46, against 0.37 and 0.39. Satyrs 17 to 8 % of the fighter metal picked, Stouts 39 to 17 %, Januses 4 to 16 %.
+- **Looked at, for less army would be wrong:** the labs' last choice is a fighter 79 % of the time against 83 (v1a230), 78 against 82 (v1a228); constructors take the rest. Lines a game fell by up to 40 %, which is the replay telling an unbuilt choice again.
+- Not settled: small units still trade worse than the record says (Karkinos 0.28 booked, 0.14 true); last hits aren't damage. The raid part is the largest in a pick's price (2.2 to 4.2 for a metal, the fight 1.0 to 1.35), not closed by kind.
+- **Known faults left from v1a230:** a pace setter walked on 1,500 ahead while its 34 fought (32:19), likely from `sent_on`; `crew_for` counts builders the round doesn't send; no Aegis (held for energy 280 times), missiles took 43,257; 220 wrecks raised by them, 12 by us.
+- Test `a_kill_is_shared_with_the_allies_who_made_it`, seen failing on the old share. 655 pass. Not run: memory games, gate.py, perf_check. Two tools have no test of their own.
+
 ## 2026-12-29: a power plant is priced with the builders that come to it (no Fusion Reactor in 58 minutes)
 
 - **Found (v1a229):** a Fusion Reactor priced 93 times, worth more than nothing 17 times. One builder needs 410 to 940 s, and the horizon's rest is all it earns in. At 27:00: alone 754 s, 472 s left, v 1,539; six builders of the same power would leave it some 1,100 s.

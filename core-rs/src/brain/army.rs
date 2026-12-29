@@ -12553,6 +12553,16 @@ fn sent_on(there: Vec<i32>, slow: Option<i32>) -> Vec<i32> {
     late.into_iter().chain(there).collect()
 }
 
+/// Each kind of ours' part of a kill, by the damage `on` it landed on a foe of `health`. What we didn't land an ally or the foe's own
+/// side did: we are told only our own units' hits. Shared among ours alone, each of four players booked the whole of a kill they made
+/// together, against its own losses: v1a230's Satyrs read 1.38 destroyed for each metal lost where 0.20 is true, every kind of ours
+/// read about 1 (`did`), and the labs made what died (`tools/kind_close.py`: the kind told as better was better in half the pairs)
+pub(super) fn kill_shares(on: &[(i32, f32)], health: f32) -> Vec<(i32, f32)> {
+    // (one that was mended took more than its health: the parts are of all that landed then)
+    let all = on.iter().map(|x| x.1).sum::<f32>().max(health).max(f32::EPSILON);
+    on.iter().map(|&(k, hp)| (k, hp / all)).collect()
+}
+
 /// Who sets a party's pace: its slowest (unit, speed), the lowest number of equals
 fn pace_of(party: impl Iterator<Item = (i32, f32)>) -> Option<i32> {
     party.min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).map(|p| p.0)
@@ -13472,6 +13482,17 @@ mod hunt_tests {
         assert_eq!(sent_on(vec![7, 8], Some(9)), [9, 7, 8]);
         assert_eq!(sent_on(vec![7, 8], Some(8)), [7, 8]);
         assert_eq!(sent_on(vec![7, 8], None), [7, 8]);
+    }
+
+    /// A Thug of 1,000 health that three players brought down is one kill among them, not three. The opposites: brought down by one
+    /// player's two kinds alone it is all theirs, and one mended under fire is still one kill
+    #[test]
+    fn a_kill_is_shared_with_the_allies_who_made_it() {
+        let whole = |on: &[(i32, f32)]| kill_shares(on, 1000.0).iter().map(|x| x.1).sum::<f32>();
+        let players = [[(1, 300.0)], [(1, 300.0)], [(2, 400.0)]];
+        assert!((players.iter().map(|p| whole(p)).sum::<f32>() - 1.0).abs() < 1e-4);
+        assert_eq!(kill_shares(&[(1, 750.0), (2, 250.0)], 1000.0), [(1, 0.75), (2, 0.25)]);
+        assert!((whole(&[(1, 1500.0), (2, 500.0)]) - 1.0).abs() < 1e-4);
     }
 
     /// v1a228's parties mixed speeds from 46 to 168 and died strung out. The slowest sets the pace, whoever's it is, and the call

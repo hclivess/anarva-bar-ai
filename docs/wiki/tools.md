@@ -515,6 +515,15 @@ third of v1a81's and v1a82's; until 2026-12-23 these counted as unknown foes). F
 `overrated` and `unclosed` gates and the overview. `python -I tools/fight_close.py runs/sim/fc_od104_0 [more runs]
 [--worst N]`
 
+### `kind_close.py`: is the kind of fighter told as better the better one
+
+`python -P -X utf8 tools/kind_close.py v1a230 --to 30`: by kind, the worth told when it was picked against the metal its last
+hits took for each metal of it lost, and in what part of the pairs the kind told as better was better (0.50 is a coin).
+
+### `did_close.py`: the labs' record of each pairing against the truth
+
+`python -P -X utf8 tools/did_close.py v1a230`: metal destroyed over metal lost as our players booked it (`did=`) and as the recorder saw it.
+
 ### `odds_close.py`: were an attack's odds what it was told
 
 `python -I -X utf8 tools/odds_close.py v1a228 20 30 62` (units a party at the least, from minute, to minute)

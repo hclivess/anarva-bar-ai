@@ -8783,10 +8783,9 @@ impl Brain {
         // its metal destroyed, shared among our kinds by the damage each landed on it (`did`)
         if let Some(on) = self.landed.remove(&e) {
             let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
-            let all: f32 = on.iter().map(|x| x.1).sum();
-            if let Some(m) = self.def(vd).map(|v| v.value(self.defs.e_per_m)).filter(|_| all > 0.0) {
-                for (k, hp) in on {
-                    self.did.entry((k, vd)).or_default().0 += m * hp / all;
+            if let Some((m, health)) = self.def(vd).map(|v| (v.value(self.defs.e_per_m), v.health)) {
+                for (k, part) in army::kill_shares(&on, health) {
+                    self.did.entry((k, vd)).or_default().0 += m * part;
                     // the record moved: the kind's weighing kept for the frame goes with it
                     self.did_cache.clear();
                 }
