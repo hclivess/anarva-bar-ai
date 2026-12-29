@@ -8228,14 +8228,16 @@ impl Brain {
     }
 
     /// What killing one of their units takes from them, in metal: its cost, which they pay again to have it back, and
-    /// what it makes for them until then - their income buys it back no sooner than its cost over that income, and
-    /// never later than our horizon. What it makes: its metal and its energy (at the converter's rate), a converter's
+    /// what it makes for them until then - they have it back once their income has paid it and a constructor of theirs has walked
+    /// there and built it, whichever is later, and never later than our horizon (`gone_for`; by the income alone a Construction
+    /// Turret was back in a second and a Fusion Reactor in ten at 380 metal a second, and what they do counted for next to
+    /// nothing. Owner, 2026-12-29: "you should destroy build power - very valuable"). What it makes: its metal and its energy (at the converter's rate), a converter's
     /// metal, an extractor's at its spot, and a builder's share of their spending, its build power over all their known
     /// build power (a Construction Turret, a constructor, a lab: what their income goes through). The owner, 2026-12-08:
     /// "the high value targets are enemy construction turrets, converters, advanced fusions, fusions, constructors";
     /// weighed at cost alone, a 300-metal Construction Turret that spends a sixth of their income stood level with a
     /// 300-metal wall of nothing.
-    pub(crate) fn kill_worth(&self, g: &Game, d: &Def, at: Vec3, their_bp: f32) -> f32 {
+    pub(crate) fn kill_worth(&self, g: &Game, d: &Def, at: Vec3, theirs: TheirBuild) -> f32 {
         let e_per_m = self.defs.e_per_m;
         let value = d.value(e_per_m);
         let inc = self.their_m_inc;
@@ -8253,14 +8255,17 @@ impl Brain {
                 .min_by(|a, b| a.pos.d2(&at).total_cmp(&b.pos.d2(&at)))
                 .map_or(0.0, |s| s.metal * d.extracts);
         }
-        if d.build_speed > 0.0 && their_bp > 0.0 {
-            rate += inc * (d.build_speed / their_bp).min(1.0);
+        if d.build_speed > 0.0 && theirs.all > 0.0 {
+            rate += inc * (d.build_speed / theirs.all).min(1.0);
         }
-        value + rate.max(0.0) * (value / inc).min(self.h)
+        // along: a bound - the straight way from their start, so it is told back early, never late
+        let way = at.d2(&self.enemy_home) / theirs.speed.max(f32::EPSILON);
+        value + rate.max(0.0) * gone_for(value / inc, way, d.build_time / theirs.one.max(f32::EPSILON), self.h)
     }
 
-    /// Their known build power: every unit of theirs seen that builds, their commander always (it is there, seen or not).
-    pub(crate) fn their_bp(&self) -> f32 {
+    /// What they build with: their known build power (every unit of theirs seen that builds, their commander always: it is
+    /// there, seen or not), and the power and speed of their quickest walking constructor. Not modelled: how many build at one place
+    pub(crate) fn their_bp(&self) -> TheirBuild {
         let seen: f32 = self
             .world
             .enemies
@@ -8269,7 +8274,13 @@ impl Brain {
             .filter_map(|e| self.def(e.def))
             .map(|d| d.build_speed)
             .sum();
-        seen + self.def(self.their_com).map_or(0.0, |c| c.build_speed)
+        let kinds = self.their_options().into_iter().filter_map(|i| self.def(i)).filter(|k| k.mobile && k.builder && !k.flies);
+        let con = kinds.max_by(|a, b| a.build_speed.total_cmp(&b.build_speed)).or(self.def(self.their_com));
+        TheirBuild {
+            all: seen + self.def(self.their_com).map_or(0.0, |c| c.build_speed),
+            one: con.map_or(0.0, |k| k.build_speed),
+            speed: con.map_or(0.0, |k| k.speed),
+        }
     }
 
     /// The army's tick: goes on with a run of passes cut short last frame (`army_run`, its members still alive and
@@ -12123,6 +12134,34 @@ mod home_first_tests {
 /// What killing `them` is worth (def, how many of it come): the `value` of each kind by its count
 fn felled_worth(them: &[(i32, f32)], value: impl Fn(i32) -> f32) -> f32 {
     them.iter().map(|&(d, n)| n * value(d)).sum()
+}
+
+/// What the enemy builds with (`Brain::their_bp`): all their build power, one constructor's, and that one's speed
+#[derive(Clone, Copy)]
+pub(crate) struct TheirBuild {
+    pub all: f32,
+    pub one: f32,
+    pub speed: f32,
+}
+
+/// The seconds a razed building stays gone, at most the horizon `h`: until it is paid (`paid`), or until a constructor has walked
+/// there (`way`) and built it (`build`), whichever is later
+fn gone_for(paid: f32, way: f32, build: f32, h: f32) -> f32 {
+    paid.max(way + build).min(h)
+}
+
+#[cfg(test)]
+mod gone_tests {
+    use super::gone_for;
+
+    /// A Construction Turret paid in a second is gone until it is built again, a dear one until it is paid, and neither past the
+    /// horizon
+    #[test]
+    fn a_building_is_gone_until_it_stands_again() {
+        assert_eq!(gone_for(0.6, 40.0, 66.0, 900.0), 106.0);
+        assert_eq!(gone_for(300.0, 40.0, 66.0, 900.0), 300.0);
+        assert_eq!(gone_for(0.6, 40.0, 4000.0, 900.0), 900.0);
+    }
 }
 
 /// What a goal pays a second over its `t`: its gain (the buildings razed and the defenders killed) less what we lose and what

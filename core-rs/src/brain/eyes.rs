@@ -632,7 +632,6 @@ impl Brain {
         let guns: Vec<(i32, Vec3, i32)> =
             self.world.own.values().filter(|o| o.done && self.def(o.def).is_some_and(is_cannon)).map(|o| (o.id, o.pos, o.def)).collect();
         self.army.cannons.retain(|u, _| guns.iter().any(|x| x.0 == *u));
-        let h = self.horizon(g);
         for (u, pos, def) in guns {
             let was = self.army.cannons.get(&u).copied();
             match was {
@@ -648,7 +647,7 @@ impl Brain {
                 _ => {}
             }
             let Some(d) = self.def(def) else { continue };
-            let targets = self.cannon_targets(g, d, pos, h);
+            let targets = self.cannon_targets(g, d, pos);
             // with what goes up beside each when it falls: a reactor in the middle of a base before one alone
             let near: Vec<Standing> = targets
                 .iter()

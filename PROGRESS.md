@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: what they build with, and their reactors, are worth what is gone until it stands again (after v1a220 began)
+
+- **Owner:** "also you should destroy build power - very valuable"; of advanced fusion reactors and advanced geothermals: "they are the game changers!!!".
+- **Correction:** the last two entries say that the attacks' own goals count a reactor at its price. Wrong: goals, bombers and hunts read `kill_worth`, which has counted energy, metal and
+  build power since 2026-12-08. The cannons' own rule of tonight (`taken`, `gone_for` in cannon.rs) was a second one for the same question.
+- **The fault in the one rule:** a razed building was told back as soon as their income had paid it: at 380 metal a second a Construction Turret in a second, a Fusion Reactor in ten.
+- **Now:** until it is paid, or until a constructor of theirs has walked there and built it, whichever is later, at most the horizon (`army.rs gone_for`). The cannons read
+  `kill_worth` too, and their own rule is gone. Lines: +55 -53 before the last clean-up.
+- By hand, at 380 metal a second, 9,600 build power, 5,000 from their start, one constructor of 210, 70 energy to a metal, a horizon of 900 s (converted worth, before -> now): Construction Turret
+  281 -> 1,675, Fusion Reactor 3,709 -> 7,986, Advanced Fusion Reactor 11,891 -> 49,257, Advanced Geothermal 2,079 -> 8,943, Advanced Metal Extractor 745 -> 2,510, Wind Turbine 43 -> 65.
+- Not modelled: several constructors building at one place (it is back sooner than told), and that a side short of metal misses its build power less (their metal
+  store stood over half full in 23 of 40 team-minutes from 20:00 to 30:00 of v1a216, in 0 of 40 in v1a219).
+- It moves every attack, bomber and hunt: what a goal is told to take grows, and the next games close it (`[ANV-RAIDB]` told against took). Not replayed, not installed: v1a220 plays d082a26.
+- Test: `a_building_is_gone_until_it_stands_again` (its first case is the Construction Turret paid in a second). 636 pass. Not run: memory games, `gate.py`, `perf_check`.
+
 ## 2026-12-29: a fighter goes to one attack: our four AIs took the same units at once (for v1a220)
 
 - **Shown (v1a219):** parties of our own units alone kept 606 of 606 to their end; those with allies' units went out with 3,037 (2,099 of them allies') and ended with 1,848.
