@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29, night: no front line, and a party counts what is still ahead of it
+
+**In (army.rs, 31 lines added, 9 removed): a party on its way counts anew what stands on the way left and at its target** (`way_left`), where
+it counted only what could reach it where it stood. Eight practice games to 36:00, same seeds; Salt Reef, our army v theirs at 35:00: 48,047 v
+64,527 (was 49,228 v 98,777) and 107,541 v 60,080 (was 55,028 v 90,648); lost metal 213,523 (241,085) and 185,148 (256,712). Two games: promising, not
+proven. To 15:00 no difference. Not played in a real game yet.
+
+**Owner: "you have no idea about a line of defense (front line) which you were supposed to master 2 weeks ago". True:**
+- To 15:00 in six 4v4s raiders on the ground took 137 finished extractors of ours and 23 of theirs. In the minute before, 50% of those met nothing of
+  ours in whose reach they came (theirs 30%), 4% a tower (theirs 26%), with 45 fighters of ours alive at the median (`tools/line_leaks.py`).
+- On Angel Crossing our fighters stand at .17 of the way to them, theirs at .40; 25% of ours have no other within 500 (13%), 20% five or more
+  (41%). Salt Reef: .30 and .27; 17% (10%); 30% (63%). Hardly any stands still on either side (`tools/fighters_where.py`).
+
+**Tried and left out: the extractor and its tower priced anew** (`runs/kept/extractor_guard_2026-12-29.patch`, about 250 lines). What was found is real:
+- A tower at the front is weighed against all they could bring there (strength 1,846-9,312 at the sites of v1a240; a Sentry is 230); a median of two
+  units, 200 metal, takes an extractor. An extractor counts any fighter in time as always there, the tower's price as often as they came.
+- With a tower beside it an extractor reads less held than without (.16 v .65, median of 2,307 prices): the planned fighters are left out. The spot's own
+  past losses cap 72% of the prices, and no tower lifts the cap.
+- An open extractor of ours falls once in 3,900 s nearer than .15 of the way, 1,160 to .30, 540 to .45, 127 beyond; with a tower in reach a half to a quarter as
+  often but at home (`tools/ext_hazard.py`; six games). Theirs with one: .03-.32 in 1,000 s.
+All of it put right changed nothing: Salt Reef, 4 seeds to 15:00: 78 finished extractors lost, 81 without; no more towers; told kept against kept: rank
+correlation .09, was .05. By these rates a Sentry by a lone extractor saves about its price in the 7 minutes a job is weighed over: towers alone are no line.
+A mistake on the way: the tower also lifted an ally's claim to a spot, which changed the opening and made 52 pairs of 10.
+
+**Correction:** "40-56 extractors lost" counted frames: finished ones are 32-41 (v1a234, 237, 240).
+
+**Energy storage** (owner: "you can build energy storage... it is useful" / "if you throw away 0 then dont"): we built none in six 4v4s, BARb 3-8 a game, 55% of the
+80 winners of the 4v4s in the library one, the first at 6:36. Thrown away to 15:00: 4,570 energy a player at the median, 2.5% of what is made; a
+storage is worth 11,600, and 3 of 20 players threw away that much. Not changed; whether `e_thrown` foresaw those three is open.
+
 ## 2026-12-29, evening: our extractors stand open, and the forecast that should tell so tells nothing
 
 Six real 4v4s (v1a234, 235, 237, 238, 240, 241), to 15:00:

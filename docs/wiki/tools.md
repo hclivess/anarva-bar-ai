@@ -647,6 +647,9 @@ builders lost and to what, and the spots ordered most often. Run by hand; it jud
 - `tools/ext_lost.py <run,run>`: extractors and constructors each side lost by 15:00, by whom
 - `tools/ext_guard.py <run,run>`: the share of each side's extractors in reach of a tower of its own
 - `tools/mex_held.py <minutes> <run,run>`: the extractor job's `held` against how long the extractor stood
+- `tools/line_leaks.py <minutes> <run,run>`: whether a raider that took an extractor met a tower or a fighter on its way in
+- `tools/fighters_where.py <run,run>`: how far out each side's fighters stand, how many alone, their orders
+- `tools/ext_hazard.py <minutes> <run,run>`: extractors lost for the time stood, open or by a tower, by how far out
 - `tools/hands_track.py`: the record the `hands*.py` tools read: the track with every building added
 
 `python -P -X utf8 tools/move_deaths.py <run> <prefix> <minutes>`, with the replays' orders of the four players in `%TEMP%/<prefix>_<team>.txt` (`decide <run> --team N --orders <file>`, with the code the game was played on). Of each: whether a foe was near as it was ordered, whether it went toward or away from it, the seconds to its death, and the log lines of ours that name it at that frame. It has no test of its own yet.

@@ -1158,6 +1158,12 @@ fn beaten_odds(foes: &[(i32, f32)], beats: impl Fn(&[(i32, f32)]) -> bool) -> f3
     1.0 - none * (1.0 - all)
 }
 
+/// The way a party still has to walk from `from`: by the leg it is on and those after it to its target
+fn way_left(from: Vec3, leg: Option<Vec3>, legs: impl Iterator<Item = Vec3>, to: Vec3) -> Vec<(Vec3, Vec3)> {
+    let mut a = from;
+    leg.into_iter().chain(legs).chain([to]).map(|b| (std::mem::replace(&mut a, b), b)).filter(|l| l.0.d2(&l.1) > 0.0).collect()
+}
+
 /// Whether a party on its way turns back: what its spot is worth, for the chance it isn't beaten, is no more than what the
 /// party is worth, for the chance it is
 fn turns_back(odds: f32, worth: f32, party: f32) -> bool {
@@ -1192,7 +1198,7 @@ mod still_held_tests {
 
 #[cfg(test)]
 mod turns_back_tests {
-    use super::{beaten_odds, turns_back};
+    use super::{beaten_odds, seg_dist, turns_back, way_left, Vec3};
 
     /// Kind 1 beats the party alone, kind 2 only where two or more of it stand, or one beside a kind 3
     fn beats(l: &[(i32, f32)]) -> bool {
@@ -1224,6 +1230,19 @@ mod turns_back_tests {
         assert!((beaten_odds(&[(2, 0.5), (3, 0.5)], beats) - 0.25).abs() < 1e-4);
         assert_eq!(beaten_odds(&[(2, 0.9)], beats), 0.0);
         assert!((beaten_odds(&[(2, 1.0), (3, 0.4)], beats) - 0.4).abs() < 1e-4);
+    }
+
+    // v1a241 34:19: their army stands across the way still ahead, out of its reach of the party now. The opposite: one behind the
+    // party, or beside a leg it has walked already, meets it no more
+    #[test]
+    fn a_party_counts_what_stands_on_the_way_left() {
+        let at = |x: f32, z: f32| Vec3::new(x, 0.0, z);
+        let way = way_left(at(1000.0, 0.0), Some(at(3000.0, 0.0)), [at(3000.0, 3000.0)].into_iter(), at(5000.0, 3000.0));
+        let near = |p: Vec3| way.iter().any(|&(a, b)| seg_dist(p, a, b) <= 500.0);
+        assert!(near(at(2900.0, 2000.0)), "on the second leg");
+        assert!(near(at(5200.0, 3000.0)), "at its target");
+        assert!(!near(at(0.0, 0.0)), "behind it");
+        assert!(!near(at(2000.0, 1200.0)), "off the way, though near the straight line to its target");
     }
 }
 
@@ -5551,7 +5570,6 @@ impl Brain {
     /// speed of the one it guards (Recoil `CMobileCAI::StartSlowGuard`), so the party comes as one. Each walked at its own speed,
     /// from 46 to 168 in one party, and where v1a228's attacks of 20 and more died they had 0.2 of the metal that stood against
     /// them, told 1.7 to 1 (`tools/odds_close.py`)
-    #[track_caller]
     fn raid_walk(&mut self, g: &mut Game, u: i32, p: Vec3, pace: Option<i32>) -> bool {
         let Some(slow) = pace.filter(|&s| s != u) else { return self.army_move(g, u, p, "raid") };
         if !self.chain(g, u, "raid") {
@@ -6128,8 +6146,17 @@ impl Brain {
                 .collect();
             let c = party.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, p| s.add(&p.1)).scale(1.0 / party.len() as f32);
             let us = super::econ::merge_kinds(&party.iter().map(|p| (p.2, 1.0)).collect::<Vec<_>>());
-            // what meets it where it stands now: the enemies whose reach covers it this tick
-            let here = them_at(c, tick);
+            let target = walker.or_else(|| at_spot(spot));
+            let raze_s = target.and_then(|t| self.world.enemies.get(&t.0)).and_then(|e| self.def(e.def)).map_or(0.0, |md| {
+                let dps: f32 = party.iter().filter_map(|m| self.def(m.2)).map(|d| self.defs.dps(d, md)).sum();
+                md.health / dps.max(f32::EPSILON)
+            });
+            // what meets it from here on, by what is known now: counted as it was when it was sent (`weigh`), over the walk left and
+            // at its target until that falls. Counted only where it stood, a party learnt that it was beaten once their guns had
+            // it: v1a241's of 34:19 left at us=30950 them=30238 and met their army four minutes later, and of the ten largest
+            // parties 385 of 388 units died, 91,050 metal for 36,350
+            let ahead = way_left(c, self.army.raid_leg, self.army.raid_legs.iter().copied(), spot);
+            let here = them_in(&[(c, tick), (spot, raze_s)], &ahead);
             let beats = |foes: &[(i32, f32)]| self.force_of(&us, foes).strength() <= self.force_of(foes, &us).strength();
             // the odds asked only where the foes as expected beat it, so a party never turns back that did not before
             // (while it musters its members walk to it one by one, and it stands nowhere yet: each meets what it meets alone)
@@ -6144,7 +6171,6 @@ impl Brain {
                     party.len(), c.x, c.z, spot.x, spot.z
                 ));
             }
-            let target = walker.or_else(|| at_spot(spot));
             // (a spot their chain claimed, unseen: walked to until it is in sight, then fired on or found empty)
             let empty = target.is_none() && !self.army.raid_hunt
                 && self.spots.iter().find(|s| s.pos.d2(&spot) <= f32::EPSILON).is_some_and(|s| s.looked >= self.army.raid_sent);
@@ -6156,10 +6182,6 @@ impl Brain {
             // sent for less what it razed, the same sum it was held against before it set out. By its buildings' worth alone
             // a goal sent at 745 was called home at 237 a second later (v1a205 replayed, T3 f=22537-22567)
             let to_take = self.army.raid_open.as_ref().map_or(0.0, |o| (o.0 - self.army.raid_razed).max(0.0)) + self.army.raid_prize;
-            let raze_s = target.and_then(|t| self.world.enemies.get(&t.0)).and_then(|e| self.def(e.def)).map_or(0.0, |md| {
-                let dps: f32 = party.iter().filter_map(|m| self.def(m.2)).map(|d| self.defs.dps(d, md)).sum();
-                md.health / dps.max(f32::EPSILON)
-            });
             let all: Vec<(i32, Vec3, i32)> = party.iter().map(|m| (m.0, m.1, m.2)).collect();
             let home = if beaten {
                 None

@@ -1,0 +1,555 @@
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index 78dd2e3..8f7e074 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -16622,7 +16622,7 @@ impl Brain {
+                 // (their defenders there: they have come already, as the builder's own job reads it, `mex_facts_at`)
+                 if self.defenders(s.pos, 0.0).is_empty() { self.raid_home(s.pos, ready, raider) } else { 0.0 }
+             });
+-            let stands_for = self.mex_life(g);
++            let stands_for = self.raids.mex_life(self.out_of(&s.pos), g.frame, self.mex_life(g));
+             // the spot's value at a travel time `tt` (seconds to the spot plus the lab's build); `bound`: without the
+             // rebuild, the one term that can fall as the travel grows (a spot reached too late to be raided and built
+             // again owes no rebuild) - every other term falls with the travel: less time kept, more exposed
+diff --git a/core-rs/src/brain/est/hold.rs b/core-rs/src/brain/est/hold.rs
+index fdc6492..c18cb36 100644
+--- a/core-rs/src/brain/est/hold.rs
++++ b/core-rs/src/brain/est/hold.rs
+@@ -3,6 +3,7 @@
+ 
+ use crate::brain::FrameMeet;
+ use crate::brain::army::Force;
++use crate::brain::team::{BANDS, band, rising};
+ use crate::brain::econ::{TimeOnDrop, seconds};
+ use crate::brain::Brain;
+ use crate::defs::Def;
+@@ -342,7 +343,7 @@ impl Brain {
+         if con > 0.0 {
+             cons.push((now, con, self.lab_share()));
+         }
+-        crate::brain::army::share(army_by(army, &cons, now + arrive), theirs)
++        planned_share(army_by(army, &cons, now + arrive), theirs, self.fighters_come())
+     }
+ 
+     /// One lab's part of what our standing labs make, each taken as making as much as another
+@@ -493,6 +494,8 @@ impl Brain {
+         // (`holds_spot`), for it works elsewhere, but here the spot is its work. Taken as counted already, the commander beside its own
+         // Vehicle Plant was in no fight for it: one Tick made the plant `won=0.00 frame_risk=8755` (v1a232 T1 3:11), the
+         // player had no lab until 9:20 and 2,400-4,200 metal lay unspent
++        // what is there whether or not a fighter comes: the builder at its work and our towers
++        let mut fixed = Force::default();
+         if let Some((_, ud)) = builder
+             .and_then(|id| self.world.own.get(&id))
+             .and_then(|u| self.def(u.def).map(|ud| (u, ud)))
+@@ -510,10 +513,14 @@ impl Brain {
+                 dps: have.dps + f.dps,
+                 hp: have.hp + f.hp,
+             };
++            fixed = f;
+         }
+         have = Force { dps: have.dps + fight.towers.dps, hp: have.hp + fight.towers.hp };
++        fixed = Force { dps: fixed.dps + fight.towers.dps, hp: fixed.hp + fight.towers.hp };
+         let race = frame.map(|f| (f, dps, fight.hp));
+-        Some(crate::brain::HeldParts { have, en: fight.en, them: them.clone(), race })
++        // (where theirs already stand, that is who is fought, not a party to come)
++        let parties = if self.defenders(at, 0.0).is_empty() { self.raids.parties(self.raid_strength(raid)) } else { Vec::new() };
++        Some(crate::brain::HeldParts { have, en: fight.en, them: them.clone(), race, parties, fixed, comes: self.fighters_come() })
+     }
+ 
+     /// What a radar of reach `reach` at `pos`, standing in `up` seconds, keeps of ours by its warning: the raid from their
+@@ -812,9 +819,25 @@ pub(crate) fn army_by(army: (f32, f32, f32, f32), cons: &[(f32, f32, f32)], at:
+     made(turn, pace) + made(set, stand)
+ }
+ 
++/// The share of a raid of `theirs` metal that `ours` planned fighters win at a spot, there as often as our fighters `come`
++/// (`Brain::fighters_come`), like those that stand already. Taken as always there, they told the extractors of v1a240 .65 held
++/// at the median to 10:00, and 41 finished ones fell by 15:00
++fn planned_share(ours: f32, theirs: f32, come: f32) -> f32 {
++    come * crate::brain::army::share(ours, theirs)
++}
++
+ #[cfg(test)]
+ mod army_by_tests {
+-    use super::army_by;
++    use super::{army_by, planned_share};
++
++    /// A planned army that would win holds a spot as often as our fighters have come, whole while they always have, and one that
++    /// loses holds nothing however often it comes
++    #[test]
++    fn a_planned_army_holds_as_often_as_ours_come() {
++        assert!(planned_share(5_000.0, 200.0, 0.2) < 0.21);
++        assert!(planned_share(5_000.0, 200.0, 1.0) > 0.99);
++        assert!(planned_share(20.0, 2_000.0, 1.0) < 0.01);
++    }
+ 
+     /// A lab makes no fighters in the seconds it makes a constructor
+     #[test]
+@@ -845,6 +868,12 @@ mod army_by_tests {
+ /// team loses 2 to 15 buildings by 16:00 (v1a114), too few to learn from alone
+ #[derive(Default)]
+ pub struct Raids {
++    /// the parties that came for ours, by strength, each size twice the one before: how many, and their strength together
++    came: [(f64, f64); SIZES],
++    /// each extractor of ours that stands: the band of the way to them it stands in and the frame it was finished
++    mexes: std::collections::BTreeMap<i32, (usize, i32)>,
++    /// by band: how many stand, the frames they were finished together, the seconds stood by those that are gone, how many fell
++    mex: [[f64; 4]; BANDS],
+     /// each builder's last building ordered: its def and what a raid takes of it. Replaced by the builder's next one
+     told: std::collections::BTreeMap<i32, (i32, f64)>,
+     /// each building that stands: the frame it was finished and what a raid takes of it
+@@ -880,7 +909,12 @@ impl Raids {
+     /// Building or builder `u` is gone, `raided` when it was destroyed. Answers whether the sums changed
+     pub fn gone(&mut self, u: i32, frame: i32, raided: bool) -> bool {
+         self.told.remove(&u);
+-        let Some((from, takes)) = self.stand.remove(&u) else { return false };
++        let mex = self.mexes.remove(&u);
++        if let Some((b, from)) = mex {
++            let x = &mut self.mex[b];
++            *x = [x[0] - 1.0, x[1] - from as f64, x[2] + seconds(frame - from) as f64, x[3] + raided as i32 as f64];
++        }
++        let Some((from, takes)) = self.stand.remove(&u) else { return mex.is_some() };
+         self.open = (self.open.0 - takes, self.open.1 - takes * from as f64);
+         self.past += takes * seconds(frame - from) as f64;
+         self.lost += raided as i32 as f64;
+@@ -888,15 +922,70 @@ impl Raids {
+     }
+ 
+     /// This team's sums, as the whole side adds them up (`team::raids_are`)
+-    pub fn sums(&self) -> [f64; 4] {
+-        [self.open.0, self.open.1, self.past, self.lost]
++    pub fn sums(&self) -> [f64; SUMS] {
++        let mut s = [0.0; SUMS];
++        s[..4].copy_from_slice(&[self.open.0, self.open.1, self.past, self.lost]);
++        for (x, c) in s[4..MEXES].chunks_exact_mut(2).zip(&self.came) {
++            (x[0], x[1]) = *c;
++        }
++        s[MEXES..].copy_from_slice(self.mex.as_flattened());
++        s
++    }
++
++    /// Our side's sums as last told; a game recorded before the side told so many has only our own team's when it is replayed
++    fn told_sums(&self) -> std::borrow::Cow<'_, [f64]> {
++        if self.side.len() < SUMS { self.sums().to_vec().into() } else { (&self.side[..]).into() }
++    }
++
++    /// Extractor `u`, `out` of the way to them, is finished
++    pub fn mex_up(&mut self, u: i32, out: f32, frame: i32) {
++        let b = band(out);
++        if self.mexes.insert(u, (b, frame)).is_none() {
++            self.mex[b][0] += 1.0;
++            self.mex[b][1] += frame as f64;
++        }
++    }
++
++    /// The seconds an extractor `out` of the way to them stands before they take it: what our side's stood there per one that fell,
++    /// danger never falling with the way out (`rising`), with one more that stood as long as ours do everywhere (`all`). One life
++    /// for all of them (`all`) took those at the front for those at home: in six 4v4s to 15:00 (v1a234 to v1a241) an open one fell
++    /// once in 3,900 s nearer than .15, 1,160 to .30, 540 to .45 and 127 beyond (`tools/ext_hazard.py`). By one team's own alone it
++    /// changed nothing (`runs/kept/life_out_2026-12-29.patch`): the first to fall at each place is lost before it is known
++    pub fn mex_life(&self, out: f32, frame: i32, all: f32) -> f32 {
++        let s = self.told_sums();
++        let (mut secs, mut fell) = ([0.0f32; BANDS], [0.0f32; BANDS]);
++        for (i, x) in s[MEXES..].chunks_exact(4).enumerate() {
++            secs[i] = (x[2] + (x[0] * frame as f64 - x[1]) / crate::brain::FPS as f64) as f32;
++            fell[i] = x[3] as f32;
++        }
++        let b = band(out);
++        (secs[b], fell[b]) = (secs[b] + all, fell[b] + 1.0);
++        rising(&secs, &fell, b)
++    }
++
++    /// One raider of a party of `n`, `strength` strong together, hit ours: the party is booked in parts, one for each of its
++    /// raiders that comes to hit
++    pub fn party(&mut self, strength: f32, n: f32) {
++        if strength > 0.0 && n > 0.0 {
++            let c = &mut self.came[(strength.max(1.0).log2() as usize).min(SIZES - 1)];
++            *c = (c.0 + 1.0 / n as f64, c.1 + (strength / n) as f64);
++        }
++    }
++
++    /// The parties that came for our side's this game, against a raid told `told` strong: how many, and how strong each was
++    /// for one of it. None yet, or none told: empty, and the raid told is all there is to go by (`met`)
++    pub fn parties(&self, told: f32) -> Vec<(f32, f32)> {
++        if told <= 0.0 {
++            return Vec::new();
++        }
++        self.told_sums()[4..MEXES].chunks_exact(2).filter(|x| x[0] > 0.0).map(|x| (x[0] as f32, (x[1] / x[0]) as f32 / told)).collect()
+     }
+ 
+     /// The chance that a building still stands after `secs`, where we win `fight` of a raid. While none of ours was lost
+     /// the game has not shown how often raids come, and the first one is taken as coming: a Bot Lab 1,150 from home fell to
+     /// two Incisors at 2:32, a minute after it was done (rs163)
+     pub fn stands(&self, frame: i32, fight: f32, secs: f32) -> f32 {
+-        let &[takes_up, from, past, lost] = self.side.as_slice() else { return fight };
++        let &[takes_up, from, past, lost, ..] = self.side.as_slice() else { return fight };
+         let open = past + (takes_up * frame as f64 - from) / crate::brain::FPS as f64;
+         if lost <= 0.0 || open <= 0.0 {
+             return fight;
+@@ -906,9 +995,73 @@ impl Raids {
+     }
+ }
+ 
++/// How many sizes of party are told apart (`Raids::party`): how fine the record is, not what is decided
++const SIZES: usize = 16;
++
++/// How many sums a team tells of the raids on it (`Raids::sums`)
++pub const SUMS: usize = MEXES + 4 * BANDS;
++
++/// Where in them the extractors begin, after the raids' own four and the parties
++const MEXES: usize = 4 + 2 * SIZES;
++
++/// Our share of the raids on a place where we have `ours` against a raid told `theirs` strong: each party that came this game
++/// (`Raids::parties`) is as likely to be the next as the raid told, which counts as one more. Against the raid told alone - all
++/// they could bring there by then - a Sentry read 230 against 1,846 to 9,312 at the sites weighed 2:00-10:00 (v1a240), nearly all
++/// of them below nothing, while a median of two units, 200 metal, took each of the 259 extractors that fell by 15:00 in six 4v4s
++/// (v1a234 to v1a241); of theirs 83-94% stood by a tower, of ours 13-64%
++pub fn met(ours: f32, theirs: f32, parties: &[(f32, f32)]) -> f32 {
++    let share = crate::brain::army::share;
++    let (n, won) = parties.iter().fold((1.0, share(ours, theirs)), |(n, won), &(k, r)| (n + k, won + k * share(ours, theirs * r)));
++    won / n
++}
++
+ #[cfg(test)]
+ mod raids_tests {
+-    use super::Raids;
++    use super::{Raids, met};
++
++    /// Ours at home stood an hour with none lost, those at the front fell after a minute: a new one there stands about as long as
++    /// those did, one at home longer than ours do in the mean. The opposites: while none has fallen every place reads the mean,
++    /// and danger never falls further out than where they fell
++    #[test]
++    fn an_extractor_at_the_front_lives_as_those_there_did() {
++        let at = 108_000;
++        let mut r = Raids::default();
++        assert_eq!(r.mex_life(0.5, at, 600.0), 600.0);
++        (0..5).for_each(|u| r.mex_up(u, 0.1, 0));
++        for u in 10..20 {
++            r.mex_up(u, 0.5, 0);
++            assert!(r.gone(u, 1_800, true));
++        }
++        r.side = r.sums().to_vec();
++        assert!(r.mex_life(0.5, at, 600.0) < 120.0, "{}", r.mex_life(0.5, at, 600.0));
++        assert!(r.mex_life(0.1, at, 600.0) > 3_600.0);
++        assert!(r.mex_life(0.9, at, 600.0) < 120.0, "{}", r.mex_life(0.9, at, 600.0));
++        // one we took down ourselves did not fall
++        r.gone(0, at, false);
++        r.side = r.sums().to_vec();
++        assert!(r.mex_life(0.1, at, 600.0) > 3_600.0);
++    }
++
++    /// v1a240 (6536,3672): a Sentry (230) against all they could bring (8,283), while pairs of Grunts come (120): it holds most of
++    /// them. The opposites: with none come yet, or with only great ones, it is as weak as it was, and nothing holds nothing
++    #[test]
++    fn a_tower_is_weighed_against_the_parties_that_come() {
++        let after = |strength: f32, n: usize| {
++            let mut r = Raids::default();
++            (0..n).for_each(|_| r.party(strength, 2.0));
++            r.side = r.sums().to_vec();
++            met(230.0, 8283.0, &r.parties(8283.0))
++        };
++        assert!(after(120.0, 16) > 0.6, "{}", after(120.0, 16));
++        assert!(after(120.0, 0) < 0.01);
++        assert!(after(8283.0, 16) < 0.01);
++        assert_eq!(met(0.0, 8283.0, &[(8.0, 0.01)]), 0.0);
++        // a party of six that all hit is one party
++        let mut r = Raids::default();
++        (0..6).for_each(|_| r.party(600.0, 6.0));
++        r.side = r.sums().to_vec();
++        assert!((r.parties(600.0)[0].0 - 1.0).abs() < 1e-3 && (r.parties(600.0)[0].1 - 1.0).abs() < 1e-3);
++    }
+ 
+     /// Ten buildings up at the start, each told that a raid there is lost, one of them shot after 600 s
+     fn one_of_ten() -> Raids {
+diff --git a/core-rs/src/brain/jobs/mex.rs b/core-rs/src/brain/jobs/mex.rs
+index 76a14d9..210238a 100644
+--- a/core-rs/src/brain/jobs/mex.rs
++++ b/core-rs/src/brain/jobs/mex.rs
+@@ -83,7 +83,7 @@ impl Brain {
+             let lists = self.own_lists();
+             // the open spots, which a constructor builds from the nearest (`other_builder_at`), and how long one of ours stands
+             let free: Vec<Vec3> = self.spots.iter().zip(&open).filter(|(_, o)| **o).map(|(s, _)| s.pos).collect();
+-            let stands_for = self.mex_life(g);
++            let mean_life = self.mex_life(g);
+             let guard_at = |p: Vec3| lists.fighters.iter().map(|f| f.0.d2(&p)).fold(f32::INFINITY, f32::min);
+             // the upgrades of our side's extractors met here: standing, no way there, weighed, worth taking (`[ANV-UPS]`)
+             let (mut ups, mut no_way, mut asked, mut pay) = (0, 0, 0, 0);
+@@ -171,6 +171,8 @@ impl Brain {
+                 // below. Keyed by it, every unit built or lost on either side worked every spot out again: 11,900 of
+                 // 12,100 misses were the share alone (v1a42 replayed to 21:00), `held.*` 7,328 calls a game minute
+                 let whole = held;
++                // how long one stands there where we don't hold it, by those our side had as far out
++                let stands_for = self.raids.mex_life(self.out_of(&s.pos), g.frame, mean_life);
+                 let f = {
+                     let key = (si, b.id, d.id, raider.to_bits(), ready.to_bits());
+                     match self.kept(&self.mex_facts, &key) {
+@@ -211,6 +213,9 @@ impl Brain {
+                 // or with a tower of ours beside it (the pair: see `mex_facts_at`)
+                 let mut pair: Option<(f32, f32, f32, f32, &Def, f32)> = None;
+                 let kept_at = |first: f32, held_t: f32| {
++                    // (never past an ally's claim to the spot, which no tower lifts: v1a240 T2, replayed, went for its ally's
++                    // (7664,2464) first, `ally=0`)
++                    let spot_kept = guarded_cap(f.life, (held, held_t), (tb, left), super::super::econ::ally_leaves(takes, tt + tb, h));
+                     (safe + first * held + (left - safe - first).max(0.0) * held_t + (1.0 - held_t) * unheld)
+                         .min(spot_kept)
+                 };
+@@ -232,7 +237,7 @@ impl Brain {
+                         let t = self.def(tid)?;
+                         let tb_t = self.build_secs(eco, b.build_speed, t);
+                         let first = (tb_t - safe).clamp(0.0, (left - safe).max(0.0));
+-                        let (k0, k1) = (kept_at(first, 0.0), kept_at(first, 1.0));
++                        let (k0, k1) = (kept_at(first, held), kept_at(first, 1.0));
+                         let most = if gain >= 0.0 { k0.max(k1) } else { k0.min(k1) };
+                         let v_t = t.value(ev);
+                         Some((gain * (most - kept) - v_t.min(2.0 * v_t) * eco.p_m, i, t, tb_t, first))
+@@ -244,7 +249,9 @@ impl Brain {
+                     if most <= pair.as_ref().map_or(0.0, |p| p.0) {
+                         break;
+                     }
+-                    let held_t = self.spot_held_memo(s.pos, d, &f.raid, f.raid_hp, held, Some(t));
++                    // (what holds it without the tower holds it with one too: `held` counts the fighters our labs will have
++                    // made, which this doesn't, and read .65 against .16 with a tower at the median of 2,307 prices, v1a240)
++                    let held_t = self.spot_held_memo(s.pos, d, &f.raid, f.raid_hp, held, Some(t)).max(held);
+                     let kept_t = kept_at(first, held_t);
+                     let cost = t.value(ev) * (1.0 + (1.0 - held_t));
+                     let extra = gain * (kept_t - kept) - cost * eco.p_m;
+@@ -421,6 +428,41 @@ impl Brain {
+     }
+ }
+ 
++/// The life a spot has shown (`Brain::spot_life`) with a tower beside it: those that fell there fell to the raids we don't win,
++/// `held` without the tower and `held_t` with it, so they fall as much more seldom as fewer raids are lost. Left as it was, the
++/// spot's own losses were a ceiling no tower could lift: 72% of 2,307 prices stood at it (v1a240 replayed to 10:00), and a tower
++/// was worth nothing just where extractors kept falling
++fn guarded_life(life: Option<f32>, held: f32, held_t: f32) -> Option<f32> {
++    life.map(|l| l * ((1.0 - held) / (1.0 - held_t).max(f32::EPSILON)).max(1.0))
++}
++
++/// The most seconds of `left` an extractor built in `tb` s is kept with that tower: what the spot has shown (`guarded_life`),
++/// and never more than an ally leaves it to us (`ally`), whatever guards it
++fn guarded_cap(life: Option<f32>, (held, held_t): (f32, f32), (tb, left): (f32, f32), ally: f32) -> f32 {
++    crate::brain::Brain::spot_odds(guarded_life(life, held, held_t), tb, left).0.min(ally)
++}
++
++#[cfg(test)]
++mod guarded_life_tests {
++    use super::{guarded_cap, guarded_life};
++
++    /// A spot our ally takes is worth nothing to us with a tower either (v1a240 T2 at 0:00); one no ally takes is worth all it stands
++    #[test]
++    fn a_tower_does_not_take_a_spot_from_an_ally() {
++        assert_eq!(guarded_cap(None, (0.0, 0.9), (6.0, 1500.0), 0.0), 0.0);
++        assert_eq!(guarded_cap(None, (0.0, 0.9), (6.0, 1500.0), f32::INFINITY), 1500.0);
++    }
++
++    /// Extractors fell there every 100 s with a tenth of the raids won: a tower that wins 7 of 10 makes it 300. The opposites: one
++    /// that wins no more lifts nothing, and a spot where none fell has no ceiling to lift
++    #[test]
++    fn a_tower_lifts_what_a_spot_has_shown() {
++        assert!((guarded_life(Some(100.0), 0.1, 0.7).unwrap() - 300.0).abs() < 1.0);
++        assert_eq!(guarded_life(Some(100.0), 0.5, 0.5), Some(100.0));
++        assert_eq!(guarded_life(None, 0.1, 0.7), None);
++    }
++}
++
+ /// A spot worth taking, as the spots further out are held against it (`in_line`)
+ struct Ahead {
+     /// where it lies
+diff --git a/core-rs/src/brain/jobs/tower.rs b/core-rs/src/brain/jobs/tower.rs
+index 143fd68..fe99d01 100644
+--- a/core-rs/src/brain/jobs/tower.rs
++++ b/core-rs/src/brain/jobs/tower.rs
+@@ -785,13 +785,12 @@ impl Brain {
+                 } else {
+                     self.force_of(&raid, &vs).strength()
+                 };
+-                // our fighters, the commander and the lab's next units are there as often as they have been: of their
+-                // raiders that hit ours on our side, the share we killed (`hit_book`), this forecast counted as one more
+-                // that is answered (with none yet, the forecast as it is). The rest of the time the site has its towers
+-                // alone: an expectation over the two cases. v1a32: 5 raiders had hit ours by 8:00, none killed, and
+-                // every site read our 239 of army as `have=3076-11765`
+-                let q = (self.hit_book.1 + 1.0) / (self.hit_book.0 + 1.0);
+-                let share = crate::brain::army::share;
++                // our fighters, the commander and the lab's next units are there as often as they have been
++                // (`fighters_come`). The rest of the time the site has its towers alone: an expectation over the two cases
++                let q = self.fighters_come();
++                // against the parties that come, not all they could bring at once; a stretch of the front meets their army
++                let parties = if site.line > 0.0 { Vec::new() } else { self.raids.parties(self.raid_strength(raid)) };
++                let share = |ours: f32, theirs: f32| crate::brain::est::hold::met(ours, theirs, &parties);
+                 let en_fixed = if stands.is_empty() { en } else { self.force_of(&raid, stands).strength() };
+                 let held_fixed = share(fixed.strength(), en_fixed);
+                 let held = q * share(have.strength(), en_bare) + (1.0 - q) * held_fixed;
+diff --git a/core-rs/src/brain/mod.rs b/core-rs/src/brain/mod.rs
+index 3d001af..772abf4 100644
+--- a/core-rs/src/brain/mod.rs
++++ b/core-rs/src/brain/mod.rs
+@@ -38,6 +38,11 @@ pub struct HeldParts {
+     pub them: std::rc::Rc<[(i32, f32)]>,
+     /// a frame's own race: the raid's damage to it a second, and the raid's health; None for a standing building
+     pub race: Option<(FrameMeet, f32, f32)>,
++    /// the parties that came this game, against this raid (`est::hold::Raids::parties`)
++    pub parties: Vec<(f32, f32)>,
++    /// what is there whether or not our fighters come, and how often they do (`Brain::fighters_come`)
++    pub fixed: army::Force,
++    pub comes: f32,
+ }
+ /// the fight at a spot against a raid, whatever stands or goes up there (`Brain::spot_fight`)
+ pub struct SpotFight {
+@@ -117,6 +122,15 @@ impl FrameMeet {
+     }
+ }
+ 
++impl Brain {
++    /// How often our fighters are where a raid comes, by this game: of their raiders that hit ours on our side the share we killed
++    /// (`hit_book`), the forecast counted as one more that is answered. With none yet they come, as the forecast has it. v1a32:
++    /// 5 raiders had hit ours by 8:00, none killed, and every site read our 239 of army as `have=3076-11765`
++    pub(crate) fn fighters_come(&self) -> f32 {
++        (self.hit_book.1 + 1.0) / (self.hit_book.0 + 1.0)
++    }
++}
++
+ impl HeldParts {
+     /// the share held, with tower `guard` of ours beside the spot: it stands there, so whatever reaches the spot is in its
+     /// reach. The spot is kept at our share of the fight over it: what of ours gets there before the raid has killed it
+@@ -125,15 +139,53 @@ impl HeldParts {
+     /// solar while our army was behind (rs069: extractors stuck at 6 from 7:00, near spots at v=-290, builders on solars
+     /// and Dragon's Claws, metal stalled 3:00-12:00)
+     pub fn with(&self, b: &Brain, guard: Option<&crate::defs::Def>) -> f32 {
+-        let mut have = self.have;
+-        if let Some(t) = guard {
+-            have = army::Force { dps: have.dps + b.dps_vs(t, &self.them), hp: have.hp + t.health };
+-        }
+-        let won = army::share(have.strength(), self.en);
++        let tower = guard.map_or(army::Force::default(), |t| army::Force { dps: b.dps_vs(t, &self.them), hp: t.health });
++        let won = self.won(tower);
+         // a frame has its own race with the raid (`FrameMeet::kept`)
+-        self.race.map_or(won, |(f, dps, hp)| f.kept(dps, if have.dps > 0.0 { hp / have.dps } else { f32::INFINITY }, won))
++        let dps_ours = self.have.dps + tower.dps;
++        self.race.map_or(won, |(f, dps, hp)| f.kept(dps, if dps_ours > 0.0 { hp / dps_ours } else { f32::INFINITY }, won))
++    }
++
++    /// The share of the raids there we win, with `tower` standing by it: with our fighters as often as they come, else with what
++    /// stands there alone
++    fn won(&self, tower: army::Force) -> f32 {
++        // our fighters are there as often as they have been, as the tower's own price has it: read as always there, 48 extractors
++        // told 0.95-1.00 held fell as soon as the rest, 35% of them within 3 minutes (six 4v4s, `tools/mex_held.py`)
++        let met = |f: &army::Force| {
++            let f = army::Force { dps: f.dps + tower.dps, hp: f.hp + tower.hp };
++            est::hold::met(f.strength(), self.en, &self.parties)
++        };
++        self.comes * met(&self.have) + (1.0 - self.comes) * met(&self.fixed)
+     }
+ }
++#[cfg(test)]
++mod held_parts_tests {
++    use super::{HeldParts, army::Force};
++
++    /// An army that could be there (1,000) and came to 1 raid of 10: the extractor is held about as often as it came, and a
++    /// tower (230) by it holds most of the rest against the parties that come (0.03 of the raid told). The opposites: an army that
++    /// always comes holds it, with little left for a tower to add, and a tower alone is no match for the whole raid told
++    #[test]
++    fn an_army_that_seldom_comes_holds_little() {
++        let f = |s: f32| Force { dps: s, hp: s };
++        let spot = |comes: f32, parties: &[(f32, f32)]| HeldParts {
++            have: f(1000.0),
++            en: f(500.0).strength(),
++            them: std::rc::Rc::from([(1, 1.0f32)].as_slice()),
++            race: None,
++            parties: parties.to_vec(),
++            fixed: Force::default(),
++            comes,
++        };
++        let few = [(20.0, 0.1)];
++        let none = Force::default();
++        assert!(spot(0.1, &few).won(none) < 0.2);
++        assert!(spot(0.1, &few).won(f(230.0)) > 0.8);
++        assert!(spot(1.0, &few).won(none) > 0.9);
++        assert!(spot(0.0, &[]).won(f(100.0)) < 0.1);
++    }
++}
++
+ #[cfg(test)]
+ mod frame_meet_tests {
+     use super::FrameMeet;
+@@ -5313,6 +5365,9 @@ impl Brain {
+         if !d.mobile {
+             if let Some(by) = self.world.own.get(&u).map(|o| o.begun_by) {
+                 self.raids.stood_up(u, by, def, g.frame);
++                if let Some(at) = self.world.own.get(&u).map(|o| o.pos).filter(|_| d.is_mex()) {
++                    self.raids.mex_up(u, self.out_of(&at), g.frame);
++                }
+                 team::raids_are(g.ally, g.team, self.raids.sums());
+             }
+         }
+@@ -7064,6 +7119,14 @@ impl Brain {
+                 self.raiders_hit.insert(attacker, rd);
+                 self.raid_last = Some(rd);
+                 self.hit_book.0 += 1.0;
++                // and the party it came in: those of theirs on the ground that can fire there now. One that comes later books the
++                // party as it is then
++                if self.def(rd).is_some_and(|d| !d.flies) {
++                    let mut party = self.raiders_by(at, 0.0);
++                    party.retain(|x| self.def(x.0).is_some_and(|d| !d.flies));
++                    self.raids.party(self.raid_strength(&party), party.iter().map(|x| x.1).sum());
++                    team::raids_are(g.ally, g.team, self.raids.sums());
++                }
+                 self.tower_gen += 1;
+                 self.raid_gen += 1;
+                 g.log(&format!(
+diff --git a/core-rs/src/brain/team.rs b/core-rs/src/brain/team.rs
+index 476af91..088947c 100644
+--- a/core-rs/src/brain/team.rs
++++ b/core-rs/src/brain/team.rs
+@@ -45,7 +45,7 @@ crate::books! {
+     /// and its scouts' looks the same way (`scout_ended`)
+     static SENT_SCOUTS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// what raids took of each team's buildings (`est::hold::Raids::sums`): ally, team, the sums
+-    static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
++    static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; crate::brain::est::hold::SUMS])>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// where each team's fighters stand, as last told: (ally, team, frame, kind/x/z/count of each clump in a row)
+     static FIGHTERS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// each team's front and who holds it, as last told: (ally, team, frame, `front_row`)
+@@ -560,7 +560,7 @@ pub fn lives_told(ally: i32) -> Vec<f64> {
+ }
+ 
+ /// Team `team`'s sums of what raids took of its buildings, in the place of the last ones it told
+-pub fn raids_are(ally: i32, team: i32, sums: [f64; 4]) {
++pub fn raids_are(ally: i32, team: i32, sums: [f64; crate::brain::est::hold::SUMS]) {
+     RAIDS.with(|r| {
+         let mut r = r.borrow_mut();
+         r.retain(|x| (x.0, x.1) != (ally, team));
+@@ -848,7 +848,7 @@ pub fn fighters(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+ pub fn raids(ally: i32) -> Vec<f64> {
+     RAIDS.with(|r| {
+         let r = r.borrow();
+-        (0..4).map(|i| r.iter().filter(|x| x.0 == ally).map(|x| x.2[i]).sum()).collect()
++        (0..crate::brain::est::hold::SUMS).map(|i| r.iter().filter(|x| x.0 == ally).map(|x| x.2[i]).sum()).collect()
+     })
+ }
+ 
+@@ -912,7 +912,7 @@ fn near(of: &[f64], i: usize) -> f32 {
+ }
+ 
+ /// The band of a place `out` of the way from our start (0) to theirs (1)
+-fn band(out: f32) -> usize {
++pub(crate) fn band(out: f32) -> usize {
+     ((out.clamp(0.0, 1.0) * BANDS as f32) as usize).min(BANDS - 1)
+ }
+ 
+@@ -922,7 +922,7 @@ fn along(from: f32, to: f32) -> impl Iterator<Item = f32> {
+ }
+ 
+ /// How many bands the way from our start to theirs is counted in (`Fates`, `WayDeaths`): how fine the record is, not what is decided
+-const BANDS: usize = 20;
++pub(crate) const BANDS: usize = 20;
+ 
+ /// What became of our side's builders by how far out they worked: the seconds they spent on jobs in each band of the way from our
+ /// start to theirs, and the deaths in it, on the ground ([0]) and in the air ([1]). One life for the whole map priced an
+@@ -975,7 +975,7 @@ impl Fates {
+ 
+ /// The life in band `at`, seconds over deaths, of the bands' rising danger: a band where fewer died a second than nearer
+ /// home, or where nobody has been, is one with the bands before it (pooled neighbours, the likeliest rates that never fall)
+-fn rising(secs: &[f32; BANDS], died: &[f32; BANDS], at: usize) -> f32 {
++pub(crate) fn rising(secs: &[f32; BANDS], died: &[f32; BANDS], at: usize) -> f32 {
+     // (seconds, deaths, the last band of the group)
+     let mut groups: Vec<(f32, f32, usize)> = Vec::with_capacity(BANDS);
+     for (i, (&s, &d)) in secs.iter().zip(died).enumerate() {
