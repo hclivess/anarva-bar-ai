@@ -116,6 +116,14 @@ pub fn wished(wish: &[(f32, f32)], room: f32, ours: (f32, f32)) -> f32 {
     sum
 }
 
+/// A wish (worth over its cost, metal) once only `share` of the time it was told for is left: what its constructors bring in
+/// shrinks with the time, what they cost doesn't. Discounted whole by the delay, a wish stayed worth something however late the
+/// lab: v1a217's T3, on 5 metal a second, read `asked=7162` for an Advanced Aircraft Plant told to stand in 775 s of the
+/// 1,065 s ahead, put 2,900 metal into it from 4:55 to 13:45, and no extractor was ever upgraded by it (lost at 22:07)
+pub fn wish_later((worth, metal): (f32, f32), share: f32) -> (f32, f32) {
+    ((worth + metal) * share.clamp(0.0, 1.0) - metal, metal)
+}
+
 /// An order's debt as a job: its key as `priorities` ranks one (worth per metal, its cost counted, over the share still to
 /// pay), and the metal and energy it draws a second to be paid when the lab's told wait is over, one decision round at least
 pub fn debt(o: &Order, left: [f32; 2], price: [f32; 2], frame: i32) -> (f32, [f32; 2]) {
@@ -1202,11 +1210,13 @@ impl Brain {
     /// below nothing from 1:43 to 11:42 in v1a109 (4v4, Angel Crossing), each of the four teams finding the same, and the
     /// side's extractors went 26 against 34 at 10:00 to 20 against 55 with one upgraded all game. With one there or
     /// coming, an ally orders there and a second is worth nothing to them
-    pub fn asked_of(&self, d: &Def, room: f32, ours: (f32, f32)) -> f32 {
+    /// Their wishes are told as of now; of a lab that stands later each has `share` of the horizon left (`wish_later`)
+    pub fn asked_of(&self, d: &Def, room: f32, ours: (f32, f32), share: f32) -> f32 {
         if !self.tier_above(d) || self.ally_above() {
             return 0.0;
         }
-        wished(&self.ally_wishes, room, ours)
+        let later: Vec<(f32, f32)> = self.ally_wishes.iter().map(|&w| wish_later(w, share)).collect();
+        wished(&later, room, ours)
     }
 
     /// Asks an ally's lab of a tier above ours for the constructor that gains us the most over its cost. In v1a96 (4v4,
@@ -1970,6 +1980,17 @@ mod team_tests {
         assert_eq!(paid_sooner(draw, left, [12.0, 250.0], [9.0, 200.0]), draw);
         // nearly paid off: what is left, within the round
         assert_eq!(paid_sooner([0.1, 1.0], [20.0, 300.0], [0.0, 0.0], [9.0, 200.0]), [2.0, 30.0]);
+    }
+
+    /// A lab that stands late is worth less to our allies, and one that stands at the very end only its constructors' cost.
+    /// The opposite: one that stands at once is worth the whole wish, and one soon most of it
+    #[test]
+    fn a_wish_shrinks_with_the_time_left_and_its_cost_does_not() {
+        let w = (2472.0, 1740.0);
+        assert!(wish_later(w, 0.27).0 < 0.0);
+        assert_eq!(wish_later(w, 0.0).0, -1740.0);
+        assert_eq!(wish_later(w, 1.0), w);
+        assert!(wish_later((9200.0, 1740.0), 0.85).0 > 7000.0);
     }
 
     /// The opposite: a lab our own metal keeps busy has no time for them, and one with time for one takes the best

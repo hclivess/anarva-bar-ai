@@ -402,14 +402,14 @@ impl Brain {
                 // minutes of `bases=0/1`)
                 let (eyes_v, eyes_note) = self.eye_info(d, left, h, eco.p_m);
                 // - and what our allies would order of it, in the lab time our own metal leaves (`asked_of`): at the price
-                // our own output is at, and later by the time to its first unit
+                // our own output is at, each with the time left once this lab stands (`wish_later`)
                 // (what our own output there gains over our other labs is what an ally's constructor takes the place of)
                 let ours = ((made - kept) / eco.p_m.max(1.0), flow * left);
                 // - none of it where another kind of that tier we are building is done first (`serves`; this kind's own frame
                 // is this very job, as in `labs_sharing`)
                 let others = coming.iter().filter(|c| c.0 != opt && self.def(c.0).is_some_and(|q| self.tier_above(q)));
                 let asked = if serves(others.map(|c| c.2), from) {
-                    self.asked_of(d, (dm - flow).max(0.0) * left, ours) * (-(tt + tb) / h.max(f32::EPSILON)).exp()
+                    self.asked_of(d, (dm - flow).max(0.0) * left, ours, left / h.max(f32::EPSILON))
                 } else {
                     0.0
                 };

@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a218 lost at 35:30 with the better income; an ally's wish has the time left once the lab stands (not played yet)
+
+- **v1a218** (Legion x4 v Cortex x4, Comet Catcher Remake, e9fdb79): lost at 35:30 (0 won, 7 lost). All four opened with a ground lab. Metal income 145 against 112
+  at 15:00 and 193 against 169 at 20:00; army 9,990 against 15,791 and 11,478 against 26,162; to 20:00 killed 13,507 for 36,863 lost. The trade lost it, not the economy.
+- **An early advanced lab that paid:** player 2's Advanced Bot Lab, ordered at 1:37 (told 1,014 s, stood after 358 s), brought the first advanced extractor at
+  10:25; theirs came at 15:30.
+- **One that didn't:** v1a217's Advanced Aircraft Plant (above). Its `asked=7162` was what our allies wished for as of that moment, times `exp(-wait/horizon)`.
+- **Fix** (`wish_later`): what a wish brings in shrinks with the time left once the lab stands, its cost doesn't; the discount is gone. Test
+  `a_wish_shrinks_with_the_time_left_and_its_cost_does_not`, both ways.
+- **Replayed to 13:00** (v1a211, 213 to 217): a small change. v1a217's plant is put off from 4:08 to 6:57 and no further; v1a214's player 3 from 5:44 to 9:52;
+  v1a218's good lab still goes up at 1:37 (v=17,553 for 30,470).
+- **Told against real build time**, 20 advanced labs begun before 15:00 that were finished: told 150-300 s, real 1.14 of it (11); told under 150 s, 2.59 (5); over 300 s, 0.66 (4).
+- **Not modelled:** the energy in a constructor's price (`Wish.metal` is its metal alone). Not run: memory games, `gate.py`, `perf_check`.
+
 ## 2026-12-29: a stay stops the walk (for v1a218)
 
 - **v1a217's Commander #4434** (player 2) was sent to cover at 16:52, read `stay` on each look from f=30570 and still walked 800 on, into 28 of theirs, dead at
