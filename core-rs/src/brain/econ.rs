@@ -1231,6 +1231,112 @@ fn ally_frame_at(w: &crate::world::World, pos: Vec3) -> bool {
     w.ally_frames.keys().filter_map(|id| w.ally_bld.get(id)).any(|b| b.1.d2(&pos) <= 64.0)
 }
 
+/// Whether a wreck is raised, `raise` (worth, seconds with the walk), over being reclaimed, `reclaim`: what the raise gives more
+/// is set against what its extra seconds would earn. With time left after it for every other wreck that pays more a second
+/// (`others`: the worth of all of them, the seconds they take) before their resurrectors are here or the horizon ends (`avail`),
+/// those seconds are worth the builder's other work (`floor`); else what those wrecks give on average, and never more than this
+/// trip gives a second, walk and all, for the next is walked to too. Without that last bound a worker on a full field raised 10
+/// and 12 in a memory 4v4 where it had raised 43 (stay_1, rez_1, rez_2)
+fn raise_pays(reclaim: (f32, f32), raise: (f32, f32), others: (f32, f32), avail: f32, floor: f32) -> bool {
+    let trip = reclaim.0 / reclaim.1.max(f32::EPSILON);
+    let rest = others.0 / others.1.max(f32::EPSILON);
+    let a_second = if raise.1 + others.1 <= avail { floor } else { floor.max(rest).min(trip) };
+    raise.0 - reclaim.0 > a_second * (raise.1 - reclaim.1)
+}
+
+#[cfg(test)]
+mod raise_tests {
+    use super::raise_pays;
+
+    /// A dead Thug (84 metal in 2 s, or a unit worth 160 in 10.5) is raised by a rez bot with time, and scrapped where ten more
+    /// such wrecks lie about and their resurrectors are 40 s off, or where a job worth 20 a second waits
+    #[test]
+    fn a_wreck_is_raised_where_there_is_time() {
+        let (scrap, unit) = ((84.0, 2.0), (160.0, 10.5));
+        assert!(raise_pays(scrap, unit, (0.0, 0.0), 750.0, 0.0));
+        assert!(raise_pays(scrap, unit, (840.0, 35.0), 120.0, 0.6));
+        assert!(!raise_pays(scrap, unit, (840.0, 35.0), 40.0, 0.6));
+        assert!(!raise_pays(scrap, unit, (0.0, 0.0), 750.0, 20.0));
+        // 30 s from the worker the walk is most of either, and the unit pays more a second for the trip
+        assert!(raise_pays((84.0, 32.0), (160.0, 40.5), (840.0, 35.0), 40.0, 0.6));
+    }
+}
+
+/// The trees, rocks and wrecks in reach of one stand: what they are worth, the seconds of work, the walk to there from the lab,
+/// the stand, and how many of them are raised
+struct Fell {
+    worth: f32,
+    work: f32,
+    len: f32,
+    at: Vec3,
+    raised: usize,
+}
+
+/// What each worker after another out of one lab brings in within `h` seconds, and in how many (`reclaim_fills`), and the wrecks
+/// raised: from where it stands it goes on to the stand that pays most a second, walk and work, until none fits any more.
+/// Each stand was charged the walk from the lab, as if the worker went home after every group of trees: with 1,227 trees and
+/// 304,750 energy on Angel Crossing a rez bot, 33 energy a second at the trees for 130 metal where a Solar makes 20 for 155,
+/// came at 14:48 (v1a237); of the 80 4v4 winners recorded 46 made one, half of them by 2:36 (owner, 2026-12-29: "literally free
+/// energy and free metal you can obtain early on", "usually one of the first units to build if not the first")
+fn rounds(mut left: Vec<Fell>, speed: f32, reach: f32, h: f32) -> (Vec<(f32, f32)>, usize) {
+    let (mut out, mut raised) = (Vec::new(), 0);
+    loop {
+        let (mut sum, mut used) = (0.0f32, 0.0f32);
+        let mut from: Option<(Vec3, f32)> = None;
+        loop {
+            // along: from the lab the ground's own walk; between two stands the most of the line and of how much further from
+            // the lab one is than the other, which no way between them is shorter than
+            let secs = |f: &Fell| from.map_or(f.len, |(p, len)| (p.d2(&f.at) - reach).max((f.len - len).abs()).max(0.0)) / speed + f.work;
+            let next = left
+                .iter()
+                .enumerate()
+                .map(|(i, f)| (i, secs(f), f.worth))
+                .filter(|x| used + x.1 <= h)
+                .max_by(|a, b| (a.2 / a.1.max(f32::EPSILON)).total_cmp(&(b.2 / b.1.max(f32::EPSILON))).then(b.0.cmp(&a.0)));
+            let Some((i, t, worth)) = next else { break };
+            let f = left.swap_remove(i);
+            (sum, used, from) = (sum + worth, used + t, Some((f.at, f.len)));
+            raised += f.raised;
+        }
+        if sum <= 0.0 {
+            return (out, raised);
+        }
+        out.push((sum, used));
+    }
+}
+
+#[cfg(test)]
+mod rounds_tests {
+    use super::{rounds, Fell, Vec3};
+
+    /// `n` stands of trees `gap` apart in a row, the first 1,000 from the lab: 12 trees of 250 energy each, as on Angel Crossing
+    fn row(n: usize, gap: f32) -> Vec<Fell> {
+        (0..n).map(|i| {
+            let len = 1000.0 + gap * i as f32;
+            Fell { worth: 12.0 * 250.0 * 0.0172, work: 12.0 * 7.5, len, at: Vec3::new(len, 0.0, 0.0), raised: 0 }
+        }).collect()
+    }
+
+    /// In a wood a worker walks to the trees once and goes on from stand to stand: over 300 s it fells three stands, and what
+    /// it leaves is the next worker's
+    #[test]
+    fn a_worker_goes_on_from_one_stand_to_the_next() {
+        let (fills, _) = rounds(row(4, 180.0), 78.0, 128.0, 300.0);
+        assert_eq!(fills.len(), 2);
+        assert!((fills[0].0 / 51.6 - 3.0).abs() < 0.01, "{fills:?}");
+        // 12.8 s from the lab, 90 at each stand, 2.3 from one to the next
+        assert!((fills[0].1 - 287.4).abs() < 0.1, "{fills:?}");
+    }
+
+    /// Stands far from one another are walked to each time, and those out of the time (308 s and more) are nobody's
+    #[test]
+    fn stands_far_apart_are_no_wood() {
+        let (fills, _) = rounds(row(4, 9000.0), 78.0, 128.0, 300.0);
+        assert_eq!(fills.len(), 2);
+        assert!(fills.iter().all(|f| (f.0 / 51.6 - 1.0).abs() < 0.01), "{fills:?}");
+    }
+}
+
 /// The points a caught builder is sent to one by one: `way` up to the first from which the site is in `reach`
 fn led_by(way: &[Vec3], site: Vec3, reach: f32) -> &[Vec3] {
     let n = way.iter().position(|p| p.d2(&site) <= reach).map_or(way.len(), |i| i + 1);
@@ -11887,6 +11993,15 @@ impl Brain {
         g.fresh_pick();
         g.read_wrecks(o.pos, r, whole);
         self.wrecks_for.set(Some((bid, queued)));
+        // the first that covers the whole map is the map's own rocks and trees, kept for the game (`map_feats`) before anything
+        // is weighed. Kept at the pick's wreck search, after its labs were weighed, every first lab was chosen as if no tree
+        // stood: v1a237's four on Angel Crossing took Vehicle Plants, which make no rez bot, beside 304,750 energy in trees
+        if whole && !self.map_feats_read.replace(true) {
+            let feats = g.features_in(o.pos, r, |_| true);
+            let (m, e) = feats.iter().filter_map(|&f| g.feature_kept(f)).fold((0.0f32, 0.0f32), |a, k| (a.0 + k.0 * k.3, a.1 + k.1 * k.3));
+            g.log(&format!("[ANV-MAPFEATS] f={} features={} metal={m:.0} energy={e:.0} map={w:.0}x{h:.0}", g.frame, feats.len()));
+            *self.map_feats.borrow_mut() = feats;
+        }
     }
 
     /// The next queued idle builder weighs its jobs and takes the best (`builders` queues them at the slow update). One
@@ -15423,30 +15538,6 @@ impl Brain {
         if self.budget.cut() {
             return None;
         }
-        // the first look that covers the whole map is the map's rocks and trees (`map_feats`), kept for the game
-        if !self.map_feats_read.get() {
-            let (w, hm) = g.map_size();
-            let far = [(0.0, 0.0), (w, 0.0), (0.0, hm), (w, hm)]
-                .iter()
-                .map(|&(x, z)| at.d2(&Vec3::new(x, 0.0, z)))
-                .fold(0.0, f32::max);
-            if b.speed * h >= far {
-                self.map_feats_read.set(true);
-                let (mut m, mut e) = (0.0f32, 0.0f32);
-                for &x in &feats {
-                    if let Some((m1, e1, _, lk)) = g.feature_kept(x) {
-                        m += m1 * lk;
-                        e += e1 * lk;
-                    }
-                }
-                g.log(&format!(
-                    "[ANV-MAPFEATS] f={} features={} metal={m:.0} energy={e:.0} map={w:.0}x{hm:.0}",
-                    g.frame,
-                    feats.len()
-                ));
-                *self.map_feats.borrow_mut() = feats.clone();
-            }
-        }
         // kept for the lab's wreck workers: the widest look this update stands (a wider one round another builder replaces it)
         {
             let mut k = self.feats_known.borrow_mut();
@@ -15602,6 +15693,8 @@ impl Brain {
         // theirs in sight and ours that fight, read once for this pick's stands, not again for each (sim xd5, 28:00:
         // `reclaim.foe` 15,461 a game minute, each going through every unit known)
         let foes = self.foes_reaching(g);
+        // (wreck, what it pays a second at most, the straight walk, its work), for a raise weighed against them
+        let others: Vec<(i32, f32, f32, f32)> = if b.can_resurrect { cand.iter().map(|c| (c.1, c.0, c.3, c.4)).collect() } else { Vec::new() };
         for (bound, f, p0, line, trk) in cand {
             if bound <= best_rate {
                 break;
@@ -15693,13 +15786,20 @@ impl Brain {
             drop(_tt);
             let v0 = (keep_m + deny_m) * eco.p_m + keep_e * eco.e_worth();
             let own = keep_m * eco.p_m + keep_e * eco.e_worth();
-            // raised, the wreck is the unit (less the raise's energy) and denied to them all the same; taken where it pays
-            // more a second than its reclaim, and only where no foe reaches it before the raise ends
+            // raised, the wreck is the unit (less the raise's energy) and denied to them all the same: taken where what it gives
+            // over the reclaim is more than its longer work costs (`raise_pays`), and only where no foe reaches it before the
+            // raise ends
             let rez = g
                 .feature_kept(f)
                 .and_then(|(_, _, _, lk)| self.rez_of(g, eco, b, f, lk))
                 .map(|(rv, rt)| (rv + deny_m * eco.p_m, tt + rt))
-                .filter(|&(rv, rb)| rb <= h && reach > rb && rv / rb.max(f32::EPSILON) > v0 / busy.max(f32::EPSILON));
+                .filter(|&(rv, rb)| rb <= h && reach > rb && {
+                    let more = (rv - v0) / (rb - busy).max(f32::EPSILON);
+                    // the other wrecks that pay more a second than this one's raise gives over its reclaim, done after it
+                    let rest = others.iter().filter(|x| x.0 != f && x.1 > more);
+                    let (worth, work, far) = rest.fold((0.0f32, 0.0f32, 0.0f32), |a, x| (a.0 + x.1 * (x.2 + x.3), a.1 + x.3, a.2.max(x.2)));
+                    raise_pays((v0, busy), (rv, rb), (worth, work + far), h.min(t_rez), floor)
+                });
             let (v0, busy) = rez.unwrap_or((v0, busy));
             if v0 / busy.max(f32::EPSILON) <= best_rate {
                 continue;
@@ -16028,6 +16128,14 @@ impl Brain {
         // each cell: (value, work seconds, raised count, sum of places, count)
         let mut cells: BTreeMap<(i32, i32), (f32, f32, usize, Vec3, f32)> = BTreeMap::new();
         let t_feats = TimeOnDrop::new(self, "cv.feats");
+        // what a second at the map's own rocks and trees pays: what a worker with no wreck left does
+        let idle_rate = if cv.can_resurrect && cv.reclaim_speed > 0.0 {
+            let map = self.map_feats.borrow();
+            let paid = |f: &i32| g.feature_held(*f).map(|((m1, e1, t1, _), _)| (m1 * eco.p_m + e1 * eco.e_worth()) * cv.reclaim_speed / t1.max(f32::EPSILON));
+            map.iter().filter_map(paid).fold(0.0f32, f32::max)
+        } else {
+            0.0
+        };
         for f in feats {
             // a rock the world read found gone holds nothing (its id stays in the map's list)
             let Some(((m1, e1, t1, lk), p)) = g.feature_held(f) else { continue };
@@ -16042,16 +16150,21 @@ impl Brain {
             let reclaim = (cv.can_reclaim && cv.reclaim_speed > 0.0)
                 .then(|| ((m1 * eco.p_m + e1 * eco.e_worth()) * lk, t1 * lk / cv.reclaim_speed));
             let raise = self.rez_of(g, eco, cv, f, lk);
-            // raised or reclaimed, whichever pays more a second of the work (the walk is the cell's, shared)
-            let Some((v, t, r)) = [reclaim.map(|(v, t)| (v, t, false)), raise.map(|(v, t)| (v, t, true))]
-                .into_iter()
-                .flatten()
-                .filter(|&(v, _, _)| v > 0.0)
-                .max_by(|a, b| (a.0 / a.1.max(f32::EPSILON)).total_cmp(&(b.0 / b.1.max(f32::EPSILON))))
-            else {
+            // raised, where that gives more than its reclaim over the whole horizon at what the map's own rocks and trees pay a
+            // second: a worker has more seconds than wrecks. Whichever paid more a second, not one of the 664 lines read of
+            // v1a237-239 raised any
+            // - and either way it is no unit of theirs, as the builder's own pick counts it (`reclaim_best`, `deny`): twice a wreck's
+            //   scrap, and left out here, so few rez bots were made while theirs raised 102 of our dead (v1a238)
+            let denied = if self.their_rez_line(p) <= h { self.def(g.feature_rez_def(f)).map_or(0.0, |d| d.value(self.defs.e_per_m)) * eco.p_m * lk } else { 0.0 };
+            let Some((v, t, r)) = (match (reclaim.filter(|x| x.0 > 0.0), raise) {
+                (Some(c), Some(u)) if u.0 - c.0 > idle_rate * (u.1 - c.1) => Some((u.0, u.1, true)),
+                (Some(c), _) => Some((c.0, c.1, false)),
+                (None, u) => u.map(|u| (u.0, u.1, true)),
+            }) else {
                 out(2);
                 continue;
             };
+            let v = v + denied;
             let c = cells.entry(((p.x / side).floor() as i32, (p.z / side).floor() as i32)).or_insert((0.0, 0.0, 0, Vec3::new(0.0, 0.0, 0.0), 0.0));
             c.0 += v;
             c.1 += t;
@@ -16062,7 +16175,7 @@ impl Brain {
         std::mem::drop(t_feats);
         let _t_cells = TimeOnDrop::new(self, "cv.cells");
         let n_cells = cells.len();
-        let mut jobs: Vec<(f32, f32, usize)> = Vec::new();
+        let mut jobs: Vec<Fell> = Vec::new();
         for (_, (v, t, r, sum, n)) in cells {
             let p = Vec3::new(sum.x / n, sum.y / n, sum.z / n);
             // over the ground for its kind where the ground knows it (a field it can't reach is none of its work)
@@ -16098,27 +16211,11 @@ impl Brain {
                 out(3);
                 continue;
             }
-            jobs.push((v * work / t.max(f32::EPSILON), walk + work, r));
+            jobs.push(Fell { worth: v * work / t.max(f32::EPSILON), work, len, at: p, raised: r });
         }
-        jobs.sort_by(|a, b| (b.0 / b.1.max(f32::EPSILON)).total_cmp(&(a.0 / a.1.max(f32::EPSILON))));
         let worked = jobs.len();
-        // each worker in turn fills its horizon with the best left
-        let mut stream: Vec<(f32, f32)> = Vec::new();
-        let (mut sum, mut used) = (0.0, 0.0);
-        for (v, t, r) in jobs {
-            if used + t > h && used > 0.0 {
-                stream.push((sum, used));
-                (sum, used) = (0.0, 0.0);
-            }
-            if t <= h {
-                sum += v;
-                used += t;
-                raised += r;
-            }
-        }
-        if sum > 0.0 {
-            stream.push((sum, used));
-        }
+        let (stream, done) = rounds(jobs, cv.speed, cv.build_distance, h);
+        raised += done;
         if cv.options.is_empty() {
             self.cv_note.borrow_mut().insert(
                 (cv.id, eco.p_m == 1.0),

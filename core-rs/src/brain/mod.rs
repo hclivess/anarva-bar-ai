@@ -960,7 +960,7 @@ pub struct Brain {
     /// how far: a wreck worker the lab weighs (`wreck_stream`) reads these, no question of its own. Bounded by the engine's
     /// feature ids in that answer
     pub feats_known: std::cell::RefCell<(Vec<i32>, Vec3, f32)>,
-    /// the map's own rocks and trees: the first wreck search whose look covers the whole map (`reclaim_best`, from the
+    /// the map's own rocks and trees: the first wreck list that covers the whole map (`read_wrecks`, before the
     /// first builder's pick), kept for the game - a fact of the map a player reads at a look, what a lab's constructors
     /// could reclaim (`reclaim_fills`). No question of its own: one reclaimed is read gone from its kept share
     /// (`feature_kept`), and wrecks come through `feats_known`

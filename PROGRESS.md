@@ -7,6 +7,32 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a239 lost; a wreck may now be raised, a rezbot is priced on its whole round, and the trees are known before the first lab
+
+**v1a239** ([report](docs/spectator/v1a239.md)): Pinewood Derby, Legion against Armada, commit 0f977fe, LOST at 27:29. Army, ours and theirs: 2,930 and 3,211 at 10:00, 2,475 and 9,669 at 20:00, though our income was mostly the higher from 12:00 to 22:00. About 8,900 metal went into tier 2 up to 20:00 (they had none until 24:10). They raised 82 units, 53 of them our dead, and those of Legion make killed 19,542 metal. We raised none.
+
+Owner: "are you using rezbots to collect trees and turn them into energy and to collect rocks lying around?" / "literally free energy and free metal you can obtain early on" / "usually one of the first units to build if not the first" / "other con units can eat it too".
+
+**Measured.**
+- Trees: Salt Reef 1,030 (293,900 energy), Angel Crossing 1,227 (304,750), Pinewood Derby 306 (76,000), Comet Catcher none. No rock metal on the first three. A tree gives build power / 6 energy a second: a rezbot 33, a commander 50, a constructor 15.
+- Energy reclaimed by 10:00, ours and theirs: v1a236 27,394 and 3,999; v1a237 1,980 and 14,474; v1a238 350 and 6,148; v1a239 28,500 and 750. So we do it on Pinewood Derby and hardly at all on the other two.
+- Energy stores stood at 74-96% and metal was empty from 5:00 to 8:00: tree energy helps only in the place of Solars and wind, which is not done yet.
+- Players' 4v4 winners: 46 of 80 recorded made a rezbot, the first at 2:36 (median), 1.59 a player by 10:00.
+
+**Changed** (econ.rs):
+- `raise_pays`: raise or reclaim was chosen by worth a second, and scrap always won: 84 metal of a Thug in 2 s against the unit, 140, in 10.5 s. Now the raise's extra worth is set against what its extra seconds would earn. In every rezbot forecast of v1a237-239 `raised` read 0.
+- `rounds`: a rezbot's or reclaimer's forecast walked from the lab to each tree or wreck; it goes on from stand to stand. Its worth at 2:48 of v1a237 goes from 1,080 to 2,578 (a Construction Bot: 3,362).
+- `reclaim_fills` counts the unit it denies them, as the builder's own pick does.
+- `read_wrecks`: the map's trees are read before the first lab is chosen, not after it.
+
+**Checked:** 676 tests; `raise_tests` and `rounds_tests` fail without their fixes. One memory 4v4 on Salt Reef (20 minutes, seed 1), before and after: raises ordered 43 and 68, our army at 19:00 13,442 and 23,836, theirs 21,871 and 21,144, our income 196 and 304. It is one seed, and no proof. Replays of v1a237-239: the forecasts now count up to 35 raises.
+
+**Disproved on the way:** the first two versions of the raise rule raised 12 and 10 where the old one raised 43. They charged a raise's extra seconds at the best, then the average, of what else lay there, without the walk to it. The bound is what this trip itself gives a second.
+
+**Also disproved:** that T0's Advanced Bot Lab of v1a239 (4:20) was ordered because the metal it draws while it is built is priced too low. At what our labs make of that metal its price falls from 1,282 to 483, still an order; over the three games such a price moves labs both ways. The probe was taken out.
+
+**Not done:** the first labs replayed on Angel Crossing are still Vehicle Plants, so no rezbot comes early there. Not modelled: a raised unit starts with little health; a raise dropped for its longer risk does not fall back to reclaiming the same wreck. That the trees are read first has no test of its own. Four compared games, gate.py and perf_check were not run.
+
 ## 2026-12-29: v1a238's big attacks were taken apart by our own rules; an attack is held together until it is over
 
 Followed unit by unit ([v1a238](docs/spectator/v1a238.md), section 3): T3's 41 at 27:33, T0's 77 at 28:01, T1's 87 at 31:43 set out whole, gathered, and arrived massed (81-100% of their metal within 1,000 of the first in contact). They outweighed what met them in two of three. All broke 800 to 3,200 short of the target.

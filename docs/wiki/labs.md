@@ -272,10 +272,11 @@ Cached per frame by a hash of the economy (rs108). What one more constructor add
   out it lies (`builder_life`, team.rs), which the note does not show.
 - **The map's reclaim** (2026-12-09, `reclaim_fills`, econ.rs:7594; owner: "flat map with a lot of metal spots =
   vehicles / varied terrain with a lot of reclaim = bots ... you need to read the map"): a constructor that can reclaim
-  gets the map's rocks and trees as jobs beside the spots. The features are read once, from the first reclaim look that
-  covers the whole map (`map_feats`, `[ANV-MAPFEATS] features= metal= energy=`), with the wrecks we know. They fall
+  gets the map's rocks and trees as jobs beside the spots. The features are read once, from the first wreck list that
+  covers the whole map, before the first lab is chosen (`read_wrecks`; `map_feats`, `[ANV-MAPFEATS] features= metal= energy=`), with the wrecks we know. They fall
   into cells the constructor reclaims from one stand (side build distance x sqrt 2), one walk each over the ground for
-  its kind (`walk_len_read`; a cell it can't reach is out) at its speed, the work at its reclaim speed; cells fill its
+  its kind (`walk_len_read`; a cell it can't reach is out) at its speed, and from one stand on to the next (`rounds`, 2026-12-29:
+  walked from the lab to each, a rez bot was worth 1,080 on Angel Crossing's 1,227 trees, and 2,578 on its round), the work at its reclaim speed; cells fill its
   horizon best value a second first, and each fill is a job (`reclaim=value/fills` on the lab line). So a fast, weak
   reclaimer (Construction Vehicle 90, 54/s; Minelayer 40) and a slow, strong one (Construction Bot 80; Rez Bot 200)
   are set against the same field by their own facts. Canis River (v1a29 replayed, 1,764 trees, 114,200 energy, 0

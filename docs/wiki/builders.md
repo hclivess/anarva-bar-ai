@@ -172,7 +172,10 @@ its job list (`pick_jobs`) and the plans already played (`plan_seen`) kept; othe
    A wreck their resurrector can reach within the horizon (`their_rez_reach`: a seen one walks from where it is, an
    unseen kind seen before from their start; `t_rez=` in the log) is worth at least the unit it would raise
    (`Feature_getResurrectDef`, read once per wreck): left, it comes back as their army (vs106: 26 Graverobbers raised 113
-   units, 107 of them our losses, while every wreck read `deny=0`). The builder's risk (`risk=`, its chance `dies=` and
+   units, 107 of them our losses, while every wreck read `deny=0`).
+   A builder that can resurrect raises the wreck (`raise=worth/seconds`) where the unit is worth more than the scrap by more
+   than the extra seconds would earn (`raise_pays`, 2026-12-29): its other work, or, while more wrecks pay than there is time
+   for, what those give, and no more than this trip does. By worth a second scrap always won. The builder's risk (`risk=`, its chance `dies=` and
    parts `at= way= fire= unseen=`: at the wreck, on the walk, their towers, foes nobody saw) is its death's share of its stake.
    A raider we see comes as often as such did this game, one we don't at this game's rate (`killed_there`, the buildings' rule).
    The wreck's yield counts for the chance it lives, plus what it brought in before the foe came (`wreck_worth`): taken whole, 77 of 83 Farks were sent past their
