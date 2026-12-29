@@ -5545,7 +5545,12 @@ impl Brain {
     /// Only let go of by their attack, or counted as at hand, none was told to go: at all 66 places of v1a220 we had more
     /// fighters within 2,500 than they had there, 9,448 metal against 3,054, and 573 of it stood there a minute after the
     /// call (`tools/home_close.py`). A second call for the same group adds to the first
+    /// - Claimed first, as a goal's are: two of our AIs that weigh one group at once would each send the same units
     fn home_send(&mut self, g: &Game, call: &HomeCall) {
+        if !self.takes(g, &call.called) {
+            g.log(&format!("[ANV-HOME] f={} claimed {} for ({:.0},{:.0}): an ally took some of them first", g.frame, call.called.len(), call.at.x, call.at.z));
+            return;
+        }
         let near = self.army.home.iter().position(|h| h.at.d2(&call.at) <= h.reach);
         let i = near.unwrap_or_else(|| {
             self.army.home.push(Home { foe: call.foe, at: call.at, reach: call.reach, until: call.until, us: BTreeSet::new() });
@@ -6039,7 +6044,7 @@ impl Brain {
             let home = if beaten {
                 None
             } else {
-                let asked = self.home_calls(f, &all, spot, raze_s, to_take, |p, legs| them_in(&[(p, tick)], legs), || super::team::aims_of_allies(g));
+                let asked = self.home_calls(f, &all, spot, raze_s, to_take, |p, legs| them_in(&[(p, tick)], legs), || super::team::side_of_base(g));
                 self.home_asked(f, g, asked)
             };
             // those called are let go; the others go on where they still beat what is known at the spot, else all come home
@@ -6646,7 +6651,7 @@ impl Brain {
         let (to, takes_m) = best.as_ref().map_or((Vec3::default(), 0.0), |b| (b.at, b.weighed.0));
         let md = best.as_ref().and_then(|b| self.world.enemies.get(&b.id)).map_or(mex_id, |e| e.def);
         let raze_s = raze.get(&md).copied().unwrap_or(0.0);
-        let call = self.home_calls(f, &all, to, raze_s, takes_m, |p, legs| them_in(&[(p, tick)], legs), || super::team::aims_of_allies(g)).ok();
+        let call = self.home_calls(f, &all, to, raze_s, takes_m, |p, legs| them_in(&[(p, tick)], legs), || super::team::side_of_base(g)).ok();
         let held_home = call.as_ref().filter(|h| h.called.iter().any(|u| all.iter().any(|m| m.0 == *u)));
         if let Some(h) = &call {
             g.log(&format!("[ANV-RAIDP] f={f} {} {}", if held_home.is_some() { "kept" } else { "home" }, h.said));
@@ -6885,7 +6890,7 @@ impl Brain {
         raze_s: f32,
         to_take: f32,
         them: impl Fn(Vec3, &[(Vec3, Vec3)]) -> Vec<(i32, f32)>,
-        allies: impl Fn() -> Vec<(i32, Vec3, Vec3)>,
+        allies: impl Fn() -> (Vec<(i32, Vec3, Vec3)>, Vec<(i32, Vec3, i32)>),
     ) -> Result<HomeCall, Option<(&'static str, String)>> {
         let foes = self.foes_on_our_ground();
         if foes.is_empty() {
@@ -6896,16 +6901,27 @@ impl Brain {
             .filter_map(|u| self.world.own.get(u).map(|o| (*u, o.pos, o.def)))
             .filter(|m| self.def(m.2).is_some_and(|d| d.is_armed() && !d.commander && !d.flies))
             .collect();
-        let lead = if party.is_empty() { &idle[..] } else { party };
+        // - and our allies' that are bound to nothing: the base is the side's. Each asking its own alone, a call was refused as
+        //   lost at 7:28, 9:49 and 11:08 of v1a225 with 1,019, 1,770 and 1,870 metal of the four's fighters within 2,500 of
+        //   518, 829 and 951 of theirs
+        let (coming, mates) = allies();
+        let mates: Vec<(i32, Vec3, i32)> = mates
+            .into_iter()
+            .filter(|m| !party.iter().any(|p| p.0 == m.0) && !self.army.home.iter().any(|h| h.us.contains(&m.0)))
+            .filter(|m| self.def(m.2).is_some_and(|d| d.is_armed() && !d.commander && !d.flies))
+            .collect();
+        // (the call is timed by our own slowest, by theirs only where we have none)
+        let lead = [party, &idle[..], &mates[..]].into_iter().find(|l| !l.is_empty()).ok_or(None)?;
         let lead = lead.iter().filter_map(|m| self.def(m.2).map(|d| (m.1, d))).min_by(|a, b| a.1.speed.total_cmp(&b.1.speed)).ok_or(None)?;
         let mut stays: Option<(f32, &'static str, String)> = None;
         // the allies in the party: gone from the base with it, so none of them is counted at hand
-        let lent: Vec<(i32, Vec3)> = party.iter().filter(|m| !self.world.own.contains_key(&m.0)).map(|m| (m.2, m.1)).collect();
+        // (nor one free to be called: it comes by the call, or it is not counted on)
+        let lent: Vec<(i32, Vec3)> = party.iter().filter(|m| !self.world.own.contains_key(&m.0)).chain(&mates).map(|m| (m.2, m.1)).collect();
         // every other fighter of the side with an order: where it stands, where it was sent, whether it is an ally's
         let mine = self.army.members.iter().filter(|u| !party.iter().any(|m| m.0 == **u));
         let sent: Vec<(Vec3, Option<Vec3>, &Def, bool)> = mine
             .filter_map(|u| self.world.own.get(u).map(|o| (o.pos, self.bound_for(*u), o.def, false)))
-            .chain(not_lent(allies(), &lent).into_iter().map(|(k, p, to)| (p, Some(to), k, true)))
+            .chain(not_lent(coming, &lent).into_iter().map(|(k, p, to)| (p, Some(to), k, true)))
             .filter_map(|(p, to, k, ally)| self.def(k).filter(|d| d.is_armed() && !d.commander).map(|d| (p, to, d, ally)))
             .collect();
         let record = self.fought_record(f);
@@ -6950,7 +6966,7 @@ impl Brain {
                 self.force_of(&us, foe).strength() > self.force_of(foe, &us).strength()
             };
             // whom it can call: the party, and our free ones there as soon as it (those with their guns on it already are at hand)
-            let may = idle.iter().filter(|m| {
+            let may = idle.iter().chain(&mates).filter(|m| {
                 self.def(m.2).is_some_and(|d| m.1.d2(&at) > d.range_ground && walk(d, m.1, at, now) <= now)
             });
             // - those whose way is clear first, then the nearest; whom the others meet on their way is fought too (as a goal's
@@ -12493,7 +12509,7 @@ mod hunts_taken_tests {
 
 /// How a goal's building is told among the calls (`Army::calls`): its id below zero, where a raider's stands as it is, so
 /// that a hunt never answers one
-fn goal_mark(building: i32) -> i32 {
+pub(super) fn goal_mark(building: i32) -> i32 {
     -1 - building
 }
 

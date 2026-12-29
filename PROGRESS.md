@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-29: v1a225 lost at 21:25 (Pinewood Derby, our Armada v Legion); a base call asks the whole side
+
+Report: [docs/spectator/v1a225.md](docs/spectator/v1a225.md). Played on f294ed1 (a Commander walks out of the guns' reach).
+
+- **Course:** the same metal made to 12:00 (20,766 against 21,513), 7,946 lost for 2,576. Our quickest loss since the ten-game series.
+- **The Commander rule:** all four still died. They leave now, but safety names a new place every second or so (18 places in 40 s for T0), so the farthest got 447 away. Every `stay` in their last minute read `refused=dies`. Over the whole game 42 of 46 leaves were alive 30 s on (v1a224: 32 of 33). Open: why the place changes.
+- **Builders:** 385 builder-seconds spent on walks to cover (v1a224 to the same second: 352): the new rule cost little work. 43 of 115 told to leave were dead within 30 s (17 of 102); the likely cause is the missing army, not checked.
+- **Base calls:** 27 orders of 1.5 units, 3 places won, 22 lost. Three refusals as "lost with the party too" (7:28, 9:49, 11:08) had 1,019, 1,770 and 1,870 metal of our four players' fighters within 2,500, against 518, 829 and 951 there. No single player had enough.
+- **Changed:** a base call asks every free fighter of the side (`team::side_of_base`), as a goal already did; one an ally has called counts as coming and is free for nobody else; all called are claimed first (`[ANV-HOME] … claimed`). About +85 -10 lines in `army.rs` and `team.rs`, tests included.
+- **Checked:** 646 tests, the new one seen failing without the called ones left out. Replayed to 24:00, before and after: v1a224 152 orders of 439 units against 254 of 1,048, of ten or more 6 against 27; v1a225 27 of 41 against 35 of 81. Each AI is replayed alone, so double calls and what the allies do with them can't be seen there.
+- **Not run:** memory games, gate.py, perf_check, tool_tests.
+- **Risk to watch:** more home calls take more units off attacks; allies' fronts are not charged for the fighters they lend.
+- **Open from the report:** eight Januses raised from our own wrecks killed 11,082 of ours; "those at hand win" is wrong mostly where theirs outrange ours (26 of 37 in v1a224).
+
 ## 2026-12-29: v1a224 lost at 42:46 (Angel Crossing, our Legion v Cortex); a Commander walks out of the guns' reach
 
 Report: [docs/spectator/v1a224.md](docs/spectator/v1a224.md). Played on 3cc14b1 (a base call weighs the way to it).

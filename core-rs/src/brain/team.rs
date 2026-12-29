@@ -682,6 +682,62 @@ pub fn aims_of_allies(g: &Game) -> Vec<(i32, Vec3, Vec3)> {
     told.as_chunks::<AIM_ROW>().0.iter().map(|r| (r[0] as i32, at(r[1], r[2]), at(r[3], r[4]))).collect()
 }
 
+/// Our allies' part in a base's call (`Brain::home_calls`): their fighters with an order (kind, place, aim), and their free ones
+/// (unit, place, kind)
+pub fn side_of_base(g: &Game) -> (Vec<(i32, Vec3, Vec3)>, Vec<(i32, Vec3, i32)>) {
+    let coming = aims_of_allies(g);
+    let _reader = crate::cause::Reader::new();
+    let (ally, team, frame) = (g.ally, g.team, g.frame);
+    let free = crate::tape::shared(g.id, &format!("Anv_allyFree {ally}"), || free_told(ally, team, frame));
+    let calls = crate::tape::shared(g.id, &format!("Anv_allyCalls {ally}"), || calls_told(ally, team, frame));
+    coming_and_free(coming, &free, &calls)
+}
+
+/// `side_of_base` from what our allies told (`coming` from `aims_of_allies`, rows of `FREE_ROW` and `CALL_ROW`). One that a goal
+/// or a base of theirs has called comes to where it was called, also before it has read the call, and is free for no other: told
+/// free and coming nowhere, a second player would send a second force to the same group
+fn coming_and_free(mut coming: Vec<(i32, Vec3, Vec3)>, free: &[f64], calls: &[f64]) -> (Vec<(i32, Vec3, Vec3)>, Vec<(i32, Vec3, i32)>) {
+    let at = |x: f64, z: f64| Vec3 { x: x as f32, y: 0.0, z: z as f32 };
+    let calls = calls.as_chunks::<CALL_ROW>().0.iter().filter(|r| army::goal_of(r[1] as i32).is_some());
+    let called: std::collections::BTreeMap<i32, Vec3> = calls.map(|r| (r[0] as i32, at(r[2], r[3]))).collect();
+    let mut mates = Vec::new();
+    for r in free.as_chunks::<FREE_ROW>().0 {
+        let (id, kind, p) = (r[0] as i32, r[1] as i32, at(r[2], r[3]));
+        if let Some(&to) = called.get(&id) {
+            match coming.iter_mut().find(|c| c.0 == kind && c.1.d2(&p) <= f32::EPSILON) {
+                Some(c) => c.2 = to,
+                None => coming.push((kind, p, to)),
+            }
+        } else if comes_free(r[4] as i32) {
+            mates.push((id, p, kind));
+        }
+    }
+    (coming, mates)
+}
+
+#[cfg(test)]
+mod side_of_base_tests {
+    use super::*;
+
+    /// v1a225: a base asks the whole side. An ally's free fighter can be called; one its goal or base has called is on its way
+    /// there and called by nobody else; one on a hunt or at a post is its own team's
+    #[test]
+    fn a_base_calls_the_free_of_the_side_once() {
+        let p = |x: f32| Vec3 { x, y: 0.0, z: x };
+        let base = army::goal_mark(900) as f64;
+        let free = [[1.0, 7.0, 10.0, 10.0, -1.0], [2.0, 7.0, 20.0, 20.0, -1.0], [3.0, 7.0, 30.0, 30.0, 55.0], [4.0, 7.0, 40.0, 40.0, -9.0]].concat();
+        let aims = vec![(7, p(10.0), p(500.0)), (7, p(30.0), p(600.0))];
+        let (coming, mates) = coming_and_free(aims.clone(), &free, &[2.0, base, 800.0, 800.0, 0.0]);
+        assert_eq!(mates.iter().map(|m| m.0).collect::<Vec<_>>(), [1]);
+        assert_eq!(coming.len(), 3);
+        assert!(coming.iter().any(|c| c.1.x == 20.0 && c.2.x == 800.0));
+        // called while on its way elsewhere: counted once, at the place it is called to
+        let (coming, mates) = coming_and_free(aims, &free, &[1.0, base, 800.0, 800.0, 0.0]);
+        assert_eq!((coming.len(), mates.len(), mates[0].0), (2, 1, 2));
+        assert!(coming.iter().any(|c| c.1.x == 10.0 && c.2.x == 800.0));
+    }
+}
+
 /// What a fighter told to our allies is bound to, the last value of its row: nothing, a post of its own team, or (from 0)
 /// the raider of a joint hunt. A hunt may call one at a post against its own group (`answers_to`); the line counts on none that is bound (`comes_free`)
 const FREE_OF_ALL: i32 = -1;
