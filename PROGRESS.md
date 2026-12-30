@@ -7,6 +7,18 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-30: BARb's extractors are held by many small towers, not by standing fighters; ours by neither
+
+Owner: "a continuous line on the front line consisting of either units or units and turrets". Six 4v4s (v1a234, 235, 237, 238, 240, 241), 3:00-15:00, `tools/guard_at.py`, `tools/tower_worth.py` (new):
+- Nobody stands guard on either side: of 342 raids on open extractors of ours fighters at least as strong as the raiders stood within 400 for 10 s in 0; theirs in 1 of 100.
+- Fell a minute later, ours: open 43% with a weaker guard or nobody, 34% with one 400-900 off, 32% with one at it on the move; with a tower in reach 33, 16 and 5%. Theirs: open 10, 17, 4%; tower 2, 4, 0%.
+- Raids met by less than themselves: 178 on ours, 64 on theirs, a raid 1 unit at the median. The raiders got the extractor in reach in 39% of theirs and 16% of ours. Of our 98 dead raiders 44 fell to
+  fighters, 40 to towers (30 to the Guard, 85-90 metal), 7 to a Commander.
+- Ground towers finished by 15:00, a game: ours 24 for 3,458 metal, killed 320 metal; theirs 61 for 9,458, killed 1,991. A Guard of theirs killed .66 of its price, one of ours .16; the Sentry .12 and .18.
+- NOT SHOWN: that more towers would hold ours. Raids that meet a tower may differ from the others, and the fighters of the two sides do. The tower price tried on 2026-12-29 (extractor_guard) built
+  no more towers, so its "no gain" says nothing on this. NEXT: a test build that puts a small tower by each new extractor, only to measure what it changes; then the price.
+- So filling the line with fighters alone is not the next step.
+
 ## 2026-12-30: a base's call is weighed in the order its fighters arrive (not installed, being judged)
 
 `comes_in_loss` (army.rs; runs/kept/comes_in_2026-12-30.patch, +88/-11 lines on 24305c8): the fight at a raided base by the square law between one arrival and the next, in place of all at once; the
