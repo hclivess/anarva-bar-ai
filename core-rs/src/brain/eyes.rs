@@ -557,13 +557,11 @@ impl Brain {
         self.army.jam_to.remove(&u);
     }
 
-    /// Where one more jammer of circle `r` would walk: the army member whose circle holds the most of the army's metal no
-    /// jammer of ours hides yet, and that metal's share of the army. The jammers that walk are counted round the member
-    /// each goes with, the standing ones where they stand, and the `coming` ones (in our labs) at the next best members.
-    /// All went with the member nearest the middle before: the second hid nobody the first did not, and the lab still paid
-    /// each in full (sim wg6, 39 by 30:00)
-    pub(crate) fn jam_spot(&self, r: f32, but: i32, coming: usize) -> Option<(i32, f32)> {
-        let mut open: Vec<(i32, Vec3, f32)> = self
+    /// Where one more jammer of circle `r` would walk, and the share of the army only it would hide (`jam_place`): the ones that
+    /// stand hide where they are, the ones that walk (`u` left out) round the member each goes with. To buy one (`u` none) every
+    /// walking one we have, and the `coming` in our labs, counts at the best places still open, wherever it walks now
+    pub(crate) fn jam_spot(&self, r: f32, u: Option<i32>, coming: usize) -> Option<(i32, f32)> {
+        let body: Vec<(i32, Vec3, f32)> = self
             .army
             .members
             .iter()
@@ -572,43 +570,40 @@ impl Brain {
             .filter(|m| !self.army.away(m))
             .filter_map(|m| self.world.own.get(m).and_then(|o| self.def(o.def).map(|d| (*m, o.pos, d.cost_m))))
             .collect();
-        let all: f32 = open.iter().map(|m| m.2).sum();
-        let at = open.clone();
-        for (id, o) in self.world.own.iter().filter(|(id, o)| o.done && **id != but) {
+        let (mut hid, mut walk) = (Vec::new(), 0);
+        for (id, o) in self.world.own.iter().filter(|(id, o)| o.done && Some(**id) != u) {
             let Some(d) = self.def(o.def).filter(|d| d.jammer >= self.defs.radar_cell) else { continue };
-            let p = self.army.jam_to.get(id).and_then(|t| self.world.own.get(&t.0)).map_or(o.pos, |m| m.pos);
-            open.retain(|m| m.1.d2(&p) > d.jammer);
-        }
-        let mut left = coming;
-        loop {
-            let hides = |p: &Vec3| open.iter().filter(|m| m.1.d2(p) <= r).map(|m| m.2).sum::<f32>();
-            let (m, p, v) = at.iter().map(|m| (m.0, m.1, hides(&m.1))).max_by(|a, b| a.2.total_cmp(&b.2).then(b.0.cmp(&a.0)))?;
-            if left == 0 || v <= 0.0 {
-                return Some((m, v / all.max(f32::EPSILON)));
+            if !d.mobile {
+                hid.push((o.pos, d.jammer));
+            } else if u.is_none() {
+                walk += 1;
+            } else if let Some(m) = self.army.jam_to.get(id).filter(|t| !self.army.away(&t.0)).and_then(|t| self.world.own.get(&t.0)) {
+                hid.push((m.pos, d.jammer));
             }
-            open.retain(|m| m.1.d2(&p) > r);
-            left -= 1;
         }
+        jam_place(&body, &hid, walk + coming, r)
     }
 
     /// Jammer `u` walks with the army: it guards the member round whom it hides the most (`jam_spot`), so it goes where
     /// the army goes. Given again only when it stops (the member died) or an army forms where there was none
-    /// (`jams_join`).
-    pub(crate) fn jam_follow(&mut self, g: &mut Game, u: i32) {
+    /// (`jams_join`). Whether there was anything left to hide: with nothing it gets no order
+    pub(crate) fn jam_follow(&mut self, g: &mut Game, u: i32) -> bool {
         let r = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.jammer);
-        let Some((m, hides)) = self.jam_spot(r, u, 0) else {
+        let Some((m, hides)) = self.jam_spot(r, Some(u), 0).filter(|s| s.1 > 0.0) else {
             self.army.jam_to.remove(&u);
-            return;
+            return false;
         };
         if self.chain(g, u, "eyes") {
             g.guard(u, m, 0);
         }
         self.army.jam_to.insert(u, (m, g.frame));
         g.log(&format!("[ANV-JAMMER] f={} #{u} walks with #{m} of {}, hides {hides:.2} of the army", g.frame, self.army.members.len()));
+        true
     }
 
     /// An army member joined, or members left the body (a raid party, a hunt, a look): a jammer of ours that walks with
-    /// no one, or with a member now away, goes with the body. One whose member stayed keeps it.
+    /// no one, or with a member now away, goes with the body. One whose member stayed keeps it. With nothing left to hide for
+    /// one, there is nothing for the rest
     pub(crate) fn jams_join(&mut self, g: &mut Game) {
         let idle: Vec<i32> = self
             .army
@@ -618,7 +613,9 @@ impl Brain {
             .copied()
             .collect();
         for j in idle {
-            self.jam_follow(g, j);
+            if !self.jam_follow(g, j) {
+                break;
+            }
         }
     }
 
@@ -751,5 +748,44 @@ mod pulse_tests {
         assert!(pulsed(&shots, at(4500.0), 69000));
         assert!(!pulsed(&shots, at(4500.0), 70400));
         assert!(!pulsed(&shots, at(5200.0), 69000));
+    }
+}
+
+/// The member of `body` (id, place, metal) round whom one more jammer of circle `r` hides the most, and that share of the body's
+/// metal, once those `hid` already (place, circle) are taken out and `before` more jammers have each taken the best place left. Counted
+/// where each walks instead, those whose member had left all went to one member and hid it 28 times over, the body read as
+/// unhidden and one more was bought: 83 in the game on Forge, 9 of 10 of their orders hiding nothing (owner, 2026-12-30: "52
+/// obscurers clumped and riding through your own base............")
+fn jam_place(body: &[(i32, Vec3, f32)], hid: &[(Vec3, f32)], before: usize, r: f32) -> Option<(i32, f32)> {
+    let all: f32 = body.iter().map(|m| m.2).sum();
+    let mut open: Vec<_> = body.iter().filter(|m| !hid.iter().any(|h| m.1.d2(&h.0) <= h.1)).collect();
+    let mut left = before;
+    loop {
+        let hides = |p: &Vec3| open.iter().filter(|m| m.1.d2(p) <= r).map(|m| m.2).sum::<f32>();
+        let (m, p, v) = body.iter().map(|m| (m.0, m.1, hides(&m.1))).max_by(|a, b| a.2.total_cmp(&b.2).then(b.0.cmp(&a.0)))?;
+        if left == 0 || v <= 0.0 {
+            return Some((m, v / all.max(f32::EPSILON)));
+        }
+        open.retain(|m| m.1.d2(&p) > r);
+        left -= 1;
+    }
+}
+
+#[cfg(test)]
+mod jam_tests {
+    use super::{jam_place, Vec3};
+
+    /// Two groups 2,000 apart: the first jammer hides one, the second the other, and a third has nothing to hide. The opposite:
+    /// with none before it the larger group is worth one, and an army that grew a third group is worth a third
+    #[test]
+    fn a_jammer_is_worth_only_what_the_others_cannot_hide() {
+        let at = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+        let mut body = vec![(1, at(0.0), 300.0), (2, at(100.0), 300.0), (3, at(2000.0), 400.0)];
+        assert_eq!(jam_place(&body, &[], 0, 450.0), Some((1, 0.6)));
+        assert_eq!(jam_place(&body, &[], 1, 450.0), Some((3, 0.4)));
+        assert_eq!(jam_place(&body, &[], 2, 450.0).map(|x| x.1), Some(0.0));
+        assert_eq!(jam_place(&body, &[(at(50.0), 450.0)], 0, 450.0), Some((3, 0.4)));
+        body.push((4, at(5000.0), 1000.0));
+        assert_eq!(jam_place(&body, &[], 2, 450.0), Some((3, 0.2)));
     }
 }

@@ -17573,7 +17573,7 @@ impl Brain {
                     .filter(|w| !w.done && self.def(w.def).is_some_and(|w| super::eyes::is_jam(w, self.defs.radar_cell)))
                     .count();
                 // nothing aimed at, nothing to hide: no look at who stands where
-                let lost = if aimed > 0.0 { aimed * self.jam_spot(d.jammer, 0, coming).map_or(0.0, |s| s.1) } else { 0.0 };
+                let lost = if aimed > 0.0 { aimed * self.jam_spot(d.jammer, None, coming).map_or(0.0, |s| s.1) } else { 0.0 };
                 let life = (self.h - d.build_time / lab.build_speed.max(f32::EPSILON)).max(0.0);
                 let c = d.value(self.defs.e_per_m).max(f32::EPSILON);
                 let v = (lost / secs * life - c - eco.upkeep(d, life)) / c;
