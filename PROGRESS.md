@@ -121,6 +121,23 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- THE THREE OPENING FIXES (612326f) IN 4v4 WITH THE +100 % BONUS: MORE ARMY, STILL BEHIND. Salt Reef in memory, seeds 1-4 to 10:00, means, ours/theirs:
+
+  | version, minute | army | metal a second | lost |
+  |---|---|---|---|
+  | installed, 5:00 | 2,066/5,228 | 56/120 | 936/372 |
+  | main, 5:00 | 2,540/5,104 | 63/115 | 857/548 |
+  | installed, 8:00 | 5,996/11,052 | 98/228 | 2,118/1,698 |
+  | main, 8:00 | 8,134/11,502 | 101/215 | 2,482/1,506 |
+  | installed, 10:00 | 9,433/15,088 | 98/330 | 5,808/4,111 |
+  | main, 10:00 | 10,871/16,091 | 108/314 | 6,011/4,083 |
+
+  At 8:00 each of main's four games had more army than each of the installed version's; at 5:00 and 10:00 they overlap. In 1v1 on Hooked with the bonus main was no
+  better (0 of 18 won against 1 of 18, less army at 5:00). Memory is kinder than the real game: v1a244 (Angel Crossing) made 56 metal a second at 10:00.
+- ESCORTS: 10 SENT FOR 146 TRIPS in v1a242 and v1a244 (`escort.py`). The other 136: 71 no fighter free (held mostly by hunts and raids), 40 near but not worth it, 25 too far.
+  Of the 10 escorted 5 ran and 6 died. In v1a240, 241, 242, 244 the same player had fighters within 1,500 of the job in 97 of 130 trips told `free=0` (`held_hunts.py`; fighters of
+  any task, busy or not). NOT INSTALLED, being practised (`runs/kept/escort_2026-12-30/job_lost.patch`): the job counted as lost by a turned-back trip too (`job_lost`).
+  Open: weigh the escort against the hunt or raid a fighter is on.
 - WHERE A 4v4 AGAINST THE BONUS IS LOST: THE EXTRACTORS WE ARE CHASED FROM (scripts `runs/kept/early_2026-12-30/`).
   - Metal a second, our side/BARb's (its bonus in): v1a244 33/58 at 3:00, 40/88 at 5:00, 49/167 at 6:00, 56/220 at 10:00. The players who won 4v4s (20
     replays) make 14.5 each at 3:00, 18 at 5:00, 31 at 10:00; we 8, 10, 14.
