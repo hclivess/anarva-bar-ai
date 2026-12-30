@@ -7,6 +7,14 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-30: 839238d lost 4v4 to four human players on Angel Crossing, over at about 29:30
+
+Kept in runs/owner_angelcrossing_2026-12-30 (infolog, demo). Owner asked what to make of Europa_moon's remarks:
+- "do you have antinuke?" (24:43): the first nuke landed at 25:23 on units of three of our players, another at 26:20.
+- "you need to build more eco" (28:09): metal a second at about 25:00: 92, 51, 67 and 17, stores all but empty; at about 30:00 7, 6, 17 and 0.
+- "dont sent comande to front alone" (12:28): to whom is not clear, not checked against our Commanders' ways yet. "i have gremlins in your base rn" (12:47): not checked.
+- Our own: 79 attacks sent, 35 of them of ONE unit, the largest 13.
+
 ## 2026-12-30: the bar is BARb with a +100% bonus; test games can give it
 
 Owner, playing 839238d on Angel Crossing (4 Anarva): "youre not doing well at all, far worse than barbarian. you should defeat a +100 barbarian. are you capable of adding the bonus yourself?"
