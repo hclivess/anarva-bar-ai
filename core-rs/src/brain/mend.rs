@@ -36,6 +36,14 @@ fn mend_gain(lacks: f32, (fire, lasts): (f32, f32), earns: f32, t_die: f32, away
     (gain > 0.0).then_some(gain)
 }
 
+/// Whether a hurt fighter is mended where it stands: a repairer that walks to it has it whole in `there` seconds, before it dies
+/// (`t_die`) and no later than its own trip would (`trip`), and it fights on all the while. A Tzar at 82 % walked 83 s back to be
+/// mended and a Shiva at 77 % 120 s (v1a249), with 36 Graverobbers made (owner, 2026-12-30: "why do you even pull the units out ?
+/// you can send repair bots to fix them")
+fn mended_there(there: f32, trip: f32, t_die: f32) -> bool {
+    there < t_die && there <= trip
+}
+
 /// The seconds a walk straight from `from` to `to` at `speed` is in reach of any of `guns` (place, reach, speed): until it leaves
 /// the last of them, for those come closer on the way too. A gun that has it in reach follows it, and one as fast never loses it.
 /// Taken as standing still, a Tzar with 7 s to live was told 5.3 s of fire on a walk of 59 and sent home from the fight: in v1a238
@@ -208,6 +216,19 @@ impl Brain {
             let earns = time_away(&[(self.fighter_value(&d).max(0.0), v * h, 1.0)], self.h, record);
             let pays = |away: f32| mend_gain(v * (1.0 - h), (fire, lasts), earns, t_die, away);
             let Some(gain) = pays(away) else { continue };
+            // one of ours that mends can come to it sooner: it stays, and that one's next work is weighed with it (`repair_pick`)
+            // along: `walk_own`, the repairer's way to it over the ground as the fighter's own to a repairer is timed above
+            let there = self
+                .world
+                .own
+                .values()
+                .filter(|o| o.done && !matches!(o.job, Job::Repair(_)) && self.commander(o.id) == "job")
+                .filter_map(|o| self.def(o.def).filter(|b| b.can_repair && b.mobile && !b.commander && b.build_speed > 0.0).map(|b| (o, b)))
+                .map(|(o, b)| self.walk_own(b, o.pos, pos, b.build_distance + d.radius) + work / b.build_speed)
+                .fold(f32::INFINITY, f32::min);
+            if mended_there(there, whole, t_die) {
+                continue;
+            }
             let to = by[i].1;
             let under = in_reach_secs(pos, to, d.speed, &guns);
             // (the walk's own fire is what is on it now; shot by nobody, it doesn't walk into their reach to be mended)
@@ -259,6 +280,15 @@ impl Brain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A Graverobber 20 s off has the Tzar whole before its own walk back would: it stays and fights. The opposites: one that would be
+    /// dead by then goes, and so does one whose nearest repairer is farther off than the turret it can walk to
+    #[test]
+    fn a_fighter_stays_where_a_repairer_comes_to_it() {
+        assert!(mended_there(20.0 + 36.0, 83.0 + 36.0, f32::INFINITY));
+        assert!(!mended_there(20.0 + 36.0, 83.0 + 36.0, 30.0));
+        assert!(!mended_there(150.0, 60.0, f32::INFINITY));
+    }
 
     /// v1a231 to v1a235: 0 to 11 of 129 to 270 fighters that fell under half were ever mended. A Thug (150) at 40% with 5 s to live
     /// goes to a turret 30 s off, and so does one nobody shoots at. The opposites: lightly hurt in a fight it lives through it
