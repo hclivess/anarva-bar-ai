@@ -51,6 +51,12 @@ handicap={bonus};
 """
 
 
+def bonus_of(ai, given=None):
+    """The lobby's bonus in percent for a player `ai`: what was asked for, else 100 for BARb hard_aggressive and none for anybody else
+    (owner, 2026-12-30: "any following game against hard aggressive barbarian will include the 100% bonus")"""
+    return given if given is not None else 100 if ai.lower().startswith("barb:hard_aggressive") else 0
+
+
 def replay_boxes(map_name, n0=1, n1=1):
     """The start boxes players had on this map with these team sizes (the most frequent pair in the replay library, every
     format: ref/lib/*), as startrect fractions; None when no player game of the map and sizes exists. A comparison with
@@ -132,8 +138,8 @@ def ffa_sides(args, starts):
     if len(starts) < 1 + args.n1:
         raise SystemExit(f"{args.map} has {len(starts)} start places, {1 + args.n1} players need one each")
     theirs = args.side1.split(",")
-    players = [ai_block(0, args.ai0, 0, args.side0, starts[0])]
-    players += [ai_block(1 + k, args.ai1, 1 + k, theirs[k % len(theirs)], starts[1 + k], bonus=getattr(args, "bonus1", 0)) for k in range(args.n1)]
+    players = [ai_block(0, args.ai0, 0, args.side0, starts[0], bonus=bonus_of(args.ai0))]
+    players += [ai_block(1 + k, args.ai1, 1 + k, theirs[k % len(theirs)], starts[1 + k], bonus=bonus_of(args.ai1, args.bonus1)) for k in range(args.n1)]
     return "".join(f"[allyteam{k}]\n{{\nnumallies=0;\n}}\n" for k in range(1 + args.n1)), "".join(players)
 
 
@@ -151,7 +157,7 @@ startrectleft={b0[0]}; startrectright={b0[1]}; startrecttop={b0[2]}; startrectbo
 {{
 startrectleft={b1[0]}; startrectright={b1[1]}; startrecttop={b1[2]}; startrectbottom={b1[3]}; numallies=0;
 }}
-""", "".join(ai_block(k, args.ai0, 0, side=args.side0) for k in range(args.n0)) + "".join(ai_block(args.n0 + k, args.ai1, 1, side=args.side1, bonus=getattr(args, "bonus1", 0)) for k in range(args.n1))
+""", "".join(ai_block(k, args.ai0, 0, side=args.side0, bonus=bonus_of(args.ai0)) for k in range(args.n0)) + "".join(ai_block(args.n0 + k, args.ai1, 1, side=args.side1, bonus=bonus_of(args.ai1, args.bonus1)) for k in range(args.n1))
 
 
 def make_script(args):
@@ -245,7 +251,7 @@ def main():
     ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap (harness widget; 0: none, the game ends when a side is dead)")
     ap.add_argument("--side0", default="Random", help="faction of ai0: Armada, Cortex, Legion or Random (fix the matchup to compare)")
     ap.add_argument("--side1", default="Random", help="faction of ai1")
-    ap.add_argument("--bonus1", type=int, default=0, help="the lobby's bonus for ai1 in percent, 0-100 (owner, 2026-12-30: \"you should defeat a +100 barbarian\")")
+    ap.add_argument("--bonus1", type=int, default=None, help="the lobby's bonus for ai1 in percent, 0-100; left out: `bonus_of`")
     ap.add_argument("--startpostype", type=int, default=2, help="0 fixed, 2 choose in game (every 1v1 replay)")
     args = ap.parse_args()
     args.out = os.path.abspath(args.out)  # the engine runs inside out/, so a relative script path breaks

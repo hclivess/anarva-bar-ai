@@ -706,6 +706,10 @@ class FreeForAll(unittest.TestCase):
         self.assertEqual(got(False, 100), ["0", "0", "100", "100"])
         self.assertEqual(got(True, 50), ["0", "50", "50"])
         self.assertEqual(got(False, 0), ["0"] * 4)
+        # "any following game against hard aggressive barbarian will include the 100% bonus": without asking, and nobody else's
+        self.assertEqual(got(False, None), ["0", "0", "100", "100"])
+        import run_match
+        self.assertEqual([run_match.bonus_of(a) for a in ("BARb:hard_aggressive", "BARb:hard", "Anarva:anarva")], [100, 0, 0])
 
     def script(self, ffa, n0, n1, starts=((100, 200), (300, 400), (500, 600)), side1="Cortex,Legion", bonus1=0):
         import argparse

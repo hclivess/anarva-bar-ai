@@ -26,6 +26,8 @@ Kept in runs/owner_angelcrossing_2026-12-30 (infolog, demo). Owner asked what to
 Owner, playing 839238d on Angel Crossing (4 Anarva): "youre not doing well at all, far worse than barbarian. you should defeat a +100 barbarian. are you capable of adding the bonus yourself?"
 - `tools/swing.py --bonus1 100` (also batch.py, run_match.py) writes the opponents' `handicap`; before, every test game wrote 0 for both sides. Its test fails on the old run_match.py. Not tried in the engine yet.
 - Where we stand: no 4v4 won against BARb hard_aggressive WITHOUT a bonus. The practice games in memory don't know the bonus.
+- Later the same night: "any following game against hard aggressive barbarian will include the 100% bonus": now the default (`run_match.bonus_of`). To do: the bonus in the
+  practice games; the queue of 2026-12-30 (front, tower, comes, ahead) plays without it, version against version.
 
 ## 2026-12-30: a party waits on one point inside a long-range turret's reach and dies there in seconds; front fix installed on the owner's word
 

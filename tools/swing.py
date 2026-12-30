@@ -136,7 +136,7 @@ def main():
     ap.add_argument("--map", default="Comet Catcher Remake 1.8")  # the 1v1 the goal is set on (v1a29 ran on Canis River by the old default)
     ap.add_argument("--side0", default="Armada")
     ap.add_argument("--side1", default="Cortex")
-    ap.add_argument("--bonus1", type=int, default=0, help="the opponents' bonus in percent, 0-100")
+    ap.add_argument("--bonus1", type=int, default=None, help="the opponents' bonus in percent, 0-100; left out: 100 for BARb hard_aggressive")
     ap.add_argument("--minutes", type=float, default=0.0,
                     help="game-time cap (0, the default: none - the game ends when a side is dead; owner, 2026-12-01: \"what are you saying youll stop at 20\")")
     ap.add_argument("--opp", default="BARb:hard_aggressive", help="Anarva:anarva for self-play (phase 2)")
@@ -169,7 +169,7 @@ def main():
     win = players(a.map)
     cmd = [sys.executable, "tools/batch.py", a.out, "--games", "1", "--par", "1", "--me", "Anarva:anarva", "--opp", a.opp, "--n1", str(a.n1),
            "--n0", str(a.n0), "--boxes", a.boxes, "--tape-teams", a.tape_teams,
-           "--side0", a.side0, "--side1", a.side1, "--bonus1", str(a.bonus1), "--maps", a.map, "--game-minutes", str(a.minutes), "--minutes", str(a.minutes + 15 if a.minutes > 0 else 0)] + (["--ffa"] if a.ffa else [])
+           "--side0", a.side0, "--side1", a.side1, *([] if a.bonus1 is None else ["--bonus1", str(a.bonus1)]), "--maps", a.map, "--game-minutes", str(a.minutes), "--minutes", str(a.minutes + 15 if a.minutes > 0 else 0)] + (["--ffa"] if a.ffa else [])
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     log = os.path.join(a.out, "g00", "infolog.txt")
     seen = 0
