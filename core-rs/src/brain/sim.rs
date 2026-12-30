@@ -149,13 +149,16 @@ pub struct Crew {
     pub army_after: Option<f32>,
 }
 
-/// A plan's jobs in the order its run took them (`Out::took`), those never taken after them as they stood. A builder passes
+/// A plan's jobs with the one its run took first (`Out::took`) in front, the others as they stood. A builder passes
 /// over a job the energy can't pay for (`State::e_pays`), so an order and its run part: "factory, Solar" was played as
 /// Solar, then factory, tied with the order that says so, and was carried out by its name, the factory on an empty store
 /// (v1a243 f=452: both `got=10048`, the Solar done at 10 s and the factory at 29 s in both; energy 0-3 from 0:46 to
-/// 2:25, lost at 7:03)
+/// 2:25, lost at 7:03). Only the first: whether a later job can be paid is asked again when it comes up, of the store there
+/// is then. Put wholly in the run's order, extractors went behind the energy the run guessed they would wait for (Salt Reef in
+/// memory, seeds 1-4: 1,196 metal lost by 5:00 against 632, the most of 11 versions)
 pub fn as_taken(order: &[usize], took: &[usize]) -> Vec<usize> {
-    took.iter().copied().chain((0..order.len()).filter(|x| !took.contains(x))).filter_map(|x| order.get(x).copied()).collect()
+    let first = took.first().copied().unwrap_or(0);
+    order.get(first).copied().into_iter().chain(order.iter().enumerate().filter(|x| x.0 != first).map(|x| *x.1)).collect()
 }
 
 impl Crew {
@@ -207,7 +210,7 @@ pub struct Out {
     /// passed over for want of energy. The run read nothing of a job past these but that one was waiting: another order that begins with the same jobs, and has one
     /// more waiting too, is the same run (econ.rs, the plan search's `eval`)
     pub taken: usize,
-    /// the pool positions in the order builders took them: the plan as it was played (`as_taken`)
+    /// the pool positions in the order builders took them (`as_taken`)
     pub took: Vec<usize>,
     /// stores at each whole second
     pub m_path: Vec<f32>,
@@ -1687,8 +1690,8 @@ mod tests {
         let (factory, solar) = (7, 3);
         assert_eq!(as_taken(&[factory, solar], &run(100.0)), [solar, factory]);
         assert_eq!(as_taken(&[factory, solar], &run(4000.0)), [factory, solar]);
-        // a job no builder came to within the time keeps its place behind the others
-        assert_eq!(as_taken(&[factory, solar, 5], &[1]), [solar, factory, 5]);
+        // what comes after the first keeps its order, whenever the run took it
+        assert_eq!(as_taken(&[factory, solar, 5], &[1, 2, 0]), [solar, factory, 5]);
     }
 
     /// A state written by `line` parses back with its flow, an infinite `left` (a lab producing) kept infinite

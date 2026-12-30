@@ -14630,7 +14630,7 @@ impl Brain {
                 }
                 live[l] = out;
             }
-            // the order as its run took it (`sim::as_taken`), its forecast kept under it
+            // the order with the job its run took first in front (`sim::as_taken`), its forecast kept under it
             let key_of = |o: &[usize]| -> Vec<(i32, u32, u32)> {
                 o.iter().map(|&m| &jobs[live[m]]).map(|j| (j.def, j.pos.x.to_bits(), j.pos.z.to_bits())).collect()
             };
