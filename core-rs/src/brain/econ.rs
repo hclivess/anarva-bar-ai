@@ -1716,6 +1716,29 @@ mod out_of_reach_tests {
     }
 }
 
+/// Whether a rescue (`rescue_target`) waits for room among the unit's orders (`Game::order_room`): only one that would take
+/// the place of a rescue order still under way (`under_way`). A builder at a job goes at once, whatever orders its minute
+/// had: what it gives up for the rescue is weighed (`take_for`), and a raider at our lab is a fight, which no count of
+/// orders holds back (owner: "for fighting micro no cap"). Held for want of room, the commander built a Radar Tower while
+/// one Incisor 283-325 off shot down our only plant (v1a243 2:51-3:33: `worth=5360 cost=291 t_fight=4.7`, refused at every
+/// look with no line to say so); 159 looks of the four commanders in v1a242's first 14 minutes were held so, 44 sent
+fn rescue_waits(under_way: bool, room: bool) -> bool {
+    under_way && !room
+}
+
+#[cfg(test)]
+mod rescue_waits_tests {
+    use super::rescue_waits;
+
+    /// the raider at the lab is gone for in a minute already full of orders; one rescue is not swapped for another in it
+    #[test]
+    fn a_rescue_begins_whatever_orders_the_minute_had() {
+        assert!(!rescue_waits(false, false));
+        assert!(rescue_waits(true, false));
+        assert!(!rescue_waits(true, true));
+    }
+}
+
 /// The fire in `hits` (frame, damage, shooter) at frame `now`, as damage a second, and its shooters. A shooter fires
 /// at the damage it landed within its own reload (`gap`, in frames) over that reload, and is on us till the reload has
 /// passed: read over one second whatever the gun, a rocket bot's 251 every 3.4 s was 251 a second in the look after its
@@ -2947,6 +2970,10 @@ pub struct PickOrder {
     pub held: Option<f32>,
 }
 
+/// A plan's run: the metal and energy stores at each whole second and their sizes then (`sim::Out::m_path`, `e_path`,
+/// `m_cap`, `e_cap`), and the places of its order as they were taken (`took`)
+pub type PlanPath = std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<usize>)>;
+
 #[derive(Debug, Clone)]
 pub struct Plan {
     /// the jobs still to do, in order: each at the site the search placed it from the job before, busy for the walk from
@@ -2970,7 +2997,7 @@ pub struct Plan {
     /// plan is weighed again when the economy leaves the state it foresaw, not when it reaches one the plan's own jobs
     /// bring about (self06: an energy store crossing empty, as the jobs planned drew it, threw the plan away four
     /// times, 2-15 s of search each and another job each time). None: no forecast kept, the state when made is the test
-    pub path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>>,
+    pub path: Option<PlanPath>,
     /// whether energy bound (`Eco::p_e` above its floor) when its jobs were priced: every job's value was weighed at
     /// that price, so the plan is weighed again when it turns. Its forecast foreseeing the store empty is no test of
     /// this (since then `broke` weighs the next job's own energy, so only the turn to metal is read): self102's commander kept a plan searched at frame 1 (`pE=0.017`, nothing drawing yet) of 3 Solars, the lab
@@ -9460,16 +9487,6 @@ impl Brain {
                             if let Some(r) = self.rescue.get_mut(&id) {
                                 r.1 = foes.clone();
                             }
-                            // a rescue is for a building, not for the builder's own life: a new one waits until the
-                            // builder's last order, whoever gave it, has stood 10 s. Each part held only its own
-                            // orders, so the rescue and the pick took turns: the gate game's commander sent at f=22425
-                            // to the Metal Extractor at (3312,2736), dropped and given a build at 22726, sent to
-                            // (2928,272) at 22965, a build at 23266, ..., the churn stop at 13:17 (11 orders in 58 s)
-                            if !fighting
-                                && !g.order_room(id, crate::game::ORDER_PACE)
-                            {
-                                continue;
-                            }
                             // the builder is taken from the task it holds only when the rescue saves more than that task
                             // is worth (`take`): one decision tree, the job's claim let go in the same step
                             // - for as long as it is away: the job is resumed after, so it loses that time and no more
@@ -9517,11 +9534,7 @@ impl Brain {
                                     self.give_back(id, g.frame);
                                     continue;
                                 }
-                                if fighting
-                                    && !again
-                                    && ordered
-                                    && !g.order_room(id, crate::game::ORDER_PACE)
-                                {
+                                if rescue_waits(fighting && !again && ordered, g.order_room(id, crate::game::ORDER_PACE)) {
                                     continue;
                                 }
                                 let how = match first {
@@ -9569,9 +9582,7 @@ impl Brain {
                             // left for the 10 s to keep, as for a fight's (sim idle28: the commander #1008 at its Solar from
                             // f=14910, held to 14925, its next order there only past 14970, the idle stop at 8:19)
                             let ordered = g.order_on_way(id) || g.unit_order_count(id) > 0;
-                            if ordered && !g.order_room(id, crate::game::ORDER_PACE)
-                                && fighting
-                            {
+                            if rescue_waits(fighting && ordered, g.order_room(id, crate::game::ORDER_PACE)) {
                                 continue;
                             }
                             // the building is saved or lost: back to the jobs
@@ -12788,7 +12799,7 @@ impl Brain {
                 }
             };
         }
-        let mut new_path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>> = None;
+        let mut new_path: Option<PlanPath> = None;
         // a builder at a lab whose help there is worth more than every job on offer, each over that job's own seconds,
         // stays whichever job would lead: the order among the jobs answers nothing, and is not searched. Searched, the
         // helper weighed again as buildings landed and enemies came played the same two jobs through the economy six
@@ -13535,6 +13546,7 @@ impl Brain {
                                 std::mem::take(&mut out.e_path),
                                 std::mem::take(&mut out.m_cap),
                                 std::mem::take(&mut out.e_cap),
+                                std::mem::take(&mut out.took),
                             )));
                     }
                     // what the plan has realized by the horizon: each job its value for the share of the horizon it
@@ -14618,6 +14630,20 @@ impl Brain {
                 }
                 live[l] = out;
             }
+            // the order as its run took it (`sim::as_taken`), its forecast kept under it
+            let key_of = |o: &[usize]| -> Vec<(i32, u32, u32)> {
+                o.iter().map(|&m| &jobs[live[m]]).map(|j| (j.def, j.pos.x.to_bits(), j.pos.z.to_bits())).collect()
+            };
+            let path = self.plan_paths.borrow().get(&key_of(&order)).cloned();
+            if let Some(p) = path {
+                let played = crate::brain::sim::as_taken(&order, &p.4);
+                if played != order {
+                    g.log(&format!("[ANV-ORDER] f={} u={bid} played as {:?}, not {:?}", g.frame, played.iter().map(|&m| jobs[live[m]].what).collect::<Vec<_>>(), order.iter().map(|&m| jobs[live[m]].what).collect::<Vec<_>>()));
+                    self.plan_paths.borrow_mut().insert(key_of(&played), p);
+                    lead = live[played[0]];
+                    order = played;
+                }
+            }
             // the search's inputs and answer: the best order in full and its cost, against the best order that starts with
             // the ratio leader (rs142: no `first` at f=0 and the commander walked to the corner again, while the four jobs
             // shown in the pick put the middle extractor first; the pick shows only the top jobs, so the log could not
@@ -15254,7 +15280,7 @@ impl Brain {
         eco: &Eco,
         bid: i32,
         seq: std::collections::VecDeque<(Pick, bool)>,
-        path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>>,
+        path: Option<PlanPath>,
         wreck_rate: Option<f32>,
         frame: i32,
     ) {

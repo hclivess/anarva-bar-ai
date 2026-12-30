@@ -149,6 +149,15 @@ pub struct Crew {
     pub army_after: Option<f32>,
 }
 
+/// A plan's jobs in the order its run took them (`Out::took`), those never taken after them as they stood. A builder passes
+/// over a job the energy can't pay for (`State::e_pays`), so an order and its run part: "factory, Solar" was played as
+/// Solar, then factory, tied with the order that says so, and was carried out by its name, the factory on an empty store
+/// (v1a243 f=452: both `got=10048`, the Solar done at 10 s and the factory at 29 s in both; energy 0-3 from 0:46 to
+/// 2:25, lost at 7:03)
+pub fn as_taken(order: &[usize], took: &[usize]) -> Vec<usize> {
+    took.iter().copied().chain((0..order.len()).filter(|x| !took.contains(x))).filter_map(|x| order.get(x).copied()).collect()
+}
+
 impl Crew {
     /// when the lab turns to the army, seconds from the state, the lab done at `lab_start` (`Out::done`: a finished lab's
     /// flow starts again at 0)
@@ -198,6 +207,8 @@ pub struct Out {
     /// passed over for want of energy. The run read nothing of a job past these but that one was waiting: another order that begins with the same jobs, and has one
     /// more waiting too, is the same run (econ.rs, the plan search's `eval`)
     pub taken: usize,
+    /// the pool positions in the order builders took them: the plan as it was played (`as_taken`)
+    pub took: Vec<usize>,
     /// stores at each whole second
     pub m_path: Vec<f32>,
     pub e_path: Vec<f32>,
@@ -538,6 +549,7 @@ impl State {
                 // before it goes on from. What the step changes until then is the flows taken in it, put back in the copy
                 let read0 = read.clone();
                 let mut before: Vec<(usize, Flow)> = Vec::new();
+                let mut took: Vec<usize> = Vec::new();
                 for k in 0..hands.len() {
                     if taken >= c.pool.len() {
                         break;
@@ -585,6 +597,7 @@ impl State {
                     f.start = t + walk;
                     hands[k].job = Some(x);
                     read[x] = true;
+                    took.push(x);
                     taken += 1;
                 }
                 if let Some(r) = rec.as_deref_mut().filter(|_| read.len() > read0.len()) {
@@ -610,6 +623,8 @@ impl State {
                         r.snaps[x] = Some(snap.clone());
                     }
                 }
+                // (after the snapshot, which goes on from before this step's jobs are taken)
+                out.took.extend(took);
             }
             // what the flows running now want
             if rebuild || taken != taken0 || t >= next_start {
@@ -1651,6 +1666,29 @@ mod tests {
         assert!(o.done[2] < 33.0 && o.done[1] < 28.0, "{:?}", o.done);
         // with no job waiting, the lab makes the army
         assert!(o.made[0] > 2.0 * 20.0, "{:?}", o.made);
+    }
+
+    /// The plan carried out is the plan played: a factory the store can't pay for is passed over for the Solar behind it,
+    /// and the order says so; with the energy there it goes first, as ordered
+    #[test]
+    fn an_order_is_carried_out_as_its_run_took_it() {
+        let run = |e: f32| {
+            let mut s = base();
+            s.e = e;
+            s.e_sto = 5000.0;
+            s.e_make = 30.0;
+            s.flows = vec![
+                Flow { m: 20.0, e: 60.0, left: 25.0, ..Default::default() },
+                Flow { m: 15.0, e: 0.0, left: 9.0, gives_e: 20.0, ..Default::default() },
+            ];
+            let c = Crew { pool: vec![0, 1], first_walk: vec![0.0; 2], walk: vec![vec![0.0; 2]; 2], slow: 1.0, ..Default::default() };
+            s.run_crew(200.0, &c).took
+        };
+        let (factory, solar) = (7, 3);
+        assert_eq!(as_taken(&[factory, solar], &run(100.0)), [solar, factory]);
+        assert_eq!(as_taken(&[factory, solar], &run(4000.0)), [factory, solar]);
+        // a job no builder came to within the time keeps its place behind the others
+        assert_eq!(as_taken(&[factory, solar, 5], &[1]), [solar, factory, 5]);
     }
 
     /// A state written by `line` parses back with its flow, an infinite `left` (a lab producing) kept infinite

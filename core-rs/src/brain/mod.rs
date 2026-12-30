@@ -834,7 +834,7 @@ pub struct Brain {
     pub dither: std::cell::Cell<u32>,
     /// each finished lab's yard, read once (its facing is fixed from its birth): (centre, half x, half z). See `build_order`
     pub yards: std::cell::RefCell<BTreeMap<i32, (Vec3, f32, f32)>>,
-    pub plan_paths: std::cell::RefCell<crate::det::HashMap<Vec<(i32, u32, u32)>, std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>>>,
+    pub plan_paths: std::cell::RefCell<crate::det::HashMap<Vec<(i32, u32, u32)>, econ::PlanPath>>,
     /// of the plans in `plan_seen` whose run ended with jobs still waiting: the jobs it reached (`sim::Out::taken`), by
     /// how many, and the whole order it was played for. Cleared with `plan_seen`
     pub plan_reach: std::cell::RefCell<std::collections::BTreeMap<usize, crate::det::HashMap<Vec<(i32, u32, u32)>, Vec<(i32, u32, u32)>>>>,
