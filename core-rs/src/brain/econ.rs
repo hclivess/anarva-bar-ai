@@ -8547,7 +8547,11 @@ impl Brain {
         // [best=385 jobs=44 frees=114/7 spot=1216,3408:v=749]`; one Construction Vehicle and 6 extractors at 5:00,
         // the three same-map winners 2 by 3:00, 4-7 by 6:00 and 13-18 extractors, runs/replays.db 57d1df/18a204/ea2503)
         if only.is_none() {
-            let has = out.iter().any(|p| self.def(p.def).is_some_and(|d| d.extracts > 0.0));
+            // - and only one it gains by: where every spot is a loss the list keeps the least bad. v1a245 f=3257: the
+            // commander's one extractor stood at v=-4952, the plant left it all three open spots, priced a constructor at
+            // 2.6 against a Nereus at 10.5 and never made one, lost at 5:53. In 23 real 1v1s there the commander began 1
+            // extractor over 1,200 from home by 5:00, the constructors 39
+            let has = takes_spots(out.iter().map(|p| (self.def(p.def).is_some_and(|d| d.extracts > 0.0), p.value)));
             let mut ns = self.no_spot.borrow_mut();
             ns.retain(|u| self.world.own.contains_key(u));
             if has {
@@ -16566,7 +16570,7 @@ impl Brain {
         let (whole, raider, ready) = raid;
         // as long as our builders lived on jobs no farther out than this spot
         let life = self.builder_life(cv, &self.spots[si].pos);
-        let lives = |secs: f32| (-secs / life).exp();
+        let lives = |secs: f32| outlives(secs, life);
         let kept_at = |opt: i32, si: usize, face: bool| Self::spot_key(a, opt, si, face);
         let kept_key = |opt: i32, si: usize| kept_at(opt, si, a.p_m == 1.0);
         let lists = self.own_lists();
@@ -17116,7 +17120,7 @@ impl Brain {
         let (whole, raider, ready) = self.spot_hold(g);
         drop(t_sh);
         let life = ask.life;
-        let lives = |secs: f32| (-secs / life).exp();
+        let lives = |secs: f32| outlives(secs, life);
         let pe = ask.pe;
         // its energy jobs, valued as a builder's energy job is: built by the base, worth what it lets our spending run
         // while energy is short (rs033: the lab waited on energy with the commander the only builder, while the lab
@@ -18720,6 +18724,44 @@ fn frame_at(frames: impl Iterator<Item = (i32, f32, Vec3)>, def: i32, pos: &Vec3
         .filter(|q| q.0 == def && q.2.d2(pos) <= foot)
         .map(|q| (q.1.clamp(0.0, 1.0), q.2))
         .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// The odds a builder that lives `life` seconds at a time is alive after `secs`: none for a job it never gets to, though none
+/// of its kind has died yet (`life` without end). As one endless over the other it was no number, and the price with it:
+/// v1a244 T1's Shipyard at 1:12, its constructor `best=NaN` for one spot out of its reach, no factory until 2:23
+fn outlives(secs: f32, life: f32) -> f32 {
+    if secs.is_finite() { (-secs / life).exp() } else { 0.0 }
+}
+
+#[cfg(test)]
+mod outlives_tests {
+    use super::outlives;
+
+    /// never reached is never done, whatever the life; reached by one that can't die is sure, by a mortal one less so
+    #[test]
+    fn a_job_never_reached_is_worth_nothing() {
+        assert_eq!((outlives(f32::INFINITY, f32::INFINITY), outlives(f32::INFINITY, 300.0)), (0.0, 0.0));
+        assert_eq!(outlives(60.0, f32::INFINITY), 1.0);
+        assert!((outlives(300.0, 300.0) - 0.368).abs() < 0.001);
+    }
+}
+
+/// Whether a builder takes open spots, by its own jobs (an extractor or not, its value): one it gains by is among them
+fn takes_spots(mut jobs: impl Iterator<Item = (bool, f32)>) -> bool {
+    jobs.any(|(mex, v)| mex && v > 0.0)
+}
+
+#[cfg(test)]
+mod takes_spots_tests {
+    use super::takes_spots;
+
+    /// the commander of v1a245 at 1:48, its one extractor a loss, takes none; one with an extractor it gains by does
+    #[test]
+    fn a_builder_takes_no_spot_it_would_lose_by() {
+        assert!(!takes_spots([(true, -4952.0), (false, 992.0)].into_iter()));
+        assert!(takes_spots([(true, 40.0), (false, 992.0)].into_iter()));
+        assert!(!takes_spots([(false, 992.0)].into_iter()));
+    }
 }
 
 /// Of the seconds `from`..`to` from now, how many a free spot is worth to us when an ally is told to take it in `takes`

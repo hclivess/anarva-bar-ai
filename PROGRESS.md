@@ -121,6 +121,21 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- THE FINITE LIFE OF A CONSTRUCTOR IS OUT AGAIN (in for two hours on 2026-12-30, played in v1a245). The estimate fits the
+  deaths better, but the opening gets worse while the extractors it promises (`x`) stay priced for constructors that never die.
+  Hooked 1v1 in memory with the tapes of three factions, seeds 1-6 to 15:00, no bonus, won/lost/open:
+  03883e6 Armada 0/3/3, Legion 1/3/2, Cortex 4/0/2; finite life Armada 2/2/2, Legion 1/5/0, Cortex 2/2/2.
+  Legion's first factory went from 0:24 to 1:55-3:10, its first constructor from 69-77 s to 160 s and later. Tried on Armada
+  alone it had looked better: **a change to the opening is played with all three factions before a real game** (`fac3.sh`).
+  Patch: `runs/kept/openings_2026-12-30/finite_life_removed.diff`; to come back only together with an honest `x`.
+  - Kept: slow fighters hold ground (it changed no opening of v1a184, 187, 243, 245 replayed); no price that is no number (`outlives`: a job
+    never reached is worth nothing; replayed v1a244 T1 has none).
+  - NEW: the lab no longer leaves an open spot to a builder that would lose by it (`takes_spots`). The list keeps the least bad
+    extractor, so the Commander with one at -4,952 counted as taking all three open spots, and the plant priced a constructor
+    at 2.6 against a Nereus at 10.5 (v1a245 1:48). In 23 real 1v1s there the Commander began 1 extractor over 1,200 from home
+    by 5:00, the constructors 39.
+  - Main now, the same 18 games: Armada 1/1/4, Legion 1/5/0, Cortex 3/1/2; the openings are 03883e6's. No gain shown.
+    The 4v4 army at 5:00 of 2,371 was the finite life's in the main (2,019 with it alone): it is not to be claimed for main.
 - REAL GAME v1a245 (e4a4ff4, 1v1, Hooked, Legion v BARb hard_aggressive Cortex +100%): LOST at 5:53, sooner than v1a243 (7:03).
   - Army 0/0 at 1:00, 280/720 at 3:00, 190/1,475 at 5:00; metal income 4/8, 3/16, 2.5/16; killed 146, lost 699 by 5:00. No
     constructor was ever made; the factory, a Hovercraft Platform, stood at 1:47 (24-61 s in 20 of the 22 real games before it there).
