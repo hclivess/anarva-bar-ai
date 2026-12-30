@@ -27,7 +27,8 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
 - THE LONG THOUGHTS, halved (army.rs `Prey::there`, no decision changed): what a raid's guns get to was looked up again for every kind and every count of it, 1.08 ms of a tour's 1.12, about 180 tours in one thought
   about the next lab. Added 2026-12-29 with the fix for the four flagships. Now once a move type and reach. Replayed 8:00-16:00, orders the same one by one (1,861, 1,815, 2,422): worst thought of a minute 178 -> 85 ms
   (v1a240 T0), 195 -> 85 (T2), 320 -> 127 (v1a241 T1); thoughts over 100 ms 27 -> 4, 29 -> 2, 38 -> 22; ms a minute 2,115 -> 1,691, 2,203 -> 1,745, 3,083 -> 2,063. Test `what_a_raid_gets_to_is_looked_up_once`
-  (fails without). Not measured: after 16:00, where the owner's game had thoughts of 700-900 ms, and in the engine.
+  (fails without). Late, v1a241 T1 replayed to 34:00: the longest thought 917 -> 342 ms, over 100 ms in 30:00-34:00
+  124 -> 73 (20:00-25:00 47 -> 22). Left there: towers (`tower.setup`, `tower.loop`, 105-127 ms of the worst) and `lab.out` 152-164. Being played at 1x to 28:00 (runs/speed1_once).
 - THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
   f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
   (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.
