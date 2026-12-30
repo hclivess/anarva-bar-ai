@@ -32,7 +32,7 @@ for g in sys.argv[1:]:
         if a and b:
             m=sum(C[t[3]][0] for _,t in a); cl=sum(C[t[3]][0] for d1,t in b if d1<dict((id(q),d) for d,q in a).get(id(t),0)-150); tot['share closing on it, sum']+=cl/m; tot['with share']+=1
             inr=sum(C[t[3]][0] for d1,t in b if d1<=C[t[3]][5])/m; tot['in own reach of it after 15 s, sum']+=inr
-            tg=sum(C[t[3]][0] for _,t,s in ours if str(s[5])==ft[0])/m; tot['told to attack it, sum']+=tg
+            tg=sum(C[t[3]][0] for _,t,s in ours if str(s[5]).lstrip('#')==ft[0])/m; tot['told to attack it, sum']+=tg
         tot['faster foe']+=C[ft[3]][1]>S.median([C[t[3]][1] for _,t,_ in ours]); tot['first '+ft[3]]+=1
         if len(ex)<5: ex.append((g,f//30,(x,z),ft[3],[(t[3],t[2],round(d),s[4]) for d,t,s in ours][:5]))
 n=tot['cases']; w=max(1,tot['with share']); print(n,'cases'); 
