@@ -17401,9 +17401,9 @@ impl Brain {
         // look, not the cheapest unit. Worth that net per metal of it (#133: 1v1 winners make a Rover or a Tick by ~2.8 min,
         // 312 Rovers and 180 Ticks before 6:00 in 107 games, runs/replays.db `built`; rs100 sent Pawns, the one that
         // reached their base dead at (6983,1287) having seen 50 metal)
-        // (an eye in the air is that look already: `Army::eyes`)
+        // (an eye in the air takes its share of what a look finds, `eyes_leave`, and with one out only another eye is made)
         let looks = self.look();
-        let look = if self.army.scout.is_none() && self.army.eyes.is_empty() {
+        let look = if self.army.scout.is_none() {
             looks.value(0.0)
         } else {
             0.0
@@ -17418,7 +17418,7 @@ impl Brain {
             .filter_map(|&o| self.def(o))
             .filter(|d| d.mobile && !d.builder && d.speed > 0.0 && d.los > 0.0)
             // with no place left a walker would be sent to, only an eye is a look: it goes over the old ones again
-            .filter(|d| look > 0.0 && (!self.army.scout_none || super::eyes::is_eye(d)))
+            .filter(|d| look > 0.0 && (!self.army.scout_none && self.army.eyes.is_empty() || super::eyes::is_eye(d)))
             .map(|d| {
                 let c = d.value(self.defs.e_per_m).max(f32::EPSILON);
                 let t = self.walk_own(d, lpos, self.enemy_home, 0.0);

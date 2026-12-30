@@ -2502,7 +2502,8 @@ impl Brain {
         let life = if died > 0.0 { (out / died).max(f32::EPSILON) } else { self.h.max(f32::EPSILON) };
         let lives = if died > 0.0 { life * (1.0 - (-self.h / life).exp()) } else { self.h };
         Look {
-            unplaced: self.enemy_ctx().unplaced_m,
+            // (only what the eyes in the air leave unseen: `eyes_leave`)
+            unplaced: self.enemy_ctx().unplaced_m * self.eyes_leave(),
             army: army_m,
             inc: self.m_inc,
             span: self.meet_secs() + lives,
@@ -6629,16 +6630,15 @@ impl Brain {
             cands.retain(|p| id >= 0 || own(p.0));
             cands.sort_by(|a, b| own(b.0).cmp(&own(a.0)).then(b.3.total_cmp(&a.3)).then(a.1.d2(&at).total_cmp(&b.1.d2(&at))));
             // the first `k` of them sent at the field's first building and the `n` after it: (time to the end, our strength,
-            // theirs, what the towers on the way take, the way). They gather where the one of them nearest their middle
-            // stands, on ground that is stood on, and set out together: with no tower on the way a party had no leg but the
-            // target itself, and came to it one by one
+            // theirs, what the towers on the way take, the way). They gather where the foremost of them
+            // stands (`foremost`), on ground that is stood on, and set out together: with no tower on the way a party had no leg but
+            // the target itself, and came to it one by one
             let weigh = |k: usize, n: usize| -> Weighed {
                 let picked = &cands[..k];
                 let hs = picked.iter().map(|p| p.3).fold(f32::MAX, f32::min);
                 let slow = picked.iter().min_by(|a, b| a.3.total_cmp(&b.3)).map_or(0, |p| p.2);
                 let pad = crowd_half(picked.iter().map(|p| p.6));
-                let c = picked.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, p| s.add(&p.1)).scale(1.0 / k as f32);
-                let c = picked.iter().map(|p| p.1).min_by(|a, b| a.d2(&c).total_cmp(&b.d2(&c))).unwrap_or(c);
+                let c = foremost(picked.iter().map(|p| p.1), at);
                 let mut path = self.legs_on_ground(c, route(c, at, pad), &picked.iter().map(|p| p.2).collect::<Vec<_>>());
                 let gather = picked.iter().map(|p| p.1.d2(&c)).fold(0.0, f32::max);
                 let walk = path.iter().fold((c, 0.0), |(a, l), &b| (b, l + a.d2(&b))).1;
@@ -12823,6 +12823,14 @@ fn crowd_half(halves: impl Iterator<Item = f32>) -> f32 {
     halves.map(|r| r * r).sum::<f32>().sqrt()
 }
 
+/// Where a party bound for `to` gathers: at the one of `from` nearest to it, so that the rest catch up and none turns round. At the
+/// one nearest their middle, those before it walked back first: 63 of 158 first marches of v1a249 to 30:00 led home, and with the
+/// legs after them a third of all the ground our fighters gave up (owner, 2026-12-30: "did you fix the incessant group walkbacks?"
+/// / "fix it right now systematically and in a lean way")
+fn foremost(from: impl Iterator<Item = Vec3>, to: Vec3) -> Vec3 {
+    from.min_by(|a, b| a.d2(&to).total_cmp(&b.d2(&to))).unwrap_or(to)
+}
+
 /// The walk of a party of half width `pad` from `from` to `to`: past each tower (place, reach, def) whose reach the line
 /// crosses, a step beside it, out of its reach by the party's whole width. The party waits at the step for its last, so all of it
 /// must have room there: stepped by its widest member's body, 29 waited 85 s at 635 from an Overwatch that reaches 620, and
@@ -14577,5 +14585,23 @@ mod useful_share_tests {
         for n in [1.0, 20.0, 300.0] {
             assert_eq!(useful_share([5.0, n], 90.0, 450.0, 6000.0, them, 8000.0, 3.0), 1.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod foremost_tests {
+    use super::{foremost, Vec3};
+
+    /// Three strung out on the way to a goal at 5,000: they gather at the first, and none of them walks away from the goal. By their
+    /// middle, two had to turn round. The opposite: the order they are named in and one far behind change nothing, and one alone
+    /// gathers where it stands
+    #[test]
+    fn nobody_turns_round_to_gather() {
+        let at = |x: f32| Vec3::new(x, 0.0, 0.0);
+        let party = [at(1000.0), at(3000.0), at(2000.0), at(0.0)];
+        let c = foremost(party.iter().copied(), at(5000.0));
+        assert!(party.iter().all(|p| c.d2(&at(5000.0)) <= p.d2(&at(5000.0))));
+        assert_eq!(c.x, 3000.0);
+        assert_eq!(foremost([at(700.0)].into_iter(), at(5000.0)).x, 700.0);
     }
 }

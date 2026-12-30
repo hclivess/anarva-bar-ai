@@ -110,12 +110,13 @@ def replay_boxes(map_name, n0=1, n1=1):
     return tuple(tuple(x) for x in json.loads(seen.most_common(1)[0][0]))
 
 
-def any_core(cpus):
-    """The engine setting that lets a test game's main thread run on every core. Left alone, each engine pins it to the
-    one core it finds best, the same for every game on this PC: beside the owner's own game, and below it in priority, a
-    test game got 0.05 s of processor in 5 s and played 0.3 frames a second (v1a91 f=11587-11784, 21:32-21:38), then 260
-    once it was moved"""
-    return "SetCoreAffinity = %d\n" % ((1 << min(cpus, 32)) - 1)
+def own_core(cpus):
+    """The engine setting that keeps a test game's main thread off the core the owner's own game runs on. The engine gives its
+    workers every physical core but one and the main thread the one left over, the last, the same for every game on this PC
+    (Recoil `ThreadPool.cpp`, SetDefaultThreadCount): beside the owner's game and below it in priority a test game played 0.3
+    frames a second (v1a91), and v1a250 stood still from 9:52. Every core allowed, as until 2026-12-30, still left it the last;
+    one core named is kept. The middle one, for the first is the system's"""
+    return "SetCoreAffinity = %d\n" % (1 << (min(cpus, 32) // 4 * 2))
 
 
 def map_starts(map_name, maps=None):
@@ -270,7 +271,7 @@ def main():
         # BAR turns off "the user widget most likely to blame" at 80% of LuaUI's memory, and only user widgets can be
         # blamed: the harness went (rs278, f=22944), and with it the STOP, the quit at game over and the results
         f.write("UserWidgetMemoryLimits = 0\n")
-        f.write(any_core(os.cpu_count() or 1))
+        f.write(own_core(os.cpu_count() or 1))
     seed_widgets(args.out)
     script =os.path.join(args.out, "script.txt")
     with open(script, "w") as f:

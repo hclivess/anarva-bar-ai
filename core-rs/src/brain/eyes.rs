@@ -54,6 +54,22 @@ pub(crate) fn pulsed(shots: &[(Vec3, f32, i32)], at: Vec3, seen: i32) -> bool {
     shots.iter().any(|s| seen <= s.2 && s.0.d2(&at) <= s.1)
 }
 
+/// The share of a map of `area` left unseen for `secs` by `eyes` (sight, speed): each passes over a lane two sights wide at its speed
+fn unswept(eyes: &[(f32, f32)], secs: f32, area: f32) -> f32 {
+    let swept: f32 = eyes.iter().map(|(los, speed)| 2.0 * los * speed * secs).sum();
+    (1.0 - swept / area.max(f32::EPSILON)).max(0.0)
+}
+
+/// The points an eye of sight `los` flies over to see a whole map of `size`: the middles of squares that fit in its circle, so
+/// that no corner between four looks stays dark
+fn sweep_points((w, h): (f32, f32), los: f32) -> Vec<Vec3> {
+    let side = (los * std::f32::consts::SQRT_2).max(f32::EPSILON);
+    let (nx, nz) = ((w / side).ceil().max(1.0), (h / side).ceil().max(1.0));
+    (0..nx as i32 * nz as i32)
+        .map(|i| Vec3::new(((i % nx as i32) as f32 + 0.5) * w / nx, 0.0, ((i / nx as i32) as f32 + 0.5) * h / nz))
+        .collect()
+}
+
 /// A unit made to see: it moves and sees, with no gun and no build power. No step of the army or the builders orders it.
 pub(crate) fn is_eye(d: &Def) -> bool {
     d.mobile && !d.builder && !d.commander && !d.is_armed() && d.los > 0.0 && d.speed > 0.0 && d.jammer <= 0.0
@@ -74,6 +90,19 @@ impl Brain {
     /// is our own share of what they earned now, whatever we see
     pub(crate) fn unseen_m(&self) -> f32 {
         self.enemy_ctx().unknown_m
+    }
+
+    /// The share of the map the eyes out, ours and our allies', do not pass over before the armies could meet (`meet_secs`): what
+    /// one more is made for. One eye out was all a side had before, whatever the map: on Forge (v1a249) 3 Finches and no radar
+    /// plane in 46 minutes, 140 Rovers after 30:00 (owner, 2026-12-30: "my friend has a recommendation to cover the map with
+    /// scout planes to have full vision on the map (replace those that die), grid")
+    pub(crate) fn eyes_leave(&self) -> f32 {
+        let own = self.army.eyes.iter().filter_map(|u| self.world.own.get(u)).map(|o| o.def);
+        let eyes: Vec<(f32, f32)> =
+            own.chain(self.world.ally_mob.values().copied()).filter_map(|k| self.def(k)).filter(|d| is_eye(d)).map(|d| (d.los, d.speed)).collect();
+        let Some(gr) = self.ground.get().filter(|_| !eyes.is_empty()) else { return 1.0 };
+        let (w, h) = gr.size();
+        unswept(&eyes, self.meet_secs(), w * h)
     }
 
     /// What lab `lab` is worth for the eyes it makes, in metal priced as ours, over the `left` of horizon `h` it stands:
@@ -103,7 +132,8 @@ impl Brain {
         // seconds after it was done, an eye of an eaten plant flying all the while (sims split2_7 f=49879 `lab:armap
         // v=8580 ... fight=-FLT_MAX eyes=armpeep:unseen=18447`, done f=50362, f=50476 `scout=armpeep ... look=0` and
         // `[ANV-EAT] armap`; split2_6 an Advanced Aircraft Plant on `eyes=armawac`, eaten 26 s after it was done)
-        if self.army.scout.is_some() || !self.army.eyes.is_empty() {
+        // (eyes that are out leave the rest of the map to one more: `eyes_leave`, in `look_value`)
+        if self.army.scout.is_some() {
             return (0.0, " eyes=out".into());
         }
         // a walker of ours already looks over their side while its roads are open: the flying eye adds only where a
@@ -271,18 +301,16 @@ impl Brain {
                 }
             }
         }
-        if let Some(r) = self.setup.boxes.iter().find(|(&a, _)| a != g.ally).map(|(_, r)| *r) {
-            let step = (2.0 * los).max(f32::EPSILON);
-            let mut x = r.x0 + los;
-            while x < r.x1 {
-                let mut z = r.z0 + los;
-                while z < r.z1 {
-                    cands.push(Vec3::new(x, 0.0, z));
-                    z += step;
-                }
-                x += step;
-            }
-        }
+        // the whole map on a grid of its sight, but what our side sees anyway and where another eye is bound. Only their box was
+        // looked over before: a raid on its way, or a plant set up outside it, was nobody's to find
+        cands.extend(sweep_points(g.map_size(), los));
+        let ours: Vec<(Vec3, f32)> = {
+            let own = self.world.own.values().filter(|o| o.done && !self.army.eyes.contains(&o.id)).map(|o| (o.pos, o.def));
+            let ally = self.world.ally_bld.values().map(|b| (b.1, b.0));
+            let bound = self.army.eye_to.iter().filter(|e| *e.0 != u && self.army.eyes.contains(e.0)).map(|e| (e.1 .0, los));
+            own.chain(ally).filter_map(|(p, k)| self.def(k).map(|k| (p, k.los))).chain(bound).collect()
+        };
+        cands.retain(|p| !ours.iter().any(|(q, r)| q.d2(p) <= *r));
         // every known gun that can hurt this eye (its target categories and its damage against the eye's armour: a
         // Grunt's beam hits a Blink for 7 a shot, `can_hit`), where it stands, its reach against the eye and its dps.
         // Only the guns made for air were weighed (`range_air`): gate sim 2026-12-10, four Blinks in a row flew straight
@@ -787,5 +815,38 @@ mod jam_tests {
         assert_eq!(jam_place(&body, &[(at(50.0), 450.0)], 0, 450.0), Some((3, 0.4)));
         body.push((4, at(5000.0), 1000.0));
         assert_eq!(jam_place(&body, &[], 2, 450.0), Some((3, 0.2)));
+    }
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    use super::{sweep_points, unswept};
+
+    /// Forge (9,216 a side), 60 s until the armies meet: a Finch (sight 835, speed 360) leaves more than half the map, so a second is
+    /// worth making. The opposites: with four out nothing is left for a fifth, and one is enough on a map a quarter the side
+    #[test]
+    fn one_more_eye_is_worth_what_the_others_leave() {
+        let finch = (835.0, 360.0);
+        let area = 9216.0f32 * 9216.0;
+        assert_eq!(unswept(&[], 60.0, area), 1.0);
+        let one = unswept(&[finch], 60.0, area);
+        assert!(one > 0.5 && one < 0.6, "{one}");
+        assert_eq!(unswept(&[finch; 4], 60.0, area), 0.0);
+        assert_eq!(unswept(&[finch], 60.0, area / 16.0), 0.0);
+    }
+
+    /// Every place of the map, its corners too, lies within a sight of a point flown over, and none of them off the map
+    #[test]
+    fn the_points_flown_over_show_the_whole_map() {
+        let (w, h, los) = (10240.0f32, 8192.0f32, 835.0f32);
+        let at = sweep_points((w, h), los);
+        assert!(at.iter().all(|p| p.x > 0.0 && p.x < w && p.z > 0.0 && p.z < h));
+        for i in 0..=40 {
+            for k in 0..=40 {
+                let q = super::Vec3::new(w * i as f32 / 40.0, 0.0, h * k as f32 / 40.0);
+                assert!(at.iter().any(|p| p.d2(&q) <= los), "{},{}", q.x, q.z);
+            }
+        }
+        assert!(at.len() <= 72, "{}", at.len());
     }
 }
