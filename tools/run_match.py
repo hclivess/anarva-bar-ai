@@ -23,7 +23,7 @@ def legion_option(*sides):
     return "experimentallegionfaction=1;\n" if any(s.lower() == "legion" for s in sides) else ""
 
 
-def ai_block(idx, spec, ally=None, side="Random", start=None):
+def ai_block(idx, spec, ally=None, side="Random", start=None, bonus=0):
     short, profile = spec.split(":")
     opts = f"profile={profile};"
     if short == "BARb":
@@ -46,7 +46,7 @@ name={short}{idx};
 allyteam={idx if ally is None else ally};
 teamleader=0;
 side={side};
-handicap=0;
+handicap={bonus};
 {"" if start is None else f"startposx={start[0]};startposz={start[1]};" + chr(10)}}}
 """
 
@@ -133,7 +133,7 @@ def ffa_sides(args, starts):
         raise SystemExit(f"{args.map} has {len(starts)} start places, {1 + args.n1} players need one each")
     theirs = args.side1.split(",")
     players = [ai_block(0, args.ai0, 0, args.side0, starts[0])]
-    players += [ai_block(1 + k, args.ai1, 1 + k, theirs[k % len(theirs)], starts[1 + k]) for k in range(args.n1)]
+    players += [ai_block(1 + k, args.ai1, 1 + k, theirs[k % len(theirs)], starts[1 + k], bonus=getattr(args, "bonus1", 0)) for k in range(args.n1)]
     return "".join(f"[allyteam{k}]\n{{\nnumallies=0;\n}}\n" for k in range(1 + args.n1)), "".join(players)
 
 
@@ -151,7 +151,7 @@ startrectleft={b0[0]}; startrectright={b0[1]}; startrecttop={b0[2]}; startrectbo
 {{
 startrectleft={b1[0]}; startrectright={b1[1]}; startrecttop={b1[2]}; startrectbottom={b1[3]}; numallies=0;
 }}
-""", "".join(ai_block(k, args.ai0, 0, side=args.side0) for k in range(args.n0)) + "".join(ai_block(args.n0 + k, args.ai1, 1, side=args.side1) for k in range(args.n1))
+""", "".join(ai_block(k, args.ai0, 0, side=args.side0) for k in range(args.n0)) + "".join(ai_block(args.n0 + k, args.ai1, 1, side=args.side1, bonus=getattr(args, "bonus1", 0)) for k in range(args.n1))
 
 
 def make_script(args):
@@ -245,6 +245,7 @@ def main():
     ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap (harness widget; 0: none, the game ends when a side is dead)")
     ap.add_argument("--side0", default="Random", help="faction of ai0: Armada, Cortex, Legion or Random (fix the matchup to compare)")
     ap.add_argument("--side1", default="Random", help="faction of ai1")
+    ap.add_argument("--bonus1", type=int, default=0, help="the lobby's bonus for ai1 in percent, 0-100 (owner, 2026-12-30: \"you should defeat a +100 barbarian\")")
     ap.add_argument("--startpostype", type=int, default=2, help="0 fixed, 2 choose in game (every 1v1 replay)")
     args = ap.parse_args()
     args.out = os.path.abspath(args.out)  # the engine runs inside out/, so a relative script path breaks

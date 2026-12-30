@@ -699,12 +699,20 @@ class LegionIsPlayed(unittest.TestCase):
 class FreeForAll(unittest.TestCase):
     """`run_match.make_script`: an FFA gives every player a side and a start of its own; a team game keeps its two sides"""
 
-    def script(self, ffa, n0, n1, starts=((100, 200), (300, 400), (500, 600)), side1="Cortex,Legion"):
+    def test_the_bonus_goes_to_the_opponents_only(self):
+        """Owner, 2026-12-30: "you should defeat a +100 barbarian": every test game wrote handicap=0 for both sides"""
+        import re
+        got = lambda ffa, bonus: re.findall(r"handicap=(\d+);", self.script(ffa, 1 if ffa else 2, 2, bonus1=bonus)[0])
+        self.assertEqual(got(False, 100), ["0", "0", "100", "100"])
+        self.assertEqual(got(True, 50), ["0", "50", "50"])
+        self.assertEqual(got(False, 0), ["0"] * 4)
+
+    def script(self, ffa, n0, n1, starts=((100, 200), (300, 400), (500, 600)), side1="Cortex,Legion", bonus1=0):
         import argparse
         import re
         import run_match
         args = argparse.Namespace(ffa=ffa, n0=n0, n1=n1, ai0="Anarva:anarva", ai1="BARb:hard_aggressive", side0="Armada",
-                                  side1=side1, map="none", boxes="0,0.2,0,1;0.8,1,0,1", startpostype=2)
+                                  side1=side1, bonus1=bonus1, map="none", boxes="0,0.2,0,1;0.8,1,0,1", startpostype=2)
         real, run_match.map_starts = run_match.map_starts, lambda _: list(starts)
         try:
             text = run_match.make_script(args)
