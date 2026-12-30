@@ -665,6 +665,7 @@ builders lost and to what, and the spots ordered most often. Run by hand; it jud
 - `tools/chase_close.py <run> ...`: our chases of raiders by the seconds foretold: hunters, and how often the raider was dead by then
 - `tools/mex_jobs.py <run> ...`: what became of each extractor job: built, ran from a foe, sent elsewhere on the way, nothing built at the site
 - `tools/lost_where.py <run> ...`: each side's lost metal by kind of unit, the fighters by ground and the odds around them
+- `tools/where_rest.py <run> <from minute> <to minute>`: where the rest of the army was as each ground fighter died: the share within 700, at 700-1,500 and farther, how many players' units stood there, and the foes there against all of ours; both sides. No test yet
 - `tools/when_strong.py <run> ...`: what each side's fighters do while weaker, even or stronger there: foe in reach, closing, standing, backing off, and the metal lost
 - `tools/players_fight.py <replay id or run> ...`: how the winners of real players' games fight beside our games, by one yardstick: friends beside a fighter near a foe, the odds there, what it does outnumbered
 - `tools/range_use.py <run> ...`: whether each side keeps its longer guns outside the reach of shorter ones
