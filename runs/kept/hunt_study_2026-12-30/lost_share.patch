@@ -1,0 +1,285 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index b3cd725..a5fc2ec 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -210,7 +210,8 @@ pub struct Army {
+     /// (`called_off`)
+     pub hunt_gain: BTreeMap<i32, f32>,
+     /// the raiders on a hunt now, each with what its hunt was told and what its hunters did (`Hunted`), and the last hunts
+-    /// ended (`HUNT_BOOK` of them): the next hunt's catch, and what it kills of a pack are read from them (`catch_share`, `pack_share`)
++    /// ended (`HUNT_BOOK` of them): the next hunt's catch, and what it kills of a pack are read from them (`catch_share`, `pack_share`), and what it
++    /// loses (`lost_share`)
+     pub hunted: BTreeMap<i32, Hunted>,
+     pub hunt_book: std::collections::VecDeque<Hunted>,
+     /// the unit of ours that hit each unit of theirs last: at its death, the one that killed it (`hunt_killed`). Dropped with
+@@ -4841,7 +4842,7 @@ impl Brain {
+             // what a hunt by the first `k` of a list comes to: (saved, loss, seconds until all are on it, our strength,
+             // theirs), None where it gets away or is not won
+             // the parts of the last price, for the hunt's log: the raider, its work, the pack, the buildings it reaches,
+-            // the spots it denies, and the share caught
++            // the spots it denies, the shares caught and killed (`catch_share`, `pack_share`), and of its told loss lost (`lost_share`)
+             let parts = std::cell::Cell::new([0.0f32; 8]);
+             // the loss's parts the same way: the fight, the time away from the body, and our own blasts on ours
+             let loss_parts = std::cell::Cell::new([0.0f32; 3]);
+@@ -4979,7 +4980,7 @@ impl Brain {
+                 let stops = stops.get_or_init(|| left_alone(false));
+                 let whole = tour_takes(stops, 0.0, h);
+                 tours.borrow_mut().insert(rid, whole);
+-                let kept = tour_takes(stops, t, h) * self.army.razes.share(f, whole);
++                let kept = tour_takes(stops, t, h) * self.army.razes.share(f);
+                 saved += kept;
+                 pt[3] = kept;
+                 // and what it denies by standing there: the spots in its reach make nothing while it stays - our
+@@ -5004,10 +5005,13 @@ impl Brain {
+                 let lp = loss_parts.get();
+                 let over = a / b.max(f32::EPSILON);
+                 let shares = (catch_share(&self.army.hunt_book, t, over), pack_share(&self.army.hunt_book, t, over, pt[2]));
++                let lone = rd.value(ev) / (rd.value(ev) + pt[2]).max(f32::EPSILON);
++                let falls = lost_share(&self.army.hunt_book, t, over, lp[0] + lp[2], lone);
+                 // The pack counts at what hunts of packs like it killed of theirs (`pack_share`): at the catch, v1a193's 1,851
+                 // chases were told 1,016 of pack and raider each and their hunters killed 107 metal
+-                let (saved, loss) = at_share(saved - pt[2], pt[2], rd.value(ev), lp[0] + lp[2], lp[1], shares);
++                let (saved, loss) = ((saved - pt[2]) * shares.0 + pt[2] * shares.1, (lp[0] + lp[2]) * falls + lp[1]);
+                 (pt[5], pt[6]) = shares;
++                pt[7] = falls;
+                 parts.set(pt);
+                 Some((saved, loss, t, a, b))
+             };
+@@ -5065,7 +5069,12 @@ impl Brain {
+                 dues.retain(|m| m.0 != rid);
+                 new.retain(|x| x.1 != rid);
+                 dues.push((rid, due));
+-                told.insert(rid, Hunted { secs: t, over: a / b.max(f32::EPSILON), pack: parts.get()[2], ..Default::default() });
++                // (of the fight's loss, the part of ours alone: an ally's dead aren't told us)
++                let worth = |us: &[i32]| cands[..n].iter().filter(|p| us.contains(&p.0)).map(|p| p.2.value(ev)).sum::<f32>();
++                let all = cands[..n].iter().map(|p| p.2.value(ev)).sum::<f32>().max(f32::EPSILON);
++                let lp = loss_parts.get();
++                let fight = (lp[0] + lp[2]) * worth(&hs) / all;
++                told.insert(rid, Hunted { secs: t, over: a / b.max(f32::EPSILON), pack: parts.get()[2], fight, ..Default::default() });
+                 // (with the posts' part left in: a post takes back whom it is worth more than, `called_off`, and would at once
+                 // take whom a hunt paid it for)
+                 gains.insert(rid, saved - loss + post_part.get());
+@@ -13387,6 +13396,23 @@ fn pack_share(book: &std::collections::VecDeque<Hunted>, secs: f32, over: f32, p
+     dead / all
+ }
+ 
++/// How many times its told loss in the fight a hunt loses, from the ended hunts: each weighed by its likeness to this one in
++/// walk and strength, beside one that loses what its fight would where it is met as often as nothing known has it (the
++/// raider alone, `lone` of what is fought, half the time as in `catch_share`; a pack always). It takes the place of a loss cut
++/// by the share caught, as though a hunt that met nobody lost nobody: 1,564 hunts of five 4v4s (v1a234 to v1a242) lost 1.4
++/// times what they were told and killed 0.8, at any odds told, and those over 50 s off half as much as they lost
++fn lost_share(book: &std::collections::VecDeque<Hunted>, secs: f32, over: f32, fight: f32, lone: f32) -> f32 {
++    let like = |a: f32, b: f32| a.min(b).max(f32::EPSILON) / a.max(b).max(f32::EPSILON);
++    let first = lone * 0.5 + (1.0 - lone);
++    let (mut told, mut lost) = (fight.max(f32::EPSILON), fight.max(f32::EPSILON) * first);
++    for h in book {
++        let w = like(h.secs, secs) * like(h.over, over);
++        told += w * h.fight;
++        lost += w * h.lost;
++    }
++    lost / told
++}
++
+ /// One raider's hunt: what it was told when it began, and what its hunters did since. Closed into `Army::hunt_book`
+ #[derive(Clone, Copy, Default, Debug)]
+ pub struct Hunted {
+@@ -13398,6 +13424,9 @@ pub struct Hunted {
+     /// whether one of its hunters killed the raider, and the worth of others they killed
+     pub caught: bool,
+     pub killed: f32,
++    /// what our own hunters were told to lose in the fight, and the worth of those that fell on it
++    pub fight: f32,
++    pub lost: f32,
+ }
+ 
+ impl Army {
+@@ -13416,6 +13445,13 @@ impl Army {
+         }
+     }
+ 
++    /// A unit of ours `u`, worth `v`, dead: the loss of the hunt it was on
++    pub fn hunt_lost(&mut self, u: i32, v: f32) {
++        if let Some(h) = self.hunt.get(&u).and_then(|r| self.hunted.get_mut(r)) {
++            h.lost += v;
++        }
++    }
++
+     /// An armed one of theirs, worth `v`, dead at `at` while a goal's party is out: the party's, if one of it stood within its
+     /// reach of there (`stands`: each member's place and reach, an ally's too, whose hits aren't told us). The goal was
+     /// weighed with those who hold the field as gain (`felled_worth`), so what it took counts them as well
+@@ -13437,8 +13473,8 @@ pub struct Razes {
+     /// told by the ended ones, for the time they had, and what they all razed
+     told: f32,
+     pub came: f32,
+-    /// the whole tours told, and how many
+-    tours: (f32, f32),
++    /// how many were told
++    tours: f32,
+ }
+ 
+ impl Razes {
+@@ -13447,7 +13483,7 @@ impl Razes {
+         if h > 0.0 && !self.open.contains_key(&id) {
+             let frames = (h * FPS).max(1.0);
+             self.open.insert(id, (f, whole / frames, f + frames as i32));
+-            self.tours = (self.tours.0 + whole, self.tours.1 + 1.0);
++            self.tours += 1.0;
+         }
+     }
+ 
+@@ -13475,11 +13511,18 @@ impl Razes {
+         });
+     }
+ 
+-    /// The part of a told tour a raider carries out: razed over told, beside one tour (the mean of those told, this one's
+-    /// `whole` among them) taken as carried out, so the first raider of a game counts in full
+-    pub fn share(&self, f: i32, whole: f32) -> f32 {
+-        let one = (self.tours.0 + whole) / (self.tours.1 + 1.0);
+-        ((self.came + one) / (self.told_by(f) + one).max(f32::EPSILON)).min(1.0)
++    /// The part of a told tour a raider carries out: razed over told, beside one raider taken as razing all it was told for
++    /// the time raiders have had on average, so the first raider of a game counts in full. That one was taken with its whole
++    /// tour to the horizon, against the others' few seconds: at `razed=267/2324` a Tick was still told 4,243, and eleven of
++    /// ours died on the hunt it paid for (v1a242 9:34). Over six 4v4s 4,764 raiders left alone were told 462 each and razed 84
++    pub fn share(&self, f: i32) -> f32 {
++        let told = self.told_by(f);
++        if told <= 0.0 {
++            // nobody told yet, or only just: nothing known of raiders this game
++            return 1.0;
++        }
++        let one = told / self.tours;
++        ((self.came + one) / (told + one)).min(1.0)
+     }
+ }
+ 
+@@ -13489,7 +13532,7 @@ impl Razes {
+     /// 85,652 metal fell in the two minutes after each; posts held 0.30 of the fighters' time to 10:00 in six 4v4s
+     /// (v1a188 to v1a194) while a median of 2 units stood at the line
+     fn post_save(&self, f: i32, first: f32, all: f32) -> f32 {
+-        first + (all - first).max(0.0) * self.share(f, all)
++        first + (all - first).max(0.0) * self.share(f)
+     }
+ }
+ 
+@@ -13511,14 +13554,6 @@ impl Brain {
+     }
+ }
+ 
+-/// What a hunt saves and what it costs: the raider and what it would do (`own`) at the chance to catch it, its `pack` at the
+-/// share such hunts kill (`pack_share`), and the `fight` at the same two, each for its part of what is fought: a fight that
+-/// isn't met costs nothing and kills nothing. The absence is paid whole
+-fn at_share(own: f32, pack: f32, raider: f32, fight: f32, away: f32, (catch, met): (f32, f32)) -> (f32, f32) {
+-    let lone = raider / (raider + pack).max(f32::EPSILON);
+-    (own * catch + pack * met, fight * (lone * catch + (1.0 - lone) * met) + away)
+-}
+-
+ #[cfg(test)]
+ mod hunt_tests {
+     /// v1a156: 5 of 12 raids, all lone raiders that died, never reached the raids' book, as a death empties the list of
+@@ -13962,7 +13997,7 @@ mod hunt_tests {
+     #[test]
+     fn a_raider_razes_what_raiders_have_razed() {
+         let mut idle = super::Razes::default();
+-        assert_eq!(idle.share(0, 1000.0), 1.0);
++        assert_eq!(idle.share(0), 1.0);
+         let mut real = super::Razes::default();
+         for id in 0..20 {
+             idle.tell(id, 0, 1000.0, 100.0);
+@@ -13972,13 +14007,30 @@ mod hunt_tests {
+         idle.razed(3, 500.0);
+         // one never told of is no part of it
+         idle.razed(99, 50_000.0);
+-        assert!(idle.share(3000, 1000.0) < 0.1, "{}", idle.share(3000, 1000.0));
+-        assert_eq!(real.share(3000, 1000.0), 1.0);
++        assert!(idle.share(3000) < 0.1, "{}", idle.share(3000));
++        assert_eq!(real.share(3000), 1.0);
+         // one gone half way is held to half its tour
+         idle.close(1500, |id| id != 0);
+         assert!((idle.told_by(3000) - 19_500.0).abs() < 1.0, "{}", idle.told_by(3000));
+     }
+ 
++    /// v1a242: told to raze 50,000 each to the horizon, 25 raiders a few seconds old had razed 267 of the 2,324 told for that
++    /// time, and the next was told nearly its whole tour. The opposite: as young, but razing what they were told, they count
++    /// in full
++    #[test]
++    fn young_raiders_weigh_by_the_time_they_had() {
++        let mut idle = super::Razes::default();
++        let mut real = super::Razes::default();
++        for id in 0..25 {
++            idle.tell(id, 0, 50_000.0, 600.0);
++            real.tell(id, 0, 50_000.0, 600.0);
++        }
++        idle.razed(1, 267.0);
++        real.razed(1, 2_100.0);
++        assert!(idle.share(33) < 0.2, "{}", idle.share(33));
++        assert!(real.share(33) > 0.9, "{}", real.share(33));
++    }
++
+     /// v1a195: `no free` was why 45 of 63 raiders were left to 10:00, their hunters at posts. A post against the raider's own
+     /// group costs a hunt nothing; one against another raider costs what it saves, once however many of it go, so that a
+     /// lone scout empties none
+@@ -14037,17 +14089,28 @@ mod hunt_tests {
+         assert_eq!(first_sent(3, 12, || true, best_at(8)), 3, "the fewest pay: the rest stay free for the other raiders");
+     }
+ 
+-    /// v1a125: a pack razing a base is hunted though few raiders are caught; a fight that costs more than all it saves,
+-    /// or a walk that costs more than the share of it, is not
++    /// v1a242: a hunt was told its loss at the share of raiders caught, and the eleven that died on one taught the next nothing.
++    /// Hunts that lost all their hunters over a long walk make the next long one dear. The opposite, so raiders aren't let be:
++    /// hunts that lost little make the next one cheap, far ones say less of a near one, and before any has ended a lone
++    /// raider's fight counts half
+     #[test]
+-    fn a_hunts_fight_is_paid_only_when_it_is_fought() {
+-        let goes = |saved, fight, away| {
+-            let (s, l) = at_share(saved, 0.0, 500.0, fight, away, (0.14, 0.14));
+-            s > l
+-        };
+-        assert!(goes(6464.0, 1401.0, 295.0), "the medians of the raiders refused in v1a125");
+-        assert!(!goes(1401.0, 6464.0, 0.0), "a fight that costs more than it saves");
+-        assert!(!goes(13805.0, 7430.0, 1400.0), "a walk that costs more than the share of the fight brings");
++    fn a_hunt_learns_what_hunts_like_it_lost() {
++        let end = |secs, lost| super::Hunted { secs, over: 1.3, fight: 100.0, lost, ..Default::default() };
++        let book = |h| std::iter::repeat_n(h, 10).collect::<std::collections::VecDeque<_>>();
++        let at = |b: &_, secs| super::lost_share(b, secs, 1.3, 100.0, 0.5);
++        let died = book(end(55.0, 300.0));
++        assert!(at(&died, 55.0) > 2.5, "{}", at(&died, 55.0));
++        assert!(at(&died, 5.0) < at(&died, 55.0));
++        assert!(at(&book(end(55.0, 0.0)), 55.0) < 0.1);
++        assert_eq!(super::lost_share(&Default::default(), 5.0, 1.3, 100.0, 1.0), 0.5);
++
++        // hunter 1 on raider 9, unit 3 on none
++        let mut a = super::Army::default();
++        a.hunt = [(1, 9)].into();
++        a.hunted.insert(9, super::Hunted::default());
++        a.hunt_lost(1, 60.0);
++        a.hunt_lost(3, 500.0);
++        assert_eq!(a.hunted[&9].lost, 60.0);
+     }
+ 
+     /// v1a123: a foe the hunt was weighed against comes into sight, and the hunt stands
+diff --git a/core-rs/src/brain/jobs/tower.rs b/core-rs/src/brain/jobs/tower.rs
+index 143fd68..b812b5d 100644
+--- a/core-rs/src/brain/jobs/tower.rs
++++ b/core-rs/src/brain/jobs/tower.rs
+@@ -648,7 +648,7 @@ impl Brain {
+                 // raiders already past the front raze the part of what they could that raiders have razed this game
+                 // (`Razes::share`, as a hunt counts it): taken whole, a few of them put all 25 buildings of T0's base at
+                 // stake at every look, 5,551 a site against 1,285 at the front (v1a192 to 14:00)
+-                let razed = if now { self.army.razes.share(g.frame, site.worth) } else { 1.0 };
++                let razed = if now { self.army.razes.share(g.frame) } else { 1.0 };
+                 let worth = site.worth * chance * razed;
+                 let kind_dps = std::cell::RefCell::new(if now { Default::default() } else { site.kind_dps.clone() });
+                 let tower = |t: &Def| Force {
+diff --git a/core-rs/src/brain/mod.rs b/core-rs/src/brain/mod.rs
+index 5d8bbc1..891cc3c 100644
+--- a/core-rs/src/brain/mod.rs
++++ b/core-rs/src/brain/mod.rs
+@@ -6243,6 +6243,9 @@ impl Brain {
+                 self.chat(g, g.frame, Hear::All, &line);
+             }
+         }
++        // the death of a hunter, booked to its hunt (`lost_share`) while the world still has it: `World::own_destroyed` below drops it
++        let v = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.value(self.defs.e_per_m));
++        self.army.hunt_lost(u, v);
+         // a finished unit of ours lost, said as its `built` line is: what we still have is read from both (the stop
+         // gates' `duplab`: an Aircraft Plant rebuilt after raiders killed the first read as a second one, sim gate 8:23)
+         if let Some(name) = self.world.own.get(&u).filter(|o| o.done).and_then(|o| self.def(o.def)).map(|d| d.name.clone()) {
