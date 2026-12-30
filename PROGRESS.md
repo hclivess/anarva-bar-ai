@@ -7,6 +7,22 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-30: the brain freeze against real players: at normal speed each switch from deciding to asking waits for the next frame
+
+Owner: "resolve the brain freeze you get in matches against real players" / "it is the same pc you play headless on". `tools/freeze.py` (new), `[ANV-SEAT] behind=`, seat.rs.
+- Orders came late, the worst of each minute on average: 34-53 frames (up to 143, 4.8 s) in the owner's game; 4-8 in v1a240, 3-11 in v1a241 to 35:00 (38-92 later). Thoughts over 33 ms, 5:00-10:00, player 1 of ours: 317 v 25.
+- Not more work: 95,152 questions a line at 10:00-15:00 v 150,223 in v1a240, in 4,095 ms a minute v 2,380. The parts that only reckon cost the same a call (`cv.spot` .129 v .118 ms); those that ask or order wait
+  (`army.carry` 13.2 ms a call v 1.7, and .006 replayed offline; `w.econ` 5.2 v 1.1, .09 offline).
+- Why: the owner's game ran at 1.0x, our test games at 3.6-8.5x. `Seat::with` keeps the engine's thread with a deciding brain only while the game is ahead of real time. At 1x it leaves at once, and the brain's
+  next question or order waits for the next frame, 33 ms, at every switch between deciding and asking. No test game of ours was ever played at 1x, so no gate saw it.
+- Not the cause: a practice game on the same PC. v1a240 replayed to 12:00 alone and beside one: 3-14% slower a call (one thread, without BAR's drawing).
+- NEXT: count the switches that wait (`[ANV-SEAT]`), stay through the short ones, a test game at 1x, a gate on `behind=` at 1x.
+
+### The postponed first factory: `spill_until` (runs/kept/spill_until_2026-12-30.patch, 32+/3-, being judged)
+- A plan was charged for wasted metal only until the first builder ran out of work, counting the very builder that was choosing: one second (`to=1`) for a Commander alone. Now only OTHER builders end it.
+- Replayed: first factory ordered at 99 s instead of 109 (v1a238 player 3), 71 instead of 77 (v1a241 player 1), 30 instead of after 4:00 (v1a234 player 1; the real one stood at 1:29), unchanged for three others.
+  Player 3 still puts it off to 99 s, so this is not the whole cause. Its own test passes; the other tests, gate.py and perf_check not run.
+
 ## 2026-12-30: a player of ours puts its first factory off job by job, on a full metal store ("your brains is paralyzed")
 
 Owner: "fix the extractor standstill, then play a real 4v4 +100%" / "there is something wrong somewhere" / "i mean your brains is paralyzed".
