@@ -63,7 +63,8 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   WHO SENDS THEM (speed1_once, orders replayed): metal lost while outnumbered, 11,471 in all, by the last moving order: chases 43 %, attack and help parties 21 %, on the way to a repairer 19 %, steps in a fight 11 %. All ground fighters lost to
   14:00, counted once: chases 7,558 lost and 2,487 killed, parties 3,984/1,895, to the repairer 2,530/289, steps 2,061/853; 6,581 of metal killed has no known killer, so the exchange by order is not settled.
   A tool pairing each chase with what died near it counted one death for several chases and was thrown away.
-  BEING TRIED in memory only (`runs/kept/wait_for_help_2026-12-30.patch`, never in main without the owner's word): an outnumbered fighter walks to the nearest group of ours that is a match, and waits there.
+  DISPROVED in this form (Salt Reef memory, seeds 1-4, 15:00, with v without): army 17,267/13,391/11,947/13,405 v 16,851/11,759/19,065/18,329, lost 22,813 v 18,587 on average, extractors lost 112 v 120. It acted only 25-46 times a player: fixed odds
+  by metal at one moment catch few of these fights. Tried (`runs/kept/wait_for_help_2026-12-30.patch`): an outnumbered fighter walks to the nearest group of ours that is a match, and waits there.
 - THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
   f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
   (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.
