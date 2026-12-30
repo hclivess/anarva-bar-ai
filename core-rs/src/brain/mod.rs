@@ -6232,14 +6232,11 @@ impl Brain {
     pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {
         self.walk_over(g, u, true);
         self.turret_base.remove(&u);
-        // our commander dead where that ends the game for our side: "gg", once (`Remarks::lost`). Not while an ally of ours
-        // plays on, nor when it only turned into its next form (another commander of ours stands, or it can turn and nobody
-        // killed it)
+        // our commander dead where that ends the game for our side: "gg", once (`Remarks::lost`, `falls_for_good`)
         let com = |id: &i32| self.world.own.get(id).and_then(|o| self.def(o.def)).filter(|d| d.commander);
-        if com(&u).is_some_and(|d| attacker >= 0 || !d.params.contains_key("evolution_target"))
-            && self.com_ends()
+        let turns = self.setup.modoption("evocom") == Some("1");
+        if com(&u).is_some_and(|d| falls_for_good(attacker >= 0, turns && d.params.contains_key("evolution_target"), self.com_last()))
             && !self.world.own.keys().any(|o| *o != u && com(o).is_some())
-            && !self.setup.team_ally.iter().any(|(&t, &a)| t != g.team && a == g.ally)
         {
             let line = self.remarks.borrow_mut().lost();
             if let Some(line) = line {
@@ -8999,6 +8996,13 @@ pub fn fire_on_chase(to: Vec3, led: (f32, f32), w: f32, enters: f32, gun: Vec3, 
     (root > 0.0 && last > w).then_some((if first <= w { enters } else { first }, last))
 }
 
+/// Whether a dead Commander of ours, our last, lost our side the game and wasn't only turned into its next form: it was `killed` by
+/// somebody we know or can't `turn` at all (a blast names no killer), and nobody of our side plays on (`last`, `com_last`). An ally in the
+/// start setup counted as one who plays on until 2026-12-30, so no team game ever ended with our "gg" (the owner's 4v4 of that night, 29:27)
+pub(crate) fn falls_for_good(killed: bool, turns: bool, last: bool) -> bool {
+    last && (killed || !turns)
+}
+
 /// Whether our own Commander's death is our game's end: under `own_com` always, under `com` (BAR's default) where no
 /// ally's Commander lives, else never
 pub(crate) fn com_is_all(deathmode: Option<&str>, allys_alive: bool) -> bool {
@@ -9484,7 +9488,7 @@ mod open_hit_tests {
 
 #[cfg(test)]
 mod chase_tests {
-    use super::{com_is_all, com_takes, come_as_they_walk, fire_beside, health_now, fire_on_chase, Comer, Gun, Vec3};
+    use super::{com_is_all, com_takes, falls_for_good, come_as_they_walk, fire_beside, health_now, fire_on_chase, Comer, Gun, Vec3};
 
     /// A place on flat ground
     fn at(x: f32, z: f32) -> Vec3 {
@@ -9540,6 +9544,15 @@ mod chase_tests {
         // ours: with an ally's Commander alive not the game, unless each player falls with their own
         assert!(com_is_all(None, false) && com_is_all(Some("com"), false) && !com_is_all(Some("com"), true));
         assert!(com_is_all(Some("own_com"), true) && !com_is_all(Some("killall"), false));
+    }
+
+    /// Owner, 2026-12-30: "and you didnt even say gg at the end!" The last Commander of four fell to a blast without a killer: that is the
+    /// end. While an ally's stands it isn't, nor when ours only turned into its next form
+    #[test]
+    fn the_last_commander_of_a_team_says_gg() {
+        let com = |killed, turns, allys_alive| falls_for_good(killed, turns, com_is_all(None, allys_alive));
+        assert!(com(true, false, false) && com(false, false, false));
+        assert!(!com(true, false, true) && !com(false, true, false));
     }
 
     /// One of ours that needs 8 s to kill its foe under a gun that kills it in 4: lost when the gun has it from the first

@@ -14,6 +14,12 @@ Kept in runs/owner_angelcrossing_2026-12-30 (infolog, demo). Owner asked what to
 - "you need to build more eco" (28:09): metal a second at about 25:00: 92, 51, 67 and 17, stores all but empty; at about 30:00 7, 6, 17 and 0.
 - "dont sent comande to front alone" (12:28): to whom is not clear, not checked against our Commanders' ways yet. "i have gremlins in your base rn" (12:47): not checked.
 - Our own: 79 attacks sent, 35 of them of ONE unit, the largest 13.
+- Owner: "what was the bug in the game? just you playing bad?" No crash and no single bug found. Read from the `[ANV] built/lost` lines, four players together:
+  - Extractors stood still: about 37 at 10:00, 37 at 15:00, 35 at 20:00, 38 at 25:00.
+  - Fighters built 5:00-25:00 about 72,000 metal, lost 53,000; 25:00-30:00 14,578 built, 29,771 lost. Half of all fighters lost (42,479) fell to something we never saw or that has no name in the log.
+  - Two anti-nukes were finished, at 25:38 and 26:09, both after the first nuke (25:23).
+  - Commanders fell at 11:12, 26:06, 29:14 and 29:27.
+- A real bug: no "gg" in any team game ("and you didnt even say gg at the end!"): an ally in the start setup counted as one still playing. Fixed with `falls_for_good` and `com_last`; the test fails when a blast without a killer isn't counted.
 
 ## 2026-12-30: the bar is BARb with a +100% bonus; test games can give it
 
