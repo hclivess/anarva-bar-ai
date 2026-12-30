@@ -121,6 +121,19 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- FOUND, WHY SO FEW FIGHTERS BEFORE 5:00 (v1a244: 26 constructors, 9 fighters; two faults of one price, being fixed, NOT installed):
+  - **A constructor was priced as if it never died** until one of ours had died where it works (`Fates::life`, infinite). In
+    12 real 4v4s (v1a231 to v1a244) every pick before 3:00 read `life=inf`; of the aircraft made to 3:00 56% were dead within
+    5 minutes (n 25), of those on the ground 19% (n 84). Tried on the same games: one death more and the plan's seconds more
+    in the rate (h=800, the forecast of a death within 5 minutes): log loss in the air 1.25 -> .72 (n 174), on the ground
+    .82 -> .63 (n 385); better or equal in each span of the games, still too hopeful at 6-10 min (37% told, 63% true, in the air).
+  - **A fighter no faster than the raid was worth 0 where our Commander is not** (`raid_value_in`): v1a244 T0 at 2:50 had
+    6,000 converted worth lying open and the Bot Lab's Storm read `raid=0`. To 8:00 of the same games our fighters no faster
+    than the raider killed 123 of their fighters (7,772 metal), the faster ones 67 (5,366): the rule is disproved.
+  - Not yet right, told: the army forecast in the same price. Converted strengths, so only its growth counts: ours read 0.3x
+    of the true metal at 1-2 min and 4.8x at 10-15 min (`fs_close.py`); a measure of strength against metal, to be redone
+    in one unit before anything is concluded from it.
+  - Scripts and the unfinished patch: `runs/kept/openings_2026-12-30/`.
 - REAL GAME v1a244 (03883e6, 4v4, Angel Crossing, Cortex v BARb hard_aggressive as Armada with +100 %): LOST at 15:10. Ours v theirs: army 332/2,133 at 3:00, 476/5,466 at 5:00, 2,704/13,026 at 8:00; metal income 40/88 at 5:00 (theirs doubled by the bonus) and 58/164 at 8:00; killed 5,113, lost 28,922. Commanders fell at 9:49, 11:32, 15:03, 15:03.
   - The army is what is missing. To 5:00 the four made 26 constructors (14 of them aircraft) and about 9 fighters; v1a240 on this map 22 and 31. The winners of 19 human 4v4s (any map, no bonus; none of this map is in the library), medians a team at 5:00: army 3,292, metal income 74, 29 extractors. Ours: 476, 40, 15 standing.
   - Our stores were full of energy and short of metal: energy 1,058-1,496 of 1,300-1,525 at 4:00, metal 13-288. T1 had 976 metal unspent and no build power at work at 2:00; its only factory, an Aircraft Plant, was begun at 2:23.
