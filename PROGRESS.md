@@ -32,6 +32,12 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
 - IN THE PIPELINE (`tools/speed1.py`, the last step of `gate.py`, test `NormalSpeed`): 28 minutes at 1x in the real engine, refused at a second of lateness, of unbroken work or of one thought, and at a first factory passed over
   twice. On the games at hand: the owner's fails (57/54/45/39/34/50 frames busy, a line 34 late, three players' factories passed over), speed1_old fails, speed1_new passes. The longest thought there, 900 ms, stands just
   under the second.
+- speed1_once (1x, all three freeze fixes, Angel Crossing, Armada v BARb hard_aggressive +100% Cortex): LOST at 20:16. The brain to 20:11: one line in twenty 1 frame late, worst 15; longest thought 575 ms; busy 3-7 frames.
+  25:00-30:00, where the owner's game was worst, was not reached: `speed1.py` told it as a PASS and now says `short`. BARb's bonus works: metal made by 5:00 10,250 v 17,946, by 10:00 34,043 v 68,068. Army at 10:00 7,686 v 13,400,
+  lost 11,251 for 2,941 killed; metal income ours 78 at 10:00, 74 at 12:00, 71 at 16:00.
+- THE EXTRACTOR STANDSTILL, where it is lost (`raid_met.py 2 15`): extractors fall to raids of two or three Grunts though MORE of our fighters stand within 900. Open extractor, stronger guard near: ours fell in 28 % of 107 raids (v1a236,
+  238-241) and 38 % of 24 (speed1_once), theirs 11 % of 35 and 0 of 8; raiders dead within 60 s 57 % and 37 % against 94 % and 82 %. With a tower in reach 5 %. Seconds after the raid is seen fewer of our guards have a raider in reach
+  (28 -> 18 -> 16 -> 5 %), so they don't close. In speed1_once Grunts and Incisors killed 28 of 41 extractors to 15:00 and Grunts 16 of 34 constructors. NOT known yet: why the fighters near don't go for the raiders. One game of 1x, no control.
 - THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
   f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
   (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.
