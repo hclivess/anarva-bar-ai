@@ -123,7 +123,10 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
 - TOO MANY TIER 1, TOO FEW TIER 2 UNITS. Owner, 2026-12-30: "tbh you build kinda too many t1 and not enough t2 units". True (`t2_share.py`, v1a247): tier 2 and up was 3, 6, 13 and
   30 % of our army's metal at 10:00, 12:00, 14:00 and 20:00; BARb's 19, 52, 69 and 92 %. Raised 8:00-12:00: 9,971 metal of tier 1 fighters, 640 of tier 2, 2,750 of advanced constructors.
-  Three advanced plants begun, the first at 7:50. Why the labs choose so is not known yet.
+  Three advanced plants begun, the first at 7:50.   - Traced: v1a247's player 4 ordered its Advanced Bot Lab at 7:03, one constructor (80 build power) built it, done 11:50. `priorities` had it at 2.3-2.6 a metal (`[ANV-PRIO]`), below
+    each Mace (3.4-11.6), on low most of the time; over 20 Maces were made meanwhile. Its own units were then priced 4-5 (`v=`) where the Mace had about 2. Player 3's plant
+    took 4:20, player 2's 2:35. A lab's price counts what it makes from its end to the horizon, some 10 minutes, so a slow one is worth less and gets less.
+  - Being tried as an experiment only: an advanced lab's frame before all other work (four 4v4s to 15:00 against main).
 - DISPROVED: A LOOK-AHEAD THE FIRST EXTRACTOR DOESN'T HALVE (`runs/kept/look_2026-12-30/look_ahead.patch`; four 4v4s each with the bonus, Salt Reef, seeds 1-4). Our army, means:
 
   | version | 5:00 | 8:00 | 10:00 | metal a second at 5:00 |
@@ -193,7 +196,8 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
 - ESCORTS: 10 SENT FOR 146 TRIPS in v1a242 and v1a244 (`escort.py`). The other 136: 71 no fighter free (held mostly by hunts and raids), 40 near but not worth it, 25 too far.
   Of the 10 escorted 5 ran and 6 died. In v1a240, 241, 242, 244 the same player had fighters within 1,500 of the job in 97 of 130 trips told `free=0` (`held_hunts.py`; fighters of
   any task, busy or not). NOT INSTALLED, being practised (`runs/kept/escort_2026-12-30/job_lost.patch`): the job counted as lost by a turned-back trip too (`job_lost`).
-  DISPROVED as a help, OUT (four 4v4s with the bonus, Salt Reef, seeds 1-4 to 10:00, against main): 7 escorts sent for 4, 54 extractors built for 55, 104 metal a second at
+  DISPROVED as a help, OUT (four 4v4s with the bonus, Salt Reef, seeds 1-4 to 10:00, against main): 31 escorts sent for 9, 228 extractors built for 228 (all four players; told as 7 for 4 and 54 for 55 at first, from
+  player 1's log alone: a memory 4v4 writes `infolog.txt` for player 1 and `infolog_t1.txt` to `_t3.txt` for the others), 104 metal a second at
   10:00 for 108. Army 12,079 for 10,871 at 10:00, without a cause that can be named.
   Open: weigh the escort against the hunt or raid a fighter is on.
 - WHERE A 4v4 AGAINST THE BONUS IS LOST: THE EXTRACTORS WE ARE CHASED FROM (scripts `runs/kept/early_2026-12-30/`).
