@@ -9433,6 +9433,11 @@ impl Brain {
             let Some(o) = self.world.own.get(&id) else {
                 continue;
             };
+            // the commander's D-gun shot on its way was weighed against this very walk (`fire_waits`), and is called off by its own
+            // part once it no longer pays: taken back at the next look, half a second on, it never left (v1a251 f=13470, 13485)
+            if o.by == "dgun" && (g.order_on_way(id) || g.unit_order_count(id) > 0) {
+                continue;
+            }
             let Some(d) = self.def(o.def) else { continue };
             let (mut dps_in, who, mut fire_at) = self.threat(g, o, &army);
             if dps_in <= 0.0 {

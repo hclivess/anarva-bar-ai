@@ -5971,8 +5971,14 @@ impl Brain {
     /// `take` for a task that holds the unit `secs`: an economy job it interrupts waits for it, so the
     /// task has to beat only what the wait costs (`put_off`), and holds the unit at both worths while it runs
     pub(crate) fn take_for(&mut self, g: &Game, u: i32, by: &'static str, v: f32, secs: f32) -> bool {
+        let lost = self.world.own.get(&u).map_or(0.0, |o| put_off(o.by, o.task_v, secs, self.h));
+        self.take_over(g, u, by, v, lost)
+    }
+
+    /// `take_for` where what the task it interrupts loses is known already (`was_v`)
+    fn take_over(&mut self, g: &Game, u: i32, by: &'static str, v: f32, was_v: f32) -> bool {
         let Some(o) = self.world.own.get(&u) else { return true };
-        let (was, was_v) = (o.by, put_off(o.by, o.task_v, secs, self.h));
+        let was = o.by;
         // the job it goes back to is still its work: held at the shot's worth alone, the economy's next look would take the
         // unit back for that same job before the shot
         let v_held = if was_v < o.task_v { v + o.task_v } else { v };
@@ -6786,7 +6792,14 @@ impl Brain {
             let cid = com.id;
             let secs = flight + w.reload;
             // the other tasks are worth what they are at the jobs' prices, so the shot is set against them at those
-            if !self.take_for(g, cid, "dgun", v * eco.p_m, secs) {
+            let taken = if com.by == "safe" {
+                // (the commander's own fight or walk to safety goes on after the shot: it loses what the foes in reach do meanwhile)
+                let fire: f32 = on_com.iter().map(|q| q.1.dps).sum();
+                self.take_over(g, cid, "dgun", v * eco.p_m, fire_waits(!matches!(com.job, Job::Fight(_)), fire * secs / com_hp, com_v, game) * eco.p_m)
+            } else {
+                self.take_for(g, cid, "dgun", v * eco.p_m, secs)
+            };
+            if !taken {
                 return;
             }
             if self.chain(g, cid, "dgun") {
@@ -9307,6 +9320,21 @@ pub(crate) fn put_off(by: &str, v: f32, secs: f32, h: f32) -> f32 {
     }
 }
 
+/// What the commander's own safety loses when it waits for one D-gun shot: the share `hurt` of its health the foes that reach it
+/// take meanwhile, of its worth `com_v`, or the `game` where they take all of it. The walk goes on after the shot, a second later.
+/// Put off, it was read as lost whole (`put_off`), so no shot was ever worth it: 129 refused in ten games. v1a245 5:38: five shots
+/// worth 7,400 in a row at 714 health and 122 damage a second, dead five seconds later and the game with it; v1a251 5:28: a Thug
+/// 249 off with 975 energy in store, the shot 634 against `safe v=9445`. That Commander never fired.
+/// Only one that `walks` loses it: in its own fight it stands under that fire whether it shoots or not, and the shot is part of the
+/// fight (sim tn_251_shot f=7665-7785: the fight kept at 287, 339 and 406 against a shot worth 254)
+fn fire_waits(walks: bool, hurt: f32, com_v: f32, game: f32) -> f32 {
+    match (walks, hurt >= 1.0) {
+        (false, _) => 0.0,
+        (true, true) => game,
+        (true, false) => hurt * com_v,
+    }
+}
+
 /// How long a rescue keeps its builder from its job: the walk there, the fight and the walk back, the time its own cost is
 /// charged for. Taken as for good (`take`), the rescue had to be worth more than the whole job it interrupts: the
 /// commander kept a job worth 9663 against a rescue worth 4185, then 3950, at every look from 2:47 to 2:51 while a Grunt
@@ -9517,6 +9545,38 @@ mod dgun_tests {
         let gain = 126.0 * (1.0 - 187.5 * RELOAD / 748.0) + saves;
         let v = dgun_worth(gain, &[], 1429.0, COST).0;
         assert!(v > super::put_off("job", 2005.0, 0.9 + 262.0 / 300.0, 599.0), "{v}");
+    }
+}
+
+#[cfg(test)]
+mod fire_waits_tests {
+    use super::fire_waits;
+
+    /// The Commander's worth in metal, the game its death ends, and the seconds a shot takes (its flight and reload)
+    const COM: f32 = 3133.0;
+    const GAME: f32 = 17811.0;
+    const SHOT: f32 = 0.9 + 262.0 / 300.0;
+
+    /// v1a245 f=10170 and v1a251 f=9840: the shot brings more than the foes take while it waits for it, and it is fired
+    #[test]
+    fn a_shot_worth_the_second_is_fired_on_the_way_to_safety() {
+        assert!(7486.0 > fire_waits(true, 122.0 * SHOT / 714.0, COM, GAME));
+        assert!(634.0 > fire_waits(true, 161.0 * SHOT / 3614.0, COM, GAME));
+    }
+
+    /// In its own fight the commander is under that fire anyway: any shot worth its energy is fired
+    #[test]
+    fn a_shot_in_its_own_fight_waits_for_nothing() {
+        assert_eq!(fire_waits(false, 180.0 * SHOT / 1727.0, COM, GAME), 0.0);
+        assert!(248.0 < fire_waits(true, 180.0 * SHOT / 1727.0, COM, GAME));
+    }
+
+    /// The opposite, v1a250 f=36705: under 970 damage a second a shot worth 348 doesn't stop the walk, and none does that would
+    /// have the commander killed where it stands
+    #[test]
+    fn a_shot_under_heavy_fire_waits_for_the_walk() {
+        assert!(348.0 < fire_waits(true, 970.0 * SHOT / 3661.0, COM, GAME));
+        assert!(7486.0 < fire_waits(true, 583.0 * SHOT / 251.0, COM, GAME));
     }
 }
 
