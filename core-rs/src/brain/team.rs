@@ -964,18 +964,23 @@ impl Fates {
     }
 
     /// How long a builder lives on jobs `out` of the way, in seconds: the seconds over the deaths of the bands about it,
-    /// danger never falling with the way out (`rising`). Without end while none has died there. Until 2026-12-27 it was all
+    /// danger never falling with the way out (`rising`), one death more and the `h` seconds of the plan counted in each:
+    /// none dead yet says little when few have been out. Read as life without end, every constructor before 6:00 was bought
+    /// to live for ever; over v1a231 to v1a244 56% of the aircraft made to 3:00 were dead in 5 minutes and 19% of those on
+    /// the ground, and v1a244 made 26 constructors and 9 fighters by 5:00. So counted, the death told within 5 minutes comes
+    /// nearer the truth at every hour of those games (log loss 1.25 to .72 in the air, .82 to .63 on the ground). Until 2026-12-27 it was all
     /// the time spent no farther out than that over the deaths there, so every safe second at home made the front look
     /// safer: over v1a189 to v1a196, minutes 5 to 10, it told 30 deaths of ground builders where 244 came; this tells 188
-    pub fn life(&self, air: bool, out: f32) -> f32 {
+    pub fn life(&self, air: bool, out: f32, h: f32) -> f32 {
         let i = air as usize;
-        rising(&self.secs[i], &self.died[i], band(out))
+        rising(&self.secs[i], &self.died[i], band(out), h)
     }
 }
 
 /// The life in band `at`, seconds over deaths, of the bands' rising danger: a band where fewer died a second than nearer
-/// home, or where nobody has been, is one with the bands before it (pooled neighbours, the likeliest rates that never fall)
-fn rising(secs: &[f32; BANDS], died: &[f32; BANDS], at: usize) -> f32 {
+/// home, or where nobody has been, is one with the bands before it (pooled neighbours, the likeliest rates that never fall).
+/// Each group with `h` seconds and one death more, and none longer than those nearer home
+fn rising(secs: &[f32; BANDS], died: &[f32; BANDS], at: usize, h: f32) -> f32 {
     // (seconds, deaths, the last band of the group)
     let mut groups: Vec<(f32, f32, usize)> = Vec::with_capacity(BANDS);
     for (i, (&s, &d)) in secs.iter().zip(died).enumerate() {
@@ -989,10 +994,8 @@ fn rising(secs: &[f32; BANDS], died: &[f32; BANDS], at: usize) -> f32 {
         }
         groups.push(new);
     }
-    match groups.iter().find(|x| at <= x.2) {
-        Some(&(s, d, _)) if d > 0.0 => (s / d).max(f32::EPSILON),
-        _ => f32::INFINITY,
-    }
+    let to = groups.iter().position(|x| at <= x.2).map_or(groups.len(), |i| i + 1);
+    groups[..to].iter().map(|&(s, d, _)| (s + h) / (d + 1.0)).fold(f32::INFINITY, f32::min).max(f32::EPSILON)
 }
 
 /// The homes a new lab is looked for about: our `own`, and our `allies`' too once our labs are `lost` (`lab_homes`)
@@ -1831,7 +1834,7 @@ impl Brain {
 
     /// How long a builder like `d` lives on a job at `p`, by what became of the side's no farther out than that (`Fates`)
     pub fn builder_life(&self, d: &crate::defs::Def, p: &Vec3) -> f32 {
-        self.fates.life(d.flies, self.out_of(p))
+        self.fates.life(d.flies, self.out_of(p), self.h)
     }
 
     /// Whether an ally's builder is on its way to the metal spot at `p`
@@ -1984,41 +1987,61 @@ mod team_tests {
             f.worked(false, 0.6, 80.0);
             f.fell(false, 0.6);
         }
-        assert_eq!(f.life(false, 0.1), 700.0);
-        // the front's own dead over the front's own seconds: with the 700 safe ones at home counted in, it read 136
-        assert_eq!(f.life(false, 0.6), 80.0);
+        // (one death and the plan's 300 s more in each)
+        assert_eq!(f.life(false, 0.1, 300.0), 500.0);
+        // the front's own dead over the front's own seconds, not the safe ones at home
+        assert_eq!(f.life(false, 0.6, 300.0), 100.0);
         // a place nobody has been to is as deadly as the way before it, and the bands between as safe as home
-        assert_eq!((f.life(false, 0.9), f.life(false, 0.4)), (80.0, 700.0));
-        assert_eq!(f.life(true, 0.6), f32::INFINITY, "no aircraft has died");
+        assert_eq!((f.life(false, 0.9, 300.0), f.life(false, 0.4, 300.0)), (100.0, 500.0));
+        assert_eq!(f.life(true, 0.6, 300.0), 300.0, "no aircraft has been out");
         // shot down over our base on the way to a far job: the home jobs are deadly for aircraft now
         f.worked(true, 0.1, 100.0);
         f.worked(true, 0.6, 30.0);
         f.fell(true, 0.1);
         // (farther out is never told safer than nearer home, so its 30 seconds count with them)
-        assert_eq!((f.life(true, 0.1), f.life(true, 0.6)), (130.0, 130.0));
+        assert_eq!((f.life(true, 0.1, 300.0), f.life(true, 0.6, 300.0)), (215.0, 215.0));
         // and more deaths at home shorten life there again
         f.fell(false, 0.1);
-        assert_eq!(f.life(false, 0.1), 350.0);
+        assert_eq!(f.life(false, 0.1, 200.0), 300.0);
+    }
+
+    /// None dead yet is no life without end: a side that has hardly been out expects a death within its plan, one that has
+    /// worked long without a loss lives long, and far out is never told safer than nearer home
+    #[test]
+    fn no_death_yet_is_not_a_life_without_end() {
+        let mut f = Fates::default();
+        assert_eq!(f.life(true, 0.3, 800.0), 800.0);
+        // a spot it can't walk to is worth nothing, not NaN: v1a244 T1's Shipyard lost its whole price to one (`best=NaN`)
+        assert_eq!((-f32::INFINITY / f.life(true, 0.3, 800.0)).exp(), 0.0);
+        f.worked(true, 0.1, 100.0);
+        assert_eq!(f.life(true, 0.3, 800.0), 900.0);
+        f.worked(true, 0.1, 9100.0);
+        assert_eq!(f.life(true, 0.3, 800.0), 10000.0);
+        let mut f = Fates::default();
+        f.worked(false, 0.1, 300.0);
+        f.worked(false, 0.6, 3000.0);
+        f.fell(false, 0.6);
+        assert_eq!((f.life(false, 0.1, 300.0), f.life(false, 0.6, 300.0)), (600.0, 600.0));
     }
 
     /// v1a134: T2 had lost its Construction Aircraft to Falcons when T1 bought one as if it never died. A side's teams
     /// learn from each other's dead and from each other's safe hours; the other side's and the ground's stay apart, and
-    /// while nobody has lost one, one still lives without end
+    /// while nobody has lost one, it lives as long as they were out and the plan's 300 s more
     #[test]
     fn a_team_learns_how_long_its_allies_builders_lived() {
         forget();
-        let life = |ally, air| Fates::read(&lives_told(ally)).life(air, 0.3);
-        assert_eq!(life(0, true), f32::INFINITY, "nothing told yet");
+        let life = |ally, air| Fates::read(&lives_told(ally)).life(air, 0.3, 300.0);
+        assert_eq!(life(0, true), 300.0, "nothing told yet");
         lived(0, true, (0.0, 0.2, 0.2), (300.0, 0.2), None);
-        assert_eq!(life(0, true), f32::INFINITY, "none has died");
+        assert_eq!(life(0, true), 600.0, "none has died");
         lived(0, true, (0.0, 0.2, 0.2), (100.0, 0.2), Some(0.2));
-        assert_eq!(life(0, true), 400.0);
+        assert_eq!(life(0, true), 350.0);
         lived(0, true, (0.0, 0.2, 0.2), (200.0, 0.2), None);
-        assert_eq!(life(0, true), 600.0, "an ally's safe seconds count too");
-        assert_eq!(life(0, false), f32::INFINITY, "none died on the ground");
-        assert_eq!(life(1, true), f32::INFINITY, "the other side's");
+        assert_eq!(life(0, true), 450.0, "an ally's safe seconds count too");
+        assert_eq!(life(0, false), 300.0, "none died on the ground");
+        assert_eq!(life(1, true), 300.0, "the other side's");
         forget();
-        assert_eq!(life(0, true), f32::INFINITY, "a new game");
+        assert_eq!(life(0, true), 300.0, "a new game");
     }
 
     /// v1a121 T3 from 10:18: its labs fell and it looked for a new one on that ground only. A team with a lab, or one that

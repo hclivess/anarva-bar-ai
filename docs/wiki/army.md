@@ -435,7 +435,8 @@ Decided once a trip, when a constructor that walks sets out (`sets_out`), on the
 body's free fighters alone: nobody on a hunt, a post or a raid is taken.
 
 - **Danger** (`trip_danger`): the walk left by the way's record (`WayDeaths`), the work by how long builders lived that
-  far out (`builder_life`). `builder_life` has no end where nobody has died yet, so it can't price the walk.
+  far out (`builder_life`). `builder_life` is one life for the job (since 2026-12-30 finite from the start: a death and the
+  plan's seconds more than were seen), so it can't price the walk.
 - **Worth** (`net`): danger x (what dies with the constructor x the share the escort beats - its own loss) - what the
   fighters are worth in the body and the front's hold without them. The raider is one of the kinds seen that can hit
   the constructor, by their shares. Sizes are tried by doubling (`best_size`).

@@ -883,6 +883,8 @@ def check(path, mapname=MAP, back=False):
     passed_over_gate(w, text)
     redecided_gate(w, text)
     refused_gate(w, text)
+    held_nothing_gate(w, text)
+    no_number_gate(w, text)
     alone(w, os.path.dirname(path), mapname)
     exposed(w, os.path.dirname(path), mapname)
     recurring(w, path)
@@ -1589,6 +1591,52 @@ def refused_gate(w, text):
         f, kind, x, z, n = again[0]
         w.fail("refused", f // 30, "a building the game refused at a place was ordered there again",
                f"{kind} at ({x},{z}) refused {n} times; {sum(a[4] - 1 for a in again)} such orders at {len(again)} places")
+
+
+def held_nothing(text):
+    """The fighters a lab weighed at nothing against a raid on ground our Commander does not hold (`far=`), though they add
+    force to the fight (`fight=` over 0): [(second, kind, far)], from `[ANV-FAC]`. Under 1% of what lies open is told as 0 by
+    the rounding alone, so only `far` of 1,000 and more is asked. A kind with a weapon for aircraft alone (`antiair`) may rightly
+    hold nothing against a raid on the ground (corcrash, v1a244 replayed at 12:01)"""
+    out = []
+    for l in text.split("\n"):
+        m = re.search(r"\[ANV-FAC\] f=(\d+) .*? far=(-?\d+) ", l)
+        if m and int(m.group(2)) >= 1000:
+            out += [(int(m.group(1)) // 30, k, int(m.group(2))) for k, f, r in re.findall(
+                r"(\w+)=-?[\d.]+\(n=\d+ [^()]*? fight=(-?\d+) raid=(-?\d+)", l) if int(f) > 0 and int(r) == 0 and k not in antiair()]
+    return out
+
+
+def held_nothing_gate(w, text):
+    """`held0`: a fighter counted as holding nothing where a raid takes what lies open. v1a244 (4v4, lost 15:10): the Bot Lab's
+    `corstorm fight=1133 raid=0` beside `far=6000` at 2:50, as only what outruns the raid was counted there, and Construction
+    Bots made instead; 26 constructors and 9 fighters by 5:00. In v1a231 to v1a244 to 8:00 our fighters no faster than the
+    raider killed 123 of theirs, the faster ones 67"""
+    none = held_nothing(text)
+    if none:
+        s, kind, far = none[0]
+        w.fail("held0", s, "a fighter counted as holding nothing where a raid takes what lies open",
+               f"{kind} raid=0 of far={far}; {len(none)} fighters so weighed")
+
+
+def no_numbers(text):
+    """The prices told as NaN: [(second, which)]. `caught=NaN` is the log's word for a chase nobody asked about, no price"""
+    out = []
+    for l in text.split("\n"):
+        if "NaN" in l:
+            m, bad = re.search(r"\bf=(\d+)", l), re.findall(r"\b(\w+)=(?:\d+:)?-?NaN\b", l)
+            if m:
+                out += [(int(m.group(1)) // 30, b) for b in bad if b != "caught"]
+    return out
+
+
+def no_number_gate(w, text):
+    """`nan`: a price that is no number. It loses every comparison without a word: v1a244 (4v4, lost 15:10) T1's Shipyard was
+    priced at -27 at 1:12, its constructor `best=NaN` for one spot out of its reach (no end of walk over no end of life), the
+    plan went on without a factory and 976 metal lay idle at 2:00"""
+    bad = no_numbers(text)
+    if bad:
+        w.fail("nan", bad[0][0], "a price that is no number", f"{bad[0][1]}=NaN; {len(bad)} in the game")
 
 
 # --- the army's gates: what it trades, kind by kind, what of theirs it leaves unanswered, and whether it fights at all ---

@@ -1027,8 +1027,6 @@ struct RaidCtx {
     army: Vec<(i32, f32)>,
     alone: Force,
     far: f32,
-    /// the raid's speed, its slowest kind's: only what outruns it meets it where the army meets it alone
-    speed: f32,
     /// all our buildings and what they would make over the horizon: what the raid could take at most (told, `raid_expects`)
     owned: f32,
 }
@@ -1106,6 +1104,31 @@ pub fn share(ours: f32, theirs: f32) -> f32 {
         0.5
     } else {
         a / (a + b)
+    }
+}
+
+/// How much more of what is fought over `add` holds beside `ours` against `theirs` (`share`): whatever its speed
+fn more_held(ours: &Force, add: &Force, theirs: f32) -> f32 {
+    let with = Force { dps: ours.dps + add.dps, hp: ours.hp + add.hp };
+    share(with.strength(), theirs) - share(ours.strength(), theirs)
+}
+
+#[cfg(test)]
+mod more_held_tests {
+    use super::{more_held, Force};
+
+    /// the first fighter of a side without an army holds a part of what lies open, the tenth beside nine less than it, and
+    /// one that can't hurt them nothing
+    #[test]
+    fn the_first_fighter_holds_something() {
+        let bot = Force { dps: 14.0, hp: 740.0 };
+        let theirs = 200.0;
+        let first = more_held(&Force::default(), &bot, theirs);
+        assert!(first > 0.15 && first < 0.25, "{first}");
+        let nine = Force { dps: 9.0 * bot.dps, hp: 9.0 * bot.hp };
+        let tenth = more_held(&nine, &bot, theirs);
+        assert!(tenth > 0.0 && tenth < first, "{tenth}");
+        assert_eq!(more_held(&Force::default(), &Force { dps: 0.0, hp: 740.0 }, theirs), 0.0);
     }
 }
 
@@ -3605,20 +3628,16 @@ impl Brain {
         let near = r.stake
             * (share(with.strength(), theirs.strength())
                 - share(r.ours.strength(), theirs.strength()));
-        // what the raid takes where our commander is not: there the army meets it alone, and only a unit that outruns it
-        // meets it there (`raid_ctx`, `speed`)
+        // what the raid takes where our commander is not: there the army meets it alone (`raid_ctx`)
         let there = super::start::map_share(self, d, false);
-        if r.far <= 0.0 || d.speed <= r.speed {
+        if r.far <= 0.0 {
             return there * near;
         }
-        let with = Force {
-            dps: r.alone.dps + n * self.dps_vs(d, &r.whole),
-            hp: r.alone.hp + n * d.health,
-        };
+        let add = Force { dps: n * self.dps_vs(d, &r.whole), hp: n * d.health };
         let mut against = r.army.clone();
         against.push((d.id, n));
         let theirs = self.force_of(&r.whole, &against).strength();
-        there * (near + r.far * (share(with.strength(), theirs) - share(r.alone.strength(), theirs)))
+        there * (near + r.far * more_held(&r.alone, &add, theirs))
     }
 
     /// What the forecast raid takes of ours with the army as it stands, and all it could take: the forecast the labs weigh
@@ -3855,14 +3874,14 @@ impl Brain {
             }
         }
         let mine: Vec<(i32, f32)> = mine.into_iter().collect();
-        // the raid moves at its slowest (`raid_takes`): where the army meets it alone, only what outruns it meets it at all,
-        // the rest come to where it was. Counted whole, Janus, Hammers and Stumpies beat it on paper and no lab made one
-        // that could catch a Grunt: our hunts caught 99 raiders and lost 167 home, 29 extractors fell to Grunts and Pyros
-        // in 12:35-17:55 with 8,000 of army standing, income 70 -> 27, the game lost at 22:53 (sim seed_od2_3)
-        let speed = inv.iter().filter_map(|x| self.def(x.0)).map(|d| d.speed).fold(f32::INFINITY, f32::min);
+        // where our commander is not, the whole army meets it, slow kinds too: a raider stops to shoot and walks into what
+        // stands there. Over v1a231 to v1a244 to 8:00 our fighters no faster than the raider killed 123 of their fighters
+        // (7,772 metal), the faster ones 67 (5,366). Only what outran the raid was counted until 2026-12-30: every fighter of
+        // a Bot Lab kept 0 of 6,000 out there (v1a244 T0 f=5115 `corstorm raid=0 far=6000`, `corck` made instead), 26
+        // constructors and 9 fighters by 5:00
         let army: Vec<(i32, f32)> = mine
             .iter()
-            .filter(|m| self.def(m.0).is_some_and(|d| !d.commander && d.speed > speed))
+            .filter(|m| self.def(m.0).is_some_and(|d| !d.commander))
             .copied()
             .collect();
         let ours = self.force_of(&mine, &inv);
@@ -3945,7 +3964,6 @@ impl Brain {
             army,
             alone,
             far,
-            speed,
             owned: worth.iter().map(|w| w.2).sum(),
         })
     }

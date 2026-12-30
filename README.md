@@ -182,6 +182,8 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `dither` | a unit is turned back halfway |
 | `unfinished` | a builder gets a fourth building with none of them finished |
 | `refused` | a building is ordered again where the game refused it |
+| `held0` | a fighter is counted as holding nothing where a raid takes what lies open |
+| `nan` | a price is no number |
 | `unsent` | an order is made but never sent |
 | `outside` | a unit is sent off the map |
 | `idle` | a builder, lab or turret stands without an order |

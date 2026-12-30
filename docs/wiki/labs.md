@@ -310,7 +310,8 @@ is doubled from the first batch to the last; for each `n` the return is
 `stakes x (share(ours + these, met) - share(ours, met)) + raid_value`, with the enemy answering by putting the same
 metal into its best tier-1 fighter against us. `raid_value` (army.rs:1148, `raid_value_in` 984, `raid_ctx` 1001): the
 stake of our buildings on the raid's side (value + make x H) x the change in our share against the raiders there, at the
-raid's forecast home (rs048, rs050, rs052, rs053, rs078, rs184, rs186). Their army is `enemy_ctx` (army.rs:619).
+raid's forecast home (rs048, rs050, rs052, rs053, rs078, rs184, rs186). Where our Commander is not, every fighter counts, slow
+ones too (since 2026-12-30: counting only what outran the raid, v1a244's Bot Lab read its fighters at 0; gate `held0`). Their army is `enemy_ctx` (army.rs:619).
 
 ### Choice
 

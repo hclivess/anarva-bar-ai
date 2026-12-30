@@ -121,7 +121,7 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
-- FOUND, WHY SO FEW FIGHTERS BEFORE 5:00 (v1a244: 26 constructors, 9 fighters; two faults of one price, being fixed, NOT installed):
+- FOUND, WHY SO FEW FIGHTERS BEFORE 5:00 (v1a244: 26 constructors, 9 fighters; fixed 2026-12-30, see the end of this entry):
   - **A constructor was priced as if it never died** until one of ours had died where it works (`Fates::life`, infinite). In
     12 real 4v4s (v1a231 to v1a244) every pick before 3:00 read `life=inf`; of the aircraft made to 3:00 56% were dead within
     5 minutes (n 25), of those on the ground 19% (n 84). Tried on the same games: one death more and the plan's seconds more
@@ -133,7 +133,22 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Not yet right, told: the army forecast in the same price. Converted strengths, so only its growth counts: ours read 0.3x
     of the true metal at 1-2 min and 4.8x at 10-15 min (`fs_close.py`); a measure of strength against metal, to be redone
     in one unit before anything is concluded from it.
-  - Scripts and the unfinished patch: `runs/kept/openings_2026-12-30/`.
+  - **A price that is no number:** no end of walk (a spot out of a ship's reach) over no end of life gave NaN, and the job lost
+    every comparison unseen: 165 such prices in v1a244's log, 130 in v1a240's, 0 in v1a244 replayed with the finite life. T1's
+    Shipyard fell to -27 at 1:12 so, no factory until 2:23 and 976 metal idle at 2:00; replayed it orders an Aircraft Plant
+    at 1:23. (Its own Tidal Generators had walled that Shipyard's site: 11 such plans in 13 games, open.)
+  - PLAYED, Salt Reef in memory, seeds 1-4, without BARb's bonus, team metal, main (03883e6) / both fixes: army at 5:00
+    1,134 / 2,371 (each game 1,033-1,263 / 1,950-2,642; BARb's 2,619 / 2,320), at 10:00 8,217 / 10,715, at 14:00 12,544 /
+    14,107. NOT better: at 14:00 killed 8,411 / 7,387, lost 14,700 / 17,082, BARb's metal income 123 / 150, ours 146 / 126. The
+    finite life alone: 2,019 at 5:00. More fighters early don't make up for how they fight.
+  - Hooked 1v1 in memory, seeds 1-4: first constructor 3:05-4:34 / 1:25 (the winners' 1:31-1:46), but 3 of 4 lost by 12:00
+    (10:52, 4:21, 4:37) against 2 of 4 (11:45, 9:53). The two at 4:20-4:40 fell to a tower beside the base.
+  - FOUND there, open, next: the Commander's `leave` goes to a cover point it already stands at (20 away, in the tower's reach,
+    35 s until dead). In 34 real games 19 of 91 fallen Commanders had most of their last 30 s of `leave` orders under 64 long;
+    v1a243's last one too.
+  - New gates `held0` (32 on v1a244's log, 0 replayed) and `nan`. The opening's promise `xt=` read against the truth: 13
+    extractors told by 5:35, 6.8 stood (36 players); `xt` counts spots an ally may take, so nothing is concluded yet.
+  - Scripts: `runs/kept/openings_2026-12-30/`.
 - REAL GAME v1a244 (03883e6, 4v4, Angel Crossing, Cortex v BARb hard_aggressive as Armada with +100 %): LOST at 15:10. Ours v theirs: army 332/2,133 at 3:00, 476/5,466 at 5:00, 2,704/13,026 at 8:00; metal income 40/88 at 5:00 (theirs doubled by the bonus) and 58/164 at 8:00; killed 5,113, lost 28,922. Commanders fell at 9:49, 11:32, 15:03, 15:03.
   - The army is what is missing. To 5:00 the four made 26 constructors (14 of them aircraft) and about 9 fighters; v1a240 on this map 22 and 31. The winners of 19 human 4v4s (any map, no bonus; none of this map is in the library), medians a team at 5:00: army 3,292, metal income 74, 29 extractors. Ours: 476, 40, 15 standing.
   - Our stores were full of energy and short of metal: energy 1,058-1,496 of 1,300-1,525 at 4:00, metal 13-288. T1 had 976 metal unspent and no build power at work at 2:00; its only factory, an Aircraft Plant, was begun at 2:23.

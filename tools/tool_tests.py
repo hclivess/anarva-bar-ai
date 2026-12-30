@@ -660,6 +660,31 @@ class FightCloseNames(unittest.TestCase):
         self.assertEqual((x["lost_known"], x["lost_unknown"], x["lost_unnamed"], x["lost"]), (50.0, 50.0, 50.0, 150.0))
 
 
+class HeldNothing(unittest.TestCase):
+    """A slow fighter weighed at nothing against a raid on open ground is told (`stop_gates.held_nothing`, v1a244 2:50); one
+    that holds something, one that can't hurt them, and one with nothing lying open are not"""
+
+    LINE = "[ANV-FAC] f=5115 next corck constructor v=13.878 raid=0 far=%s takes=3000/6347 | corck=13.878[best=2234] corstorm=2.266(n=4 r=0.99 did=1.00[armsh:0.19] dps=14 hp=740 c=130 cost=130 fight=%s raid=%s prey=0 siege=0)"
+
+    def test_a_slow_fighter_held_at_nothing_is_told(self):
+        self.assertEqual(stop_gates.held_nothing(self.LINE % (6000, 1133, 0)), [(170, "corstorm", 6000)])
+
+    def test_one_that_holds_or_can_not_fight_is_not(self):
+        for x in ((6000, 1133, 40), (6000, -9, 0), (0, 1133, 0)):
+            self.assertEqual(stop_gates.held_nothing(self.LINE % x), [])
+        self.assertEqual(stop_gates.held_nothing((self.LINE % (6000, 436, 0)).replace("corstorm", "corcrash")), [], "anti-air")
+
+
+class NoNumber(unittest.TestCase):
+    """A price told as NaN is told (`stop_gates.no_numbers`, v1a244 1:12); a chase nobody asked about is not"""
+
+    def test_a_price_that_is_none(self):
+        self.assertEqual(stop_gates.no_numbers("[ANV-BELOW] f=2161 u=1 below nothing: corsy v=-27 jobs=23:NaN con=corcs[best=NaN jobs=75"), [(72, "jobs"), (72, "best")])
+
+    def test_a_chase_not_asked_about(self):
+        self.assertEqual(stop_gates.no_numbers("[ANV-PICK] f=2162 u=1 | mex v=1146 [reach=inf caught=NaN]"), [])
+
+
 class GateRunsAll(unittest.TestCase):
     """gate.py tells every failure in one run: stopping at the first hid what came after it (n20-n41, the calls gate)"""
 
