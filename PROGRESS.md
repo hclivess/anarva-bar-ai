@@ -121,6 +121,21 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- ONE SCORE FOR A VERSION (`tools/score.py`, tests `Score`). Owner, 2026-12-30: "do you have some objective scoring system to help you sort changes?" / "build the scoring system and rescore the recent
+  changes". Until now four games were set side by side by eye. The score, 0-100: our mean share of army, buildings and metal income, every minute; 0 after a loss, 100 after a win. A verdict only
+  where the 95 % interval of the difference leaves out 0.
+  - Chosen by 224 finished real games v BARb (`runs/kept/score_2026-12-30/`; 20 won, 123 of them 4v4s, none of those won). Read at 10:00 only, the mean of the three shares ranks a won 1v1 above a lost
+    one in 95 % of pairs (the score's average to 10:00 in 85 %). OUR SHARE OF THE KILLS, which I kept quoting, does in 64 %, and in 4v4s it has nothing to do with how long we last (rank correlation
+    -0.02 at 10:00, the score's average 0.63).
+  - Rescored with the bonus, against main: 4v4 to 15:00: advanced lab first -0.8 +-3.5, ranking of units -0.4 +-3.5; to 10:00: the version before today's opening fixes -0.6 +-3.2, escorts 0.0 +-3.5, the
+    two longer look-aheads -2.4 +-3.7 and -4.8 +-3.4 (WORSE, the only verdict). 1v1, three factions: main 8.8, the version before 16.3, -7.6 +-10.6.
+  - So TODAY'S OPENING FIXES ARE NOT SHOWN TO HELP (told before as more army at 8:00, which is so, but not a better game), and may hurt 1v1. Without the bonus: fifteen 4v4 and six 1v1 trials, no
+    difference that holds to 15:00.
+  - Four games tell a difference of about 3.5 points or more. From now on: no change is kept or dropped on "can't tell" without saying so; more games where it matters.
+  - Not known: whether the score sorts OUR VERSIONS as real games do; it was checked on single games only.
+- A GAME AGAINST PEOPLE ON FORGE (played while this was written; infolog of 2a57263, Cortex). Owner: "WHY ARE YOU BUILDING 9 ADVANCED COLLECTORS AT ONCE INSTEAD OF COOPERATING ONE BY ONE", "THERE ARE 4
+  GEOTHERMAL VENTS YOU ONLY USED ONE". 15 Advanced Solars ordered 6:18-12:19, each by its own constructor; the first done at 11:56, four more 13:30-13:46. At none of the 15 orders does the log show the
+  same builder weighing help (`[ANV-ASSIST]`) within 2 s. The second vent was priced from 6:19 (870, -197, -7,926, 2,329, -1,016) and ordered at 13:41.
 - NO CLEAR GAIN, both out: AN ADVANCED LAB'S FRAME BEFORE ALL ELSE, and A LAB'S UNIT RANKED WITHOUT "NEARLY DONE" (`runs/kept/rank_2026-12-30/rank.patch`). Four 4v4s each to 15:00
   with the bonus, Salt Reef, seeds 1-4, means (ours; tier 2, upgrades: sums of the four games, all four players):
 

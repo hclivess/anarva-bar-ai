@@ -41,6 +41,12 @@ of `gate.py`. Refuses while BAR or another game runs. `freeze.py <infolog>` show
 Runs games through `run_match.py` (Anarvā alternates teams), prints a scoreboard and writes `results.json`. Under the
 working rules it runs one game at a time: `--games 1 --par 1`.
 
+### `score.py`: one score a version, and better, worse or can't tell
+
+`python -I tools/score.py main=sim/nl_b_ new=sim/nl_x_` (name = the games' prefix under `runs/`; several setups by commas, each compared with its own). 0-100: every minute our mean share of army,
+buildings and metal income, 0 after a loss and 100 after a win. A verdict only where the 95 % interval leaves out 0, else the number of games it would take. The three shares were chosen by 224 real
+games (`runs/kept/score_2026-12-30/calib.py`, `check.py`). It compares versions over the same minutes and says nothing about why.
+
 ### `swing.py`: one game against BARb, stopped when outplayed
 The standard way to play a game. Reads the harness's true stats for both teams while the game plays, and stops it
 through the harness (`LuaUI/STOP`) when we are behind on both metal income and army in two samples running. Prints

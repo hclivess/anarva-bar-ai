@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import score  # noqa: E402
 import army_close  # noqa: E402
 import com_close  # noqa: E402
 import unseen_close  # noqa: E402
@@ -2641,6 +2642,36 @@ class Logic(unittest.TestCase):
         self.assertFalse(logic.diff_facts("+// a word\n-/// another")[1])
         tests, code, _, gone = logic.diff_facts("-    fn was() {\n+    #[test]\n+    fn holds() {\n+    fn helper() {")
         self.assertEqual((tests, code, gone), ({"holds"}, True, {"was"}))
+
+
+
+class Score(unittest.TestCase):
+    """tools/score.py: a verdict only where luck can't explain the difference (2026-12-30: three trials judged by eye on four games each)"""
+
+    def test_luck_is_not_told_as_a_gain(self):
+        """v1 and v2 as far apart as two versions of the same play: no verdict, and how many games it would take"""
+        d, _, v, need = score.compare([[30.0, 34.0, 32.0, 36.0]], [[31.0, 37.0, 33.0, 34.0]])
+        self.assertEqual(v, "can't tell")
+        self.assertGreater(need, 4)
+
+    def test_a_clear_difference_is_told(self):
+        """The opposite: far apart, both ways round"""
+        a, b = [[30.0, 31.0, 32.0, 31.0]], [[40.0, 42.0, 41.0, 40.0]]
+        self.assertEqual((score.compare(a, b)[2], score.compare(b, a)[2]), ("BETTER", "WORSE"))
+
+    def test_a_win_beats_a_lead_and_a_late_loss_an_early_one(self):
+        """The same shares: won at 5 > still open > lost at 9 > lost at 5"""
+        s = {m: 0.6 for m in range(1, 11)}
+        v = [score.score((s, e), 10) for e in ((True, 5.0), None, (False, 9.0), (False, 5.0))]
+        self.assertEqual(v, sorted(v, reverse=True))
+        self.assertEqual(len(set(v)), 4)
+
+    def test_the_sides_are_read_right(self):
+        """Team 0 is ours, team 1 theirs; winners=0 is our win"""
+        row = "[f=0001800] [HARNESS] stats f=1800 dead=false team=%d units=1 army_m=%d static_m=%d m_inc=%d e_inc=0 "
+        share, end = score.read([row % (0, 30, 30, 30), row % (1, 10, 10, 10), "[f=0003600] [HARNESS] RESULT winners=0"])
+        self.assertAlmostEqual(share[1], 0.75)
+        self.assertEqual(end, (True, 2.0))
 
 
 if __name__ == "__main__":
