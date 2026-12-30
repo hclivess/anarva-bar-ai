@@ -1217,6 +1217,26 @@ pub fn dodge(w: &Weapon, t: &Def) -> f32 {
     fade * dodge_run(w, t)
 }
 
+/// What a second's fire of `w` at a target `dist` away costs those of ours beside it, in their worth: the shell comes down
+/// somewhere within its blast and what the target runs while it flies, so each of ours in that circle is hit by the blast's
+/// share of it. `ours`: how far from the target, body radius, health, worth, armour class. Our Tremors fired at Pawns in our
+/// own base from 1,000 away and killed 2,490 metal of it (the game on Forge, 2026-12-30, 23:44-24:07; owner: "you are
+/// tremoring your own base because there are some pawns in it, be careful"). The targets' side of it is `dps`, dodge counted
+pub fn blast_costs(w: &Weapon, t: &Def, dist: f32, ours: impl Iterator<Item = (f32, f32, f32, f32, usize)>) -> f32 {
+    if w.aoe <= 0.0 {
+        return 0.0;
+    }
+    let run = if w.always_hits || !t.mobile || w.speed <= 0.0 { 0.0 } else { t.speed * dist / w.speed };
+    let circle = w.aoe + run;
+    let share = (w.aoe / circle).powi(2);
+    ours.filter(|o| o.0 <= circle + o.1)
+        .map(|(_, _, hp, worth, armor)| {
+            let dmg = w.damages.get(armor).or(w.damages.first()).copied().unwrap_or(0.0) * w.salvo / w.reload.max(1.0 / 30.0);
+            share * dmg / hp.max(1.0) * worth
+        })
+        .sum()
+}
+
 /// `dodge` before a beam's fade: the share of the run the shot covers
 fn dodge_run(w: &Weapon, t: &Def) -> f32 {
     if w.always_hits || !t.mobile || w.speed <= 0.0 || t.speed <= 0.0 {
@@ -1407,6 +1427,21 @@ mod tests {
         }
         assert!(v.on(7.0) > v.on(1.0));
         assert!(d.volley(&Def { commander: true, dgun: Some(gun(0.0, 1.0)), ..a.clone() }, &t).is_none());
+    }
+
+    /// Forge, 24:04: a Tremor 1,000 from a Pawn that runs between our wind turbines and Solars costs us more than it does
+    /// them. The opposite: the same Pawn in the open, or our base beside a fast shot from near by, is fired at
+    #[test]
+    fn a_slow_blast_is_not_fired_into_our_own_base() {
+        let pawn = Def { mobile: true, speed: 87.0, radius: 15.0, ..Default::default() };
+        let tremor = Weapon { aoe: 105.0, speed: 420.0, reload: 0.5, salvo: 1.0, damages: vec![200.0], ..Default::default() };
+        let ours = [(60.0, 24.0, 200.0, 45.0, 0), (120.0, 24.0, 200.0, 45.0, 0), (150.0, 40.0, 350.0, 150.0, 0), (200.0, 40.0, 350.0, 150.0, 0)];
+        // a Pawn of 54 metal and 370 health, a shell in five landing on it as it runs
+        let gain = 0.2 * 400.0 / 370.0 * 54.0;
+        assert!(blast_costs(&tremor, &pawn, 1000.0, ours.into_iter()) > gain);
+        assert_eq!(blast_costs(&tremor, &pawn, 1000.0, ours.into_iter().map(|o| (o.0 + 400.0, o.1, o.2, o.3, o.4))), 0.0);
+        let cannon = Weapon { aoe: 24.0, speed: 500.0, reload: 1.5, salvo: 1.0, damages: vec![60.0], ..Default::default() };
+        assert!(blast_costs(&cannon, &pawn, 250.0, ours.into_iter()) < 40.0 / 370.0 * 54.0);
     }
 
     #[test]

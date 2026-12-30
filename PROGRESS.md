@@ -121,6 +121,23 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- FORGE, THE GAME AGAINST PEOPLE, 14:00-41:00 (2a57263, Cortex; the owner watching, each remark in issue 156 and followed in the log):
+  - "you are tremoring your own base because there are some pawns in it, be careful": five of our own buildings in three seconds (24:04-24:07), 2,490 metal of ours by then. `World::own_fire` (since 2026-12-19) was
+    only counted, read by nobody. FIXED (`defs::blast_costs`, `micro`, `[ANV-FIRE]`; test `a_slow_blast_is_not_fired_into_our_own_base`, fails without): a foe whose surroundings are ours is no target
+    where the blast costs us more than it brings, and the gun holds its fire while one is in reach. v1a247's player 2 replayed to 16:00: 19 holds, 18 releases. NOT played in memory or for real, not installed
+    (BAR open); the other tests not run. Known limit: what the foe would still destroy is not counted for the shot.
+  - "why do yo uvalue a juggernaut so much? 6 shivas could have already ended the game, do you count build time?": 21:05 pace 6.8 against 5.0. Build time counts as time in the yard; both are set side by side
+    for the same metal (one against 17 Shivas) as if they came at once: 6:46 for the one at 1,800 build power, 0:22 for the first Shiva.
+  - "these enemy revived fatboys were really cheap": 7 killed, no reclaim of a Fatboy's wreck in 194 reclaim lines; 24 rez bots made, 11 lost.
+  - "you dont scout at all in later game": five Rovers sent from 30:00 to 36:14, one at a time; the ends logged there are all deaths. "on an open map you built 0 spybots": priced by its sight.
+  - "juggernaut is a walking nuclear weapon, you are standing on the max range of his rocket": rocket 167 damage a second at 950, laser 1,375 at 900, the rest at 590. A unit stands where its LONGEST gun reaches, and
+    `dps` counts every gun at any distance.
+  - "whyd you place the airlab on the geothermal spot": placement asks that a geothermal stands on a vent, not that other buildings keep off it.
+  - "why does the jaggernaut not attack the t3 lab build power": no factory or construction turret of theirs named once in 39 minutes of log; targets are ranked by the damage they deal us, worth breaks ties.
+  - "why do you walk back your juggernauts": `[ANV-MEND]` 38:58 at 64 % health, walk 134 s, repair 854 s; 39:08 at 19 %, 159 and 1,903 s, one builder each.
+- FINISHING A KILL (`strong_fights.py`, every attack on a strong unit, broken off or not): players' 4v4s 914, the unit dies in 48 %; ours on BARb's in six real 4v4s 1,320, 23 %; BARb's on ours 1,093, 62 %. With 2-4 times
+  its cost attacking 60 % against our 30 %, over 4 times 77 % against 45 %. We bring as much (median 1.8 times its cost, players 1.9). Why theirs live on is not known yet. (The script's "lost to it" for our games reads 0: a
+  fault in matching killers, not a result.)
 - HOW PLAYERS KILL A STRONG UNIT (`runs/kept/tactics_2026-12-30/how_killed.py`, all human games with a deep capture, any map and format). Owner: "the enemy gunslinger has 18 kills which means you really suck at
   micro" / "you could be so much better only if you studied proper tactics". The last fight of each that died (medians; attackers = who hit it since it was last left alone for 20 s):
 

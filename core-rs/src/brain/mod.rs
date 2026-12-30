@@ -607,6 +607,9 @@ pub struct Brain {
     /// seconds its work there takes it alone and what it gets, the unit raised or the metal taken. Read in the world
     /// read (`fight_read`), for the hunt to meet it at its work (`hunt`). Bounded by their workers in sight
     pub at_work: BTreeMap<i32, Vec<(f32, f32)>>,
+    /// our units told to hold their fire (`micro`): a foe in their reach stands where their blast would cost us more than
+    /// it. They fire only at what they are ordered to until none does
+    pub fire_held: BTreeSet<i32>,
     /// the enemy each army unit was ordered to fire at (`micro`): ordered again only when its best target changes
     pub aim: BTreeMap<i32, i32>,
     /// the frame each aim was set: micro keeps a target alive, in reach and clear while the aim stands, and a new aim is
@@ -2086,6 +2089,7 @@ impl Brain {
             quiet: Default::default(),
             at_work: Default::default(),
             aim: Default::default(),
+            fire_held: Default::default(),
             aim_at: Default::default(),
             prior_note: Default::default(),
             stood: Default::default(),
@@ -7486,6 +7490,8 @@ impl Brain {
         let mut given_by: BTreeMap<i32, (i32, f32)> = BTreeMap::new();
         let mut hp_of: BTreeMap<i32, f32> = BTreeMap::new();
         let mut aims: Vec<(i32, i32, String)> = Vec::new();
+        // who changes between holding its fire and firing at will
+        let mut fire: Vec<(i32, bool)> = Vec::new();
         for &u in &self.army.members {
             // (the wing's bombers are flown by their run alone, `bomb_run`)
             if self.army.wing.contains(&u) || self.army.mend.contains_key(&u) {
@@ -7592,6 +7598,28 @@ impl Brain {
                         .then_some((dist, e, ed))
                 })
                 .collect();
+            // - a foe whose surroundings are ours is no target where the blast costs us more than it (`blast_costs`), and while
+            //   one is in reach the gun holds its fire: standing idle, the engine picks the target itself
+            let all = near.len();
+            if d.weapons.iter().any(|w| w.aoe > 0.0 && !w.shield && !w.manual) {
+                near.retain(|&(dist, e, ed)| {
+                    let gain = self.defs.dps(d, ed) / self.world.enemy_hp(e, ed).max(1.0) * ed.value(self.defs.e_per_m);
+                    let cost: f32 = self
+                        .defs
+                        .can_hit(d, ed)
+                        .map(|w| {
+                            let beside = self.world.own.values().filter(|x| x.id != u).filter_map(|x| {
+                                self.def(x.def).map(|xd| (x.pos.d2(&e.pos), xd.radius, x.hp, xd.value(self.defs.e_per_m), xd.armor))
+                            });
+                            crate::defs::blast_costs(w, ed, dist, beside)
+                        })
+                        .sum();
+                    cost <= gain
+                });
+            }
+            if (near.len() < all) != self.fire_held.contains(&u) {
+                fire.push((u, near.len() < all));
+            }
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
             // the candidates ranked by worth before any is traced, and the first clear one taken: one trace in the usual
             // case, as when one in reach was enough (rs266 39:00, f=68760: 74 ms of a 107 ms frame here, every target traced
@@ -8414,6 +8442,17 @@ impl Brain {
         self.reload_back.extend(backs);
         let members = &self.army.members;
         self.reload_back.retain(|u, _| members.contains(u));
+        // hold fire or fire at will, sent only on a change (`fire_held`)
+        self.fire_held.retain(|u| members.contains(u));
+        for (u, hold) in fire {
+            g.fire_state(u, if hold { 0 } else { 2 });
+            if hold {
+                self.fire_held.insert(u);
+            } else {
+                self.fire_held.remove(&u);
+            }
+            g.log(&format!("[ANV-FIRE] f={} u={u} {}", g.frame, if hold { "holds its fire: the blast costs us more than the foe" } else { "fires at will" }));
+        }
         // each unit's target, sent only when its pick changed: BAR's set-target holds through move and fight orders and
         // is dropped by the game only when the target dies or leaves sight and radar (`unit_target_on_the_move.lua`)
         for (u, e, note) in aims {

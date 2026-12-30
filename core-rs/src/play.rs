@@ -1409,6 +1409,8 @@ pub struct Play {
     /// each armed unit's next frame an enemy can be in its reach: before it, it neither looks for a target nor fires
     /// (`calm_until`, set from the nearest enemy and the fastest closing speed; woken by a unit appearing near it)
     calm: HashMap<i32, i32>,
+    /// units told to hold their fire (`COMMAND_UNIT_SET_FIRE_STATE` 0): they pick no target themselves
+    held_fire: std::collections::BTreeSet<i32>,
     /// per team, each enemy's next frame its sight or radar state can change; `sight_all`: look at all at the next look
     /// (a unit of the team finished or lost: its sight changed)
     sight_due: Vec<HashMap<i32, i32>>,
@@ -1739,6 +1741,7 @@ impl Play {
             vmax: 0.0,
             ground_best: 1.0,
             calm: HashMap::default(),
+            held_fire: Default::default(),
             sight_due: vec![HashMap::default(); teams],
             sight_all: vec![true; teams],
             ghosts: vec![std::collections::BTreeSet::new(); teams],
@@ -5143,7 +5146,7 @@ impl Play {
     }
 
     fn target_in_range(&self, u: i32) -> Option<i32> {
-        if self.calm.get(&u).is_some_and(|&c| c > self.frame) {
+        if self.held_fire.contains(&u) || self.calm.get(&u).is_some_and(|&c| c > self.frame) {
             return None;
         }
         let x = &self.units[&u];
@@ -6774,6 +6777,16 @@ impl Play {
                     self.ev(team, vec![7.0, c.unitId as f64]);
                 }
                 let _ = CMD_STOP;
+            }
+            COMMAND_UNIT_SET_FIRE_STATE => {
+                let c = &*(data as *const SSetFireStateUnitCommand);
+                if self.units.get(&c.unitId).is_some_and(|x| x.team == team) {
+                    if c.fireState == 0 {
+                        self.held_fire.insert(c.unitId);
+                    } else {
+                        self.held_fire.remove(&c.unitId);
+                    }
+                }
             }
             COMMAND_UNIT_SET_IDLE_MODE => {
                 let c = &*(data as *const SSetIdleModeUnitCommand);

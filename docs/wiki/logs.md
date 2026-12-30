@@ -129,6 +129,7 @@ flowchart LR
 | Tag | Writer | Fields | Page |
 |---|---|---|---|
 | `[ANV-STEP]` | mod.rs:4049 | `u= <name> at (x,z) #eid dist= dy= reach= -> (x,z)`: a unit walked into reach of a foe it can't hit from where it holds | [army.md](army.md) |
+| `[ANV-FIRE]` | mod.rs | `f= u=` a unit of ours holds its fire (a foe in its reach stands where the blast costs us more than it, `defs::blast_costs`) or fires at will again (`fire_held`); on a change only |
 | `[ANV-AIM]` | mod.rs (`micro`) | `u= <name> #eid <name> threat= rate= left= worth= value= of= was=`: a unit's target, chosen by worth, sent when it changes; `threat` in value a second (guns, and a resurrector's raising) | [army.md](army.md) |
 | `[ANV-NOREACH]` | mod.rs:3787 | `u= <name> at (x,z) #eid: no shot from its step` | [army.md](army.md) |
 
