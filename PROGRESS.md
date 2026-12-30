@@ -121,6 +121,18 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- REAL GAME v1a245 (e4a4ff4, 1v1, Hooked, Legion v BARb hard_aggressive Cortex +100%): LOST at 5:53, sooner than v1a243 (7:03).
+  - Army 0/0 at 1:00, 280/720 at 3:00, 190/1,475 at 5:00; metal income 4/8, 3/16, 2.5/16; killed 146, lost 699 by 5:00. No
+    constructor was ever made; the factory, a Hovercraft Platform, stood at 1:47 (24-61 s in 20 of the 22 real games before it there).
+  - Seen: the plan of 0:00 was extractor, Solar, Tidal Generator, factory. At 0:14 it was made anew ("their clock set by its own
+    lab", as in v1a172, 184, 187), with half the look-ahead (1,598 s -> 826 s), and put the factory fifth, behind a Solar, two
+    radars and a Tidal Generator. The six places for the factory lay within 9% of each other (9,158 to 10,071).
+  - MY CHANGE HAD A PART: on this game's tape the version before chose the Vehicle Plant at 0:00 (32,849 against the platform's
+    32,258), this one the platform (29,974 against 28,984 for the Bot Lab): the finite life lowers a constructor's own jobs
+    and not the extractors promised beside them (`x`), where constructors still never die.
+  - THE PROMISE `x` IS WRONG, closed on 18 real 1v1s on Hooked: 5 extractors told by 197 s, 0.7 stood; 3 by 150 s, 0.6 stood
+    (`x_close_1v1.py`). The same-map winners themselves had 1.7 at 3:00 and 2.3 at 5:00 (3 games). It is worth 17,770 of the
+    platform's 29,974. In 4v4s 13 told by 5:35, 6.8 stood. Next: this promise, before any other change to the opening.
 - FOUND, WHY SO FEW FIGHTERS BEFORE 5:00 (v1a244: 26 constructors, 9 fighters; fixed 2026-12-30, see the end of this entry):
   - **A constructor was priced as if it never died** until one of ours had died where it works (`Fates::life`, infinite). In
     12 real 4v4s (v1a231 to v1a244) every pick before 3:00 read `life=inf`; of the aircraft made to 3:00 56% were dead within
