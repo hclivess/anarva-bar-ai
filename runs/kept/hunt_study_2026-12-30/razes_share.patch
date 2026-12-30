@@ -1,0 +1,121 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index b3cd725..f1a2315 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -4979,7 +4979,7 @@ impl Brain {
+                 let stops = stops.get_or_init(|| left_alone(false));
+                 let whole = tour_takes(stops, 0.0, h);
+                 tours.borrow_mut().insert(rid, whole);
+-                let kept = tour_takes(stops, t, h) * self.army.razes.share(f, whole);
++                let kept = tour_takes(stops, t, h) * self.army.razes.share(f);
+                 saved += kept;
+                 pt[3] = kept;
+                 // and what it denies by standing there: the spots in its reach make nothing while it stays - our
+@@ -13437,8 +13437,8 @@ pub struct Razes {
+     /// told by the ended ones, for the time they had, and what they all razed
+     told: f32,
+     pub came: f32,
+-    /// the whole tours told, and how many
+-    tours: (f32, f32),
++    /// how many were told
++    tours: f32,
+ }
+ 
+ impl Razes {
+@@ -13447,7 +13447,7 @@ impl Razes {
+         if h > 0.0 && !self.open.contains_key(&id) {
+             let frames = (h * FPS).max(1.0);
+             self.open.insert(id, (f, whole / frames, f + frames as i32));
+-            self.tours = (self.tours.0 + whole, self.tours.1 + 1.0);
++            self.tours += 1.0;
+         }
+     }
+ 
+@@ -13475,11 +13475,18 @@ impl Razes {
+         });
+     }
+ 
+-    /// The part of a told tour a raider carries out: razed over told, beside one tour (the mean of those told, this one's
+-    /// `whole` among them) taken as carried out, so the first raider of a game counts in full
+-    pub fn share(&self, f: i32, whole: f32) -> f32 {
+-        let one = (self.tours.0 + whole) / (self.tours.1 + 1.0);
+-        ((self.came + one) / (self.told_by(f) + one).max(f32::EPSILON)).min(1.0)
++    /// The part of a told tour a raider carries out: razed over told, beside one raider taken as razing all it was told for
++    /// the time raiders have had on average, so the first raider of a game counts in full. That one was taken with its whole
++    /// tour to the horizon, against the others' few seconds: at `razed=267/2324` a Tick was still told 4,243, and eleven of
++    /// ours died on the hunt it paid for (v1a242 9:34). Over six 4v4s 4,764 raiders left alone were told 462 each and razed 84
++    pub fn share(&self, f: i32) -> f32 {
++        let told = self.told_by(f);
++        if told <= 0.0 {
++            // nobody told yet, or only just: nothing known of raiders this game
++            return 1.0;
++        }
++        let one = told / self.tours;
++        ((self.came + one) / (told + one)).min(1.0)
+     }
+ }
+ 
+@@ -13489,7 +13496,7 @@ impl Razes {
+     /// 85,652 metal fell in the two minutes after each; posts held 0.30 of the fighters' time to 10:00 in six 4v4s
+     /// (v1a188 to v1a194) while a median of 2 units stood at the line
+     fn post_save(&self, f: i32, first: f32, all: f32) -> f32 {
+-        first + (all - first).max(0.0) * self.share(f, all)
++        first + (all - first).max(0.0) * self.share(f)
+     }
+ }
+ 
+@@ -13962,7 +13969,7 @@ mod hunt_tests {
+     #[test]
+     fn a_raider_razes_what_raiders_have_razed() {
+         let mut idle = super::Razes::default();
+-        assert_eq!(idle.share(0, 1000.0), 1.0);
++        assert_eq!(idle.share(0), 1.0);
+         let mut real = super::Razes::default();
+         for id in 0..20 {
+             idle.tell(id, 0, 1000.0, 100.0);
+@@ -13972,13 +13979,30 @@ mod hunt_tests {
+         idle.razed(3, 500.0);
+         // one never told of is no part of it
+         idle.razed(99, 50_000.0);
+-        assert!(idle.share(3000, 1000.0) < 0.1, "{}", idle.share(3000, 1000.0));
+-        assert_eq!(real.share(3000, 1000.0), 1.0);
++        assert!(idle.share(3000) < 0.1, "{}", idle.share(3000));
++        assert_eq!(real.share(3000), 1.0);
+         // one gone half way is held to half its tour
+         idle.close(1500, |id| id != 0);
+         assert!((idle.told_by(3000) - 19_500.0).abs() < 1.0, "{}", idle.told_by(3000));
+     }
+ 
++    /// v1a242: told to raze 50,000 each to the horizon, 25 raiders a few seconds old had razed 267 of the 2,324 told for that
++    /// time, and the next was told nearly its whole tour. The opposite: as young, but razing what they were told, they count
++    /// in full
++    #[test]
++    fn young_raiders_weigh_by_the_time_they_had() {
++        let mut idle = super::Razes::default();
++        let mut real = super::Razes::default();
++        for id in 0..25 {
++            idle.tell(id, 0, 50_000.0, 600.0);
++            real.tell(id, 0, 50_000.0, 600.0);
++        }
++        idle.razed(1, 267.0);
++        real.razed(1, 2_100.0);
++        assert!(idle.share(33) < 0.2, "{}", idle.share(33));
++        assert!(real.share(33) > 0.9, "{}", real.share(33));
++    }
++
+     /// v1a195: `no free` was why 45 of 63 raiders were left to 10:00, their hunters at posts. A post against the raider's own
+     /// group costs a hunt nothing; one against another raider costs what it saves, once however many of it go, so that a
+     /// lone scout empties none
+diff --git a/core-rs/src/brain/jobs/tower.rs b/core-rs/src/brain/jobs/tower.rs
+index 143fd68..b812b5d 100644
+--- a/core-rs/src/brain/jobs/tower.rs
++++ b/core-rs/src/brain/jobs/tower.rs
+@@ -648,7 +648,7 @@ impl Brain {
+                 // raiders already past the front raze the part of what they could that raiders have razed this game
+                 // (`Razes::share`, as a hunt counts it): taken whole, a few of them put all 25 buildings of T0's base at
+                 // stake at every look, 5,551 a site against 1,285 at the front (v1a192 to 14:00)
+-                let razed = if now { self.army.razes.share(g.frame, site.worth) } else { 1.0 };
++                let razed = if now { self.army.razes.share(g.frame) } else { 1.0 };
+                 let worth = site.worth * chance * razed;
+                 let kind_dps = std::cell::RefCell::new(if now { Default::default() } else { site.kind_dps.clone() });
+                 let tower = |t: &Def| Force {
