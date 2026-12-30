@@ -498,6 +498,7 @@ def setup(run):
                 t = teams.setdefault(int(m.group(1)), {"ai": None})
                 t["ally"] = int(kv_.get("allyteam", 0))
                 t["side"] = kv_.get("side", "")
+                t["bonus"] = int(kv_["handicap"]) if kv_.get("handicap", "").isdigit() else None
         for name, kv_ in secs.items():
             if re.fullmatch(r"ai\d+", name) and kv_.get("team", "").isdigit():
                 t = teams.setdefault(int(kv_["team"]), {"ally": 0, "side": ""})
@@ -511,7 +512,7 @@ def sides(teams):
     """The two sides of the page: `us`, the ally team of team 0 (the harness's first AI), and `them`, everyone else;
     each named by who plays it ("Anarva ×8 · Armada", "BARb hard aggressive · Cortex"). An opponent AI is named with its
     level, or as not recorded: the page said only "BARb" (owner, 2026-12-25: "why doesnt it say on the page what barb
-    it is"). `short`, the charts' name for a side, leaves the level out."""
+    it is") and its bonus. `short`, the charts' name for a side, leaves both out."""
     if not teams:
         return {"us": {"name": "Anarva", "short": "Anarva", "teams": [0]},
                 "them": {"name": "enemy", "short": "enemy", "teams": [1]}}
@@ -526,6 +527,11 @@ def sides(teams):
             who[n] = who.get(n, 0) + 1
             if ai and not ai.lower().startswith("anarv"):
                 n += " " + (teams[t].get("profile") or "(level not recorded)").replace("_", " ")
+                # the lobby's bonus, "+0%" too: a win over BARb with none is another thing (owner, 2026-12-30: "make sure to display the
+                # bonus % on the page too"); a script that names none tells none
+                n += "" if teams[t].get("bonus") is None else f" +{teams[t]['bonus']}%"
+            elif teams[t].get("bonus"):
+                n += f" +{teams[t]['bonus']}%"
             full[n] = full.get(n, 0) + 1
         fac = sorted({teams[t].get("side") for t in members if teams[t].get("side")})
         told = lambda d: " + ".join(f"{n} ×{c}" if c > 1 else n for n, c in sorted(d.items())) or ("Anarva" if key == "us" else "enemy")
@@ -1012,7 +1018,7 @@ def version(run):
 _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and the API answers from
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
-FORM = "v11"          # the form of the kept copies: an older one is worked out again
+FORM = "v12"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):

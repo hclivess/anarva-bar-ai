@@ -1266,6 +1266,13 @@ class LivePage(unittest.TestCase):
         self.put(self.path(run, "script.txt"), text.replace(
             "shortname=BARb;", "[options]\n{\ngame_config=1;\nprofile=hard_aggressive;\n}\nshortname=BARb;"))
         self.assertEqual((them()["name"], them()["short"]), ("BARb hard aggressive · Cortex", "BARb"))
+        # and its bonus (owner, 2026-12-30: "make sure to display the bonus % on the page too"), none told as +0%
+        import re
+        with open(self.path(run, "script.txt"), encoding="utf-8") as fh:
+            text = fh.read()
+        for given in ("100", "0"):
+            self.put(self.path(run, "script.txt"), re.sub(r"(?i)(side=Cortex;)", r"\1\nhandicap=%s;" % given, text))
+            self.assertEqual((them()["name"], them()["short"]), ("BARb hard aggressive +%s%% · Cortex" % given, "BARb"))
 
     def get(self, url):
         import json
