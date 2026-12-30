@@ -621,6 +621,28 @@ fn side_mix(own: Vec<(i32, f32)>, guessed: bool, allies: &[(i32, f32)]) -> Vec<(
     m.into_iter().collect()
 }
 
+/// The nearest place to `from` on the way to `home` that `holds` (we are the stronger there): `from` itself where it does, else
+/// found by halving to within `near`, and `home` where nothing before it does. An army that is weaker where it stands steps back
+/// that far; all the way home it gave up every place in between and walked back out minutes later (Forge, 2026-12-30: 23 turns
+/// home from 10:00 to 50:43, 12 of them weaker where it stood)
+fn falls_back(from: Vec3, home: Vec3, near: f32, holds: impl Fn(Vec3) -> bool) -> Vec3 {
+    if holds(from) {
+        return from;
+    }
+    let way = home.sub(&from);
+    let whole = from.d2(&home);
+    let (mut bad, mut good) = (0.0f32, 1.0f32);
+    while (good - bad) * whole > near.max(1.0) {
+        let mid = (bad + good) / 2.0;
+        if holds(from.add(&way.scale(mid))) {
+            good = mid;
+        } else {
+            bad = mid;
+        }
+    }
+    if good >= 1.0 { home } else { from.add(&way.scale(good)) }
+}
+
 #[cfg(test)]
 mod side_mix_tests {
     use super::side_mix;
@@ -10176,7 +10198,8 @@ impl Brain {
                     ours.strength()
                 };
                 let (target, mode) = if here > beside && guard(self.home, 0.0).strength() < here {
-                    (self.home, "retreat")
+                    // no farther than it must: the nearest place on the way home where we are the stronger (`falls_back`)
+                    (falls_back(c, self.home, our_range, |p| guard(p, 0.0).strength() < beside), "retreat")
                 } else if here > beside {
                     (self.home, "defend")
                 } else if let Some((_, p)) = best {
@@ -10653,7 +10676,14 @@ impl Brain {
                         super::team::raids_are(g.ally, g.team, self.raids.sums());
                     }
                     bare = front.is_none();
-                    let front = front.map_or(self.home, |x| x.0);
+                    // no front worth a walk: the army stays at the place it was given last, or the nearest behind it where we
+                    // are the stronger. Sent home before, since the first version of 2026-12-01: on Forge 110 walked home at
+                    // 40:22, 118 back out at 40:32, 12 home at 40:42 and 128 out at 40:52 (owner: "can you stop walking your
+                    // entire army back to your base? this has been everpresent")
+                    let front = front.map_or_else(
+                        || falls_back(self.army.target.unwrap_or(c), self.home, our_range, |p| guard(p, 0.0).strength() < beside),
+                        |x| x.0,
+                    );
                     self.time_part("mode.fronts", &mut tp);
                     why = format!("{why} [held {}]", held_log.join(" "));
                     (front, "defend")
@@ -14159,6 +14189,18 @@ mod hunt_tests {
         assert_eq!(kept_front(Some(at(700.0, 2900.0)), from, 400.0, &[(bottom, 0.0, 9.0), (at(7000.0, 800.0), 0.0, 9.0)], 1, |_| true), (1, "gone"));
         assert_eq!(go(None, from, (3000.0, 1000.0), 3000.0, true), 1);
     }
+
+    /// Forge, 2026-12-30: an army with nothing to walk to stays where it is, and one outgunned steps back out of their reach, not
+    /// home. The opposite: where nothing on the way is safe it does go home
+    #[test]
+    fn an_army_steps_back_no_farther_than_it_must() {
+        let (front, home) = (Vec3 { x: 3000.0, y: 0.0, z: 5000.0 }, Vec3 { x: 7000.0, y: 0.0, z: 5000.0 });
+        assert_eq!(falls_back(front, home, 300.0, |_| true), front);
+        let back = falls_back(front, home, 300.0, |p| p.x > 3900.0);
+        assert!(back.x > 3900.0 && back.x < 4300.0, "{back:?}");
+        assert_eq!(falls_back(front, home, 300.0, |_| false), home);
+    }
+
 
     // The failure it holds off (v1a208 11:26): two of T1's ten sent after a raider, and the other eight turned from the gap
     #[test]

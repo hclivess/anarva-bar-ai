@@ -1146,6 +1146,28 @@ impl Defs {
         self.fire(a, t, |f| f.range).unwrap_or_else(|| self.longest(a, t))
     }
 
+    /// How far from `t` a unit of `a` stands to fight it: of its guns' reaches the one where the metal it destroys a second
+    /// (the guns that reach that far, `t`'s metal by its health) is most above `loses`, the metal it loses a second there to the
+    /// fire of all of them; of equals the farthest. At its longest gun's reach before: a Juggernaut stood 950 from its foes with
+    /// its rocket alone (167 damage a second) and its laser (1,375 at 900) silent, 2026-12-30 on Forge ("you are standing on
+    /// the max range of his rocket dealing minimal damage and getting smashed by 3 targets in return")
+    pub fn stand_range(&self, a: &Def, t: &Def, loses: impl Fn(f32) -> f32) -> f32 {
+        let far = self.range_vs(a, t);
+        let net = |r: f32| {
+            self.dps_reach(a, t, 1.0, self.e_ours, self.e_sto_ours, r) * t.value(self.e_per_m) / t.health.max(f32::EPSILON)
+                - loses(r)
+        };
+        let mut best: Option<(f32, f32)> = None;
+        for r in self.can_hit(a, t).map(|w| w.range).filter(|r| *r < far) {
+            let v = net(r);
+            if best.is_none_or(|b| v > b.0 || (v == b.0 && r > b.1)) {
+                best = Some((v, r));
+            }
+        }
+        // one reach alone needs no weighing
+        best.filter(|b| b.0 > net(far)).map_or(far, |b| b.1)
+    }
+
     /// `range_vs`, read off the weapons
     fn longest(&self, a: &Def, t: &Def) -> f32 {
         self.can_hit(a, t).map(|w| w.range).fold(0.0, f32::max)
@@ -1535,6 +1557,26 @@ mod tests {
             ..Default::default()
         };
         assert!((defs.dps(&sub, &brute) - 200.0).abs() < 1e-3);
+    }
+    /// Forge, 2026-12-30: a Juggernaut before three Fatboys (reach 700) fires from 900, where its laser reaches, not from 950
+    /// with its rocket alone. The opposite: before one alone it walks on, its fire at 590 paying more than that gun costs it;
+    /// and a unit whose short gun adds less than the fire it walks into, or that has one gun, keeps its whole reach
+    #[test]
+    fn a_unit_stands_where_its_strongest_guns_reach() {
+        let gun = |range: f32, damage: f32, reload: f32| Weapon { range, reload, salvo: 1.0, only_target: 1, damages: vec![damage], ..Default::default() };
+        let unit = |health: f32, metal: f32, weapons: Vec<Weapon>| Def { category: 1, mobile: true, speed: 37.0, health, cost_m: metal, weapons, ..Default::default() };
+        let defs = Defs { e_per_m: 60.0, ..Default::default() };
+        // what `n` guns of `reach` and `dps` cost a unit of this health and metal a second
+        let under = |n: f32, reach: f32, dps: f32, health: f32, metal: f32| move |r: f32| if r <= reach { n * dps * metal / health } else { 0.0 };
+        let juggernaut = unit(149_000.0, 29_000.0, vec![gun(590.0, 165.0, 1.4), gun(900.0, 5500.0, 4.0), gun(950.0, 1000.0, 6.0)]);
+        let fatboy = unit(7_000.0, 1_400.0, vec![gun(700.0, 800.0, 7.0)]);
+        assert_eq!(defs.stand_range(&juggernaut, &fatboy, under(3.0, 700.0, 800.0 / 7.0, 149_000.0, 29_000.0)), 900.0);
+        assert_eq!(defs.stand_range(&juggernaut, &fatboy, under(1.0, 700.0, 800.0 / 7.0, 149_000.0, 29_000.0)), 590.0);
+        let mace = unit(1_000.0, 130.0, vec![gun(380.0, 100.0, 1.0)]);
+        assert_eq!(defs.stand_range(&mace, &fatboy, under(1.0, 700.0, 800.0 / 7.0, 1_000.0, 130.0)), 380.0);
+        let light = unit(500.0, 400.0, vec![gun(300.0, 20.0, 1.0), gun(600.0, 60.0, 1.0)]);
+        let heavy = unit(4_000.0, 400.0, vec![gun(400.0, 200.0, 1.0)]);
+        assert_eq!(defs.stand_range(&light, &heavy, under(1.0, 400.0, 200.0, 500.0, 400.0)), 600.0);
     }
     #[test]
     fn dgun_paid_from_income_and_store() {

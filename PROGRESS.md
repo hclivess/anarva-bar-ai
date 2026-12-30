@@ -121,7 +121,7 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
-- FORGE, THE GAME AGAINST PEOPLE, 14:00-41:00 (2a57263, Cortex; the owner watching, each remark in issue 156 and followed in the log):
+- FORGE, THE GAME AGAINST BARb, 14:00-41:00 (2a57263, Cortex; the owner watching, each remark in issue 156 and followed in the log):
   - "you are tremoring your own base because there are some pawns in it, be careful": five of our own buildings in three seconds (24:04-24:07), 2,490 metal of ours by then. `World::own_fire` (since 2026-12-19) was
     only counted, read by nobody. FIXED (`defs::blast_costs`, `micro`, `[ANV-FIRE]`; test `a_slow_blast_is_not_fired_into_our_own_base`, fails without): a foe whose surroundings are ours is no target
     where the blast costs us more than it brings, and the gun holds its fire while one is in reach. v1a247's player 2 replayed to 16:00: 19 holds, 18 releases. NOT played in memory or for real, not installed
@@ -135,6 +135,24 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - "whyd you place the airlab on the geothermal spot": placement asks that a geothermal stands on a vent, not that other buildings keep off it.
   - "why does the jaggernaut not attack the t3 lab build power": no factory or construction turret of theirs named once in 39 minutes of log; targets are ranked by the damage they deal us, worth breaks ties.
   - "why do you walk back your juggernauts": `[ANV-MEND]` 38:58 at 64 % health, walk 134 s, repair 854 s; 39:08 at 19 %, 159 and 1,903 s, one builder each.
+  - "sending t1 units into the t3 lab thor instead of destroying it 20 minutes earlier": 33,183 metal of ours fell to Thors by 42:39, 18,213 of it tier 1 (34 Thugs, reach 380 against 1,050). 18:53-21:06: 13 of 13 army
+    decisions "defend", at 19:02 16,283 strength against 7,587 known. First Thor seen 32:36. "you could have ended the game 20 minutes ago". Attacking while ahead: open.
+  - "why do you have 28 jammer bots outside the lab standing?": 28 Obscurers, 2,940 metal, none lost, all last told to follow one unit; 62-86 % of their orders since 25:00 hide under 0.5 % of the army, and the
+    factory still priced one at 18.6 at 43:21. Why the two disagree is not known. Open.
+  - "construction turrets can devour ticks": not checked in our code yet. Ticks killed 9 extractors of ours. Open.
+  - "why are your own juggernauts just casually walking around your own base?": a third one sent home at 87 % health for a told gain of 62, one builder, 318 s; the first two last logged idle, "left to mend". Open.
+  - One unit was sent the same order 263 times running (`[ANV-REPEAT]`, econ.rs:18197). Open.
+  - "can you stop walking your wntire army back to your base? this has been everpresent" / "it must be some of the first rules you programmed long ago": it is (71aa2a5, 2026-12-01). From 10:00 to 50:43 the stance was
+    defend 204 times, retreat 11, intercept 1, attack never; 23 turns from a front to our start, 11 because no front paid (`unwrap_or(self.home)`), 12 because we were weaker where we stood. 40:22-40:52: 110 home, 118 out,
+    12 home, 128 out. FIXED in code (`falls_back`): no front worth a walk leaves the army at its last place, and an
+    army outgunned steps back to the nearest place on the way home where it is the stronger. Test `an_army_steps_back_no_farther_than_it_must`, fails without.
+  - The Juggernaut's distance: FIXED in code (`Defs::stand_range`, `[ANV-CLOSE]`): of its guns' reaches the one where the metal it destroys a second is most above what all foes reaching that place cost it. Test
+    `a_unit_stands_where_its_strongest_guns_reach`, fails without (950 for 900). A first version counted the target's gun alone and walked it in to 590 under all the others. Neither fix has been played, in memory or for
+    real; the other tests were not run.
+  - "52 obscurers clumped and riding through your own base": a jammer whose member leaves the body asks for the member that hides most; with nothing left to hide all get the same one, and with them away together the
+    army reads unhidden and one more is bought. Open, next.
+  - "YOU STEP BACK WITH AN OVERWHELMING POWER EVEN AFTER ELIMINATING ALL DEFENSES" / "YOU STEP AWAY FROM VULNERABLE TARGETS, MAYBE YOU NEED SOME VULNERABILITY CALCULATION" / "YOU CANNOT SEE OPPORTUNITY. THAT IS THE
+    PROBLEM": `mend_send` counts what a unit earns where it stands as its present target alone, until that falls, and then as our fighters' average of the game: what lies open beside it counts nothing. Open, next.
 - FINISHING A KILL (`strong_fights.py`, every attack on a strong unit, broken off or not): players' 4v4s 914, the unit dies in 48 %; ours on BARb's in six real 4v4s 1,320, 23 %; BARb's on ours 1,093, 62 %. With 2-4 times
   its cost attacking 60 % against our 30 %, over 4 times 77 % against 45 %. We bring as much (median 1.8 times its cost, players 1.9). Why theirs live on is not known yet. (The script's "lost to it" for our games reads 0: a
   fault in matching killers, not a result.)
@@ -166,7 +184,7 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     difference that holds to 15:00.
   - Four games tell a difference of about 3.5 points or more. From now on: no change is kept or dropped on "can't tell" without saying so; more games where it matters.
   - Not known: whether the score sorts OUR VERSIONS as real games do; it was checked on single games only.
-- A GAME AGAINST PEOPLE ON FORGE (played while this was written; infolog of 2a57263, Cortex). Owner: "WHY ARE YOU BUILDING 9 ADVANCED COLLECTORS AT ONCE INSTEAD OF COOPERATING ONE BY ONE", "THERE ARE 4
+- A GAME AGAINST BARb ON FORGE (first written as "against people", wrong: "forge is not against people"; played while this was written; infolog of 2a57263, Cortex). Owner: "WHY ARE YOU BUILDING 9 ADVANCED COLLECTORS AT ONCE INSTEAD OF COOPERATING ONE BY ONE", "THERE ARE 4
   GEOTHERMAL VENTS YOU ONLY USED ONE". 15 Advanced Solars ordered 6:18-12:19, each by its own constructor; the first done at 11:56, four more 13:30-13:46. At none of the 15 orders does the log show the
   same builder weighing help (`[ANV-ASSIST]`) within 2 s. The second vent was priced from 6:19 (870, -197, -7,926, 2,329, -1,016) and ordered at 13:41.
 - NO CLEAR GAIN, both out: AN ADVANCED LAB'S FRAME BEFORE ALL ELSE, and A LAB'S UNIT RANKED WITHOUT "NEARLY DONE" (`runs/kept/rank_2026-12-30/rank.patch`). Four 4v4s each to 15:00

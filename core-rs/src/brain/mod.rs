@@ -7804,15 +7804,52 @@ impl Brain {
             // just out of reach there, and on level ground no step was ever taken (v1a171: Decurions, reach 361, walked in
             // to 180-290 of a commander, reach 300, D-gun 262, and died one by one; no `[ANV-KITE]` in four Hooked games).
             // A hunting unit steps too: its foe stays in its reach, so the hunt goes on (v1a171 #8826, #29505)
+            // the fire of every foe seen that reaches `p` by the next look
+            let fire_at = |p: &Vec3| -> f32 {
+                self.world
+                    .enemies
+                    .values()
+                    .filter(|x| x.los || x.radar)
+                    .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
+                    .filter(|(x, xd)| x.pos.d2(p) <= self.defs.range_vs(xd, d) + xd.speed * dt)
+                    .map(|(_, xd)| self.defs.dps(xd, d))
+                    .sum()
+            };
             let mut kited = false;
             if let (None, Some(&(_, _, _, _, e, ed))) = (walking, best) {
-                let ours = self.defs.range_vs(d, ed);
                 let theirs = self.defs.range_vs(ed, d);
                 let closes = theirs + ed.speed * dt;
                 let dist = e.pos.d2(&o.pos);
-                let edge = if self.army.mode != "retreat"
+                // the place `r` from the target on the line to this unit
+                let place = |r: f32| {
+                    let k = r / dist.max(f32::EPSILON);
+                    let (x, z) = (e.pos.x + (o.pos.x - e.pos.x) * k, e.pos.z + (o.pos.z - e.pos.z) * k);
+                    Vec3 { x, y: g.elevation(x, z), z }
+                };
+                let ours = self.defs.stand_range(d, ed, |r| {
+                    fire_at(&place(r)) * d.value(self.defs.e_per_m) / d.health.max(f32::EPSILON)
+                });
+                let steps_own = self.army.mode != "retreat"
                     && (!self.army.away(&u) || self.army.hunt.contains_key(&u))
-                    && d.speed > 0.0
+                    && d.speed > 0.0;
+                // in to where the most of its guns pay (`stand_range`): an attack order stops the unit at its longest gun's
+                // reach, so it is walked the rest, firing as it goes; not for less than it walks in a look
+                if steps_own && dist > ours + d.speed * dt {
+                    if let Some(r) = fires_from(e, ed, ours, ed.radius) {
+                        let to = place(r);
+                        kited = true;
+                        steps.push((
+                            u,
+                            to,
+                            format!(
+                                "[ANV-CLOSE] f={} u={u} {} at ({:.0},{:.0}) #{} {} dist={dist:.0} stand={ours:.0} fire={:.0}->{:.0} -> ({:.0},{:.0})",
+                                g.frame, d.name, o.pos.x, o.pos.z, e.id, ed.name, fire_at(&o.pos), fire_at(&to), to.x, to.z
+                            ),
+                        ));
+                    }
+                }
+                let edge = if steps_own
+                    && !kited
                     && self.defs.dps(ed, d) > 0.0
                     && dist <= closes
                 {
@@ -7825,16 +7862,6 @@ impl Brain {
                     let k = edge / rx.hypot(rz).max(f32::EPSILON);
                     let (x, z) = (e.pos.x + rx * k, e.pos.z + rz * k);
                     let to = Vec3 { x, y: g.elevation(x, z), z };
-                    let fire_at = |p: &Vec3| -> f32 {
-                        self.world
-                            .enemies
-                            .values()
-                            .filter(|x| x.los || x.radar)
-                            .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
-                            .filter(|(x, xd)| x.pos.d2(p) <= self.defs.range_vs(xd, d) + xd.speed * dt)
-                            .map(|(_, xd)| self.defs.dps(xd, d))
-                            .sum()
-                    };
                     let (here, there) = (fire_at(&o.pos), fire_at(&to));
                     if there < here {
                         kited = true;
@@ -7872,16 +7899,6 @@ impl Brain {
                     // step back a long way round, or none (the line gate)
                     let walk = (self.walk_own(d, o.pos, to, 0.0) + self.walk_own(d, to, e.pos, ours)) * FPS;
                     if (g.frame as f32) + walk + SLOW as f32 <= ready as f32 {
-                        let fire_at = |p: &Vec3| -> f32 {
-                            self.world
-                                .enemies
-                                .values()
-                                .filter(|x| x.los || x.radar)
-                                .filter_map(|x| self.def(x.def).map(|xd| (x, xd)))
-                                .filter(|(x, xd)| x.pos.d2(p) <= self.defs.range_vs(xd, d) + xd.speed * dt)
-                                .map(|(_, xd)| self.defs.dps(xd, d))
-                                .sum()
-                        };
                         let (here, there) = (fire_at(&o.pos), fire_at(&to));
                         if there < here {
                             kited = true;
