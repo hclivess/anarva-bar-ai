@@ -537,13 +537,19 @@ impl Army {
         fell
     }
     /// The goal's next building still standing (`known`), after the one that fell: the party goes on to it. One passed over
-    /// because it is gone already was razed with the goal. `None`: the whole field is razed
+    /// because it is gone already was razed with the goal. `None`: the whole field is razed. It is one more stop of their way, so
+    /// they gather first and come to it as one: their stops were wiped, and the 47 of v1a250 (29,055 metal), still gathering when an
+    /// extractor fell to others 20 s after they were sent, were each told a place 6,000 off at their own speed. The Blitzes were dead a
+    /// minute before the Fatboys came; v1a241's largest, 78, the same
     fn raid_next(&mut self, known: impl Fn(i32) -> bool) -> Option<Vec3> {
         while let Some((id, at, worth)) = self.raid_field.pop_front() {
             if known(id) {
                 (self.raid_prey, self.raid_now) = (Some(id), worth);
-                self.raid_leg = None;
-                self.raid_legs.clear();
+                // (the one that fell is no stop any more)
+                let was = self.raid_at;
+                self.raid_leg = self.raid_leg.filter(|l| l.d2(&was) > f32::EPSILON);
+                self.raid_legs.retain(|l| l.d2(&was) > f32::EPSILON);
+                self.raid_legs.push_back(at);
                 self.raid.values_mut().for_each(|p| *p = at);
                 return Some(at);
             }
@@ -6084,17 +6090,22 @@ impl Brain {
         // is worth more than turning back from what may meet it here. Turned back, its members go home; at a spot empty or
         // gone, they are weighed again from where they stand
         // the building it was at has fallen: the party goes on with its goal, never home with the field standing
-        let known = |e: i32| self.world.enemies.contains_key(&e);
         let mut alive = alive;
-        if self.army.raid_open.is_some() && self.army.raid_fell(known) {
-            if let Some(at) = self.army.raid_next(known) {
+        if self.army.raid_open.is_some() && self.army.raid_fell(|e| self.world.enemies.contains_key(&e)) {
+            if let Some(at) = self.army.raid_next(|e| self.world.enemies.contains_key(&e)) {
                 self.army.raid_at = at;
+                // (at a building already: the next one is walked to now)
+                if self.army.raid_leg.is_none() {
+                    let next = self.army.raid_legs.pop_front();
+                    self.raid_leg_to(f, next);
+                }
                 g.log(&format!(
                     "[ANV-RAIDP] f={f} on n={} to ({:.0},{:.0}): razed={:.0}, {} left of the field",
                     alive.len() + self.army.raid_allies.len(), at.x, at.z, self.army.raid_razed, self.army.raid_field.len() + 1
                 ));
             }
         }
+        let known = |e: i32| self.world.enemies.contains_key(&e);
         // a Commander walks: the party goes to where it is now, and one hunted out of sight is the target once it is seen
         if self.army.raid_hunt {
             if let Some(b) = built.iter().find(|b| roams(b.0)) {
@@ -6232,7 +6243,10 @@ impl Brain {
                             // had it) is told it as soon as its hold lets it go (`raid_gather`; sim idle22, #1582)
                             _ if self.army.raid_leg.is_some_and(|l| !self.army.raid_wait.contains(&u) && !self.raid_told(u, l)) => {
                                 if let Some(l) = self.army.raid_leg {
-                                    self.army_move(g, u, l, "raid");
+                                    let pace = self.army.raid_pace;
+                                    if self.raid_walk(g, u, l, pace) && pace.is_some_and(|s| s != u) {
+                                        self.army.raid_wait.insert(u);
+                                    }
                                 }
                             }
                             _ if self.army.raid_leg.is_none() && g.unit_order_count(u) == 0 && p.d2(&spot) > reach => {
@@ -14603,5 +14617,25 @@ mod foremost_tests {
         assert!(party.iter().all(|p| c.d2(&at(5000.0)) <= p.d2(&at(5000.0))));
         assert_eq!(c.x, 3000.0);
         assert_eq!(foremost([at(700.0)].into_iter(), at(5000.0)).x, 700.0);
+    }
+
+    /// The building they were sent at falls to others while they gather: they go on gathering, and the next one is the last stop of
+    /// their way (v1a250 26:18). The opposite: one at its building already, with no stop left, has the next as its only one
+    #[test]
+    fn a_party_that_goes_on_still_gathers_first() {
+        let at = |x: f32| Vec3::new(x, 0.0, 0.0);
+        let mut a = super::Army::default();
+        (a.raid_leg, a.raid_field) = (Some(at(1.0)), [(33, at(9.0), 5.0)].into());
+        a.raid_legs.push_back(at(2.0));
+        assert_eq!(a.raid_next(|_| true).map(|p| p.x), Some(9.0));
+        assert_eq!((a.raid_leg.map(|p| p.x), a.raid_legs.iter().map(|p| p.x).collect::<Vec<_>>()), (Some(1.0), vec![2.0, 9.0]));
+        // that one falls too, before they are there: nobody walks to it
+        (a.raid_at, a.raid_field) = (at(9.0), [(34, at(12.0), 5.0)].into());
+        a.raid_next(|_| true);
+        assert_eq!((a.raid_leg.map(|p| p.x), a.raid_legs.iter().map(|p| p.x).collect::<Vec<_>>()), (Some(1.0), vec![2.0, 12.0]));
+        let mut b = super::Army::default();
+        b.raid_field = [(33, at(9.0), 5.0)].into();
+        b.raid_next(|_| true);
+        assert_eq!(b.raid_legs.iter().map(|p| p.x).collect::<Vec<_>>(), vec![9.0]);
     }
 }
