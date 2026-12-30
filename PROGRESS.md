@@ -24,6 +24,10 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
 - PLAYED at 1x, one game each, Angel Crossing 4v4, Armada v BARb hard_aggressive +100% (Cortex), 13 minutes (runs/speed1_old = fa352dd, speed1_new = 0a2b3a3): the brain's longest busy stretch of a minute 46/54/44 frames -> 4/4/12
   (0:00, 5:00, 10:00 on), as in fast games; one line in twenty 3/3/3 frames late -> 2/1/2; its time a minute 1,185/3,165/5,646 ms -> 706/1,724/3,855. The engine stands 0.5-1.1 s a minute longer (under 2%).
   First factories 36, 64, 80, 112 s -> 36, 50, 64, 75. WHAT IS LEFT: the worst line 19 frames late (9 in the old one): 10 stretches of deciding a minute over 33 ms, 4 over 100. No later than 13:00 and no human game yet.
+- THE LONG THOUGHTS, halved (army.rs `Prey::there`, no decision changed): what a raid's guns get to was looked up again for every kind and every count of it, 1.08 ms of a tour's 1.12, about 180 tours in one thought
+  about the next lab. Added 2026-12-29 with the fix for the four flagships. Now once a move type and reach. Replayed 8:00-16:00, orders the same one by one (1,861, 1,815, 2,422): worst thought of a minute 178 -> 85 ms
+  (v1a240 T0), 195 -> 85 (T2), 320 -> 127 (v1a241 T1); thoughts over 100 ms 27 -> 4, 29 -> 2, 38 -> 22; ms a minute 2,115 -> 1,691, 2,203 -> 1,745, 3,083 -> 2,063. Test `what_a_raid_gets_to_is_looked_up_once`
+  (fails without). Not measured: after 16:00, where the owner's game had thoughts of 700-900 ms, and in the engine.
 - THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
   f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
   (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.

@@ -2188,9 +2188,28 @@ mod walk_tests {
         let (g, c) = shore();
         let ship = Vec3::new(500.0, 0.0, 1500.0);
         let at = [1100.0, 2000.0, 3000.0].map(|x| (Vec3::new(x, 0.0, 1500.0), 1, 50.0, 100.0)).to_vec();
-        let prey = super::super::army::Prey { at, guards: Vec::new() };
-        let n = |reach: f32| prey.there(|p| c.gets_at(g.w, g.h, ship, p, reach)).count();
+        let prey = super::super::army::Prey { at, guards: Vec::new(), open: Default::default() };
+        let n = |reach: f32| prey.there(0, reach, |p| c.gets_at(g.w, g.h, ship, p, reach)).len();
         assert_eq!((n(50.0), n(300.0), n(1000.0), n(2450.0)), (0, 1, 2, 3));
+    }
+
+    // What a raid's guns get to is looked up once for all the kinds and counts of one move type and reach: asked for each, it was two
+    // thirds of the thoughts of 200-260 ms (owner, 2026-12-30: "resolve the brain freeze ..."). The opposite: another reach or
+    // another move type is looked up anew, with its own answer
+    #[test]
+    fn what_a_raid_gets_to_is_looked_up_once() {
+        let at = [1.0, 2.0, 3.0].map(|x| (Vec3::new(x, 0.0, 0.0), 1, 50.0, 100.0)).to_vec();
+        let prey = super::super::army::Prey { at, guards: Vec::new(), open: Default::default() };
+        let asked = std::cell::Cell::new(0);
+        let n = |pt: i32, reach: f32| {
+            prey.there(pt, reach, |p| {
+                asked.set(asked.get() + 1);
+                p.x <= reach
+            })
+            .len()
+        };
+        assert_eq!((n(0, 2.0), n(0, 2.0), n(0, 2.0), asked.get()), (2, 2, 2, 3));
+        assert_eq!((n(0, 1.0), n(1, 2.0), asked.get()), (1, 2, 9));
     }
 
     // The opposite case: what stands on the shore within its reach is the ship's work, also from a job on the shore; and a

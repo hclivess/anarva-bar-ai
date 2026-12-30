@@ -898,12 +898,18 @@ pub struct ForceCtx {
 pub(super) struct Prey {
     pub(super) at: Vec<(Vec3, i32, f32, f32)>,
     pub(super) guards: Vec<(Vec3, i32)>,
+    /// `there`, by move type and reach
+    pub(super) open: std::cell::RefCell<BTreeMap<(i32, u32), std::rc::Rc<Vec<(Vec3, i32, f32, f32)>>>>,
 }
 
 impl Prey {
     /// The targets a raid of ours can be for: those its guns get to (`gets`, the ground's answer from our start)
-    pub(super) fn there(&self, gets: impl Fn(Vec3) -> bool) -> impl Iterator<Item = &(Vec3, i32, f32, f32)> {
-        self.at.iter().filter(move |x| gets(x.0))
+    /// of a unit of move type `pt` and reach `reach`, looked up once for all the kinds and counts that share both: asked for
+    /// each, it was 1.08 ms of a tour's 1.12, some 180 tours in one thought about the next lab, two thirds of thoughts of 200-260 ms
+    /// (v1a240 replayed 8:00-16:00; owner, 2026-12-30: "resolve the brain freeze you get in matches against real players")
+    pub(super) fn there(&self, pt: i32, reach: f32, gets: impl Fn(Vec3) -> bool) -> std::rc::Rc<Vec<(Vec3, i32, f32, f32)>> {
+        let mut open = self.open.borrow_mut();
+        open.entry((pt, reach.to_bits())).or_insert_with(|| std::rc::Rc::new(self.at.iter().filter(|x| gets(x.0)).copied().collect())).clone()
     }
 }
 
@@ -3456,7 +3462,7 @@ impl Brain {
                 }
             }
         }
-        Prey { at, guards }
+        Prey { at, guards, open: Default::default() }
     }
 
     /// What `k` of `d` take on one raid through their side over the horizon: from our base to the nearest of theirs it
@@ -3497,8 +3503,9 @@ impl Brain {
             .max_by(|a, b| a.speed.total_cmp(&b.speed).then(b.id.cmp(&a.id)));
         let beaten = self.force_of(&c.them, &whole).strength() > self.force_of(&whole, &c.them).strength();
         let chaser = chaser.filter(|_| beaten);
-        let mut left: Vec<(Vec3, f32, f32, f32, &Def)> = prey
-            .there(|p| super::start::gets_at(self, d.path_type, self.home, p, d.range_ground))
+        let open = prey.there(d.path_type, d.range_ground, |p| super::start::gets_at(self, d.path_type, self.home, p, d.range_ground));
+        let mut left: Vec<(Vec3, f32, f32, f32, &Def)> = open
+            .iter()
             // Only what its guns get to from our start: a walk's length ends at the nearest ground it can stand on, so v1a210's
             // yard in the closed lake of Angel Crossing priced a Dreadnought at `raid=3622 prey=511` and made three and an Epoch,
             // 29,900 metal, with 0, 2, 18 and 25 ground units of theirs ever in reach (owner, 2026-12-29: "you bulit 4 flagships
