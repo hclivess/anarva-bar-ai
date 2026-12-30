@@ -20,7 +20,10 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
 - Not the cause: a practice game on the same PC. v1a240 replayed to 12:00 alone and beside one: 3-14% slower a call (one thread, without BAR's drawing).
 - FIXED in part (seat.rs `STAY`, +77 lines): the engine's thread stays with deciding seats up to 4 ms a frame, all of them together. Test `short_decisions_do_not_wait_a_frame_each`: ten short decisions with
   an order each, 10 out in the frame; without the fix 0. 4 ms is a first value, not yet measured in the engine: `[ANV-SEAT] held= longest= waits= spells=` (new) tell how long the brain stood waiting and
-  how long its stretches are. `run_match.py --speed 1` (new) plays a test game as fast as a person does. Not yet played.
+  how long its stretches are. `run_match.py --speed 1` (new) plays a test game as fast as a person does.
+- PLAYED at 1x, one game each, Angel Crossing 4v4, Armada v BARb hard_aggressive +100% (Cortex), 13 minutes (runs/speed1_old = fa352dd, speed1_new = 0a2b3a3): the brain's longest busy stretch of a minute 46/54/44 frames -> 4/4/12
+  (0:00, 5:00, 10:00 on), as in fast games; one line in twenty 3/3/3 frames late -> 2/1/2; its time a minute 1,185/3,165/5,646 ms -> 706/1,724/3,855. The engine stands 0.5-1.1 s a minute longer (under 2%).
+  First factories 36, 64, 80, 112 s -> 36, 50, 64, 75. WHAT IS LEFT: the worst line 19 frames late (9 in the old one): 10 stretches of deciding a minute over 33 ms, 4 over 100. No later than 13:00 and no human game yet.
 - THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
   f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
   (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.
