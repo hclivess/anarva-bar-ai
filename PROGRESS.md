@@ -40,7 +40,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   (28 -> 18 -> 16 -> 5 %), so they don't close. In speed1_once Grunts and Incisors killed 28 of 41 extractors to 15:00 and Grunts 16 of 34 constructors. NOT known yet: why the fighters near don't go for the raiders. One game of 1x, no control.
   Case by case (`raid_cases.py speed1_once`): CORRECTION, "two or three Grunts" is the mean of all raids; of the nine where the extractor fell, four were ONE unit, the rest two to ten. At 7:20 one Grunt stood against 1,280 metal of ours and seven
   of them walked away from it (587 -> 1,799 elmos in 30 s). The hunts, each player weighing alone with its own fighters, left the raiders: "no win with N of N" 8 of 9 raids, "no free" 8, "not worth it" 6; v1a240 the same (12, 12, 11 of 12).
-  The same words stand at raids that were held (10, 12, 4 of 15), so they are a lead, not yet the cause. To try: one hunt weighed over all four players' fighters near.
+  The same words stand at raids that were held (10, 12, 4 of 15), so they are a lead, not yet the cause. DISPROVED: "each player weighs alone": allies' free fighters are
+  weighed with ours from the first look (`free_of_allies`, 216 joint hunts in speed1_once, 288 in v1a240).
+  WHAT THE FIGHTERS ARE ON (`on_what.py`): hardly one is free. At rest 18-21 % at 6:00-12:00 in speed1_once, 26-34 % v1a240, 16-25 % v1a241; chasing 56 %, 17-42 %, 49-69 %; from 12:00 23-54 % are lent to allies' calls.
+  THE CHASES (`chase_close.py`, 2:00-15:00): 148 in speed1_once with 1.7-2.1 hunters each, 87 of them told to last over 45 s, the raider dead by the told time (+10 s) in 29-37 %; v1a240 31-53 %, v1a241 31-54 %, v1a239 43-62 %.
+  So the fighters are spent in ones and twos on long chases that mostly kill nothing, and none is left for the raider at the extractor. The `t=` told is a forecast that misses. Not compared with BARb or players yet (their chases leave no log).
 - THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
   f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
   (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.
