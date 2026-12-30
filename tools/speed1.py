@@ -86,7 +86,8 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--judge", default="", help="an infolog already written; nothing is played")
-    ap.add_argument("--out", default=os.path.join(ROOT, "runs", "speed1"))
+    ap.add_argument("--out", default=os.path.join(ROOT, "runs", "speed1", "g00"),
+                    help="the game's folder, <run>/g00 so the live page shows it")
     ap.add_argument("--minutes", type=int, default=28, help="game minutes: the owner's freeze was worst from 25:00")
     a = ap.parse_args()
     log = a.judge
