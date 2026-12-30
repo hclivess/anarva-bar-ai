@@ -1,0 +1,66 @@
+diff --git a/core-rs/src/brain/command.rs b/core-rs/src/brain/command.rs
+index 708f94c..765ad37 100644
+--- a/core-rs/src/brain/command.rs
++++ b/core-rs/src/brain/command.rs
+@@ -47,6 +47,33 @@ fn lets_go(w: Work, owner: Option<i32>, u: i32) -> bool {
+     matches!(w, Work::Site(..)) && owner.is_some_and(|o| o != u)
+ }
+ 
++/// What a job begun is ranked by when metal or energy is short: its worth per metal over the share still to be put in, for what is
++/// left of it brings all of its worth. A lab's unit (`unit`) counts at its worth per metal: the lab begins the next as it ends, and
++/// what the lab is given goes on bringing that. Ranked by what was left of each, small units were always nearly done and stood
++/// before every large frame: v1a247's Advanced Metal Extractors (3.6 a metal, a Janus beside them at 9.6) were low for 824 of 1,363
++/// seconds and took 3 to 4 minutes each where one builder needs 51 s, 8 advanced constructors with 1 of them standing at 14:00
++fn rank(vpm: f32, left: f32, unit: bool) -> f32 {
++    if unit { vpm } else { vpm / left }
++}
++
++#[cfg(test)]
++mod rank_tests {
++    use super::rank;
++
++    /// v1a247: a lab's units one after the other, each worth less a metal than the upgrade, never pass it however far along
++    #[test]
++    fn a_labs_unit_nearly_done_does_not_pass_an_upgrade() {
++        assert!(rank(3.0, 0.1, true) < rank(3.6, 1.0, false));
++    }
++
++    /// The opposite: a unit worth more goes first, and of two frames the one nearly done does
++    #[test]
++    fn what_is_worth_more_still_goes_first() {
++        assert!(rank(9.0, 1.0, true) > rank(3.6, 1.0, false));
++        assert!(rank(3.0, 0.2, false) > rank(3.6, 1.0, false));
++    }
++}
++
+ #[cfg(test)]
+ mod lets_go_tests {
+     use super::{lets_go, Work};
+@@ -316,7 +343,8 @@ impl Brain {
+             let Some((def, Some(done), vpm)) = self.work_target(o) else { continue };
+             let Some(w) = self.def(def) else { continue };
+             let left = (1.0 - done.clamp(0.0, 1.0)).max(f32::EPSILON);
+-            let row = work.entry((def, (vpm / left).to_bits())).or_insert((vpm / left, 0.0, w.cost_e * left));
++            let key = rank(vpm, left, w.mobile);
++            let row = work.entry((def, key.to_bits())).or_insert((key, 0.0, w.cost_e * left));
+             row.1 += w.cost_e * b.build_speed / w.build_time.max(f32::EPSILON);
+         }
+         let work: Vec<_> = work.into_values().collect();
+@@ -380,7 +408,7 @@ impl Brain {
+     /// 13-18 open at 12:00-14:00 in memory, cc_base1). Owner, 2026-12-20: "unfinished at once and stalling is a death
+     /// sentence ... this plus ignoring priorities", "by priorities i mean the priority high/low switch".
+     /// - What runs first: the job that brings the most for the metal it still needs, its builder's value per metal
+-    ///   (`Own::vpm`, a lab's unit's `fac_order`) over the share still to be put in. Finishing in that order brings each
++    ///   (`Own::vpm`) over the share still to be put in; a lab's unit by its value per metal alone (`rank`). Finishing in that order brings each
+     ///   building's yield in soonest: a frame near done costs little more, and one barely begun waits behind it.
+     /// - How many run high: those whose full draw the income and the store pay, spread over the horizon (`Brain::h`), as a
+     ///   job's own pace reads it (`build_secs`). A job too dear for what is left is passed over for a cheaper one after
+@@ -429,7 +457,7 @@ impl Brain {
+                 continue;
+             };
+             let left = (1.0 - done.clamp(0.0, 1.0)).max(f32::EPSILON);
+-            on.push((vpm / left, draw, o.id, cmd));
++            on.push((rank(vpm, left, d.mobile), draw, o.id, cmd));
+             let at = match o.job {
+                 Job::Build { pos, .. } => ((pos.x as i64) << 32) | pos.z as i64,
+                 Job::Assist(t) => t as i64,

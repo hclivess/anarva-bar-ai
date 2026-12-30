@@ -121,6 +121,19 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- NO CLEAR GAIN, both out: AN ADVANCED LAB'S FRAME BEFORE ALL ELSE, and A LAB'S UNIT RANKED WITHOUT "NEARLY DONE" (`runs/kept/rank_2026-12-30/rank.patch`). Four 4v4s each to 15:00
+  with the bonus, Salt Reef, seeds 1-4, means (ours; tier 2, upgrades: sums of the four games, all four players):
+
+  | version | army 8:00 | 10:00 | 12:00 | 14:00 | metal a second 12:00 | 14:00 | killed by 14:00 | lost by 14:00 | upgrades | tier 2 fighters, metal |
+  |---|---|---|---|---|---|---|---|---|---|---|
+  | main | 8,134 | 10,871 | 13,051 | 13,337 | 104 | 138 | 13,418 | 21,791 | 22 | 10,260 |
+  | advanced lab first | 7,963 | 11,574 | 12,991 | 13,451 | 101 | 110 | 9,814 | 23,043 | - | - |
+  | units ranked by worth alone | 7,366 | 10,771 | 12,955 | 13,036 | 127 | 143 | 12,980 | 25,431 | 31 | 8,240 |
+
+  - The ranking did what it says: an upgrade's frame stood on low 24 % of its time (main 53 %). It bought 9 upgrades more in four games and no army, and 2,000 metal less of tier 2 fighters.
+  - What it answered is true all the same: v1a247's upgrades took 3 to 4 minutes each (one builder needs 51 s) and stood on low 824 of 1,363 s; 8 advanced constructors, 1 upgrade standing at 14:00.
+    Winners of 4v4s a player at 14:00 (`growth.py`): 0.4 advanced constructors, 1.0 advanced extractors, 6.2 converters; ours 2.0, 0.25, 2.5.
+  - Winners of 20 human 4v4s (`t2_when.py`; other maps, no bonus): first advanced plant begun 9:54, done 10:48 (medians). Ours is not late (v1a247: 7:40), it is slow: 2:35 to 4:20 from begun to done.
 - TOO MANY TIER 1, TOO FEW TIER 2 UNITS. Owner, 2026-12-30: "tbh you build kinda too many t1 and not enough t2 units". True (`t2_share.py`, v1a247): tier 2 and up was 3, 6, 13 and
   30 % of our army's metal at 10:00, 12:00, 14:00 and 20:00; BARb's 19, 52, 69 and 92 %. Raised 8:00-12:00: 9,971 metal of tier 1 fighters, 640 of tier 2, 2,750 of advanced constructors.
   Three advanced plants begun, the first at 7:50.   - Traced: v1a247's player 4 ordered its Advanced Bot Lab at 7:03, one constructor (80 build power) built it, done 11:50. `priorities` had it at 2.3-2.6 a metal (`[ANV-PRIO]`), below
