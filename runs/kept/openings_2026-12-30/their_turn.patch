@@ -1,0 +1,135 @@
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index dbe250f..531ac84 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -13169,9 +13169,9 @@ impl Brain {
+             // the economy search ran to its answer: its order is the decision, the plan the last one kept is not put
+             // before it (`plan_next`)
+             let mut searched = false;
+-            // the pace of the plan that won, for `plan_pace`, when its lab turns to the army, for `plan_army`, and when
+-            // its lab is done as its own run forecasts it, for `plan_lab`
+-            let mut won_pace: Option<(f32, f32, f32, f32)> = None;
++            // the pace of the plan that won, for `plan_pace`, when its lab turns to the army, for `plan_army` and `plan_lab`,
++            // and the pace of the labs that stand
++            let mut won_pace: Option<(f32, f32, f32)> = None;
+             if n > 1 {
+                 let _plans_t = TimeOnDrop::new(self, "plans");
+                 let base = self.sim_state(g, &eco);
+@@ -13403,7 +13403,7 @@ impl Brain {
+                     }
+                 };
+                 // each plan's own pace, by its value: the one that wins sets theirs for the next search
+-                let paces: std::cell::RefCell<crate::det::HashMap<u32, (f32, f32, f32, f32)>> = Default::default();
++                let paces: std::cell::RefCell<crate::det::HashMap<u32, (f32, f32, f32)>> = Default::default();
+                 // how many of its order's jobs the last run reached (`sim::Out::taken`), for `eval`
+                 let reached: std::cell::Cell<usize> = std::cell::Cell::new(0);
+                 // `free`: the run with energy free (the bound on what energy copies can buy, below)
+@@ -13934,8 +13934,7 @@ impl Brain {
+                     let got = got + expand + wrecks - spill;
+                     let held = -got;
+                     if clock && !free {
+-                        let lab_done = lab.map_or(f32::INFINITY, |l| out.done[k0 + l]);
+-                        paces.borrow_mut().insert(held.to_bits(), (ours_pace, ours_from, lab_done, stand_pace));
++                        paces.borrow_mut().insert(held.to_bits(), (ours_pace, ours_from, stand_pace));
+                     }
+                     // whether more energy could have bought anything in this run (sim::Out::e_short, conv_room): the
+                     // energy pace short of full, or metal short while converters stood idle for want of energy. Neither, and a copy of an energy job adds
+@@ -14702,7 +14701,7 @@ impl Brain {
+                     if clock_moves(no_lab, self.first_lab) {
+                         // (an order with no lab in it puts theirs no sooner than its end: the clock must exist once a
+                         // plan does, or `their_first` would read no raid for good)
+-                        // when the plan's own run has its lab done, the economy it forecasts paying for it: summed from
++                        // when the plan's own run has its lab turn to the army (`their_turn`), the economy it forecasts paying for it: summed from
+                         // the walks and the build times alone, the lab stood where no store could pay for it, and their
+                         // first fighter, read from it, came at 1:05 while the plan's own lab was done at 1:56 (sim gateO
+                         // f=361: `their first fighter at 65 s`, the plan's lab `116`; every extractor read unheld from
+@@ -14722,9 +14721,7 @@ impl Brain {
+                                 break;
+                             }
+                         }
+-                        if let Some(done) = won_pace.map(|w| w.2).filter(|d| d.is_finite()) {
+-                            at = seconds(g.frame) + done;
+-                        }
++                        at = their_turn(seconds(g.frame), won_pace.map(|w| w.1), at);
+                         if self.plan_lab.get().is_none() {
+                             self.plan_lab_first.set(Some(g.frame));
+                         }
+@@ -14738,7 +14735,7 @@ impl Brain {
+                     // (`plan_held`): kept from the won plan whether or not a lab stands. Set only before the first lab,
+                     // it kept that plan's turn to the army (4:11) after the plant stood and was making Rovers (sim gateP
+                     // f=4411: `from=251 ours=0`)
+-                    if let Some((p, from, _, sp)) = won_pace {
++                    if let Some((p, from, sp)) = won_pace {
+                         let now = seconds(g.frame);
+                         self.plan_army.set(Some((now + from, p, sp, now)));
+                         // told, so that it is closed with the fighters the labs made (`tools/army_close.py`): every spot's
+@@ -19381,6 +19378,39 @@ mod other_there_tests {
+     }
+ }
+ 
++/// When their lab begins its first fighter, by the plan we made at `now` (`Brain::plan_lab`): when that plan's own run has our lab
++/// turn to the army (`turn`, from `now`), the constructors it makes first behind it; where no run was kept or it never turns, when
++/// our lab is up by the walks and builds alone (`built`, a game second).
++/// They face our choice, and it is the whole of it: read from our lab's finish alone, as if it made a fighter at once, a plan
++/// with the plant first gave them one at 27 s while ours was to make constructors until 73 s; theirs stood at 86 s. On that
++/// clock the raider was at our nearest extractor's spot before it was built, its worth fell from 5,803 to 181, it was built
++/// behind a Construction Hovercraft and stood at 2:28 (v1a251, lost at 7:35). Of twelve 1v1s this and a unit's build time are
++/// within 15 s of their first fighter in 9, the lab's finish in 4 (`runs/kept/openings_2026-12-30/clock_mirror.py`)
++fn their_turn(now: f32, turn: Option<f32>, built: f32) -> f32 {
++    turn.filter(|t| t.is_finite()).map_or(built, |t| now + t)
++}
++
++#[cfg(test)]
++mod their_turn_tests {
++    use super::their_turn;
++
++    /// v1a251 0:00: the plant up at 19 s, constructors until 73 s. Their first fighter is begun no sooner than ours would be
++    #[test]
++    fn they_make_their_constructors_first_as_we_do() {
++        assert_eq!(their_turn(0.0, Some(73.0), 19.0), 73.0);
++        assert_eq!(their_turn(14.0, Some(120.0), 40.0), 134.0);
++    }
++
++    /// The opposite case: a plan whose lab turns at once gives them a fighter as soon; one that never does, or whose run was
++    /// not kept, still leaves them a clock
++    #[test]
++    fn a_plan_that_rushes_expects_a_rush() {
++        assert_eq!(their_turn(0.0, Some(19.0), 19.0), 19.0);
++        assert_eq!(their_turn(0.0, Some(f32::INFINITY), 40.0), 40.0);
++        assert_eq!(their_turn(0.0, None, 40.0), 40.0);
++    }
++}
++
+ /// Whether a plan of ours sets when theirs can have a lab (`plan_lab`): while we have none and none was ever begun (`first`, the frame it was)
+ fn clock_moves(no_lab: bool, first: Option<i32>) -> bool {
+     no_lab && first.is_none()
+diff --git a/core-rs/src/brain/est/raid.rs b/core-rs/src/brain/est/raid.rs
+index 869f0b8..d54f135 100644
+--- a/core-rs/src/brain/est/raid.rs
++++ b/core-rs/src/brain/est/raid.rs
+@@ -363,8 +363,8 @@ impl Brain {
+     /// 1:20-1:28 (rs167-rs169 deep capture). That is the soonest the game allows, not when a player has it: the
+     /// starting store pays for a lab at 0:25 and leaves the commander no income, and no player does it (rs170: `ready=25`,
+     /// every spot raided from 0:25, four Sentries before the lab at 4:05; BARb's lab at 1:14). A player reads the
+-    /// opponent's opening by their own: they face the same choice, so their lab stands no sooner than our best order puts
+-    /// ours (`plan_lab`, the order search), and their first fighter one build after it.
++    /// opponent's opening by their own: they face the same choice, so their lab turns to the army no sooner than our best
++    /// order has ours do (`plan_lab`, the order search), and their first fighter stands one build after that.
+     /// Before our first plan there is no such clock, and the physical floor stood in: `ready=25` at 0:00 made every spot
+     /// read raided, the first plan put the lab first (0:31, no extractor before it) and that lab became their clock, a
+     /// fixed point of its own making (gate11 raid_check: their first fighter forecast at the middle by 0:50, in truth
+diff --git a/core-rs/src/brain/mod.rs b/core-rs/src/brain/mod.rs
+index 102bdbd..07a99a0 100644
+--- a/core-rs/src/brain/mod.rs
++++ b/core-rs/src/brain/mod.rs
+@@ -1054,8 +1054,8 @@ pub struct Brain {
+     pub cv_spot_cache: memo::Memo<(i32, i32, i32, i32, u64, i32, usize), Option<(f32, f32, f32)>>,
+     /// the enemy force's frame-invariant part and the time it was taken at (army.rs `enemy_ctx`)
+     pub met_cache: std::cell::Cell<Option<(f32, army::Force)>>,
+-    /// When our own best order puts our first lab up, in seconds of the game: the mirror of when theirs can be (econ.rs
+-    /// `their_first`); the last plan made before our first lab was begun
++    /// When our own best order has our first lab turn to the army, in seconds of the game (econ.rs `their_turn`): the mirror of
++    /// when theirs does (`their_first`); the last plan made before our first lab was begun
+     pub plan_lab: std::cell::Cell<Option<f32>>,
+     /// The seconds our best order walks before its lab is up, set with `plan_lab`: the mirror of how far their commander
+     /// walks from its start before it lays theirs (`their_lab_walk`)
