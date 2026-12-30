@@ -287,6 +287,7 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | 390 a minute | one part runs 390 times or more in a game minute |
 | 390 a minute, late game | the same, in two recorded late games |
 | 35,000 a minute | all parts together run more than 35,000 times in a game minute |
+| normal speed | a 28-minute 4v4 played as fast as a person plays it: the brain is a second late, busy a second without a pause, thinks a second on one thing, or passes its first factory over twice |
 | engine time | the recording lacks the time the game itself used |
 | walk rate | more than one path is asked for in 10 frames (blocked in the code) |
 

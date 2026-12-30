@@ -846,6 +846,33 @@ class DecoyCommander(unittest.TestCase):
             self.assertIn("!/Decoy/.test(name)?'com'", fh.read())
 
 
+class NormalSpeed(unittest.TestCase):
+    """`speed1.judge`: a brain a second late, busy or in one thought is told; the same a little under a second is not"""
+
+    def log(self, behind, late, ms, pace=1.0):
+        line = "[t=00:%02d:%09.6f][f=%07d] Skirmish AI <Anarva>: [ANV-%s] f=%d %s @t0"
+        out = []
+        for f in range(1800, 10801, 1800):
+            s = f / 30 / pace
+            out.append(line % (s // 60, s % 60, f, "SEAT", f, "waited=1 behind=%d asks=1" % behind))
+        s = 10800 / 30 / pace
+        out.append(line % (s // 60, s % 60, 10800, "GO", 10800 - late, "u=1"))
+        out.append(line % (s // 60, s % 60, 10800, "SLOW", 10800, "topic=3 ms=%d unit=1" % ms))
+        return "\n".join(out)
+
+    def test_a_frozen_brain_is_told(self):
+        import speed1
+        kinds = lambda *a, **k: [f.split(":")[0] for f in speed1.judge(self.log(*a, **k))[0]]
+        self.assertEqual(kinds(29, 29, 999), [])
+        self.assertEqual(kinds(50, 0, 0), ["busy", "busy"])
+        self.assertEqual(kinds(0, 34, 0), ["late"])
+        self.assertEqual(kinds(0, 0, 1200), ["thought"])
+        self.assertEqual(kinds(0, 0, 0, pace=0.8), ["speed"])
+        self.assertEqual(kinds(0, 0, 0, pace=6.0), ["speed"])
+        self.assertEqual(kinds(0, 0, 0), [])
+        self.assertTrue(speed1.judge("")[0])
+
+
 class PassedOver(unittest.TestCase):
     """`stop_gates.passed_over`: the first factory planned next and passed over again; one time, or after a factory stands, is none"""
 

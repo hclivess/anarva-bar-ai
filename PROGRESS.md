@@ -29,6 +29,9 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   (v1a240 T0), 195 -> 85 (T2), 320 -> 127 (v1a241 T1); thoughts over 100 ms 27 -> 4, 29 -> 2, 38 -> 22; ms a minute 2,115 -> 1,691, 2,203 -> 1,745, 3,083 -> 2,063. Test `what_a_raid_gets_to_is_looked_up_once`
   (fails without). Late, v1a241 T1 replayed to 34:00: the longest thought 917 -> 342 ms, over 100 ms in 30:00-34:00
   124 -> 73 (20:00-25:00 47 -> 22). Left there: towers (`tower.setup`, `tower.loop`, 105-127 ms of the worst) and `lab.out` 152-164. Being played at 1x to 28:00 (runs/speed1_once).
+- IN THE PIPELINE (`tools/speed1.py`, the last step of `gate.py`, test `NormalSpeed`): 28 minutes at 1x in the real engine, refused at a second of lateness, of unbroken work or of one thought, and at a first factory passed over
+  twice. On the games at hand: the owner's fails (57/54/45/39/34/50 frames busy, a line 34 late, three players' factories passed over), speed1_old fails, speed1_new passes. The longest thought there, 900 ms, stands just
+  under the second.
 - THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
   f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
   (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.

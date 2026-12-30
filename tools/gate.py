@@ -213,6 +213,9 @@ def main():
         ("diverge", (), lambda: diverge_step(py)),
         ("perf", (), lambda: step("perf_check", py + ["tools/perf_check.py"] + PERF, show=6)),
         ("perf 8v8", (), lambda: step("perf_check (8v8)", py + ["tools/perf_check.py"] + PERF_TEAM, show=6)),
+        # the installed version in the real engine at 1x, where a brain that freezes shows (owner, 2026-12-30: "you need to add a
+        # normal speed game to your testing pipeline with these tests"); last, as nothing may run beside it
+        ("normal speed", (), lambda: step("28 minutes at normal speed (the installed version)", py + ["tools/speed1.py"], show=16)),
     ])
     ok = not fails
     if ok:

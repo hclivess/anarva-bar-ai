@@ -425,7 +425,10 @@ WHY".
   5. the 36-minute in-memory game;
   6. every gate on that game in one report, each fault once (`tools/gates.py`, any run: `python -I tools/gates.py
      runs/<run>`): the stop gates, the decision gate, its ratchet (`tools/gate_baseline.json`), the issues' gates;
-  7. `perf_check` on both tapes.
+  7. `perf_check` on both tapes;
+  8. a 28-minute 4v4 at normal speed in the real engine, with the installed version (`tools/speed1.py`; owner, 2026-12-30: "you need
+     to add a normal speed game to your testing pipeline with these tests"): a frozen brain shows only there. Also run after any
+     change to how a seat shares its time with the engine (`seat.rs`).
 
   It stamps on a pass; `install.ps1` refuses without the stamp, except with `-Latest` (*Real games*).
 - **The decision gate** (`tools/decision_gate.py`) runs on every sim before install and on every real game. A decision
@@ -476,6 +479,8 @@ WHY".
 - **BARb hard_aggressive always plays with a +100% bonus** (owner, 2026-12-30: "any following game against hard aggressive barbarian
   will include the 100% bonus"): `run_match.py` gives it by itself. The bonus is told with every result, and results with and without
   it are never compared.
+- **The real games take turns between 4v4 and 1v1**, both against BARb hard_aggressive +100% (owner, 2026-12-30: "you need to take on
+  that +100 hard agg barb in both 4v4 and 1v1 (rotate it)").
 - **All three factions are played** (owner, 2026-12-23: "you should start playing cortex and legion too"): the batch's
   games take turns as Armada, Cortex and Legion. The sides are always named (`--side0`, `--side1`), never Random, and a
   result is told with its map and faction. Versions are compared on the same map and sides.

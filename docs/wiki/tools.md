@@ -31,6 +31,12 @@ update. The engine waits on the AI, so the harness can't read STOP; run_match ki
 with the last update on the tape and what the game was stuck in (`hung_in`): the AI's update, or LuaUI out of memory, which
 takes the harness with it (v1a99: from 27:16, the game over at 29:43 with nobody to tell it). swing.py prints it with the result and check_game.py prints it as the first FAIL.
 
+### `speed1.py`: a game at normal speed, judged on a frozen brain
+Plays a 28-minute 4v4 (Angel Crossing, Armada against BARb hard_aggressive +100% Cortex) at 1x with the installed DLL and tells
+how late, how busy and how slow our brains were; `--judge <infolog>` reads a game already played, a person's too. The last step
+of `gate.py`. Refuses while BAR or another game runs. `freeze.py <infolog>` shows the same by player and 5 minutes,
+`mex_still.py <infolog> [team ...]` the extractors and constructors built and lost beside the jobs given.
+
 ### `batch.py`: a batch of games with a scoreboard
 Runs games through `run_match.py` (Anarvā alternates teams), prints a scoreboard and writes `results.json`. Under the
 working rules it runs one game at a time: `--games 1 --par 1`.
