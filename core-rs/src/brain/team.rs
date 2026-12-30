@@ -1728,12 +1728,16 @@ impl Brain {
     /// Tells our calls (`tell_calls`), and reads whom our allies call of ours.
     /// A call that is new, changed or over opens a hunt round at once (`raid_new`), which sends the units or frees them
     pub(super) fn read_calls(&mut self, g: &Game) {
+        // our own first, with allies or alone: a goal's wait and a base's call end here. Left out without an ally, no call home
+        // ever ended in a 1v1: 61 calls and none over in v1a249, 39 of 78 fighters still called home at 23:23 and 67 of 98 at
+        // 25:02, with twice their army and every attack turned down for want of units (owner, 2026-12-30: "can you stop walking
+        // your wntire army back to your base?")
+        self.each_goal(|b| b.goal_allies(g));
+        self.home_follow(g);
         if self.world.ally_home.is_empty() {
             return;
         }
         let (ally, team, frame) = (g.ally, g.team, g.frame);
-        self.each_goal(|b| b.goal_allies(g));
-        self.home_follow(g);
         self.tell_calls(g);
         let told = {
             let _reader = crate::cause::Reader::new();

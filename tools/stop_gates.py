@@ -855,6 +855,7 @@ def check(path, mapname=MAP, back=False):
     priced(w, text, os.path.dirname(path))
     forecast(w, text)
     raids_closed(w, text)
+    calls_end(w, text)
     bombed(w, text)
     noaa(w, text)
     overpaid(w, text)
@@ -984,6 +985,16 @@ def priced(w, text, g00):
             w.fail("priced", dead[u] // 30, "a builder killed on a job priced at no risk",
                    f"f={f} u={u} {tag.lower()} {rest[:160]} ... dead at f={dead[u]}")
             return
+
+
+def calls_end(w, text):
+    """`unclosed`, the calls' half: a base calls fighters home (`[ANV-HOME] ordered`) until the raider is gone (`over`). Two calls or
+    more with not one ever over: those called stay home for good. Alone in a 1v1 no call was ever looked at again (v1a249: 61
+    calls, none over, 39 of 78 fighters called home at 23:23 with twice their army; v1a248 13; the owner's game on Forge 4)"""
+    calls = re.findall(r"\[ANV-HOME\] f=(\d+) \d+ ordered to", text)
+    if len(calls) >= 2 and not re.search(r"\[ANV-HOME\] f=\d+ over ", text):
+        w.fail("unclosed", int(calls[1]) // 30, "fighters called home are never let go",
+               f"{len(calls)} calls home from f={calls[0]}, not one over")
 
 
 def raids_closed(w, text):
