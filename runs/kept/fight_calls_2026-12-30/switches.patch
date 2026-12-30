@@ -1,0 +1,72 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index bb33341..b2af1ad 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -971,7 +971,7 @@ impl MixSum {
+     /// reaches
+     fn rate(&self) -> f32 {
+         if self.time > 0.0 && self.all > 0.0 {
+-            self.reached / self.time * (self.reached / self.all)
++            self.reached / self.time * if crate::defs::off('d') { 1.0 } else { self.reached / self.all }
+         } else {
+             0.0
+         }
+@@ -1712,7 +1712,7 @@ impl Brain {
+     /// and the time the gap takes to close
+     fn reach_parts(&self, a: &Def, t: &Def, shooters: f32, gives: bool) -> Result<f32, (f32, f32)> {
+         let gap = (self.defs.range_vs(t, a) - self.defs.range_vs(a, t)).max(0.0);
+-        if gap <= 0.0 {
++        if gap <= 0.0 || crate::defs::off('r') {
+             return Ok(1.0);
+         }
+         let incoming = self.defs.dps(t, a) * shooters.max(1.0);
+@@ -1980,7 +1980,7 @@ impl Brain {
+         let walkers: f32 = kinds.iter().map(|k| k.1).sum();
+         let mut f = Force::default();
+         for &(d, w) in &kinds {
+-            f.dps += w * self.dps_vs_k(d, walkers, against);
++            f.dps += w * self.dps_vs_k(d, walkers, against) * if crate::defs::off('x') { (d.range_ground / 400.0).powi(2) } else { 1.0 };
+             f.hp += w * d.health;
+         }
+         f
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index 21eaf4e..98b3048 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -8828,6 +8828,13 @@ impl Brain {
+     /// `lab_output_value` worked out: what the lab's metal and energy over `span` make, at metal price at most 1
+     fn lab_output_now(&self, g: &Game, eco: &Eco, lab: &Def, pos: Vec3, metal: f32, energy: f32, span: f32) -> f32 {
+         let _t = TimeOnDrop::new(self, "lab.out");
++        if g.frame > 18000 { static ONCE: std::sync::Once = std::sync::Once::new(); ONCE.call_once(|| {
++            let Ok(f) = std::fs::read_to_string(std::env::var("ANV_FIGHTS").unwrap_or_default()) else { return };
++            let side = |s: &str| -> Vec<(i32, f32)> { s.split(',').filter_map(|x| { let (n, k) = x.split_once(':')?; Some((self.defs.all.iter().find(|d| d.name == n)?.id, k.parse::<f32>().ok()?)) }).collect() };
++            for (i, l) in f.lines().enumerate() { let Some((a, b)) = l.split_once('|') else { continue }; let (a, b) = (side(a), side(b));
++                let (x, y) = (self.force_of(&a, &b), self.force_of(&b, &a));
++                g.log(&format!("[ANV-FT] {i} {:.3} {:.3} {:.1} {:.1} {:.1} {:.1} n={},{}", x.strength(), y.strength(), x.dps, x.hp, y.dps, y.hp, a.len(), b.len())); }
++        }); }
+         let ev = self.defs.e_per_m;
+         // every unit made joins the army and fights for the rest of the game, the enemy putting the same metal into its
+         // best answer (force_value's `their_metal`). Counted by force only up to the first raid's arrival (meet_secs,
+diff --git a/core-rs/src/defs.rs b/core-rs/src/defs.rs
+index 449ed7b..58711ea 100644
+--- a/core-rs/src/defs.rs
++++ b/core-rs/src/defs.rs
+@@ -893,6 +893,7 @@ impl Defs {
+ 
+     /// The share of a weapon's def damage its shots land on an armour type, as measured so far; the def's own until then
+     pub fn landed_share(&self, w: &Weapon, t: &Def) -> f32 {
++        if off('l') { return 1.0; }
+         // measured on this kind: what it lands is what it lands
+         if let Some(l) = self.landed_def.get(&(w.id, t.id)).filter(|l| l.1 > 0.0) {
+             return l.0 / l.1;
+@@ -1254,8 +1255,10 @@ pub fn splash(w: &Weapon, t: &Def, n: f32, spacing: f32) -> f32 {
+     hits(room, mean, n)
+ }
+ 
++pub fn off(c: char) -> bool { static O: std::sync::OnceLock<String> = std::sync::OnceLock::new(); O.get_or_init(|| std::env::var("ANV_OFF").unwrap_or_default()).contains(c) }
+ /// How many times its one hit a shot does among `n`, where its blast holds `room` of them and lands `mean` of itself on each
+ fn hits(room: f32, mean: f32, n: f32) -> f32 {
++    if off('b') { return 1.0; }
+     let inside = room.min(n);
+     if n <= 1.0 || inside <= 1.0 {
+         return 1.0;

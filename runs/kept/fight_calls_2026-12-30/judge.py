@@ -1,6 +1,6 @@
 import os,re,pickle,numpy as np
-T=os.environ['TEMP']; X=pickle.load(open(T+'/lan.pkl','rb')); F={}
-for l in open(T+'/ft.txt',encoding='utf8',errors='replace'):
+T=os.environ['TEMP']; X=pickle.load(open(T+'/'+os.environ.get('PK','lan.pkl')+'','rb')); F={}
+for l in open(os.environ.get('FT',T+'/ft.txt'),encoding='utf8',errors='replace'):
     m=re.search(r'\[ANV-FT\] (\d+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)',l)
     if m: F[int(m[1])]=[float(x) for x in m.groups()[1:]]
 Z=[]

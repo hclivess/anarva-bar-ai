@@ -1,0 +1,12 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index bb33341..d55a2e0 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -1719,6 +1719,7 @@ impl Brain {
+         if incoming <= 0.0 {
+             return Ok(1.0);
+         }
++        if std::env::var_os("ANV_REACH").is_some() { return Ok((self.defs.range_vs(a, t) / self.defs.range_vs(t, a)).powi(2)); }
+         // the gap closes at what `a` has over `t`: one that out-ranges it gives ground as it fires, as a player backs
+         // its Tzars off a Welder, and one as fast or faster is never reached at all. A tower stands (speed 0). Closed
+         // at `a`'s own speed, every slow short-ranged kind read as if their line stood still for it. One that does
