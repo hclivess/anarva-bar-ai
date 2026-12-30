@@ -2973,7 +2973,7 @@ pub struct Plan {
     pub path: Option<std::rc::Rc<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>)>>,
     /// whether energy bound (`Eco::p_e` above its floor) when its jobs were priced: every job's value was weighed at
     /// that price, so the plan is weighed again when it turns. Its forecast foreseeing the store empty is no test of
-    /// this: self102's commander kept a plan searched at frame 1 (`pE=0.017`, nothing drawing yet) of 3 Solars, the lab
+    /// this (since then `broke` weighs the next job's own energy, so only the turn to metal is read): self102's commander kept a plan searched at frame 1 (`pE=0.017`, nothing drawing yet) of 3 Solars, the lab
     /// and 76 extractors, its store forecast empty and met, and ordered extractors through an energy stall from 2:00 to
     /// 4:50 (`banked=1098` at 5:00 where the same-map winners held 217, energy 124 where they made 220)
     pub e_binds: bool,
@@ -6019,11 +6019,10 @@ impl Brain {
                 self.their_first(),
                 self.their_first_physical()
             ))
-        } else if !plan.e_binds && eco.p_e > eco.e_floor {
-            // the other turn (priced binding, free now) only overvalued its energy jobs, which a stall's plan holds few of
-            // and soon builds: weighed again at it too, self103 threw 245 plans away on it, each stall's end a search for
-            // every builder
-            Some(format!("energy binds since it was priced (pE={:.3}, floor {:.3})", eco.p_e, eco.e_floor))
+        // (energy turning short is no reason by itself: the plan's own forecast has the energy its jobs draw, `broke` tells a next job
+        // that would run short of it, and an economy off that forecast is told below. As one, every plan with a factory next threw
+        // itself away the moment the factory was due, for the shortage the factory itself makes, and a small job went first: 10 times
+        // in the owner's 4v4 of 2026-12-30, player 5's plant at 5:07; op_front_v1a234_2 player 1 at 0:31, 0:41 and 1:01, plant 2:29)
         } else if plan.e_binds && !plan.m_binds && eco.p_e <= eco.e_floor && eco.p_m > 1.0 {
             // the binding input turned from energy to metal: not a stall's end (energy free, metal free: its energy jobs
             // soon built, self103), but each of its energy jobs now waits on the metal its extractors were priced too

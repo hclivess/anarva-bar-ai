@@ -173,7 +173,7 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `flip` | the army keeps changing its mind |
 | `reverse` | any other decision goes back and forth |
 | `swing` | a value behind a decision jumps between plus and minus |
-| `undone` | a decision is reversed before it could pay off |
+| `undone` | a decision is reversed before it could pay off, or the first factory is planned and passed over twice |
 | `redecided` | the same building is decided more than once |
 | `against` | an order is given though its own forecast says it loses |
 | `rate` | more orders are given than events in the game call for |

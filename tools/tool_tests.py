@@ -846,6 +846,18 @@ class DecoyCommander(unittest.TestCase):
             self.assertIn("!/Decoy/.test(name)?'com'", fh.read())
 
 
+class PassedOver(unittest.TestCase):
+    """`stop_gates.passed_over`: the first factory planned next and passed over again; one time, or after a factory stands, is none"""
+
+    def test_a_factory_passed_over_twice(self):
+        import stop_gates
+        line = "[ANV-PLAN] f=%d u=9 replanned (energy binds since it was priced): other job armmex@1,2 (planned %s@3,4)\n"
+        once = line % (931, "armvp") + line % (1000, "armsolar")
+        self.assertEqual(stop_gates.passed_over(once), [])
+        self.assertEqual(stop_gates.passed_over(once + line % (1231, "armvp")), [(41, "armvp", "energy binds since it was priced")])
+        self.assertEqual(stop_gates.passed_over(once + "[ANV] built armvp t=40s\n" + line % (1231, "armvp")), [])
+
+
 class GameSpeed(unittest.TestCase):
     """`live.pace`: how fast the game ran each game minute, and our own work's part in it"""
 

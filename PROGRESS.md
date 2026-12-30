@@ -27,8 +27,15 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
 
 ### The postponed first factory: `spill_until` (runs/kept/spill_until_2026-12-30.patch, 32+/3-, being judged)
 - A plan was charged for wasted metal only until the first builder ran out of work, counting the very builder that was choosing: one second (`to=1`) for a Commander alone. Now only OTHER builders end it.
-- NOT KEPT: over 16 replayed openings (v1a234, 238, 240, 241) the first factory's order went from 59 s (median) to 70, two players with none by 4:00. A replay can't follow a changed choice, so what comes after
-  the first difference proves little; 6-minute practice games are being played for it and for `runs/kept/energy_in_plan_2026-12-30.patch` (energy in a plan at what energy costs to make; replayed 63 s, also no gain).
+- **THE CAUSE OF THE LATE FIRST FACTORY, FIXED by taking a rule out** (econ.rs `plan_stale`, 4 lines fewer): a plan was thrown away when "energy binds since it was priced". The planned factory's own draw makes
+  it bind, so a plan with a factory next cancelled itself the moment the factory was due and a small job went first: 10 of 51 such replans in the owner's game, and every late starter (his players 4-6,
+  op_front_v1a234_2 and v1a238_1/2 player 1), no punctual one. The rule dates from 2026-12-06. The plan's own forecast, `broke` and the economy check remain.
+  6-minute practice games, 2 maps x 2 seeds, 16 players: first factory stands at 57 s (median; 70 before), the latest 84 (149); 7.2 extractors at 5:00 (6.9).
+  The price: the energy store empty in 18% of looks (11%), all of it 1:00-3:00 (52% v 8% in the second minute). At 6:00, four players, mean of the four games: army 3,271 metal (2,970), income 82 a second (77), lost 890
+  (1,158), killed 493 (404). Gate: `undone` now also tells a first factory
+  planned and passed over twice (`passed_over`, test `PassedOver`): fires on the owner's game, v1a238 and v1a241. Not yet in a real game, nor in a long one.
+- NOT KEPT, both worse there too (73 and 87 s, latest 186 and 156): `energy_in_plan`, `spill_until`. Over 16 replayed openings (v1a234, 238, 240, 241) the first factory's order went from 59 s (median) to 70, two players with none by 4:00. A replay can't follow a changed choice, so what comes after
+  the first difference proves little; the practice games above decide.
 - Replayed: first factory ordered at 99 s instead of 109 (v1a238 player 3), 71 instead of 77 (v1a241 player 1), 30 instead of after 4:00 (v1a234 player 1; the real one stood at 1:29), unchanged for three others.
   Player 3 still puts it off to 99 s, so this is not the whole cause. Its own test passes; the other tests, gate.py and perf_check not run.
 

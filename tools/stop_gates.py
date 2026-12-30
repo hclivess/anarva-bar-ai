@@ -880,6 +880,7 @@ def check(path, mapname=MAP, back=False):
     rebuy(w, os.path.dirname(path), mapname)
     against_gate(w, text)
     undone_gate(w, text)
+    passed_over_gate(w, text)
     redecided_gate(w, text)
     refused_gate(w, text)
     alone(w, os.path.dirname(path), mapname)
@@ -1521,6 +1522,31 @@ def undone_gate(w, text):
         f, what = hits[0]
         w.fail("undone", f // 30, "a decision undone by another within its own forecast's horizon",
                f"{what}; {len(hits)} in the game")
+
+
+def passed_over(text):
+    """A planned factory passed over again before the side had one: [(second, planned kind, reason)], from the second time on.
+    Read from `[ANV-PLAN] f= u= replanned (why): other job X (planned <factory>@x,z)`, up to the first factory built"""
+    fac = re.compile(r"(?:arm|cor|leg)(?:lab|vp|ap|hp|sy|fhp)$")
+    first = next((int(m.group(2)) for m in re.finditer(r"\[ANV\] built (\w+) t=(\d+)s", text) if fac.match(m.group(1))), None)
+    over = [(int(m.group(1)) // 30, m.group(3), m.group(2)) for m in re.finditer(
+        r"\[ANV-PLAN\] f=(\d+) u=\d+ replanned \((.*)\): other job \S+ \(planned (\w+)@", text) if fac.match(m.group(3))]
+    return [o for o in over if first is None or o[0] < first][1:]
+
+
+def passed_over_gate(w, text):
+    """`undone`, of the first factory: planned next and passed over for another job a second time. The owner's 4v4 of 2026-12-30
+    ("i mean your brains is paralyzed"): every plan with a factory next was thrown away for the energy the factory itself needs, a
+    player of ours had its first at 5:07"""
+    # (a real game's log holds all our players, each line told by its `@t`)
+    by = {}
+    for l in text.split("\n"):
+        if "[ANV-PLAN]" in l or "[ANV] built" in l:
+            by.setdefault(l.rstrip().rpartition("@t")[2], []).append(l)
+    over = max((passed_over("\n".join(ls)) for ls in by.values()), key=len, default=[])
+    if over:
+        s, kind, why = over[0]
+        w.fail("undone", s, "the first factory planned next and passed over again", f"{kind} ({why}); {len(over) + 1} times before the first factory")
 
 
 def redecided_gate(w, text):
