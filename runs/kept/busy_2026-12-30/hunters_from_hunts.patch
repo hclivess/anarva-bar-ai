@@ -1,0 +1,185 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 7783705..6d937c6 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -570,7 +570,7 @@ impl Army {
+         }
+         n.map(|x| x.to_string()).join("/")
+     }
+-    /// Whether a goal may take `u`: one of the body, or one on a hunt and nothing else, whose hunt it then calls off and pays for
++    /// Whether a goal or a hunt may take `u`: one of the body, or one on a hunt and nothing else, whose hunt it then calls off and pays for
+     /// (`hunts_cost`)
+     fn may_go(&self, u: &i32) -> bool {
+         !self.away(u)
+@@ -4112,6 +4112,20 @@ impl Brain {
+             .collect()
+     }
+ 
++    /// Ends the hunts on the raiders `off` (raider, the one its hunters were taken for), some of whose hunters a post or another
++    /// hunt took: each was sent with the fewest that win. Its other hunters, all but those `sent`, get new work (`army_rest`)
++    fn hunts_over(&mut self, g: &Game, off: &BTreeMap<i32, i32>, sent: impl Fn(i32) -> bool) {
++        for (&u, e) in self.army.hunt.iter().filter(|(_, e)| off.contains_key(e)) {
++            g.log(&format!("[ANV-HUNT] f={} end #{u} on #{e} called off for the defence against #{}", g.frame, off[e]));
++            self.army.hunt_guard.remove(&u);
++            if !sent(u) {
++                self.army.rested.insert(u);
++            }
++        }
++        self.army.hunt.retain(|_, e| !off.contains_key(e));
++        self.army.hunt_gain.retain(|e, _| !off.contains_key(e));
++    }
++
+     /// Raiders on our side that the army as a whole cannot catch (it moves at its slowest unit) are run down by the
+     /// members faster than them: the nearest such members, as many as beat the raider and whatever of theirs can join
+     /// it by the time they get there, while what they save (the raider and the buildings it reaches meanwhile) is worth
+@@ -4472,6 +4486,18 @@ impl Brain {
+         // count in turn took every free unit for the first one weighed: five went after a Weasel while an Incisor tore at
+         // the commander's extractors, `no free of 5` (sim hq4 f=8137-9345, the `unfinished` stop at 5:11)
+         let free0 = free.clone();
++        // Those on a hunt that stands come after all who are free, at what that hunt is told to gain (`hunts_cost`), as a goal's
++        // party and a post take them. Not asked at all, they were most of who could have come: 45 of the 54 extractors ground units
++        // took in v1a250 to 20:00 fell to less than our four had in reach in time (40 to less than half of it), and two thirds of
++        // that metal was chasing other raiders while the column that came was left `no win` (`mex_could.py`)
++        let busy0: Vec<(i32, Vec3, &Def)> = (self.army.hunt.keys())
++            .filter(|u| self.army.members.contains(u) && self.army.may_go(u) && !self.army.joined.contains_key(u))
++            .filter_map(|u| self.world.own.get(u))
++            .filter_map(|o| self.def(o.def).map(|d| (o.id, o.pos, d)))
++            .collect();
++        let mut busy = busy0.clone();
++        // what each hunt under way is still told to gain: nothing once one of its hunters is taken, it is over then
++        let gain_left = std::cell::RefCell::new(self.army.hunt_gain.clone());
+         let mut given: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+         // whom each hunt given was weighed against in full, by raider: no news to it later (`counted`)
+         let mut against: BTreeMap<i32, BTreeSet<i32>> = BTreeMap::new();
+@@ -4562,6 +4588,7 @@ impl Brain {
+             if pass == 1 {
+                 let Some(hs) = given.get(&rid) else { continue };
+                 free.extend(free0.iter().filter(|x| hs.contains(&x.0)).copied());
++                busy.extend(busy0.iter().filter(|x| hs.contains(&x.0)).copied());
+             }
+             // a hunt weighed again has the first claim on its own hunters (`claimed`): another raider weighed before it
+             // takes them only for what came since, worth more than what they hunt; what it doesn't need is free after it
+@@ -4580,7 +4607,7 @@ impl Brain {
+             // reach of 44 of 56 groups on our side and came to 26 (v1a192 to v1a195, 2:00-10:00)
+             self.time_part("hunt.claims", &mut tp);
+             let group = |e: i32| e == rid || packs.get(&rid).is_some_and(|p| p.iter().any(|x| x.0 == e));
+-            let mates: Vec<(i32, Vec3, &Def)> = if free.is_empty() || self.world.ally_home.is_empty() {
++            let mates: Vec<(i32, Vec3, &Def)> = if free.is_empty() && busy.is_empty() || self.world.ally_home.is_empty() {
+                 Vec::new()
+             } else {
+                 let (mates, theirs) = allied.get_or_init(|| super::team::free_of_allies(g));
+@@ -4596,8 +4623,8 @@ impl Brain {
+             // only who can hurt it hunts it: an anti-air Valiant "won" against a Rover through an aircraft in its pack, and
+             // the hunt was to last until 0 damage a second had killed it (v1a110: 1,539 hunts to 15:00 at over 100,000)
+             self.time_part("hunt.mates", &mut tp);
+-            let able_kinds = that_hurt(free.iter().chain(&mates).map(|p| p.2.id), |k| self.def(k).map_or(0.0, |d| self.defs.dps(d, rd)));
+-            let able: Vec<(i32, Vec3, &Def)> = free.iter().chain(&mates).copied().filter(|p| able_kinds.contains(&p.2.id)).collect();
++            let able_kinds = that_hurt(free.iter().chain(&mates).chain(&busy).map(|p| p.2.id), |k| self.def(k).map_or(0.0, |d| self.defs.dps(d, rd)));
++            let able: Vec<(i32, Vec3, &Def)> = free.iter().chain(&mates).chain(&busy).copied().filter(|p| able_kinds.contains(&p.2.id)).collect();
+             self.time_part("hunt.able", &mut tp);
+             let _hr = super::econ::TimeOnDrop::new(self, "hunt.raider");
+             // their armed units: def, place, reach, speed, how far an unseen one may be from its place, and which
+@@ -4887,15 +4914,19 @@ impl Brain {
+             // so one picked out of a base under attack brought its besiegers along. Two Grunts (86 metal) were read as 4,763 that way
+             // and 11 sent at them, two Titans (27,000 metal) among them; the base one of them left fell (v1a250 37:03). Replayed, the
+             // hunts of v1a250's T3 sent 54,460 metal for 79,708, those of v1a249 62,652 for 83,165, as many hunts for no less saved
+-            let near: BTreeMap<i32, (bool, f32)> = cands
++            let near: BTreeMap<i32, (bool, bool, f32)> = cands
+                 .iter()
+                 .map(|c| {
+                     let d = c.1.d2(&rpos);
+                     let foes = armed.iter().zip(&gap).map(|(a, &now)| (now, a.2, a.4, a.1));
+-                    (c.0, (!clear_way(d, foes, |p| seg_dist(p, c.1, rpos)), d))
++                    (c.0, (busy.iter().any(|b| b.0 == c.0), !clear_way(d, foes, |p| seg_dist(p, c.1, rpos)), d))
+                 })
+                 .collect();
+-            cands.sort_by(|a, b| near[&a.0].0.cmp(&near[&b.0].0).then(near[&a.0].1.total_cmp(&near[&b.0].1)));
++            // (and those on another hunt after all who are free)
++            cands.sort_by(|a, b| {
++                let (a, b) = (near[&a.0], near[&b.0]);
++                (a.0, a.1).cmp(&(b.0, b.1)).then(a.2.total_cmp(&b.2))
++            });
+             let choose = |cands: &Hunters| -> (usize, usize) {
+                 let top = reach_k(cands);
+                 (fewest(cands, top), top)
+@@ -4977,7 +5008,8 @@ impl Brain {
+                 let away: Vec<(f32, f32, f32, bool)> = picked
+                     .iter()
+                     // (one at a post is out of the body already: what it is worth there is that post's, below)
+-                    .filter(|p| !self.army.post_rid.contains_key(&p.0))
++                    // (nor is one on another hunt)
++                    .filter(|p| !self.army.post_rid.contains_key(&p.0) && !self.army.hunt.contains_key(&p.0))
+                     .map(|p| {
+                         let back = way_back(t, goal.map(|gp| (walk_to(p.2, at, gp, 0.0), walk_to(p.2, p.1, gp, 0.0))));
+                         (self.fighter_value(p.2).max(0.0), p.2.value(ev), t + t_k0 + back, self.world.own.contains_key(&p.0))
+@@ -4990,7 +5022,9 @@ impl Brain {
+                 // (`front_less`). Uncharged, hunts held 0.46 of the fighters' time to 10:00 at 0.18 of the way to the
+                 // enemy, and a median of 2 units stood at the line: a hunt was told to bring 332 where the line's best
+                 // place was told 4,148, and 85 of our constructors died to raiders in six games (v1a188 to v1a194)
+-                let gone: Vec<i32> = picked.iter().filter(|p| self.world.own.contains_key(&p.0) && !self.army.post_rid.contains_key(&p.0)).map(|p| p.2.id).collect();
++                // (one at a post or on another hunt isn't there)
++                let there = |u: i32| self.world.own.contains_key(&u) && !self.army.post_rid.contains_key(&u) && !self.army.hunt.contains_key(&u);
++                let gone: Vec<i32> = picked.iter().filter(|p| there(p.0)).map(|p| p.2.id).collect();
+                 let front = {
+                     let _t = super::econ::TimeOnDrop::new(self, "hunt.front");
+                     self.front_less(&body, &gone, &front_mix, &them, away_s.get())
+@@ -5001,6 +5035,8 @@ impl Brain {
+                     let when = self.army.post_when.borrow();
+                     posts_left(picked.iter().filter_map(|p| self.army.post_rid.get(&p.0)), group, |k| when.get(k).map_or(0.0, |w| w.2))
+                 };
++                // and what the hunts it ends were told to gain
++                let posts = posts + hunts_cost(&picked.iter().map(|p| p.0).collect::<Vec<_>>(), &self.army.hunt, &gain_left.borrow());
+                 loss += posts;
+                 post_part.set(posts);
+                 // and what their blasts do to ours around the raider until it dies: a blast hurts whatever stands inside
+@@ -5178,6 +5214,10 @@ impl Brain {
+                     ]);
+                 }
+                 free.retain(|x| !hs.contains(&x.0));
++                busy.retain(|x| !hs.contains(&x.0));
++                for e in hs.iter().filter_map(|h| self.army.hunt.get(h)) {
++                    gain_left.borrow_mut().insert(*e, 0.0);
++                }
+                 new.extend(hs.iter().map(|&h| (h, rid)));
+                 let (n, sum) = (free0.iter().filter(|x| hs.contains(&x.0))).fold((0.0, 0.0), |(n, s), x| (n + 1.0, s + x.2.range_ground));
+                 let ours = sum / f32::max(n, 1.0);
+@@ -5213,6 +5253,7 @@ impl Brain {
+             } else if let Some(hs) = given.get(&rid).filter(|_| pass == 1) {
+                 // none better found: the first pass's hunters keep it
+                 free.retain(|x| !hs.contains(&x.0));
++                busy.retain(|x| !hs.contains(&x.0));
+             } else {
+                 let v = self.world.enemies.get(&rid).map_or(Vec3::default(), |e| e.vel);
+                 if rd.is_armed() && (free.is_empty() || top > 0 && want == 0) && ours_come(rpos, v, self.reach_of(rd.id)) {
+@@ -5267,6 +5308,10 @@ impl Brain {
+             g.log(&format!("[ANV-HUNT] f={f} claimed #{e}: an ally's goal took some of its hunters first"));
+         }
+         new.retain(|n| !taken.contains(&n.1));
++        // the hunts that lost a hunter to a larger raid are over
++        let off: BTreeMap<i32, i32> = new.iter().filter_map(|(h, e)| self.army.hunt.get(h).filter(|o| *o != e).map(|&o| (o, *e))).collect();
++        let sent: BTreeSet<i32> = new.iter().map(|n| n.0).collect();
++        self.hunts_over(g, &off, |u| sent.contains(&u));
+         self.army.hunt.extend(new);
+         // The hunters this round gave nothing stay on their raider while they still beat all that is there (`stays_on`): a
+         // hunt ends with its raider dead or gone, its hunters beaten, or better work for them. Let go because the rest of
+@@ -11534,18 +11579,9 @@ impl Brain {
+             .map(|d| d.build_distance)
+             .fold(0.0f32, f32::max);
+         let mut kept: BTreeMap<i32, Vec3> = BTreeMap::new();
+-        // a hunt a post took hunters of is over: it was sent with the fewest that win. Its other hunters get new work
+-        // (`army_rest`)
++        // a hunt a post took hunters of is over
+         let off: BTreeMap<i32, i32> = posts.keys().filter_map(|u| self.army.hunt.get(u).map(|&e| (e, post_rid.get(u).map_or(-1, |p| p.0)))).collect();
+-        for (&u, e) in self.army.hunt.iter().filter(|(_, e)| off.contains_key(e)) {
+-            g.log(&format!("[ANV-HUNT] f={f} end #{u} on #{e} called off for the defence against #{}", off[e]));
+-            self.army.hunt_guard.remove(&u);
+-            if !posts.contains_key(&u) {
+-                self.army.rested.insert(u);
+-            }
+-        }
+-        self.army.hunt.retain(|_, e| !off.contains_key(e));
+-        self.army.hunt_gain.retain(|e, _| !off.contains_key(e));
++        self.hunts_over(g, &off, |u| posts.contains_key(&u));
+         for (&u, &at) in &posts {
+             let Some(o) = self.world.own.get(&u) else { continue };
+             let at = match post_rid.get(&u).and_then(|&(rid, g_id)| g_id.map(|g_id| (rid, g_id))) {
