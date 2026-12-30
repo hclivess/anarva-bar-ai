@@ -1,0 +1,146 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 9631e5c..a95288a 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -993,6 +993,11 @@ pub struct Force {
+ }
+ 
+ impl Force {
++    /// `n` times this force: its damage and its health
++    pub fn times(&self, n: f32) -> Force {
++        Force { dps: self.dps * n, hp: self.hp * n }
++    }
++
+     /// The force's square-law strength: the square root of its damage a second times its hit points (0 for a
+     /// negative product), the number `share` sets against the other side's.
+     pub fn strength(&self) -> f32 {
+@@ -7112,17 +7117,22 @@ impl Brain {
+             let told = sent.iter().filter(|(p, _, d, ally)| *ally && p.d2(&at) <= d.range_ground).map(|x| x.2.id);
+             let lent = lent.iter().filter(|x| self.def(x.0).is_some_and(|d| x.1.d2(&at) <= d.range_ground)).map(|x| x.0);
+             let untold = beyond(&self.allies_by(at, 0.0), told.chain(lent));
+-            let near: Vec<(i32, f32)> = sent
++            // (kind, number, the seconds until its guns are on them)
++            let near: Vec<(i32, f32, f32)> = sent
+                 .iter()
+                 .filter(|(p, to, d, _)| comes_by(*p, *to, at, d.range_ground, now, |a, b, t| walk(d, a, b, t)))
+-                .map(|x| (x.2.id, 1.0))
+-                .chain(untold)
+-                .chain(ours.iter().filter(|(p, d)| d.is_armed() && p.d2(&at) <= d.range_ground).map(|(_, d)| (d.id, 1.0)))
++                .map(|(p, _, d, _)| (d.id, 1.0, if p.d2(&at) <= d.range_ground { 0.0 } else { walk(d, *p, at, now) }))
++                .chain(untold.into_iter().map(|x| (x.0, x.1, 0.0)))
++                .chain(ours.iter().filter(|(p, d)| d.is_armed() && p.d2(&at) <= d.range_ground).map(|(_, d)| (d.id, 1.0, 0.0)))
+                 .collect();
+-            let wins = |us: &[(i32, f32)], foe: &[(i32, f32)]| {
+-                let us = super::econ::merge_kinds(us);
+-                self.force_of(&us, foe).strength() > self.force_of(foe, &us).strength()
++            // the share of ours lost there as they come in; all of it: the fight is lost
++            let loses = |us: &[(i32, f32, f32)], foe: &[(i32, f32)]| {
++                let kinds = super::econ::merge_kinds(&us.iter().map(|x| (x.0, x.1)).collect::<Vec<_>>());
++                let each: BTreeMap<i32, Force> = kinds.iter().map(|&(k, n)| (k, self.force_of(&[(k, n)], foe).times(1.0 / n))).collect();
++                let parts: Vec<(f32, Force)> = us.iter().map(|&(k, n, t)| (t, each[&k].times(n))).collect();
++                comes_in_loss(&parts, self.force_of(foe, &kinds))
+             };
++            let wins = |us: &[(i32, f32, f32)], foe: &[(i32, f32)]| loses(us, foe) < 1.0;
+             // whom it can call: the party, and our free ones there as soon as it (those with their guns on it already are at hand)
+             let may = idle.iter().chain(&mates).filter(|m| {
+                 self.def(m.2).is_some_and(|d| m.1.d2(&at) > d.range_ground && walk(d, m.1, at, now) <= now)
+@@ -7134,14 +7144,14 @@ impl Brain {
+             let may: Vec<(i32, Vec3, i32)> = party.iter().chain(may).copied().collect();
+             let (may, clear) = clear_first(may, at, |leg| count(&them(at, &[leg])) > count(&foe));
+             let met = |some: &[(i32, Vec3, i32)]| them(at, &some.iter().map(|m| (m.1, at)).collect::<Vec<_>>());
+-            let with = |some: &[(i32, Vec3, i32)]| near.iter().copied().chain(some.iter().map(|m| (m.2, 1.0))).collect::<Vec<_>>();
++            let due: BTreeMap<i32, f32> = may.iter().filter_map(|m| self.def(m.2).map(|d| (m.0, walk(d, m.1, at, f32::MAX)))).collect();
++            let with = |some: &[(i32, Vec3, i32)]| near.iter().copied().chain(some.iter().map(|m| (m.2, 1.0, due[&m.0]))).collect::<Vec<_>>();
+             // what a call of these costs: their share of the fight, all at hand and called in it, and their time away
+             let cost = |some: &[(i32, Vec3, i32)]| {
+-                let (us, foe) = (super::econ::merge_kinds(&with(some)), met(some));
+-                let (a, b) = (self.force_of(&us, &foe).strength(), self.force_of(&foe, &us).strength());
++                let (us, foe) = (with(some), met(some));
+                 let m: f32 = us.iter().filter_map(|x| self.def(x.0).map(|d| d.value(ev) * x.1)).sum();
+                 let gone: Vec<(f32, f32, f32)> = some.iter().filter_map(|m| self.def(m.2)).map(|d| (self.fighter_value(d).max(0.0), d.value(ev), now)).collect();
+-                m * even_loss(a, b) + time_away(&gone, self.h, record)
++                m * loses(&us, &foe) + time_away(&gone, self.h, record)
+             };
+             let called = first_worth_most(&may, clear, |some| wins(&with(some), &met(some)), cost);
+             // (those met on the way, told with the call: what came of it closes them)
+@@ -12194,6 +12204,55 @@ fn even_loss(a: f32, b: f32) -> f32 {
+     if a > b { 1.0 - (1.0 - (b / a).powi(2)).sqrt() } else { 1.0 }
+ }
+ 
++/// The share of a side's health it loses in a fight it wins against `foe`, its parts fighting from the second each is there (`parts`:
++/// the seconds, the force); all of it where it doesn't win. Between two arrivals both sides fire by the square law, and those there
++/// alone may fall before the next come. All there at once it is `even_loss`. Weighed as one group, "those at hand win" was told
++/// 129 times in six 4v4s with 6.9 of ours at hand: 4.2 at most stood there at once, and the raiders were dead a minute later in 46%;
++/// 306 calls lost 535 metal of fighters each for 279, 10.5 coming over 82 s and 5.3 at most at once (`tools/stay_close.py`)
++fn comes_in_loss(parts: &[(f32, Force)], foe: Force) -> f32 {
++    let mut parts: Vec<(f32, Force)> = parts.iter().copied().filter(|p| p.1.hp > 0.0).collect();
++    parts.sort_by(|a, b| a.0.total_cmp(&b.0));
++    let all: f32 = parts.iter().map(|p| p.1.hp).sum();
++    if all <= 0.0 {
++        return 1.0;
++    }
++    // `x`, `y`: the health left of ours there and of theirs; `ours`, `theirs`: the damage a second of each for its health
++    let (mut x, mut dps, mut y) = (0.0f32, 0.0f32, foe.hp);
++    let theirs = if foe.hp > 0.0 { foe.dps / foe.hp } else { 0.0 };
++    for (i, (at, part)) in parts.iter().enumerate() {
++        (x, dps) = (x + part.hp, dps + part.dps);
++        let ours = dps / x;
++        let (a, b) = (x * ours.sqrt(), y * theirs.sqrt());
++        let k = (ours * theirs).sqrt();
++        let secs = parts.get(i + 1).map_or(f32::INFINITY, |n| n.0 - at);
++        // the side that is stronger now stands when the other has fallen, unless the next come first
++        let ends = if a == b || k <= 0.0 { f32::INFINITY } else { (a.min(b) / a.max(b)).atanh() / k };
++        if ends <= secs {
++            if a > b {
++                x = (a * a - b * b).sqrt() / ours.sqrt();
++                // (those still on their way come to a fight that is won)
++                return 1.0 - (x + parts[i + 1..].iter().map(|p| p.1.hp).sum::<f32>()) / all;
++            }
++            (x, dps, y) = (0.0, 0.0, (b * b - a * a).sqrt() / theirs.sqrt());
++        } else if secs.is_finite() {
++            let (nx, ny) = if k > 0.0 {
++                let (c, s) = ((k * secs).cosh(), (k * secs).sinh());
++                (x * c - y * (theirs / ours).sqrt() * s, y * c - x * (ours / theirs).sqrt() * s)
++            } else {
++                (x - theirs * y * secs, y - ours * x * secs)
++            };
++            if ny <= 0.0 {
++                return 1.0 - (nx.max(0.0) + parts[i + 1..].iter().map(|p| p.1.hp).sum::<f32>()) / all;
++            }
++            (dps, x, y) = (dps * (nx.max(0.0) / x), nx.max(0.0), ny);
++        } else {
++            // nobody more comes: won only against what can't shoot back
++            return if theirs <= 0.0 && ours > 0.0 { 1.0 - x / all } else { 1.0 };
++        }
++    }
++    1.0
++}
++
+ /// `party` (id, place, kind) in the order a base at `at` asks them: those whose way to it is under no gun (`met`) first, and the
+ /// nearest first among each; and how many have a clear way
+ fn clear_first(party: Vec<(i32, Vec3, i32)>, at: Vec3, met: impl Fn((Vec3, Vec3)) -> bool) -> (Vec<(i32, Vec3, i32)>, usize) {
+@@ -12289,6 +12348,24 @@ fn comes_by(from: Vec3, to: Option<Vec3>, at: Vec3, reach: f32, t: f32, walk: im
+ mod home_first_tests {
+     use super::*;
+ 
++    /// Six 4v4s: ten called to a raid stood there five at a time at most, and the raiders lived. Four that win together lose when they
++    /// come one by one half a minute apart. The opposites: all there at once it is the plain fight, close behind each other they still
++    /// win, and those late to a fight already won lose nothing
++    #[test]
++    fn those_who_come_one_by_one_lose_what_they_win_together() {
++        let one = Force { dps: 20.0, hp: 300.0 };
++        let foe = Force { dps: 60.0, hp: 900.0 };
++        let every = |s: f32| comes_in_loss(&(0..4).map(|i| (i as f32 * s, one)).collect::<Vec<_>>(), foe);
++        let plain = even_loss(one.times(4.0).strength(), foe.strength());
++        assert!((every(0.0) - plain).abs() < 1.0e-3, "{} {plain}", every(0.0));
++        assert_eq!(every(30.0), 1.0);
++        assert!(every(0.5) < 1.0 && every(0.5) > plain, "{}", every(0.5));
++        let late = comes_in_loss(&[(0.0, one.times(6.0)), (300.0, one)], foe);
++        assert!(late < even_loss(one.times(6.0).strength(), foe.strength()), "{late}");
++        assert_eq!(comes_in_loss(&[], foe), 1.0);
++        assert_eq!(comes_in_loss(&[(5.0, one)], Force::default()), 0.0);
++    }
++
+     /// v1a228 51:46: an army worth 60,000 whose like took a tenth of its worth so far doesn't flatten 323,050 behind a line; one that
+     /// razes in earnest is still met for all it takes, a small base is lost whole, and before any came all of it is at stake
+     #[test]

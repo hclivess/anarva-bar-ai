@@ -1,0 +1,188 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 9631e5c..f70dfb5 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -673,9 +673,15 @@ mod way_back_tests {
+ /// army is in the fight those gone are at, and can't come here meanwhile: counted in both, their whole army held its base
+ /// and came at the front left behind, and v1a210 refused its largest target in 159 looks from 20:00 to 30:00, nearly all of
+ /// them fights it won (30 for 10 buildings, `us=6821 them=4762`, `held=9555` over `worth=3361`)
+-fn front_lost((stake, comes, dps, hp): (f32, f32, f32, f32), with: Force, left: Force, tied: f32, secs: f32, h: f32) -> f32 {
+-    let hold = |b: Force, comes: f32| share(Force { dps: dps + b.dps, hp: hp + b.hp }.strength(), comes);
+-    stake * (hold(with, comes) - hold(left, comes * (1.0 - tied))).max(0.0) * (secs / h.max(1.0 / FPS)).min(1.0)
++fn front_lost(front: (f32, f32, f32, f32), with: Force, left: Force, tied: f32, secs: f32, h: f32) -> f32 {
++    let (stake, comes, dps, hp) = front;
++    let gone = (stake, comes * (1.0 - tied), dps, hp);
++    (front_goes(gone, left) - front_goes(front, with)).max(0.0) * (secs / h.max(1.0 / FPS)).min(1.0)
++}
++
++/// What a front loses over the horizon with the body `with` there: its stake at the share of what comes that it doesn't hold
++fn front_goes((stake, comes, dps, hp): (f32, f32, f32, f32), with: Force) -> f32 {
++    stake * (1.0 - share(Force { dps: dps + with.dps, hp: hp + with.hp }.strength(), comes))
+ }
+ 
+ /// The part of their army (`mix`: kind, number) met in a fight (`met`, its towers and all), by worth: 0 none, 1 all of it
+@@ -2857,7 +2863,10 @@ impl Brain {
+         }
+         let left = without_kinds(body, gone);
+         let tied = tied_part(mix, met, |k| self.def(k).map_or(0.0, |d| d.value(self.defs.e_per_m)));
+-        front_lost(front, self.force_of(body, mix), self.force_of(&left, mix), tied, secs, self.h)
++        let with = self.force_of(body, mix);
++        // at the part of what fronts are told to lose that raids do take (`Raids::front_share`)
++        let part = self.raids.front_share(self.now, front_goes(front, with) * secs / self.h.max(1.0 / FPS));
++        front_lost(front, with, self.force_of(&left, mix), tied, secs, self.h) * part
+     }
+ 
+     /// What a kind of ours has done against what they field now, in this game, over what the forecast expected of it:
+@@ -10693,6 +10702,12 @@ impl Brain {
+                         held_log.push(format!("walk={said}@{:.0}", to.map_or(0.0, |q| q.d2(&c))));
+                     }
+                     self.army.front.set(front.map_or((0.0, 0.0, 0.0, 0.0), |x| (x.1, x.2, x.3, x.4)));
++                    // told to the book that closes it against what falls
++                    let holds: Vec<(i32, f32)> = super::econ::merge_kinds(&self.front_body().iter().map(|u| (u.1, 1.0)).collect::<Vec<_>>());
++                    let goes = front_goes(self.army.front.get(), self.force_of(&holds, &self.enemy_mix()));
++                    if self.raids.front_told(self.now, goes / self.h.max(1.0 / FPS)) {
++                        super::team::raids_are(g.ally, g.team, self.raids.sums());
++                    }
+                     bare = front.is_none();
+                     let front = front.map_or(self.home, |x| x.0);
+                     self.time_part("mode.fronts", &mut tp);
+diff --git a/core-rs/src/brain/est/hold.rs b/core-rs/src/brain/est/hold.rs
+index fdc6492..836f046 100644
+--- a/core-rs/src/brain/est/hold.rs
++++ b/core-rs/src/brain/est/hold.rs
+@@ -855,6 +855,10 @@ pub struct Raids {
+     past: f64,
+     /// how many a raid took
+     lost: f64,
++    /// what the front was told to lose with its body there until its last telling, what it is told a second since, and from which second
++    front: std::cell::Cell<(f64, f64, f64)>,
++    /// the worth of our buildings raids took
++    fell: f64,
+     /// the sums of our whole side, as last read (`Brain::read_walks`)
+     pub side: Vec<f64>,
+ }
+@@ -888,15 +892,42 @@ impl Raids {
+     }
+ 
+     /// This team's sums, as the whole side adds them up (`team::raids_are`)
+-    pub fn sums(&self) -> [f64; 4] {
+-        [self.open.0, self.open.1, self.past, self.lost]
++    pub fn sums(&self) -> [f64; SUMS] {
++        let (told, rate, from) = self.front.get();
++        [self.open.0, self.open.1, self.past, self.lost, told, rate, rate * from, self.fell]
++    }
++
++    /// The front is told to lose `rate` a second from `now` on, with the body that holds it there. Answers whether that is news
++    pub fn front_told(&self, now: f32, rate: f32) -> bool {
++        let (told, was, from) = self.front.get();
++        if was == rate as f64 {
++            return false;
++        }
++        self.front.set((told + was * (now as f64 - from), rate as f64, now as f64));
++        true
++    }
++
++    /// A raid took a building of ours worth `worth`
++    pub fn front_fell(&mut self, worth: f32) {
++        self.fell += worth as f64;
++    }
++
++    /// The part of what fronts are told to lose that raids take: the worth of our side's buildings they took over what its fronts were
++    /// told to lose all game, beside one telling (`one`: what is told for the seconds weighed) taken as it was told, so a
++    /// game's first counts whole. Every fighter off the line was charged what was told: v1a241's players, ahead 66,900 to 37,773
++    /// in army, were told 400,696 lost with all their fighters there, 3,054 fell in the next 300 s, and a won fight was refused at
++    /// `worth=5966 loss=1367 held=24527`; seven games .004 to .059 (`tools/front_close.py`)
++    pub fn front_share(&self, now: f32, one: f32) -> f32 {
++        let &[_, _, _, _, told, rate, from, fell] = self.side.as_slice() else { return 1.0 };
++        let (told, one) = (told + rate * now as f64 - from, one.max(1.0) as f64);
++        ((fell + one) / (told.max(0.0) + one)).min(1.0) as f32
+     }
+ 
+     /// The chance that a building still stands after `secs`, where we win `fight` of a raid. While none of ours was lost
+     /// the game has not shown how often raids come, and the first one is taken as coming: a Bot Lab 1,150 from home fell to
+     /// two Incisors at 2:32, a minute after it was done (rs163)
+     pub fn stands(&self, frame: i32, fight: f32, secs: f32) -> f32 {
+-        let &[takes_up, from, past, lost] = self.side.as_slice() else { return fight };
++        let &[takes_up, from, past, lost, ..] = self.side.as_slice() else { return fight };
+         let open = past + (takes_up * frame as f64 - from) / crate::brain::FPS as f64;
+         if lost <= 0.0 || open <= 0.0 {
+             return fight;
+@@ -906,10 +937,32 @@ impl Raids {
+     }
+ }
+ 
++/// How many sums a team tells of the raids on it (`Raids::sums`)
++pub const SUMS: usize = 8;
++
+ #[cfg(test)]
+ mod raids_tests {
+     use super::Raids;
+ 
++    /// v1a241: told 100 lost a second for 20 minutes and 3,000 fell: leaving the front for 280 s costs little of what is told. The
++    /// opposites: with nothing told yet it costs all of it, and where as much fell as was told it goes on costing that
++    #[test]
++    fn a_front_that_loses_little_holds_no_army_back() {
++        let after = |fell: f32| {
++            let mut r = Raids::default();
++            assert!(r.front_told(0.0, 100.0));
++            assert!(!r.front_told(600.0, 100.0));
++            r.front_fell(fell);
++            r.side = r.sums().to_vec();
++            r.front_share(1_200.0, 100.0 * 280.0)
++        };
++        assert!(after(3_000.0) < 0.25, "{}", after(3_000.0));
++        assert!(after(120_000.0) > 0.95);
++        let mut r = Raids::default();
++        r.side = r.sums().to_vec();
++        assert_eq!(r.front_share(60.0, 28_000.0), 1.0);
++    }
++
+     /// Ten buildings up at the start, each told that a raid there is lost, one of them shot after 600 s
+     fn one_of_ten() -> Raids {
+         let mut r = Raids::default();
+diff --git a/core-rs/src/brain/mod.rs b/core-rs/src/brain/mod.rs
+index 3d001af..adb466d 100644
+--- a/core-rs/src/brain/mod.rs
++++ b/core-rs/src/brain/mod.rs
+@@ -6488,7 +6488,9 @@ impl Brain {
+         if let Some(x) = self.world.deaths.get(fell).filter(|x| self.def(x.3).is_some_and(|k| k.flies)) {
+             team::air_fell(g.ally, self.def(x.0).map_or(0.0, |d| d.value(self.defs.e_per_m)));
+         }
+-        if self.raids.gone(u, g.frame, self.world.deaths.len() > fell) {
++        let taken = self.world.deaths.get(fell).and_then(|x| self.def(x.0).filter(|d| !d.mobile).map(|d| d.value(self.defs.e_per_m) * x.5.min(1.0)));
++        self.raids.front_fell(taken.unwrap_or(0.0));
++        if self.raids.gone(u, g.frame, self.world.deaths.len() > fell) || taken.is_some() {
+             team::raids_are(g.ally, g.team, self.raids.sums());
+         }
+         if let Some(j) = jam {
+diff --git a/core-rs/src/brain/team.rs b/core-rs/src/brain/team.rs
+index 476af91..e9d424a 100644
+--- a/core-rs/src/brain/team.rs
++++ b/core-rs/src/brain/team.rs
+@@ -45,7 +45,7 @@ crate::books! {
+     /// and its scouts' looks the same way (`scout_ended`)
+     static SENT_SCOUTS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// what raids took of each team's buildings (`est::hold::Raids::sums`): ally, team, the sums
+-    static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
++    static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; crate::brain::est::hold::SUMS])>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// where each team's fighters stand, as last told: (ally, team, frame, kind/x/z/count of each clump in a row)
+     static FIGHTERS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// each team's front and who holds it, as last told: (ally, team, frame, `front_row`)
+@@ -560,7 +560,7 @@ pub fn lives_told(ally: i32) -> Vec<f64> {
+ }
+ 
+ /// Team `team`'s sums of what raids took of its buildings, in the place of the last ones it told
+-pub fn raids_are(ally: i32, team: i32, sums: [f64; 4]) {
++pub fn raids_are(ally: i32, team: i32, sums: [f64; crate::brain::est::hold::SUMS]) {
+     RAIDS.with(|r| {
+         let mut r = r.borrow_mut();
+         r.retain(|x| (x.0, x.1) != (ally, team));
+@@ -848,7 +848,7 @@ pub fn fighters(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+ pub fn raids(ally: i32) -> Vec<f64> {
+     RAIDS.with(|r| {
+         let r = r.borrow();
+-        (0..4).map(|i| r.iter().filter(|x| x.0 == ally).map(|x| x.2[i]).sum()).collect()
++        (0..crate::brain::est::hold::SUMS).map(|i| r.iter().filter(|x| x.0 == ally).map(|x| x.2[i]).sum()).collect()
+     })
+ }
+ 

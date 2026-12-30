@@ -7,6 +7,15 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-30: a base's call is weighed in the order its fighters arrive (not installed, being judged)
+
+`comes_in_loss` (army.rs; runs/kept/comes_in_2026-12-30.patch, +88/-11 lines on 24305c8): the fight at a raided base by the square law between one arrival and the next, in place of all at once; the
+win and the loss a call is charged read the same model. Its test fails with the arrivals ignored; 611 `brain::` tests pass. gate.py and perf_check not run.
+- v1a240 replayed to 15:30, four players: 80 calls of 195 fighters become 33 of 58.
+- NOT better: "those at hand win" is told 16 times (19 before) and the raiders were dead a minute later in 32% (39%). What else is wrong with it isn't found.
+  A replay doesn't carry out its orders, so what the fewer calls bring is for games to show: Salt Reef, seeds 1-4, 36:00, against 24305c8.
+- The front fix (runs/kept/front_fell_2026-12-29.patch) is judged apart from it; seed 1 to 35:00: army 74,393 v 107,866 with it, 48,047 v 64,527 without.
+
 ## 2026-12-30: help called to a raid is told as one group and comes in pieces, over 80 seconds
 
 Owner: "if 3 units go past your frontline you should react to it" / "you have no idea about a line of defense (front line)". `tools/stay_close.py` (new) closes each base's call, and each "no call",

@@ -2,8 +2,10 @@
 nobody was called, or that some were) the raiders that stood within 500 of the place, how many were dead a minute later, the metal of ours
 that fell within 900 of it in that minute (buildings and units), and which of our fighters stood within 500.
 
-python -P -X utf8 tools/stay_close.py <from minute> <to minute> <run,run>"""
-import sys,re,collections; sys.path.insert(0,'tools')
+A replay's lines (`decide` output, one file a player) are closed against the real game with a third argument, the files' pattern.
+
+python -P -X utf8 tools/stay_close.py <from minute> <to minute> <run,run> [pattern]"""
+import sys,re,collections,glob; sys.path.insert(0,'tools')
 import numpy as np, watch, fights
 D=fights.defs(); a,b=int(sys.argv[1])*1800,int(sys.argv[2])*1800
 A=collections.defaultdict(list)
@@ -22,7 +24,7 @@ for r in sys.argv[3].split(','):
             except ValueError: pass
         elif B and int(p[0])<4 and p[1] in D and D[p[1]][3] and D[p[1]][4] and D[p[1]][1]>0 and int(p[6])==100: B[-1][1].append((float(p[3]),float(p[4]),D[p[1]][1]))
     bk=[x[0] for x in B]
-    for l in open(f'runs/{r}/g00/infolog.txt',errors='replace'):
+    for l in (l for g in (sorted(glob.glob(sys.argv[4])) if len(sys.argv)>4 else [f'runs/{r}/g00/infolog.txt']) for l in open(g,errors='replace')):
         m=re.search(r'\[ANV-RAIDP\] f=(\d+) (stay|home|kept) n=\d+ at=\((-?\d+),(-?\d+)\) foes=(\d+) near=(\d+) of \d+ now=(\d+)s(.*?)(?:: ([^@]*))? @t(\d)',l)
         if not m or not a<=int(m[1])<=b: continue
         f,x,z=int(m[1]),int(m[3]),int(m[4]); why=(m[9] or '').strip() if m[2]=='stay' else 'called'
