@@ -7,6 +7,15 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-30: a party waits on one point inside a long-range turret's reach and dies there in seconds; front fix installed on the owner's word
+
+Owner: "install right now that 41,126 against 28,068. version ima play it right now". 839238d is installed; not judged, no e2e (stopped for the owner's game), no gate.py, no perf_check.
+- Practice game long_front seed 2 (Salt Reef): 41,126 v 28,068 at 25:00, 72,805 v 73,301 at 36:00; without the fix 93,041 v 62,264 at 36:00. 32:00-34:00 we lost 317 fighters, 40,223 metal, for 40, 5,205.
+- Agitators and Persecutors (reach 1,245 and 1,390) killed 170 fighters, 21,859 metal, in the game, 111 of them 32:00-34:00. 34 of those fell at (6200,300): sent there by `raid_walk` for three players, standing
+  within a few units of (6216,261) for 30 s and more; 21 died within 5 s at 33:15. The attack of 152 sent at 32:30 does not pass there. NOT known: whether the choice of a stop counts such turrets.
+- Tower experiment ($TEMP/tower_experiment.patch, never to be committed), 20:00, seeds 1 and 2, with v without: small-tower orders 62 v 42 and 75 v 23; our extractors fallen 55 v 60 and 29 v 34;
+  army 18,133 v 17,669 and 17,972 v 18,291; metal income 205 v 293 and 270 v 303. A few fewer extractors lost, a lower income, no larger army. Orders are counted, not finished towers. Seeds 3 and 4 to come.
+
 ## 2026-12-30: BARb's extractors are held by many small towers, not by standing fighters; ours by neither
 
 Owner: "a continuous line on the front line consisting of either units or units and turrets". Six 4v4s (v1a234, 235, 237, 238, 240, 241), 3:00-15:00, `tools/guard_at.py`, `tools/tower_worth.py` (new):
