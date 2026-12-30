@@ -180,6 +180,10 @@ impl Brain {
             if !fights(&d) || d.flies || hp <= 0.0 || hp >= d.health {
                 continue;
             }
+            // one a builder is on its way to is mended where it fights (`repair_pick`)
+            if self.world.own.values().any(|q| matches!(q.job, Job::Repair(x) if x == u)) {
+                continue;
+            }
             let (h, v) = (hp / d.health, d.value(ev));
             let work = (1.0 - h) * d.build_time;
             let best = by

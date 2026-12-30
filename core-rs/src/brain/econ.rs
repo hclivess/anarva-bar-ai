@@ -1919,6 +1919,11 @@ fn share_met(mut by: Vec<(f32, f32)>, hp: f32) -> f32 {
     worst
 }
 
+/// Whether a repair that gives back `rate` a second is taken before the builder's other work, worth `over` a second (0 for none)
+fn beats(rate: f32, over: f32) -> bool {
+    rate > over.max(0.0)
+}
+
 /// What a repair of `secs` seconds worth `worth` gives when its builder is there after `walk` seconds and the hurt unit
 /// stays in its reach for `stays`: the part done by then, and its seconds. None when the unit is gone before
 fn mend_there(worth: f32, secs: f32, walk: f32, stays: f32) -> Option<(f32, f32)> {
@@ -1928,7 +1933,18 @@ fn mend_there(worth: f32, secs: f32, walk: f32, stays: f32) -> Option<(f32, f32)
 
 #[cfg(test)]
 mod mend_tests {
-    use super::mend_there;
+    use super::{beats, mend_there};
+
+    /// A Graverobber beside a Tzar at half health (1,650 metal, 28,000 energy; 100 s of its work) leaves a wreck worth 5 a second
+    /// for it. The opposite: a scratch on a Thug doesn't take it from a wreck worth 30 a second, and nothing to mend is no work
+    #[test]
+    fn a_repair_goes_before_a_wreck_worth_less() {
+        let tzar = 0.5 * (1650.0 + 28_000.0 / 60.0) / (100.0 + 8.0);
+        assert!(beats(tzar, 5.0));
+        let thug = 0.05 * 150.0 / (1.0 + 20.0);
+        assert!(!beats(thug, 30.0));
+        assert!(!beats(0.0, 0.0));
+    }
 
     /// A fighter that marches off is not walked after: gone before the builder is there, it is no repair; passing a
     /// Construction Turret, it gets what the seconds in reach give. One that stands gets the whole of it, however far
@@ -14902,6 +14918,18 @@ impl Brain {
         // none over the floor keeps the floor as the most a wreck pays: a job paired in below it (`pair_job`'s tower)
         // then asks the wrecks again in full when it comes up, as one under a wreck's rate did
         let wreck_rate = wreck.as_ref().map(|x| x.2 / x.3.max(f32::EPSILON)).or((floor > 0.0 && !carried).then_some(floor));
+        // a hurt unit of ours is work like the wreck and the jobs: mended first where that gives back more a second of this
+        // builder than the best of both. Asked only with nothing else to do, 36 Graverobbers mended once in 46 minutes, for there
+        // is always a wreck, while 106 fighters were called out of the line to be mended (v1a249; owner, 2026-12-30: "why do you
+        // even pull the units out ? you can send repair bots to fix them")
+        let over = [lead_rate.map(|l| l.0), wreck.as_ref().map(|w| w.2 / w.3.max(f32::EPSILON))].into_iter().flatten().fold(0.0, f32::max);
+        if !carried && self.repair_pick(g, &eco, bid, over) {
+            if let (Some(seq), Some(_)) = (new_plan, lead_rate) {
+                self.keep_plan(g, &eco, bid, seq, new_path, None, g.frame);
+            }
+            self.search_end(bid, "repair");
+            return;
+        }
         if let Some((f, p, v, busy, note, raise)) = wreck {
             let rate = v / busy.max(f32::EPSILON);
             if lead_rate.is_none_or(|(lr, _)| rate > lr) {
@@ -15087,7 +15115,7 @@ impl Brain {
                 return;
             }
             // no job pays and no frame to help: a unit of ours that was hit is health to give back, for nothing
-            if self.repair_pick(g, &eco, bid) {
+            if self.repair_pick(g, &eco, bid, 0.0) {
                 self.search_end(bid, "repair");
                 return;
             }
@@ -18205,18 +18233,17 @@ impl Brain {
         }
     }
 
-    /// A builder with nothing that pays to build or help repairs the unit of ours whose lost health it gives back
-    /// soonest for its time: the unit's worth times the share of health it lacks, over the walk and the repair (the
+    /// A builder repairs the unit of ours whose lost health it gives back soonest for its time, where that is worth more a second
+    /// than what else it could do (`over`): the unit's worth times the share of health it lacks, over the walk and the repair (the
     /// engine adds `repairSpeed / buildTime` of the unit's health a second, `repairSpeed` the builder's build power when
-    /// its def sets none; free in BAR, `modrules.lua` repair `energyCostFactor = 0`). Standing idle gives back nothing,
-    /// so the best repair is taken; a job that pays takes the builder back at its next weighing (`Job::Repair` waits as
-    /// a helper does). The engine repairs on its own only for a builder idle with the hurt unit in reach, and ours were
+    /// its def sets none; free in BAR, `modrules.lua` repair `energyCostFactor = 0`). A job that pays more takes the builder
+    /// back at its next weighing (`Job::Repair` waits as a helper does). The engine repairs on its own only for a builder idle with the hurt unit in reach, and ours were
     /// never idle there: `rep_hp` 0 in v1a22, 379 in v1a21, 1,312 in v1a20 while 63% of our build power stood unused
     /// (`/api/view/totals`). The Comet Catcher 1v1 winners repair: ea25036b's commander its Solars at 2:00 and an
     /// extractor at 4:00, towers and a Construction Turret at 14-15:00; 18a2046b's Construction Vehicles their Beamers in
     /// the fight at 11-12:00 (runs/replays_deep.db `d_cmd` REPAIR on finished units, 53 and 25 orders). Event-based: a
-    /// unit enters `hurt` when hit, leaves at its most health or its death; weighed only when a builder found nothing
-    pub(crate) fn repair_pick(&mut self, g: &mut Game, eco: &Eco, bid: i32) -> bool {
+    /// unit enters `hurt` when hit, leaves at its most health or its death
+    pub(crate) fn repair_pick(&mut self, g: &mut Game, eco: &Eco, bid: i32, over: f32) -> bool {
         let Some((bpos, d)) = self
             .world
             .own
@@ -18260,7 +18287,7 @@ impl Brain {
         // the engine's path asked only while a bound can still beat the best rate found
         let mut best: Option<(f32, i32, f32, f32, f32, f32)> = None;
         for (bound, h, worth, secs, hpos, reach) in cands {
-            if best.is_some_and(|b| bound <= b.0) {
+            if bound * eco.p_m <= over || best.is_some_and(|b| bound <= b.0) {
                 break;
             }
             let walk = if bpos.d2(&hpos) <= reach + 1.0 || !d.mobile {
@@ -18308,7 +18335,7 @@ impl Brain {
                 best = Some((rate, h, worth, secs, walk, dies));
             }
         }
-        let Some((rate, h, worth, secs, walk, dies)) = best else {
+        let Some((rate, h, worth, secs, walk, dies)) = best.filter(|b| beats(b.0 * eco.p_m, over)) else {
             return false;
         };
         // the health given back against a task another part holds the builder for (`take`)
