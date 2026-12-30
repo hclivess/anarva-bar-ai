@@ -186,6 +186,12 @@ fn main() {
                 opts.retain(|o| o.0 != "profile");
                 opts.push(("profile".to_string(), p));
             }
+            // the lobby's bonus in percent: 100 for hard_aggressive, as `tools/run_match.py` gives it (owner, 2026-12-30: "any
+            // following game against hard aggressive barbarian will include the 100% bonus" / "i didn't allow you to drop the bonus")
+            let given = opts.iter().any(|o| o.0 == "profile" && o.1 == "hard_aggressive");
+            let bonus: f32 = opt("--bonus").and_then(|s| s.parse().ok()).unwrap_or(if given { 100.0 } else { 0.0 });
+            w.borrow_mut().teams[t].bonus = bonus / 100.0;
+            println!("BARb team {t}: bonus +{bonus:.0}%");
             let dir = std::path::PathBuf::from(dir);
             // the game archive's files it reads (`LuaRules/Configs/BARb/...` under `game_config=1`), extracted by
             // `tools/game_files.py` into `runs/game_files`

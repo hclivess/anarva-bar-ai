@@ -121,6 +121,14 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- PRACTICE GAMES NOW HAVE THE +100 % BONUS (owner: "8 of 18??? vs +100 hard aggressive barb?" / "i didn't allow you to drop the bonus"). They had
+  none until now, against the standing order of the night before; every figure from memory above and below this entry is without it.
+  - `play.rs` pays it as the engine does (`CTeam::AddResources`): what units make, extractors, converters and wrecks, not units taken apart
+    (`Pay::raise`, its test seen failing without). `examples/play.rs` gives BARb hard_aggressive 100 by itself; `--bonus N`.
+  - Checked: BARb's income at 1:00 / 2:00 is 8.0 metal and 140 energy / 8.0 and 180 in memory; v1a243 the same, v1a245 8.0/140 and 12.1/160.
+  - WITH IT, Hooked 1v1, 3 factions x 6 seeds to 15:00, won/lost/open: the version before the three opening fixes 1/17/0, with them 0/17/1.
+    Our army at 5:00 before/with them: Armada 103/78, Legion 150/0, Cortex 196/90. So the three fixes (612326f) are NOT an improvement: the
+    8 of 18 below was without the bonus. 612326f is not installed. Our Commander falls at 4:20-14:30 in every lost game that shows it.
 - THE OPENING: THREE FAULTS WITH ONE RESULT, THE FACTORY AFTER RADARS (after v1a245's plant at 1:47). Not yet played in a real game.
   1. The extractors the lab's constructors will take (`x`) were held at one share for good, 1 while no foe was seen; now each stands
      as the plan's own do, by the raid that comes (`stands_over`; the flat `spot_held` is out). Replayed on real games, promised then

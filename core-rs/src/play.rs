@@ -1381,6 +1381,8 @@ pub struct Team {
     pub mm_use: Option<f32>,
     /// the frame BAR's builder priority gadget next weighs this team's low builders (`priority_update`)
     prio_due: i32,
+    /// the lobby's bonus, 1 for +100 %: all it earns comes in raised by it (`CTeam::AddResources`, `TeamBase::SetAdvantage`)
+    pub bonus: f32,
     /// the energy its shots have taken, all game (`Wpn::cost_e`)
     pub shot_e: f32,
     /// the metal of its units killed by the enemy and of the enemy's it killed, all game: the harness's `lost_m` and
@@ -1589,6 +1591,31 @@ mod aims_tests {
         assert!(aims_at(&torpedo, 1, false, -5.0));
         assert!(aims_at(&gun, 1, false, 12.0) && aims_at(&gun, 1, false, -5.0) && !aims_at(&gun, 2, false, 12.0));
         assert!(!aims_at(&Wpn { dropped: true, ..gun }, 1, true, 12.0));
+    }
+}
+
+impl Pay {
+    /// The lobby's bonus on what comes in (`by` 2 for +100 %): what units make, extractors and converters; what they use stays
+    fn raise(&mut self, by: f32) {
+        self.lumps.iter_mut().flatten().for_each(|x| *x *= by);
+        self.ups.iter_mut().for_each(|u| u.3 *= by);
+        self.convs.iter_mut().for_each(|c| c.2 *= by);
+    }
+}
+
+#[cfg(test)]
+mod raise_tests {
+    use super::Pay;
+
+    /// +100 % doubles what comes in and nothing that is used; no bonus changes nothing
+    #[test]
+    fn the_bonus_raises_income_alone() {
+        let mut p = Pay { ups: vec![(0, 1, 1.5, 2.0)], convs: vec![(2, 70.0, 0.0172)], ..Default::default() };
+        p.lumps[3] = [1.0, 15.0];
+        p.raise(1.0);
+        assert_eq!((p.lumps[3], p.ups[0].3), ([1.0, 15.0], 2.0));
+        p.raise(2.0);
+        assert_eq!((p.lumps[3], p.ups[0], p.convs[0]), ([2.0, 30.0], (0, 1, 1.5, 4.0), (2, 70.0, 0.0344)));
     }
 }
 
@@ -3081,6 +3108,7 @@ impl Play {
                 fl.pay.ups.push((k, id, u.1 * UNIT_SLOW as f32, u.2 * UNIT_SLOW as f32));
             }
         }
+        fl.pay.raise(1.0 + self.teams[t as usize].bonus);
         let need: [f32; 2] = [0, 1].map(|r| builders.iter().map(|b| b.1[r]).sum::<f32>());
         fl.pull = [need[0], need[1] + upkeep.iter().map(|u| u.1).sum::<f32>()];
         fl.near = (0..2).any(|r| {
@@ -3214,11 +3242,13 @@ impl Play {
             } else {
                 let step = (bd.reclaim_speed / x.rtime / FPS * k).min(x.left);
                 let tm = &mut self.teams[t as usize];
+                // a wreck pays with the bonus, a unit taken apart without it (`CUnit::AddResources`, `useIncomeMultiplier`)
+                let step_paid = step * (1.0 + tm.bonus);
                 for r in 0..2 {
                     // counted as income, as Recoil's `CTeam::AddMetal`/`AddEnergy` count a reclaim in `resIncome`: kept
                     // out, the income the Brain read missed 14 reclaimers' ~90 m/s (sim shot2 f=33450, inc 34 m/s)
-                    tm.acc[0][r] += x.res[r] * step;
-                    let c = tm.cur[r] + x.res[r] * step;
+                    tm.acc[0][r] += x.res[r] * step_paid;
+                    let c = tm.cur[r] + x.res[r] * step_paid;
                     tm.over[r] += (c - sto[r]).max(0.0);
                     tm.cur[r] = c.min(sto[r]);
                 }
