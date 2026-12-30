@@ -666,6 +666,8 @@ builders lost and to what, and the spots ordered most often. Run by hand; it jud
 - `tools/mex_jobs.py <run> ...`: what became of each extractor job: built, ran from a foe, sent elsewhere on the way, nothing built at the site
 - `tools/lost_where.py <run> ...`: each side's lost metal by kind of unit, the fighters by ground and the odds around them
 - `tools/when_strong.py <run> ...`: what each side's fighters do while weaker, even or stronger there: foe in reach, closing, standing, backing off, and the metal lost
+- `tools/players_fight.py <replay id or run> ...`: how the winners of real players' games fight beside our games, by one yardstick: friends beside a fighter near a foe, the odds there, what it does outnumbered
+- `tools/range_use.py <run> ...`: whether each side keeps its longer guns outside the reach of shorter ones
 - `tools/on_what.py <run> ...`: the share of a player's fighters at rest, mending, chasing, attacking, lent to an ally, by 3 minutes
 - `tools/tower_worth.py <to> <run,run>`: ground towers of both sides by kind: built, their metal, what they killed, how many fell
 - `tools/logic.py check | list <kind> | why <words>`: the logic of the record. Links the owner's remarks (issue 156), findings (PROGRESS.md), changes (git), tests and real games by itself, and tells what stands open; `why front line` prints a remark's whole chain. Nothing is kept by hand; run by every push and by `gate.py`

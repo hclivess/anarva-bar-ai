@@ -65,6 +65,14 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   A tool pairing each chase with what died near it counted one death for several chases and was thrown away.
   DISPROVED in this form (Salt Reef memory, seeds 1-4, 15:00, with v without): army 17,267/13,391/11,947/13,405 v 16,851/11,759/19,065/18,329, lost 22,813 v 18,587 on average, extractors lost 112 v 120. It acted only 25-46 times a player: fixed odds
   by metal at one moment catch few of these fights. Tried (`runs/kept/wait_for_help_2026-12-30.patch`): an outnumbered fighter walks to the nearest group of ours that is a match, and waits there.
+- HOW PLAYERS FIGHT, from replays with every position (owner, 2026-12-30: "your fighting tactics suck", "it is just bad, go watch real players"), 2:00-14:00.
+  Seven 4v4s (a94a036b, fec9da6a, 9ff2ff6a, 01b4036b, c9f7046b, 6e852c6b, d092e96a), the winners' ground fighters near a foe: 6 to 12 friends within 400 at the median; ours 4/3/6/3 (v1a238, v1a240, v1a241, speed1_once). Not corrected for the size of the armies.
+  SHAPE of groups of 8 and more facing 5 and more, width across the way to the foe over depth, winners of 9ff2ff6a/01b4036b/fec9da6a/d092e96a: median 1.59/1.38/1.54/3.14, twice as wide as deep 41/30/26/70 %. Ours v1a238/v1a241: 1.05/1.04, 6/11 % (v1a240 and
+  speed1_once only 2 and 6 looks). Share of the group in range once its first is: winners 44/63/59/45 %, ours 30/34 %, BARb 51/52 %. Seen in the pictures of 9ff2ff6a 11:12: 15-20 side by side across the way.
+  Keeping longer guns out of reach (`tools/range_use.py`): ours as often as BARb, so not the difference.
+  WHY OURS HAVE NO LINE, read in the code, not tested in play: `form_up` gives places side by side to the main body only; an attack party's member guards its slowest (`raid_walk`) or walks to the same point, so it comes as a clump with a tail.
+  NOT KNOWN: whether a line wins us fights. Next: party members take `form_up`'s places before they come into reach, judged in memory on seeds 1-4 and by the same shape figures.
+  Fault of the tools: the engine gives a dead unit's id to a later unit; a death must be matched by id AND time. The lost columns of `players_fight.py` for our runs were wrong before this.
 - THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
   f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
   (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.
