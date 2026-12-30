@@ -137,6 +137,8 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
 - ESCORTS: 10 SENT FOR 146 TRIPS in v1a242 and v1a244 (`escort.py`). The other 136: 71 no fighter free (held mostly by hunts and raids), 40 near but not worth it, 25 too far.
   Of the 10 escorted 5 ran and 6 died. In v1a240, 241, 242, 244 the same player had fighters within 1,500 of the job in 97 of 130 trips told `free=0` (`held_hunts.py`; fighters of
   any task, busy or not). NOT INSTALLED, being practised (`runs/kept/escort_2026-12-30/job_lost.patch`): the job counted as lost by a turned-back trip too (`job_lost`).
+  DISPROVED as a help, OUT (four 4v4s with the bonus, Salt Reef, seeds 1-4 to 10:00, against main): 7 escorts sent for 4, 54 extractors built for 55, 104 metal a second at
+  10:00 for 108. Army 12,079 for 10,871 at 10:00, without a cause that can be named.
   Open: weigh the escort against the hunt or raid a fighter is on.
 - WHERE A 4v4 AGAINST THE BONUS IS LOST: THE EXTRACTORS WE ARE CHASED FROM (scripts `runs/kept/early_2026-12-30/`).
   - Metal a second, our side/BARb's (its bonus in): v1a244 33/58 at 3:00, 40/88 at 5:00, 49/167 at 6:00, 56/220 at 10:00. The players who won 4v4s (20
