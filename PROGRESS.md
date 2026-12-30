@@ -121,6 +121,22 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- HOW PLAYERS KILL A STRONG UNIT (`runs/kept/tactics_2026-12-30/how_killed.py`, all human games with a deep capture, any map and format). Owner: "the enemy gunslinger has 18 kills which means you really suck at
+  micro" / "you could be so much better only if you studied proper tactics". The last fight of each that died (medians; attackers = who hit it since it was last left alone for 20 s):
+
+  | unit | deaths | seconds | attackers | their metal over its cost | outrange it | lost to it meanwhile, over its cost (mean) |
+  |---|---|---|---|---|---|---|
+  | Gunslinger | 49 | 9 | 3 | 7.7 | 86 % | 0.33 |
+  | corcan | 176 | 14 | 8 | 6.5 | 86 % | 0.70 |
+  | Fatboy | 64 | 16 | 4 | 3.6 | 57 % | 0.21 |
+  | Mammoth | 31 | 30 | 6 | 6.8 | 66 % | 0.61 |
+  | Welder | 814 | 13 | 3 | 11.4 | 95 % | 0.17 |
+
+  Only fights that ended in its death are in it, not the ones broken off. One attacker alone: 0-12 %.
+  - Ours, against one Gunslinger on Forge, 14:14-19:21: 16 losses booked to it, 1,585 metal for its 650, 4 of them extractors in a row 16:16-17:44; hunts "no win with 4 of 4" and "5 of 5" left it, single
+    Rovers, Pounders and Incisors (range below its 365 for most) walked into it.
+- STARVED FRAMES (`starved.py`, `build_time.py`): on Forge 8.9 building frames of ours stood on low priority at once in 9:00-12:00, told 30-75 s and built in about five minutes; v1a247 1.7, v1a244 0.5. True over told
+  seconds, order to done, of those finished: extractors 1.2, 1.1; Solars 1.6, 1.7; converters 2.5, 1.6 (v1a247, v1a244).
 - ONE SCORE FOR A VERSION (`tools/score.py`, tests `Score`). Owner, 2026-12-30: "do you have some objective scoring system to help you sort changes?" / "build the scoring system and rescore the recent
   changes". Until now four games were set side by side by eye. The score, 0-100: our mean share of army, buildings and metal income, every minute; 0 after a loss, 100 after a win. A verdict only
   where the 95 % interval of the difference leaves out 0.
