@@ -121,6 +121,18 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- TOO MANY TIER 1, TOO FEW TIER 2 UNITS. Owner, 2026-12-30: "tbh you build kinda too many t1 and not enough t2 units". True (`t2_share.py`, v1a247): tier 2 and up was 3, 6, 13 and
+  30 % of our army's metal at 10:00, 12:00, 14:00 and 20:00; BARb's 19, 52, 69 and 92 %. Raised 8:00-12:00: 9,971 metal of tier 1 fighters, 640 of tier 2, 2,750 of advanced constructors.
+  Three advanced plants begun, the first at 7:50. Why the labs choose so is not known yet.
+- DISPROVED: A LOOK-AHEAD THE FIRST EXTRACTOR DOESN'T HALVE (`runs/kept/look_2026-12-30/look_ahead.patch`; four 4v4s each with the bonus, Salt Reef, seeds 1-4). Our army, means:
+
+  | version | 5:00 | 8:00 | 10:00 | metal a second at 5:00 |
+  |---|---|---|---|---|
+  | main | 2,540 | 8,134 | 10,871 | 63 |
+  | until our first lab stands | 2,531 | 6,774 | 9,783 | 52 |
+  | as long as the opening's end is ahead | 1,732 | 5,222 | 8,162 | 54 |
+
+  Out, both. Player 4's early Radar Tower (v1a247) is still open.
 - DISPROVED: "THE COMMANDER'S TRIPS ARE PRICED TOO SAFE" (`runs/kept/early_2026-12-30/com_trips.py`, v1a238-242, 244, 247). 914 jobs our Commanders were really sent to, 21 ended in
   its death. The whole price (`com_risk` + `stay` over the stake) summed to 122 deaths: six times too fearful. By its size it does tell them apart:
 
