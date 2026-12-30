@@ -1,0 +1,124 @@
+diff --git a/core-rs/src/brain/command.rs b/core-rs/src/brain/command.rs
+index 708f94c..756719a 100644
+--- a/core-rs/src/brain/command.rs
++++ b/core-rs/src/brain/command.rs
+@@ -812,6 +812,14 @@ impl Brain {
+         let _out = crate::seat::Think::new(false);
+         let mut acts: Vec<Handed> = std::mem::take(&mut *g.acts.borrow_mut());
+         g.told.borrow_mut().clear();
++        if !self.wait_x.is_empty() {
++            let f = g.frame;
++            acts.retain(|h| self.wait_x.get(&h.u).is_none_or(|w| w.0 <= f || match &h.act {
++                crate::game::Act::Move(p, _) => p.d2(&w.1) < 1.0,
++                crate::game::Act::Attack(..) | crate::game::Act::Guard(..) | crate::game::Act::Fight(..) | crate::game::Act::Stop => false,
++                _ => true,
++            }));
++        }
+         if self.undivided() {
+             let (keep, go): (Vec<_>, Vec<_>) = acts.into_iter().partition(|h| matches!(h.from, Some("job" | "yard" | "lab")));
+             *g.acts.borrow_mut() = keep;
+diff --git a/core-rs/src/brain/mod.rs b/core-rs/src/brain/mod.rs
+index 692c3c8..9b429c0 100644
+--- a/core-rs/src/brain/mod.rs
++++ b/core-rs/src/brain/mod.rs
+@@ -582,6 +582,7 @@ pub struct Brain {
+     /// each unit's step to a firing place (`[ANV-STEP]`): the target, the place and the frame by which it must have fired
+     /// (the walk there at its speed and one reload), and whether it has reached the place (from then, one reload more)
+     pub step_at: HashMap<i32, (i32, Vec3, i32, bool)>,
++    pub wait_x: BTreeMap<i32, (i32, Vec3)>,
+     /// the units micro took into a fight (`[ANV-STEP] ... joins`): the foe and the frame its fight was priced to end for
+     /// that unit (its fall, or the unit's forecast death), micro's till then while both live (`commander`)
+     pub joins: BTreeMap<i32, (i32, i32)>,
+@@ -2078,6 +2079,7 @@ impl Brain {
+             lab_none: Default::default(),
+             ctr: Counters::default(),
+             step_at: Default::default(),
++            wait_x: Default::default(),
+             joins: Default::default(),
+             close: Default::default(),
+             strafe: Default::default(),
+@@ -3185,7 +3187,7 @@ impl Brain {
+                 t = std::time::Instant::now();
+                 let prev = crate::tape::scope_enter("army.tick");
+                 let tp = std::time::Instant::now();
+-                self.army_tick(g);
++                self.army_tick(g); self.wait_for_help(g);
+                 let mut tc = std::time::Instant::now();
+                 self.carry_out(g);
+                 self.time_part("army.carry", &mut tc);
+@@ -3224,7 +3226,7 @@ impl Brain {
+                     let a0 = self.budget.army_ever.get();
+                     let prev = crate::tape::scope_enter("army.tick");
+                     let tp = std::time::Instant::now();
+-                    self.army_tick(g);
++                    self.army_tick(g); self.wait_for_help(g);
+                     let mut tc = std::time::Instant::now();
+                     self.carry_out(g);
+                     self.time_part("army.carry", &mut tc);
+@@ -5613,6 +5615,66 @@ impl Brain {
+     /// A refusal is insubordination, a part ordering a unit not under it, and ends the game at once (owner,
+     /// 2026-12-11: "ANY 1 INSUBORDINANCE INSTANTLY ENDS A RUNNING GAME OR A SIMULATION"): logged here as
+     /// `[ANV-INSUB]` (`tools/stop_gates.py` insub stops a real game; the sim ends on `insub`)
++    pub fn wait_for_help(&mut self, g: &mut Game) {
++        if std::env::var_os("ANV_LINE").is_none() { return; }
++        let f = g.frame;
++        let foes: Vec<(Vec3, f32)> = self.world.enemies.values().filter(|e| e.los || e.radar).filter_map(|e| self.def(e.def).filter(|d| d.is_armed() && !d.flies).map(|d| (e.pos, d.range_ground))).collect();
++        let own = &self.world.own;
++        let defs = &self.defs;
++        // let go once a foe is in reach, or the place is taken
++        self.wait_x.retain(|u, w| w.0 > f && own.get(u).is_some_and(|o| {
++            let r = defs.get(o.def).map_or(0.0, |d| d.range_ground);
++            o.pos.d2(&w.1) > 40.0 && !foes.iter().any(|x| x.0.d2(&o.pos) <= r)
++        }));
++        if foes.len() < 3 { return; }
++        let mut left: BTreeMap<i32, (Vec3, f32, f32, f32)> = self.army.members.iter().filter(|u| !self.army.mend.contains_key(u)).filter_map(|&u| {
++            let o = self.world.own.get(&u)?;
++            let d = self.def(o.def).filter(|d| d.is_armed() && d.mobile && !d.flies && !d.builder)?;
++            Some((u, (o.pos, d.range_ground, d.radius, d.speed)))
++        }).collect();
++        let mut go: Vec<(i32, Vec3, i32)> = Vec::new();
++        while let Some((&s, _)) = left.iter().next() {
++            let mut grp = vec![(s, left.remove(&s).unwrap())];
++            let mut k = 0;
++            while k < grp.len() {
++                let at = grp[k].1 .0;
++                let near: Vec<i32> = left.iter().filter(|(_, x)| x.0.d2(&at) < 200.0).map(|(&u, _)| u).collect();
++                for u in near { let v = left.remove(&u).unwrap(); grp.push((u, v)); }
++                k += 1;
++            }
++            if grp.len() < 4 { continue; }
++            let n = grp.len() as f32;
++            let c = grp.iter().fold(Vec3::default(), |a, x| a.add(&x.1 .0)).scale(1.0 / n);
++            let reach = grp.iter().map(|x| x.1 .1).fold(0.0f32, f32::max);
++            let near: Vec<(Vec3, f32)> = foes.iter().copied().filter(|x| x.0.d2(&c) < reach + 700.0).collect();
++            if near.len() < 3 { continue; }
++            // the gap to the first shot, theirs or ours; too late once it is closed, too soon while it is wide
++            let gap = grp.iter().flat_map(|x| near.iter().map(move |e| e.0.d2(&x.1 .0) - e.1.max(x.1 .1))).fold(f32::INFINITY, f32::min);
++            if gap <= 0.0 || gap > 250.0 || grp.iter().any(|x| self.wait_x.contains_key(&x.0)) { continue; }
++            let e = near.iter().fold(Vec3::default(), |a, x| a.add(&x.0)).scale(1.0 / near.len() as f32);
++            let v = e.sub(&c).scale(1.0 / e.d2(&c).max(1.0));
++            let side = Vec3 { x: -v.z, y: 0.0, z: v.x };
++            let lat = |p: &Vec3| (p.x - c.x) * side.x + (p.z - c.z) * side.z;
++            let wide = grp.iter().map(|x| lat(&x.1 .0).powi(2)).sum::<f32>();
++            let deep = grp.iter().map(|x| ((x.1 .0.x - c.x) * v.x + (x.1 .0.z - c.z) * v.z).powi(2)).sum::<f32>();
++            if wide > 4.0 * deep { continue; }
++            grp.sort_by(|a, b| lat(&a.1 .0).total_cmp(&lat(&b.1 .0)));
++            let step = grp.iter().map(|x| 2.0 * x.1 .2).fold(0.0f32, f32::max) * 1.3;
++            g.log(&format!("[ANV-LINEX] f={f} n={} foes={} gap={gap:.0} wide/deep={:.2}", grp.len(), near.len(), (wide / deep.max(1.0)).sqrt()));
++            for (i, x) in grp.iter().enumerate() {
++                let to = c.add(&side.scale((i as f32 - (n - 1.0) / 2.0) * step));
++                if self.ground.get().is_some_and(|gr| !gr.on_map(to)) { continue; }
++                go.push((x.0, to, f + ((x.1 .0.d2(&to) / x.1 .3.max(1.0) * FPS) as i32).min(120)));
++            }
++        }
++        for (u, to, end) in go {
++            let by = self.commander(u);
++            if by.is_empty() || !self.chain(g, u, by) { continue; }
++            self.wait_x.insert(u, (end, to));
++            g.move_to(u, to, 0);
++        }
++    }
++
+     pub fn chain(&self, g: &Game, u: i32, from: &'static str) -> bool {
+         let cmd = self.commander(u);
+         let ok = self.commands(u, from);
