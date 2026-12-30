@@ -52,6 +52,9 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   THE EXTRACTOR JOBS (`mex_jobs.py`, 3:00-15:00, speed1_once / v1a240 / v1a241): of 159/147/133 jobs a constructor was given and left, ours stands there after 31/37/46; it ran from a foe 57/53/17; it was sent to another job on the way 44/46/51,
   most of them after 12-28 s and FURTHER from the site than at the start (1,719 -> 2,396 elmos), about half of those to another extractor; at the site with nothing built 12/5/12; an enemy extractor there 13/3/4. The new job was worth more in
   16 of 44 (nearer and not, the other two games 18 of 46 and 25 of 51). Next: why a constructor on its way is sent elsewhere, and what it runs from. In memory extractors are not so stuck: no such count there.
+  DISPROVED, helping a lab before an extractor (a switch, never committed; Salt Reef memory, seeds 1-4, 15:00; seed 1 crashed at 7:00): seeds 2-4 extractors built 231 v 234, lost 81 v 98, metal income at 14:00 151 v 161, army 16,139 v 16,384.
+  Running from foes (3:00-15:00, speed1_once / v1a240 / v1a241): 64/59/17 constructors on an extractor job ran; within 40 s the foe had the constructor in reach in 34/24/24 % and the site in 25/20/18 %, and 23/19/29 % of them died all the
+  same: mostly real danger, not a false alarm. So neither the helps nor the running is a fault that alone explains the standstill.
 - THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
   f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
   (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.
