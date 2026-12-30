@@ -476,11 +476,12 @@ WHY".
   game plays on past it.
 - **5 games per change**, one at a time, each with its spectator. Stop the batch early if the mechanism doesn't act in
   the first. End the batch with `vs_winners.py`, and target the top gap.
-- **BARb hard_aggressive always plays with a +100% bonus** (owner, 2026-12-30: "any following game against hard aggressive barbarian
-  will include the 100% bonus"): `run_match.py` gives it by itself. The bonus is told with every result, and results with and without
-  it are never compared.
-- **The real games take turns between 4v4 and 1v1**, both against BARb hard_aggressive +100% (owner, 2026-12-30: "you need to take on
-  that +100 hard agg barb in both 4v4 and 1v1 (rotate it)").
+- **BARb hard_aggressive's bonus starts at +0% and rises by 1% at a time** (owner, 2026-12-30: "lets not make the bonus +100 directly,
+  make it +0 and after you reliably beat barb +0 in all scenarios then you start adding by +1"; it replaces the +100% of the night
+  before). The step in force is in `tools/bonus.txt`; every game takes it by itself. It goes up only when BARb is beaten reliably at it
+  in all scenarios. The bonus is told with every result, and results at different bonuses are never compared.
+- **The real games take turns between 4v4 and 1v1**, both against BARb hard_aggressive at that bonus (owner, 2026-12-30: "in both 4v4 and
+  1v1 (rotate it)").
 - **All three factions are played** (owner, 2026-12-23: "you should start playing cortex and legion too"): the batch's
   games take turns as Armada, Cortex and Legion. The sides are always named (`--side0`, `--side1`), never Random, and a
   result is told with its map and faction. Versions are compared on the same map and sides.

@@ -136,7 +136,7 @@ def main():
     ap.add_argument("--map", default="Comet Catcher Remake 1.8")  # the 1v1 the goal is set on (v1a29 ran on Canis River by the old default)
     ap.add_argument("--side0", default="Armada")
     ap.add_argument("--side1", default="Cortex")
-    ap.add_argument("--bonus1", type=int, default=None, help="the opponents' bonus in percent, 0-100; left out: 100 for BARb hard_aggressive")
+    ap.add_argument("--bonus1", type=int, default=None, help="the opponents' bonus in percent, 0-100; left out: tools/bonus.txt for BARb hard_aggressive")
     ap.add_argument("--minutes", type=float, default=0.0,
                     help="game-time cap (0, the default: none - the game ends when a side is dead; owner, 2026-12-01: \"what are you saying youll stop at 20\")")
     ap.add_argument("--opp", default="BARb:hard_aggressive", help="Anarva:anarva for self-play (phase 2)")

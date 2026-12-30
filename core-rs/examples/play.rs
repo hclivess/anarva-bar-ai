@@ -186,10 +186,13 @@ fn main() {
                 opts.retain(|o| o.0 != "profile");
                 opts.push(("profile".to_string(), p));
             }
-            // the lobby's bonus in percent: 100 for hard_aggressive, as `tools/run_match.py` gives it (owner, 2026-12-30: "any
-            // following game against hard aggressive barbarian will include the 100% bonus" / "i didn't allow you to drop the bonus")
+            // the lobby's bonus in percent: for hard_aggressive the step we stand at (`tools/bonus.txt`), as `tools/run_match.py`
+            // gives it (owner, 2026-12-30: "make it +0 and after you reliably beat barb +0 in all scenarios then you start adding by +1")
             let given = opts.iter().any(|o| o.0 == "profile" && o.1 == "hard_aggressive");
-            let bonus: f32 = opt("--bonus").and_then(|s| s.parse().ok()).unwrap_or(if given { 100.0 } else { 0.0 });
+            let bonus: f32 = opt("--bonus").and_then(|s| s.parse().ok()).unwrap_or_else(|| {
+                let step = || std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../tools/bonus.txt")).ok()?.trim().parse().ok();
+                if given { step().expect("tools/bonus.txt holds the bonus") } else { 0.0 }
+            });
             w.borrow_mut().teams[t].bonus = bonus / 100.0;
             println!("BARb team {t}: bonus +{bonus:.0}%");
             let dir = std::path::PathBuf::from(dir);

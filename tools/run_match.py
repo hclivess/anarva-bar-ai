@@ -52,9 +52,13 @@ handicap={bonus};
 
 
 def bonus_of(ai, given=None):
-    """The lobby's bonus in percent for a player `ai`: what was asked for, else 100 for BARb hard_aggressive and none for anybody else
-    (owner, 2026-12-30: "any following game against hard aggressive barbarian will include the 100% bonus")"""
-    return given if given is not None else 100 if ai.lower().startswith("barb:hard_aggressive") else 0
+    """The lobby's bonus in percent for a player `ai`: what was asked for, else for BARb hard_aggressive the step we stand at (`tools/bonus.txt`)
+    and none for anybody else. Owner, 2026-12-30: "make it +0 and after you reliably beat barb +0 in all scenarios then you start adding
+    by +1" (for the +100 of the night before)"""
+    if given is not None or not ai.lower().startswith("barb:hard_aggressive"):
+        return given or 0
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "bonus.txt")) as f:
+        return int(f.read())
 
 
 def replay_boxes(map_name, n0=1, n1=1):

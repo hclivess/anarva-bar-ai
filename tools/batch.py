@@ -140,7 +140,7 @@ def main():
     ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap before scoring by points (0: none)")
     ap.add_argument("--side0", default="Random", help="our faction (Armada, Cortex, Random); fix both sides to compare like with like")
     ap.add_argument("--side1", default="Random", help="the opponent's faction")
-    ap.add_argument("--bonus1", type=int, default=None, help="the opponents' bonus in percent, 0-100; left out: 100 for BARb hard_aggressive")
+    ap.add_argument("--bonus1", type=int, default=None, help="the opponents' bonus in percent, 0-100; left out: tools/bonus.txt for BARb hard_aggressive")
     ap.add_argument("--startpos", default="choose", choices=["choose", "fixed", "alternate"],
                     help="choose in game (as every 1v1 replay: the default, so games compare with players), fixed, alternate")
     ap.add_argument("--startpos-offset", type=int, default=0, help="shift the alternation (swap modes per map between rounds)")

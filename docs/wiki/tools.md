@@ -32,7 +32,7 @@ with the last update on the tape and what the game was stuck in (`hung_in`): the
 takes the harness with it (v1a99: from 27:16, the game over at 29:43 with nobody to tell it). swing.py prints it with the result and check_game.py prints it as the first FAIL.
 
 ### `speed1.py`: a game at normal speed, judged on a frozen brain
-Plays a 28-minute 4v4 (Angel Crossing, Armada against BARb hard_aggressive +100% Cortex) at 1x with the installed DLL and tells
+Plays a 28-minute 4v4 (Angel Crossing, Armada against BARb hard_aggressive Cortex, at the bonus in `tools/bonus.txt`) at 1x with the installed DLL and tells
 how late, how busy and how slow our brains were; `--judge <infolog>` reads a game already played, a person's too. The last step
 of `gate.py`. Refuses while BAR or another game runs. `freeze.py <infolog>` shows the same by player and 5 minutes,
 `mex_still.py <infolog> [team ...]` the extractors and constructors built and lost beside the jobs given.

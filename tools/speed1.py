@@ -1,4 +1,4 @@
-"""The game as fast as a person plays it: a 4v4 against BARb hard_aggressive (+100%) in the real engine at 1x, judged on what a player
+"""The game as fast as a person plays it: a 4v4 against BARb hard_aggressive (bonus: tools/bonus.txt) in the real engine at 1x, judged on what a player
 of ours feels as a frozen brain. At 4-8x the engine waits for a deciding brain and none of it shows (owner, 2026-12-30: "you need to
 add a normal speed game to your testing pipeline with these tests").
 

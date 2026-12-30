@@ -732,10 +732,13 @@ class FreeForAll(unittest.TestCase):
         self.assertEqual(got(False, 100), ["0", "0", "100", "100"])
         self.assertEqual(got(True, 50), ["0", "50", "50"])
         self.assertEqual(got(False, 0), ["0"] * 4)
-        # "any following game against hard aggressive barbarian will include the 100% bonus": without asking, and nobody else's
-        self.assertEqual(got(False, None), ["0", "0", "100", "100"])
+        # the step we stand at without asking ("make it +0 and after you reliably beat barb +0 in all scenarios then you start adding by
+        # +1"), and nobody else's
         import run_match
-        self.assertEqual([run_match.bonus_of(a) for a in ("BARb:hard_aggressive", "BARb:hard", "Anarva:anarva")], [100, 0, 0])
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "bonus.txt")) as f:
+            step = f.read().strip()
+        self.assertEqual(got(False, None), ["0", "0", step, step])
+        self.assertEqual([run_match.bonus_of(a) for a in ("BARb:hard_aggressive", "BARb:hard", "Anarva:anarva")], [int(step), 0, 0])
 
     def script(self, ffa, n0, n1, starts=((100, 200), (300, 400), (500, 600)), side1="Cortex,Legion", bonus1=0):
         import argparse
