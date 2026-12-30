@@ -72,7 +72,7 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   Keeping longer guns out of reach (`tools/range_use.py`): ours as often as BARb, so not the difference.
   WHY OURS HAVE NO LINE, read in the code, not tested in play: `form_up` gives places side by side to the main body only; an attack party's member guards its slowest (`raid_walk`) or walks to the same point, so it comes as a clump with a tail.
   NOT KNOWN: whether a line wins us fights. Next: party members take `form_up`'s places before they come into reach, judged in memory on seeds 1-4 and by the same shape figures.
-  Fault of the tools: the engine gives a dead unit's id to a later unit; a death must be matched by id AND time. The lost columns of `players_fight.py` for our runs were wrong before this.
+  Fault of the tools: the engine gives a dead unit's id to a later unit; a death must be matched by id AND time. It threw out most of our deaths in a scratch count of fights by place; `players_fight.py`'s lost columns came out the same with and without the fix (v1a240).
 - THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
   f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
   (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.
