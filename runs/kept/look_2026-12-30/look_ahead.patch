@@ -1,0 +1,49 @@
+diff --git a/core-rs/src/brain/mod.rs b/core-rs/src/brain/mod.rs
+index 2ef80c1..f257a7e 100644
+--- a/core-rs/src/brain/mod.rs
++++ b/core-rs/src/brain/mod.rs
+@@ -1750,6 +1750,32 @@ mod walk_sent_tests {
+     }
+ }
+ 
++/// How far ahead a plan looks, seconds: `now`, what we own over what we earn, and in the opening no nearer than the end the
++/// game's first plan had (`start`, `t` seconds ago). Read from the income alone, the first extractor halved it at 0:10: 1,598 s to
++/// 826, the plan made at 0:00 thrown away for one that priced extractors and constructors at a quarter, and v1a247's fourth player
++/// built a Radar Tower before its Bot Lab, out of energy from 2:00 to 3:15 with 900 metal unspent
++fn look_ahead(now: f32, start: f32, t: f32, opening: bool) -> f32 {
++    if opening { now.max(start - t) } else { now }
++}
++
++#[cfg(test)]
++mod look_tests {
++    use super::look_ahead;
++
++    /// v1a247 player 4: the first extractor stands at 0:10 and the plan still looks to the end it had
++    #[test]
++    fn the_first_extractor_brings_no_end_nearer() {
++        assert_eq!(look_ahead(826.0, 1598.0, 10.0, true), 1588.0);
++    }
++
++    /// The opposite: once the opening is over the income tells, and a look that reaches farther by itself is kept
++    #[test]
++    fn after_the_opening_the_income_tells() {
++        assert_eq!(look_ahead(600.0, 1598.0, 120.0, false), 600.0);
++        assert_eq!(look_ahead(1900.0, 1598.0, 10.0, true), 1900.0);
++    }
++}
++
+ impl Brain {
+     /// Says a line in the game's chat and logs it (`[ANV-CHAT]`, read by the live page). Chat says only the few decisions
+     /// a watcher would follow (the greeting, a goal of the army, a bomber run; owner, 2026-12-21: "btw please add chit chat
+@@ -2837,7 +2863,10 @@ impl Brain {
+             .max(com.map(|d| d.speed).unwrap_or(0.0))
+             .max(f32::EPSILON);
+         // along: a span of time, the map's diagonal at their pace, no trip to a place
+-        let h = owned / inc + (self.map.0.hypot(self.map.1)) / raid;
++        let cross = (self.map.0.hypot(self.map.1)) / raid;
++        let start = com.map_or(0.0, |c| c.value(self.defs.e_per_m) / c.make_m.max(f32::EPSILON) + cross);
++        // - until our first lab stands: what the opening plays out is one plan, and its own first extractor ends none of it
++        let h = look_ahead(owned / inc + cross, start, g.frame as f32 / FPS, self.labs_done.is_empty());
+         // the wind forecast looks as far as the plans do (`Game::wind_ahead`)
+         g.wind_h.set(h);
+         h

@@ -121,6 +121,24 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- REAL GAME v1a247 (2a57263, 4v4, Salt Reef 1.1, Armada v BARb hard_aggressive Cortex, +100 % bonus): LOST at 21:12. Our side/theirs:
+
+  | minute | army | metal a second | killed by us/by them |
+  |---|---|---|---|
+  | 5 | 1,902/4,855 | 56/120 | 266/561 |
+  | 8 | 7,514/11,093 | 103/205 | 1,251/1,896 |
+  | 10 | 11,720/16,241 | 96/268 | 3,789/4,666 |
+  | 12 | 10,649/24,487 | 87/503 | 6,648/14,502 |
+  | 14 | 10,406/34,049 | 83/755 | 10,249/24,590 |
+  | 18 | 7,677/93,238 | 69/1,024 | 17,920/52,821 |
+
+  - The first eight minutes are better than v1a244's (other map, other faction): army a player at 5:00 476 for 119, extractors 6.25 for 3.5; trips to an extractor
+    56 % built, 18 % ran, 8 % dead (v1a244: 33, 34, 7).
+  - Memory told it well to 10:00: main's four games there read 10,871/16,091 army and 108/314 metal a second.
+  - From 8:00 our income stands still at 83-103 while theirs goes from 205 to 755 by 14:00. Three of our players each began an advanced plant before the side's first advanced
+    extractor, the first at 7:50; 7,380 metal stood in plants at 8:00 (three in four winning sides under 4,130).
+  - Player 4 built a Radar Tower at 0:10 before its Bot Lab and had no energy from 2:00 to 3:15 with 900 metal unspent: the plan was made anew at 0:10 with half the look-ahead
+    (`Brain::horizon`, 1,598 s to 826 as the first extractor stood). `look_ahead` is being practised; test seen failing without; not on main.
 - NO ARMY AT 5:00 IN THE LAST REAL 4v4 (`runs/kept/early_2026-12-30/first5.py`, a player, 80 player-games of the winners of 20 4v4 replays, other maps than ours):
 
   | at 5:00 | metal a second | army | extractors |
@@ -129,7 +147,7 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   | v1a244 (Angel Crossing, +100 %, 03883e6) | 10.1 | 119 | 3.5 |
   | main in memory (Salt Reef, +100 %) | 15.7 | 635 | |
 
-  Memory's 635 isn't seen in a real game yet: v1a246 is to show it.
+  Memory's 635 was 476 in the real game after it (v1a247, above).
 - WHY RAIDERS NEAR A RUNNING CONSTRUCTOR ARE LEFT ALONE (`why_left.py`, `no_line.py`; v1a240, 241, 242, 244, 2:00-12:00): in 82 of 155 runs our side had at least the foes' metal near (1,500 against 1,000).
   The nearest foe was hunted in 15; the constructor's own player had nobody free in 18, would have lost alone in 14; 19 have no hunt line, 17 of them aircraft, which hunts leave out.
   Hunters free of their hunt could have been there first in 40 of 78 trips told `free=0` (straight line and a quarter more). Counted by a hunter's end, 298 of 1,175 hunts ended with the raider dead (`hunt_ends.py`).
