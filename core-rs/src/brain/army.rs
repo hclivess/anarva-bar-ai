@@ -564,6 +564,17 @@ impl Army {
         }
         n.map(|x| x.to_string()).join("/")
     }
+    /// Whether a goal may take `u`: one of the body, or one on a hunt and nothing else, whose hunt it then calls off and pays for
+    /// (`hunts_cost`)
+    fn may_go(&self, u: &i32) -> bool {
+        !self.away(u)
+            || self.hunt.contains_key(u)
+                && !self.mend.contains_key(u)
+                && self.goal_at(*u).is_none()
+                && !self.lent.contains_key(u)
+                && !self.escort.contains_key(u)
+                && !self.wing.contains(u)
+    }
     /// out of the body's orders: on a chase, a raid, a scouting run or ahead of a constructor
     pub fn away(&self, u: &i32) -> bool {
         self.mend.contains_key(u) || self.hunt.contains_key(u) || self.goal_at(*u).is_some() || self.lent.contains_key(u) || self.escort.contains_key(u) || self.scout.is_some_and(|(s, _, _)| s == *u) || self.wing.contains(u)
@@ -6288,7 +6299,11 @@ impl Brain {
             .army
             .members
             .iter()
-            .filter(|u| !self.army.away(u) && !asked.contains(u))
+            // - and those on a hunt: a base is weighed against their hunts, not only with whom the hunts left over. Left out,
+            //   12 of 360 fighters were free at 47:02 on Forge (4 of 336 at 45:52, 231 on hunts), each look at their base read
+            //   `all 12 lose to what stands there`, and no attack was made all game (2026-12-30; owner: "you cannot see
+            //   opportunity. that is the problem")
+            .filter(|u| self.army.may_go(u) && !asked.contains(u))
             .filter_map(|u| self.world.own.get(u))
             .map(|o| (o.id, o.def, o.pos))
             .chain(lent)
@@ -6717,7 +6732,9 @@ impl Brain {
                 // 282 priced goals gained more than they lost and were refused, 131 fighters for 20 buildings at 29:00 among
                 // them, while two armies stood 24 minutes with no enemy in reach
                 let ids: Vec<i32> = cands[..k].iter().map(|p| p.0).collect();
-                let held = fronts_lost(&fronts, &ids, |i, gone| self.front_without(fronts[i].0, &bodies[i], gone, &front_mix, &met, t));
+                // - and what the hunts it calls off were told to gain (`hunts_cost`)
+                let held = fronts_lost(&fronts, &ids, |i, gone| self.front_without(fronts[i].0, &bodies[i], gone, &front_mix, &met, t))
+                    + hunts_cost(&ids, &self.army.hunt, &self.army.hunt_gain);
                 (goal_pays(a > b, worth_b, loss_b, held, t), worth_b, loss_b, held, loss, gain)
             };
             // as many go as make the most of it, from the fewest that win up. The fewest alone win by a hair and are
@@ -6845,6 +6862,8 @@ impl Brain {
                 // here all the same, the Pawn #4927 was refused (sim vl10 f=29257, the insubordination stop at 16:15)
                 self.army.raid_at = at;
                 for &(u, ..) in &ours {
+                    self.army.hunt.remove(&u);
+                    self.army.hunt_guard.remove(&u);
                     self.army.raid.insert(u, at);
                     if let Some(p) = first.filter(|_| self.commander(u) == "raid") {
                         self.army_move(g, u, p, "raid");
@@ -13149,6 +13168,13 @@ fn called_off(on: Vec<(i32, i32, f32, f32)>, gain: &BTreeMap<i32, f32>, off: &BT
     out
 }
 
+/// What the hunts cost that a goal's party `ids` calls off: what each was told to gain, once however many of its hunters go
+/// (it was sent with the fewest that win), and nothing for one told to lose
+fn hunts_cost(ids: &[i32], hunt: &BTreeMap<i32, i32>, gain: &BTreeMap<i32, f32>) -> f32 {
+    let off: BTreeSet<i32> = ids.iter().filter_map(|u| hunt.get(u).copied()).collect();
+    off.iter().filter_map(|e| gain.get(e)).map(|g| g.max(0.0)).sum()
+}
+
 /// Whether a hunt weighed again keeps its hunters from another raider: unless what came there since (`came`) is worth more
 /// than the pack they hunt (`hunts`). What stood there when the hunt was weighed lost to it then, and a walk half made is
 /// thrown away for nothing: 1,414 of 1,517 raiders left between 18:00 and 20:00 were alive, the next worth the same (v1a145)
@@ -14188,6 +14214,21 @@ mod hunt_tests {
         assert_eq!(go(Some(bottom), at(2700.0, 6500.0), (3000.0, 1000.0), 3000.0, true), 1);
         assert_eq!(kept_front(Some(at(700.0, 2900.0)), from, 400.0, &[(bottom, 0.0, 9.0), (at(7000.0, 800.0), 0.0, 9.0)], 1, |_| true), (1, "gone"));
         assert_eq!(go(None, from, (3000.0, 1000.0), 3000.0, true), 1);
+    }
+
+    /// Forge, 2026-12-30, 47:02: a goal may take the fighters on hunts and is charged each hunt once. The opposite: one on its way
+    /// to be mended or already on a goal is not taken, and a party with no hunter in it is charged nothing
+    #[test]
+    fn a_goal_may_call_the_hunters_and_pays_their_hunts() {
+        let mut army = super::Army::default();
+        army.members.extend([1, 2, 3, 4, 5]);
+        army.hunt.extend([(2, 90), (3, 90), (4, 91), (5, 92)]);
+        army.hunt_gain.extend([(90, 300.0), (91, 50.0), (92, -20.0)]);
+        army.raid.insert(4, Vec3::default());
+        let go: Vec<i32> = (1..=5).filter(|u| army.may_go(u)).collect();
+        assert_eq!(go, [1, 2, 3, 5]);
+        assert_eq!(super::hunts_cost(&go, &army.hunt, &army.hunt_gain), 300.0);
+        assert_eq!(super::hunts_cost(&[1], &army.hunt, &army.hunt_gain), 0.0);
     }
 
     /// Forge, 2026-12-30: an army with nothing to walk to stays where it is, and one outgunned steps back out of their reach, not

@@ -153,6 +153,12 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     army reads unhidden and one more is bought. Open, next.
   - "YOU STEP BACK WITH AN OVERWHELMING POWER EVEN AFTER ELIMINATING ALL DEFENSES" / "YOU STEP AWAY FROM VULNERABLE TARGETS, MAYBE YOU NEED SOME VULNERABILITY CALCULATION" / "YOU CANNOT SEE OPPORTUNITY. THAT IS THE
     PROBLEM": `mend_send` counts what a unit earns where it stands as its present target alone, until that falls, and then as our fighters' average of the game: what lies open beside it counts nothing. Open, next.
+  - WHY WE NEVER ATTACK (part of "you cannot see opportunity"): `raid_party` weighed their bases with the "free" fighters alone, and one on a hunt was not free: 4 free of 336 at 45:52 (231 on hunts), 12 of 360 at 47:02 (69 on
+    hunts, 183 with a foe in reach), each look `all 12 lose to what stands there`. FIXED in code (`Army::may_go`, `hunts_cost`): a goal may take hunters with no foe in reach and is charged once what each hunt it calls off
+    was told to gain. Test `a_goal_may_call_the_hunters_and_pays_their_hunts`, fails without. v1a247's players 1 and 2 replayed to 18:00 (orders not carried out there): 15 goals sent before, 29 now. Not played. Still left
+    out: those with a foe in reach, half the army at 47:02.
+  - "not a single advanced fusion reactor": first ordered 50:22, 89 % at 59:36; 21 Fusion Reactors (75,600 metal) from 19:34 on, 65 Solars, 53 wind turbines. 3,000 energy costs 9,700 metal in one, some 12,700 in
+    Fusion Reactors. `nosite` in about one pick of ten, so not the main reason. Cause not known. Open.
 - FINISHING A KILL (`strong_fights.py`, every attack on a strong unit, broken off or not): players' 4v4s 914, the unit dies in 48 %; ours on BARb's in six real 4v4s 1,320, 23 %; BARb's on ours 1,093, 62 %. With 2-4 times
   its cost attacking 60 % against our 30 %, over 4 times 77 % against 45 %. We bring as much (median 1.8 times its cost, players 1.9). Why theirs live on is not known yet. (The script's "lost to it" for our games reads 0: a
   fault in matching killers, not a result.)
