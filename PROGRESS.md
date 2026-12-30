@@ -55,6 +55,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   DISPROVED, helping a lab before an extractor (a switch, never committed; Salt Reef memory, seeds 1-4, 15:00; seed 1 crashed at 7:00): seeds 2-4 extractors built 231 v 234, lost 81 v 98, metal income at 14:00 151 v 161, army 16,139 v 16,384.
   Running from foes (3:00-15:00, speed1_once / v1a240 / v1a241): 64/59/17 constructors on an extractor job ran; within 40 s the foe had the constructor in reach in 34/24/24 % and the site in 25/20/18 %, and 23/19/29 % of them died all the
   same: mostly real danger, not a false alarm. So neither the helps nor the running is a fault that alone explains the standstill.
+- WE WALK INTO FIGHTS WE ARE OUTNUMBERED IN (`when_strong.py`, 2:00-14:00, every 2 s, both sides alike, v1a238 / v1a240 / v1a241, no bonus). Metal lost while the enemy within 700 had over 1.5x ours: ours 11,626 / 10,507 / 15,376 (58-68 % of all we
+  lost that way), theirs 3,532 / 4,640 / 3,993, at about as many looks (482/414/495 v 558/470/394). Of those without a foe in reach, ours go nearer in 54/50/56 % and back off in 37/34/34 %; theirs go nearer in 30/34/23 % and back off
+  in 60/56/71 %. While stronger the two sides lose alike (2,766/4,053/5,370 v 2,803/2,682/4,050). A unit's loss is counted at up to two looks, on both sides. Lost metal by kind (`lost_where.py`): fighters 63-79 %.
+  Not known: which of our parts sends them in (move, attack and guard orders all do), and whether backing off would pay. "Choosing better odds" was judged before by the exchange at equal odds, not by this. The owner's rule "no fleeing units" stands
+  against it: asked 2026-12-30.
 - THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
   f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
   (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.
