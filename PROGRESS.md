@@ -121,6 +121,18 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- WHERE A 4v4 AGAINST THE BONUS IS LOST: THE EXTRACTORS WE ARE CHASED FROM (scripts `runs/kept/early_2026-12-30/`).
+  - Metal a second, our side/BARb's (its bonus in): v1a244 33/58 at 3:00, 40/88 at 5:00, 49/167 at 6:00, 56/220 at 10:00. The players who won 4v4s (20
+    replays) make 14.5 each at 3:00, 18 at 5:00, 31 at 10:00; we 8, 10, 14.
+  - Extractors a player: those winners 4.5 at 3:00, 7.4 at 5:00, about 9 from 8:00; we 2.8, 3.5, 5 in v1a244 (`mex_count.py`). The seven Salt Reef and Angel Crossing
+    games without the bonus read 5-7.5 at 5:00.
+  - How the trips to an extractor ended, 1:00-15:00, by the order given (`trips.py`): no bonus (v1a238, 240, 241) 366: 58 % built, 21 % ran from a foe, 6 % dead,
+    10 % another job; bonus v1a244 123: 33 % built, 34 % ran, 7 % dead, 8 % another job; bonus v1a242 42: 19 % built, 64 % ran, 12 % dead.
+  - The running is from real danger: of 278 leaves (v1a240-244) 77 constructors were dead within 30 s all the same; one foe in 195 of them (`ran.py`).
+  - CORRECTED: `mex_jobs.py` reads `[ANV-PICK]`, the best job on a list, also when the constructor is then sent to help a lab: its "22 of 160" and the
+    earlier 31-46 of 133-159 understate the trips that succeed. Count `[ANV-GO]`.
+  - DISPROVED for 4v4: extractors turned down because a raid is expected: 9 of 841 prices to 5:00 refused, and those taken were told 560 s standing (median) and stood
+    511. On Hooked 47 of 147 were refused; 9 built there all the same stood 325 s where 28 was told (few).
 - PRACTICE GAMES NOW HAVE THE +100 % BONUS (owner: "8 of 18??? vs +100 hard aggressive barb?" / "i didn't allow you to drop the bonus"). They had
   none until now, against the standing order of the night before; every figure from memory above and below this entry is without it.
   - `play.rs` pays it as the engine does (`CTeam::AddResources`): what units make, extractors, converters and wrecks, not units taken apart
