@@ -1540,6 +1540,8 @@ pub struct Brain {
     /// so far). A run lasts while the gun stays on that one; it fired a salvo each reload of it, so its salvos are its
     /// length over the reload and one, measured into `Defs::landed` when it ends
     pub shots: crate::det::HashMap<(i32, i32, i32), (i32, i32, i32, f32)>,
+    /// our fighters' shots at the target each is set on: unit -> (target, what was fired and what landed)
+    pub stint: BTreeMap<i32, (i32, crate::defs::Stint)>,
     /// the Solars of either side closed by the hits we were told of (`defs::Closed`), gone once open: what a hit on one
     /// would have done to it open (`landed_hit`)
     pub closed: crate::det::HashMap<i32, (crate::defs::Shut, crate::defs::Closed)>,
@@ -2431,6 +2433,7 @@ impl Brain {
             frame_looks: ([0; KINDS], 0),
             frame_tape: std::env::var_os("ANV_FRAMES").is_some(),
             shots: Default::default(),
+            stint: Default::default(),
             closed: Default::default(),
         };
         // the ground every walk is measured over, read once as the Brain is made: the start's reasoning below walks the
@@ -6884,6 +6887,47 @@ impl Brain {
         }
     }
 
+    /// `salvos` shots of `weapon` at the kind `vd` measured, `dmg` landed of them (`Defs::land`), logged when first measured and at each
+    /// doubling: the share as it settles
+    fn shots_measured(&mut self, g: &Game, weapon: i32, vd: i32, dmg: f32, salvos: f32) {
+        let Some((n, share, was)) = self.defs.land(weapon, vd, dmg, salvos) else { return };
+        if was == 0.0 || (n.max(1.0) as u64).ilog2() != (was.max(1.0) as u64).ilog2() {
+            let w = self.defs.weapon.get(&weapon).map_or("", |x| x.name.as_str());
+            let v = self.def(vd).map_or("", |d| d.name.as_str());
+            g.log(&format!("[ANV-LAND] f={} {w} on {v} shots={n:.0} share={share:.2} of {salvos:.1} shots {dmg:.0}", g.frame));
+        }
+    }
+
+    /// Our fighters' shots since the last look, each at the target it is set on (`Stint`): a unit set on another ends its stint, and
+    /// what it fired and landed there is measured. `seen`: the unit, its target and that one's kind, the frame of its last shot
+    fn shots_fired(&mut self, g: &Game, seen: Vec<(i32, i32, i32, i32)>) {
+        let mut done = Vec::new();
+        for (u, e, def, shot) in seen {
+            let guns: Vec<(i32, f32)> = match (self.world.own.get(&u).and_then(|o| self.def(o.def)), self.def(def)) {
+                (Some(d), Some(ed)) => self.defs.can_hit(d, ed).map(|w| (w.id, w.reload * FPS)).collect(),
+                _ => continue,
+            };
+            let s = self.stint.entry(u).or_insert_with(|| (e, crate::defs::Stint { def, shot, ..Default::default() }));
+            if s.0 != e {
+                done.push(std::mem::replace(s, (e, crate::defs::Stint { def, shot, ..Default::default() })).1);
+            } else {
+                s.1.look(shot, SLOW as f32, guns.into_iter());
+            }
+        }
+        let own = &self.world.own;
+        self.stint.retain(|u, s| own.contains_key(u) || { done.push(std::mem::take(&mut s.1)); false });
+        for s in done {
+            for (w, n) in s.fired.iter().filter(|x| x.1 > 0.0) {
+                let dmg = s.dealt.iter().find(|x| x.0 == *w).map_or(0.0, |x| x.1);
+                // a shot lands once here at most: what its blast does to those around is `splash`'s
+                let whole = self.defs.weapon.get(w).zip(self.def(s.def)).map_or(0.0, |(w, t)| {
+                    w.damages.get(t.armor).copied().unwrap_or(0.0) * w.salvo.max(1.0)
+                });
+                self.shots_measured(g, *w, s.def, dmg.min(whole * n), *n);
+            }
+        }
+    }
+
     /// A hit landed, ours on them or theirs on us: added to its shot, and the shots whose reload has passed measured
     fn landed_hit(
         &mut self,
@@ -6914,21 +6958,7 @@ impl Brain {
         for k in done {
             if let Some((vd, first, last, sum)) = self.shots.remove(&k) {
                 let salvos = reload(&self.defs, k.2).map_or(1.0, |r| ((last - first) as f32 / r as f32).round() + 1.0);
-                if let Some((n, share, was)) = self.defs.land(k.2, vd, sum, salvos) {
-                    // logged when first measured and at each doubling: the share as it settles
-                    if (n as u64).ilog2() != (was.max(1.0) as u64).ilog2() || was == 0.0 {
-                        let w = self
-                            .defs
-                            .weapon
-                            .get(&k.2)
-                            .map_or(String::new(), |x| x.name.clone());
-                        let v = self.def(vd).map_or("", |d| d.name.as_str());
-                        g.log(&format!(
-                            "[ANV-LAND] f={f} {w} on {v} shots={n:.0} share={share:.2} run={salvos:.0}x {} frames {first}-{last}",
-                            sum as i32
-                        ));
-                    }
-                }
+                self.shots_measured(g, k.2, vd, sum, salvos);
             }
         }
         if weapon < 0 || victim_def < 0 {
@@ -6941,6 +6971,12 @@ impl Brain {
         if let Some(s) = self.def(victim_def).and_then(|d| d.shut).filter(|_| self.world.own.get(&victim).is_none_or(|o| o.done)) {
             self.closed.retain(|_, (k, c)| f < c.bare(k));
             dmg = open_hit(&mut self.closed, victim, &s, f, dmg);
+        }
+        // a fighter of ours has its shots counted as it fires them (`shots_fired`): only what lands is told here, on whomever. Told
+        // for its target alone, a Negotiator's missiles that came down on another read as misses: 0.02 landed where it was 0.23
+        if let Some((_, s)) = self.stint.get_mut(&attacker) {
+            crate::defs::add(&mut s.dealt, weapon, dmg);
+            return;
         }
         let run = self.shots.entry((attacker, victim, weapon)).or_insert((victim_def, f, f, 0.0));
         run.2 = f;
@@ -7490,6 +7526,7 @@ impl Brain {
         let mut given_by: BTreeMap<i32, (i32, f32)> = BTreeMap::new();
         let mut hp_of: BTreeMap<i32, f32> = BTreeMap::new();
         let mut aims: Vec<(i32, i32, String)> = Vec::new();
+        let mut seen: Vec<(i32, i32, i32, i32)> = Vec::new();
         // who changes between holding its fire and firing at will
         let mut fire: Vec<(i32, bool)> = Vec::new();
         for &u in &self.army.members {
@@ -7662,6 +7699,7 @@ impl Brain {
             if let Some(&(w, v, rate, left, e, ed)) = best {
                 *given.entry(e.id).or_insert(0.0) += rate;
                 given_by.insert(u, (e.id, rate));
+                seen.push((u, e.id, e.def, last_shot));
                 if self.aim.get(&u) != Some(&e.id) {
                     aims.push((
                         u,
@@ -8470,6 +8508,7 @@ impl Brain {
             }
             g.log(&format!("[ANV-FIRE] f={} u={u} {}", g.frame, if hold { "holds its fire: the blast costs us more than the foe" } else { "fires at will" }));
         }
+        self.shots_fired(g, seen);
         // each unit's target, sent only when its pick changed: BAR's set-target holds through move and fight orders and
         // is dropped by the game only when the target dies or leaves sight and radar (`unit_target_on_the_move.lua`)
         for (u, e, note) in aims {

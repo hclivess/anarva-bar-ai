@@ -891,18 +891,13 @@ impl Defs {
         }
     }
 
-    /// The share of a weapon's def damage its shots land on an armour type, as measured so far; the def's own until then
+    /// The share of a weapon's def damage its shots land on an armour type, as measured so far. What was thought before counts as
+    /// one shot more: a gun that missed its first is not worth nothing, it would never be aimed again
     pub fn landed_share(&self, w: &Weapon, t: &Def) -> f32 {
+        let stood = self.landed.get(&(w.id, t.armor)).map_or(1.0, |l| (l.0 + 1.0) / (l.2 + 1.0));
+        let thought = stood * dodge(w, t);
         // measured on this kind: what it lands is what it lands
-        if let Some(l) = self.landed_def.get(&(w.id, t.id)).filter(|l| l.1 > 0.0) {
-            return l.0 / l.1;
-        }
-        let stood = self
-            .landed
-            .get(&(w.id, t.armor))
-            .filter(|l| l.1 > 0.0 && l.2 > 0.0)
-            .map_or(1.0, |l| l.0 / l.2);
-        stood * dodge(w, t)
+        self.landed_def.get(&(w.id, t.id)).map_or(thought, |l| (l.0 + thought) / (l.1 + 1.0))
     }
 
     /// `salvos` shots measured: `dmg` landed by `weapon` on a unit of def `victim` over them. Returns the shots measured
@@ -1215,6 +1210,45 @@ pub fn underwater_gun(a: &Def, w: &Weapon, t: &Def) -> bool {
         && a.weapons
             .iter()
             .any(|o| !o.submersed && !o.shield && (o.only_target & t.category) != 0)
+}
+
+/// What one of our units fired at one target, and what of it landed there, weapon by weapon (its id): the shots counted when they are
+/// fired, not when they hit. Counted by the hits, a shot that hit nothing was never seen: in v1a249 Negotiators read 0.63-1.0
+/// of their damage and landed 0.23 of it with a foe in range, Tremors 0.43 and 0.09, Quakers, Pounders and Tzars about what they
+/// read, and 34,050 metal of artillery killed 0.15 of its worth (owner, 2026-12-30: "you seem to love long range artillery")
+#[derive(Clone, Debug, Default)]
+pub struct Stint {
+    /// the target's kind
+    pub def: i32,
+    /// the frame of the last shot counted
+    pub shot: i32,
+    pub fired: Vec<(i32, f32)>,
+    pub dealt: Vec<(i32, f32)>,
+}
+
+impl Stint {
+    /// The unit's last shot is of frame `shot` now: the salvos of each weapon since the last look, `guns` their ids and reloads
+    /// in frames, a look every `pace` frames. Within two reloads, or two looks, it fired all the while; after a longer pause, once
+    pub fn look(&mut self, shot: i32, pace: f32, guns: impl Iterator<Item = (i32, f32)>) {
+        if shot <= self.shot {
+            return;
+        }
+        let gap = shot.saturating_sub(self.shot) as f32;
+        for (id, reload) in guns {
+            let n = gap / reload.max(1.0);
+            let n = if gap <= 2.0 * reload.max(pace) { n } else { n.min(1.0) };
+            add(&mut self.fired, id, n);
+        }
+        self.shot = shot;
+    }
+}
+
+/// `n` more for the weapon `id` in a short list by weapon
+pub fn add(list: &mut Vec<(i32, f32)>, id: i32, n: f32) {
+    match list.iter_mut().find(|x| x.0 == id) {
+        Some(x) => x.1 += n,
+        None => list.push((id, n)),
+    }
 }
 
 /// The share of a shot that lands on a unit of `t` that runs, before any is measured on its kind: a shell that neither
@@ -1765,5 +1799,31 @@ mod shut_tests {
         assert_eq!((c.lit(&s), c.takes(&s, 285)), (485, 0.5));
         let c = Closed::hit(Some(c), &s, 600);
         assert_eq!((c.lit(&s), c.takes(&s, 610), c.takes(&s, 623)), (885, 1.0, 0.5));
+    }
+}
+
+#[cfg(test)]
+mod stint_tests {
+    use super::*;
+
+    /// A gun of 15 s that fires for a minute at one target and lands one shot of the four reads a good quarter, not all of its damage;
+    /// the opposite: one of 2 s that lands every shot over that minute keeps it all. After a pause of a minute it fired once
+    #[test]
+    fn a_shot_that_missed_is_counted() {
+        let share = |reload: f32, looks: i32, landed: f32| {
+            let mut s = Stint::default();
+            for k in 1..=looks {
+                s.look((k as f32 * reload) as i32, 30.0, std::iter::once((7, reload)));
+            }
+            (landed + 1.0) / (s.fired[0].1 + 1.0)
+        };
+        assert!(share(450.0, 4, 1.0) < 0.45, "{}", share(450.0, 4, 1.0));
+        assert!((share(60.0, 30, 30.0) - 1.0).abs() < 0.02);
+        let mut s = Stint::default();
+        s.look(1800, 30.0, std::iter::once((7, 60.0)));
+        assert_eq!(s.fired, vec![(7, 1.0)]);
+        // looked at again with no new shot, nothing was fired
+        s.look(1800, 30.0, std::iter::once((7, 60.0)));
+        assert_eq!(s.fired, vec![(7, 1.0)]);
     }
 }
