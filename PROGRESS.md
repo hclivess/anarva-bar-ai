@@ -10,16 +10,25 @@ and [TACTICS.md](TACTICS.md).
 ## 2026-12-30: the brain freeze against real players: at normal speed each switch from deciding to asking waits for the next frame
 
 Owner: "resolve the brain freeze you get in matches against real players" / "it is the same pc you play headless on". `tools/freeze.py` (new), `[ANV-SEAT] behind=`, seat.rs.
-- Orders came late, the worst of each minute on average: 34-53 frames (up to 143, 4.8 s) in the owner's game; 4-8 in v1a240, 3-11 in v1a241 to 35:00 (38-92 later). Thoughts over 33 ms, 5:00-10:00, player 1 of ours: 317 v 25.
+- CORRECTED the same night: first written here, in 536a27b's title and in chat as "orders up to 143 frames, 4.8 s late". `behind=` is how long a brain was busy without a pause, not how late an order was.
+  Measured on every log line (its frame against the frame it came out in), 10:00-30:00: median 1 frame, one in twenty 5-14 late, the worst 34 (1.1 s); v1a240: 1, 1-2, 8.
+- `behind=`, the worst of each minute on average: 34-53 frames in the owner's game; 4-8 in v1a240. Thoughts over 33 ms, 5:00-10:00, player 1 of ours: 317 v 25.
 - Not more work: 95,152 questions a line at 10:00-15:00 v 150,223 in v1a240, in 4,095 ms a minute v 2,380. The parts that only reckon cost the same a call (`cv.spot` .129 v .118 ms); those that ask or order wait
   (`army.carry` 13.2 ms a call v 1.7, and .006 replayed offline; `w.econ` 5.2 v 1.1, .09 offline).
 - Why: the owner's game ran at 1.0x, our test games at 3.6-8.5x. `Seat::with` keeps the engine's thread with a deciding brain only while the game is ahead of real time. At 1x it leaves at once, and the brain's
   next question or order waits for the next frame, 33 ms, at every switch between deciding and asking. No test game of ours was ever played at 1x, so no gate saw it.
 - Not the cause: a practice game on the same PC. v1a240 replayed to 12:00 alone and beside one: 3-14% slower a call (one thread, without BAR's drawing).
-- NEXT: count the switches that wait (`[ANV-SEAT]`), stay through the short ones, a test game at 1x, a gate on `behind=` at 1x.
+- FIXED in part (seat.rs `STAY`, +77 lines): the engine's thread stays with deciding seats up to 4 ms a frame, all of them together. Test `short_decisions_do_not_wait_a_frame_each`: ten short decisions with
+  an order each, 10 out in the frame; without the fix 0. 4 ms is a first value, not yet measured in the engine: `[ANV-SEAT] held= longest= waits= spells=` (new) tell how long the brain stood waiting and
+  how long its stretches are. `run_match.py --speed 1` (new) plays a test game as fast as a person does. Not yet played.
+- THE OTHER FREEZE, longer: player 5 of ours gave no new job from 0:48 to 1:46 and its first factory stood at 5:07. f=437: energy, then an extractor 53 s away, before the plant, 1,038 of 1,050 metal in store.
+  f=5897 (3:16): the Bot Lab ordered at 3:02 was given up for an Advanced Solar at `v=44695` with the energy store full. The planned plant makes the forecast short of energy, that prices energy up
+  (`p_e_bind`), and the plan's score adds it whole: the plan with the lab 7th `made=0 v=39944` over the lab first `made=1692 v=21659`.
 
 ### The postponed first factory: `spill_until` (runs/kept/spill_until_2026-12-30.patch, 32+/3-, being judged)
 - A plan was charged for wasted metal only until the first builder ran out of work, counting the very builder that was choosing: one second (`to=1`) for a Commander alone. Now only OTHER builders end it.
+- NOT KEPT: over 16 replayed openings (v1a234, 238, 240, 241) the first factory's order went from 59 s (median) to 70, two players with none by 4:00. A replay can't follow a changed choice, so what comes after
+  the first difference proves little; 6-minute practice games are being played for it and for `runs/kept/energy_in_plan_2026-12-30.patch` (energy in a plan at what energy costs to make; replayed 63 s, also no gain).
 - Replayed: first factory ordered at 99 s instead of 109 (v1a238 player 3), 71 instead of 77 (v1a241 player 1), 30 instead of after 4:00 (v1a234 player 1; the real one stood at 1:29), unchanged for three others.
   Player 3 still puts it off to 99 s, so this is not the whole cause. Its own test passes; the other tests, gate.py and perf_check not run.
 

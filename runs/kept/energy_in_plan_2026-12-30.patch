@@ -1,0 +1,34 @@
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index 78dd2e3..cbb99aa 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -13003,6 +13003,20 @@ impl Brain {
+                 .map(|m| (jobs[live[m]].busy - own[m]).max(0.0))
+                 .collect();
+             let val: Vec<f32> = (0..n).map(|m| jobs[live[m]].value).collect();
++            // - and inside a plan, whose run shows the energy short as jobs done later and a lab that makes less: an energy
++            // producer there is its energy at what energy costs to make (`Eco::p_e`, the price every draw pays), no longer
++            // what its energy lets run. Counted at that too, the shortage a planned lab brings was won by putting the lab off:
++            // the owner's 4v4 of 2026-12-30, player 5 f=5897, energy store full, `coradvsol v=44695`, the plan with the lab 7th
++            // `made=0 v=39944` over the lab first `made=1692 v=21659`; the Bot Lab ordered at 3:02 was given up, the plant at 5:07
++            let in_plan: Vec<f32> = (0..n)
++                .map(|m| {
++                    let j = &jobs[live[m]];
++                    match self.def(j.def).filter(|_| j.what == "energy") {
++                        Some(d) => val[m].min(energy_rate(d, g) * eco.p_e * (self.horizon(g) - j.busy).max(0.0) - eco.cost(d)),
++                        None => val[m],
++                    }
++                })
++                .collect();
+             // a job that waits loses its value a second, one not needed yet (`Pick::from`) only past then: of the time all of
+             // them take, the part after it
+             let all: f32 = (0..n).map(|m| own[m] + build[m]).sum();
+@@ -13634,7 +13648,7 @@ impl Brain {
+                                     val[m] * (1.0 - from / h)
+                                 } else {
+                                     // (by how late it stands: a producer up before the energy runs short loses nothing)
+-                                    val[m] * kept_from(from - jobs[live[m]].from, covered[m])
++                                    in_plan[m] * kept_from(from - jobs[live[m]].from, covered[m])
+                                 }
+                             }
+                         })

@@ -10,7 +10,9 @@ function widget:GetInfo()
 end
 
 local MAX_FRAMES = tonumber(Spring.GetConfigString("HarnessMaxFrames", "")) or (30 * 60 * 30)
-local SPEED = 60
+-- times real time, as fast as it goes by default. At 1 the game runs as a person plays it: the freeze of 2026-12-30 (orders up
+-- to 34 frames late) never showed at 4-8x (`run_match.py --speed 1`)
+local SPEED = tonumber(Spring.GetConfigString("HarnessSpeed", "")) or 60
 
 -- metal killed and lost, from each death (killed_m/lost_m printed the engine's unitsKilled/unitsDied: unit COUNTS, so
 -- swe310 read "kill share 0.33" from 2 kills vs 4 losses while we had killed 240 metal and lost 181; swe309-313 spectator).

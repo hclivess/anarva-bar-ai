@@ -1,7 +1,7 @@
 """Run a headless AI-vs-AI BAR match and keep its infolog.
 
 usage: python run_match.py <out_dir> [--ai0 Anarva:anarva] [--ai1 BARb:hard_aggressive]
-                           [--map "Avalanche 3.4"] [--minutes 20] [--speed 0]
+                           [--map "Avalanche 3.4"] [--minutes 20]  [--speed 60]
 Each AI is "<shortName>:<profile>". Team 0 starts top-left, team 1 bottom-right.
 """
 import argparse
@@ -251,6 +251,7 @@ def main():
     ap.add_argument("--game-minutes", type=float, default=30.0, help="game-time cap (harness widget; 0: none, the game ends when a side is dead)")
     ap.add_argument("--side0", default="Random", help="faction of ai0: Armada, Cortex, Legion or Random (fix the matchup to compare)")
     ap.add_argument("--side1", default="Random", help="faction of ai1")
+    ap.add_argument("--speed", type=float, default=60.0, help="times real time at most; 1: as a person plays it, where late orders show (seat.rs `STAY`)")
     ap.add_argument("--bonus1", type=int, default=None, help="the lobby's bonus for ai1 in percent, 0-100; left out: `bonus_of`")
     ap.add_argument("--startpostype", type=int, default=2, help="0 fixed, 2 choose in game (every 1v1 replay)")
     args = ap.parse_args()
@@ -261,6 +262,7 @@ def main():
     shutil.copytree(harness, args.out, dirs_exist_ok=True)
     with open(os.path.join(args.out, "springsettings.cfg"), "a") as f:
         f.write("HarnessMaxFrames = %d\n" % int(args.game_minutes * 60 * 30))
+        f.write("HarnessSpeed = %g\n" % args.speed)
         # BAR turns off "the user widget most likely to blame" at 80% of LuaUI's memory, and only user widgets can be
         # blamed: the harness went (rs278, f=22944), and with it the STOP, the quit at game over and the results
         f.write("UserWidgetMemoryLimits = 0\n")

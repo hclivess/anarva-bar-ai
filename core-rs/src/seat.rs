@@ -22,6 +22,14 @@ const FPS: f64 = 30.0;
 /// or two. It spreads work and decides nothing
 const LOOKS: u32 = 4000;
 
+/// How long the engine's thread stays with deciding seats in one frame, all of them together. Without it the thread left at once at normal
+/// game speed, and the seat's next question or order waited for the frame after, at every turn from deciding to asking:
+/// orders 14 frames late (one in twenty) to 34 (the worst) in the owner's 4v4 of 2026-12-30 at 1x, against 1-2 and 8 in our own games at 4-8x, where
+/// the thread stays anyway. It spreads work and decides nothing; how long the seats' stretches are is told in `[ANV-SEAT] spells=`
+const STAY: Duration = Duration::from_millis(4);
+/// The lengths, ms, by which `spells=` counts a seat's stretches of deciding
+pub const SPELLS: [u128; 7] = [1, 2, 4, 8, 16, 33, 100];
+
 /// An event as the brain takes it: its topic and numbers (`engine::numbers`)
 pub type Event = (c_int, Vec<f64>);
 
@@ -38,6 +46,11 @@ struct State {
     /// it decides: the game may go on
     thinking: bool,
     ask: Option<Ask>,
+    /// when it asked for what it now waits for, and when it began to decide
+    wants: Option<Instant>,
+    began: Option<Instant>,
+    /// its stretches of deciding by length (`SPELLS`, the last the longer ones)
+    spells: [u32; 8],
     lines: Vec<String>,
     quit: bool,
 }
@@ -55,6 +68,12 @@ pub struct Cost {
     /// the longest it stood in one update, ms, and the wakings lost (`Shared::lost`)
     pub most: u32,
     pub lost: u32,
+    /// the seat stood waiting for the engine's thread to come: ms in all, the longest, and how often over a millisecond
+    pub held: f64,
+    pub longest: f64,
+    pub waits: u32,
+    /// its stretches of deciding by length (`SPELLS`)
+    pub spells: [u32; 8],
 }
 
 struct Shared {
@@ -115,6 +134,8 @@ thread_local! {
     static ENGINE: Cell<usize> = const { Cell::new(0) };
     /// how deep this thread is in the side's books (`Book::with`)
     static IN_BOOKS: Cell<u32> = const { Cell::new(0) };
+    /// the engine's thread: the frame, and how long it has stayed with deciding seats in it (`STAY`)
+    static STAYED: Cell<(i32, Duration)> = const { Cell::new((-1, Duration::ZERO)) };
 }
 
 /// Whether this thread is a seat
@@ -146,7 +167,11 @@ pub fn ask<R>(f: impl FnOnce() -> R) -> R {
     let run: &mut dyn FnMut() = &mut run;
     // SAFETY: only the lifetime is dropped; this thread waits below until it has been run and let go
     let run: *mut (dyn FnMut() + 'static) = unsafe { std::mem::transmute(run) };
-    s.lock().ask = Some(Ask(run));
+    {
+        let mut st = s.lock();
+        st.ask = Some(Ask(run));
+        st.wants = Some(Instant::now());
+    }
     s.changed();
     loop {
         let rev = s.rev.load(Ordering::Acquire);
@@ -188,7 +213,17 @@ fn think(on: bool) -> bool {
     MINE.with(|m| {
         let m = m.borrow();
         let Some(s) = m.as_ref() else { return false };
-        let was = std::mem::replace(&mut s.lock().thinking, on);
+        let mut st = s.lock();
+        let was = std::mem::replace(&mut st.thinking, on);
+        if was != on {
+            if on {
+                st.began = Some(Instant::now());
+            } else if let Some(b) = st.began.take() {
+                let ms = b.elapsed().as_millis();
+                st.spells[SPELLS.iter().position(|&m| ms < m).unwrap_or(SPELLS.len())] += 1;
+            }
+        }
+        drop(st);
         if was != on {
             s.changed();
         }
@@ -269,7 +304,13 @@ impl Seat {
             let mut s = self.shared.lock();
             let lines = std::mem::take(&mut s.lines);
             let (ask, busy, thinking) = (s.ask.as_ref().map(|a| a.0), s.busy, s.thinking);
+            let held = s.wants.take().map_or(0.0, |w| w.elapsed().as_secs_f64() * 1e3);
             drop(s);
+            if held > 1.0 {
+                self.cost.held += held;
+                self.cost.longest = self.cost.longest.max(held);
+                self.cost.waits += 1;
+            }
             lines.iter().for_each(|l| log(l));
             if let Some(run) = ask {
                 self.cost.asks += 1;
@@ -289,10 +330,20 @@ impl Seat {
             let mut most = Duration::from_secs(1);
             if let (Some(f), Some((f0, t0)), true) = (frame, self.since, thinking) {
                 let ahead = (f - f0) as f64 / FPS - t0.elapsed().as_secs_f64();
-                if ahead <= 0.0 {
-                    break;
+                if ahead > 0.0 {
+                    most = Duration::from_secs_f64(ahead);
+                } else {
+                    // the game is not ahead: what is left of this frame's stay, the seats' together
+                    let (at, spent) = STAYED.with(|s| s.get());
+                    let spent = if at == f { spent } else { Duration::ZERO };
+                    if spent >= STAY {
+                        break;
+                    }
+                    let from = Instant::now();
+                    self.shared.wait(rev, STAY - spent);
+                    STAYED.with(|s| s.set((f, spent + from.elapsed())));
+                    continue;
                 }
-                most = Duration::from_secs_f64(ahead);
             }
             self.shared.wait(rev, most);
         }
@@ -304,6 +355,7 @@ impl Seat {
     /// What it cost the game since last asked
     pub fn told(&mut self) -> Cost {
         self.cost.lost = self.shared.lost.swap(0, Ordering::Relaxed);
+        self.cost.spells = std::mem::take(&mut self.shared.lock().spells);
         std::mem::take(&mut self.cost)
     }
 
@@ -456,6 +508,33 @@ mod tests {
         (13..=25).for_each(|f| s.update(f, vec![(0, Vec::new())], &mut |_| {}));
         assert!(t.elapsed().as_secs_f64() < 0.2, "{:?}", t.elapsed());
         s.leave(&mut |_| {});
+    }
+
+    /// Owner, 2026-12-30: "resolve the brain freeze you get in matches against real players": at normal game speed ten short decisions, each
+    /// with an order at its end, all go out within the frame, not one a frame. The opposite: a long decision does not hold the
+    /// game past its stay
+    #[test]
+    fn short_decisions_do_not_wait_a_frame_each() {
+        let gave = Arc::new(AtomicU32::new(0));
+        let to = gave.clone();
+        let mut s = seat(move |e| {
+            for _ in 0..10 {
+                let _d = Think::new(true);
+                // (spun, not slept: a sleep on Windows lasts up to 16 ms)
+                let t = Instant::now();
+                while t.elapsed() < Duration::from_micros(if e.0 == 1 { 100 } else { 30_000 }) {}
+                let _o = Think::new(false);
+                ask(|| to.fetch_add(1, Ordering::Relaxed));
+            }
+        });
+        s.update(5, vec![(1, Vec::new())], &mut |_| {});
+        assert_eq!(gave.load(Ordering::Relaxed), 10);
+        let t = Instant::now();
+        s.update(6, vec![(2, Vec::new())], &mut |_| {});
+        assert!(t.elapsed() < Duration::from_millis(25), "the game stood: {:?}", t.elapsed());
+        assert_eq!(gave.load(Ordering::Relaxed), 10);
+        s.leave(&mut |_| {});
+        assert_eq!(gave.load(Ordering::Relaxed), 20);
     }
 
     /// No waking is lost, whenever the other side changes the state: each lost one is a second of standing still (e2e_v1a213b
