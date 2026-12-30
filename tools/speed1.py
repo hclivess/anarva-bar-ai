@@ -10,6 +10,7 @@ A second is what it refuses at, everywhere: a player who answers later than that
   late    a line of the brain's comes out a second or more after the frame it was decided for
   thought one thought takes a second or more (`[ANV-SLOW] ms=`)
   passed  a first factory planned next and passed over twice (`stop_gates.passed_over`)
+  short   the game ended before the minutes asked for: the rest is not known
   speed   the game ran slower than real time, or so fast that it proves nothing"""
 import argparse
 import os
@@ -25,8 +26,8 @@ BLOCK = 9000    # frames in 5 minutes
 LINE = re.compile(r"\[t=(\d+):(\d+):([\d.]+)\]\[f=0*(\d+)\].*?\[ANV-(\w+)\] f=(\d+)(.*)")
 
 
-def judge(text):
-    """(the faults, the figures told either way) of one game's infolog"""
+def judge(text, asked=0):
+    """(the faults, the figures told either way) of one game's infolog; `asked`: the game minutes it was to be played for"""
     import stop_gates
     busy, late, slow, clock, by = {}, [], [], [], {}
     for l in text.split("\n"):
@@ -64,6 +65,9 @@ def judge(text):
         over = stop_gates.passed_over("\n".join(ls))
         if over:
             faults.append(f"passed: player {t}'s first factory planned next and passed over {len(over) + 1} times, again at {clk(over[0][0] * 30)}")
+    # what was not played is not passed (speed1_once, 2026-12-30: lost at 20:16 and told as a PASS of 28 minutes)
+    if clock[-1][1] < (asked - 1) * 1800:
+        faults.append(f"short: over at {clk(clock[-1][1])} of {asked}:00, nothing is known of the brain after that")
     # from the first minute on: before it the game loads
     run = [c for c in clock if c[1] >= 1800]
     pace = (run[-1][1] - run[0][1]) / SECOND / max(run[-1][0] - run[0][0], 1e-6) if len(run) > 1 else 0.0
@@ -105,9 +109,9 @@ def main():
         if not os.path.exists(log):
             print("FAIL: the game did not start")
             sys.exit(1)
-    faults, told = judge(open(log, encoding="utf-8", errors="replace").read())
+    faults, told = judge(open(log, encoding="utf-8", errors="replace").read(), 0 if a.judge else a.minutes)
     print("\n".join(told))
-    print("\n".join("FAIL " + f for f in faults) or "PASS: no player of ours froze at normal speed")
+    print("\n".join("FAIL " + f for f in faults) or "PASS: no player of ours froze at normal speed in the time played")
     sys.exit(1 if faults else 0)
 
 

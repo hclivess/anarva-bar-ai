@@ -870,6 +870,9 @@ class NormalSpeed(unittest.TestCase):
         self.assertEqual(kinds(0, 0, 0, pace=0.8), ["speed"])
         self.assertEqual(kinds(0, 0, 0, pace=6.0), ["speed"])
         self.assertEqual(kinds(0, 0, 0), [])
+        # a game over before its time is not passed for the whole of it
+        self.assertEqual([f.split(":")[0] for f in speed1.judge(self.log(0, 0, 0), 28)[0]], ["short"])
+        self.assertEqual(speed1.judge(self.log(0, 0, 0), 6)[0], [])
         self.assertTrue(speed1.judge("")[0])
 
 
