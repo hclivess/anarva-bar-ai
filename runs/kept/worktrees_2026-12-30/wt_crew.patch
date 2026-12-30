@@ -1,0 +1,25 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 91ea627..0297218 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -5510,7 +5510,19 @@ impl Brain {
+                 || on >= 0 && self.world.enemies.get(&on).is_none_or(|e| self.def(e.def).is_some_and(|d| !d.mobile))
+         };
+         let told = super::team::free_of_allies(g).0;
+-        told.into_iter().filter(|r| self.army.raid_allies.contains_key(&r.0) && ours(r.3)).map(|r| (r.0, (r.1, r.2))).collect()
++        let had = &self.army.raid_allies;
++        let mine: Vec<_> = told.into_iter().filter(|r| had.contains_key(&r.0)).collect();
++        let left: BTreeMap<i32, (i32, Vec3)> = mine.iter().filter(|r| ours(r.3)).map(|r| (r.0, (r.1, r.2))).collect();
++        // whom the goal lost since the last read, and by which of the two (a goal of 34 was one unit a second after it was sent,
++        // and nothing said so: v1a220 17:57)
++        if left.len() < had.len() {
++            let on: Vec<String> = mine.iter().filter(|r| !ours(r.3)).take(4).map(|r| format!("#{}:{}:{}:prey{:?}", r.0, r.3, self.world.enemies.get(&r.3).map_or("gone".into(), |e| format!("def{} {} at {:.0},{:.0} mob{:?}", e.def, self.def(e.def).map_or("?", |d| d.name.as_str()), e.pos.x, e.pos.z, self.def(e.def).map(|d| d.mobile))), self.army.raid_prey)).collect();
++            g.log(&format!(
++                "[ANV-LENT] f={} {} of {} allied hands left the goal: {} not told free any more, {} bound to a raider [{}]",
++                g.frame, had.len() - left.len(), had.len(), had.len() - mine.len(), mine.len() - left.len(), on.join(",")
++            ));
++        }
++        left
+     }
+ 
+     /// The members an ally's goal has called (`called`, a building's `goal_mark`) go where it says: they are lent to it until

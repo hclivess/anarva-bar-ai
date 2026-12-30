@@ -1,0 +1,549 @@
+diff --git a/core-rs/examples/play.rs b/core-rs/examples/play.rs
+index 00b1e88..8f19b88 100644
+--- a/core-rs/examples/play.rs
++++ b/core-rs/examples/play.rs
+@@ -253,6 +253,14 @@ fn main() {
+         coms.push(d);
+         w.borrow_mut().start_at(teams - 1, [q[3].parse().unwrap_or(0.0), 0.0, q[4].parse().unwrap_or(0.0)]);
+     }
++    // `--start0 <x>,<z>`: the first team's commander stands there, whatever its AI chose, so two starts are played by one
++    // version over the same seeds. Pinewood Derby: ours chose (326,2302), beside two extractor spots, while the players of
++    // both 1v1s on that map stand by the three in the north-west (runs/replays.db 54bc046b (506,813), c425ee6a (619,507))
++    if let Some(p) = opt("--start0") {
++        let v: Vec<f32> = p.split(',').map(|s| s.trim().parse().expect("--start0 <x>,<z>")).collect();
++        assert!(v.len() == 2, "--start0 <x>,<z>");
++        w.borrow_mut().start_at(0, [v[0], 0.0, v[1]]);
++    }
+     w.borrow_mut().spawn_commanders(&coms);
+     // the recorded player's units in the world: (team, kind, nth) -> unit, from the world's `born` lines
+     let mut rec_ids: std::collections::BTreeMap<(String, String, usize), i32> = Default::default();
+diff --git a/core-rs/src/brain/mod.rs b/core-rs/src/brain/mod.rs
+index 64caf97..7f0f3af 100644
+--- a/core-rs/src/brain/mod.rs
++++ b/core-rs/src/brain/mod.rs
+@@ -504,6 +504,9 @@ pub struct Brain {
+     /// The energy each side starts with (ours at the start: the game gives both the same), what a commander's first
+     /// buildings run on before any energy building stands
+     pub start_e: f32,
++    /// The metal in the store when the commander's place is chosen, before the first world read (`start_m` is -1 until
++    /// then): what the opening pays its first buildings from (`start::purse_of`)
++    pub start_store_m: f32,
+     /// Move types (path types) that have a way between the start boxes.
+     pub reach: BTreeSet<i32>,
+     /// the engine's slope map (squares of 16 elmos) and its width in squares, read at start
+@@ -1871,6 +1874,7 @@ impl Brain {
+             their_all,
+             start_coms,
+             start_e: g.current(g.res_e),
++            start_store_m: g.current(g.res_m),
+             reach,
+             slope,
+             slope_w,
+diff --git a/core-rs/src/brain/start.rs b/core-rs/src/brain/start.rs
+index 18a00aa..347c34b 100644
+--- a/core-rs/src/brain/start.rs
++++ b/core-rs/src/brain/start.rs
+@@ -65,8 +65,8 @@ impl Brain {
+         let cands = n;
+         let p = Vec3::new(best.1.x, g.elevation(best.1.x, best.1.z), best.1.z);
+         g.log(&format!(
+-            "[ANV-START] box=({:.0},{:.0})-({:.0},{:.0}) cands={} H={:.0} best=({:.0},{:.0}) v={:.0} default=({:.0},{:.0}) v={:.0}",
+-            rect.x0, rect.z0, rect.x1, rect.z1, cands, h, p.x, p.z, best.0, fallback.x, fallback.z, best.2
++            "[ANV-START] box=({:.0},{:.0})-({:.0},{:.0}) cands={} H={:.0} best=({:.0},{:.0}) v={:.0} default=({:.0},{:.0}) v={:.0} store={:.0}m/{:.0}e",
++            rect.x0, rect.z0, rect.x1, rect.z1, cands, h, p.x, p.z, best.0, fallback.x, fallback.z, best.2, self.start_store_m, self.start_e
+         ));
+         pieces_ahead(self, g, p);
+         // the path lengths the values rest on, against the straight line: a `-` is a query the engine did not answer
+@@ -88,6 +88,16 @@ impl Brain {
+                 )
+             })
+             .collect();
++        // DIAG
++        if let Ok(at) = std::env::var("ANV_AT") {
++            let q: Vec<f32> = at.split(',').filter_map(|x| x.parse().ok()).collect();
++            let (tt, tf) = their_times(self, g, (enemy_rect, from), com, their, h);
++            let at_ = ally_times(self, g, &self.ally_starts, com, h);
++            for c in q.chunks(2) {
++                let (v, why) = value_why(self, g, com, h, &tt, &tf, &at_, &Vec3::new(c[0], 0.0, c[1]), false);
++                g.log(&format!("[ANV-START] diag ({:.0},{:.0}) v={v:.0} {why}", c[0], c[1]));
++            }
++        }
+         for (v, c, why) in &vals {
+             g.log(&format!(
+                 "[ANV-START] cand ({:.0},{:.0}) v={v:.0} {why}",
+@@ -453,9 +463,10 @@ fn value_why(
+     // the commander first builds the places in its reach and the lab (`opening`): the first constructor stands after
+     // both, and the route walks from the start after the lab
+     // (the energy we start with: the same store for their commander, the start rules being one for all)
+-    let e0 = g.current(g.res_e);
+-    let (near, lab) = opening(b, com, c, &items, &net, &|i| lim[i], e0);
+-    let first_con = first_con_of(b, com).map(|(_, s, u)| (lab + s, u, s));
++    let (near, lab) = opening(b, com, c, &items, &net, &|i| lim[i], b.start_e);
++    // what the side can have paid for by when: the constructors' places and the commander's are done no sooner
++    let purse = purse_of(b, com, &items, &near, lab);
++    let first_con = first_con_of(b, com).map(|(_, s, u, _)| (lab + s, u, s));
+     // and in a game of two, what they hold counts against us as much as what we hold counts for us: a place the
+     // commander leaves is the first constructor's if it is there first, else their income from when they stand on it
+     // (the winners took the contested middle first and the safe corner last)
+@@ -467,7 +478,7 @@ fn value_why(
+         Some((t, u, every)) => {
+             let w0 = walks_from(b, g, u, c, &items);
+             let skip: Vec<bool> = (0..n).map(|i| near.iter().any(|x| x.0 == i)).collect();
+-            fleet_times(b, u, &items, &w0, t, every, &skip, h)
++            fleet_times(b, u, &items, &w0, t, every, &skip, h, &purse)
+         }
+         None => vec![f32::INFINITY; n],
+     };
+@@ -572,14 +583,18 @@ fn value_why(
+     let near_sum: f32 = near.iter().map(|&(i, t)| gain(i, t)).sum::<f32>() - thrown;
+     // a route's worth from a point reached (the place it stands at, the clock, the worth so far), each place after it
+     // done before their side and the horizon and adding something; None if one is not
+-    let go = |(mut at, mut clock, mut sum): (usize, f32, f32),
++    // (`paid`: what the route has spent since the lab. A place is done when it is built and paid for, whichever is
++    // later. Its own purse, beside the constructors': a place is weighed for the one or the other, `lim`)
++    let go = |(mut at, mut clock, mut sum, mut paid): (usize, f32, f32, Paid),
+               rest: &mut dyn Iterator<Item = usize>|
+      -> Option<f32> {
+         for i in rest {
+             if clock + st_least(at, i) >= lim[i] {
+                 return None;
+             }
+-            clock += st(at, i);
++            paid = purse.place(paid, i, &items);
++            clock = (clock + st(at, i)).max(purse.at(paid));
++            paid = purse.stands(paid, i, &items, clock);
+             let g = gain(i, clock);
+             if clock >= lim[i] || g <= 0.0 {
+                 return None;
+@@ -703,7 +718,7 @@ fn value_why(
+     let mut ends: Vec<(f32, Vec<usize>)> = Vec::new();
+     for start in std::iter::once(None).chain(can.iter().copied().map(Some)) {
+         let mut route: Vec<usize> = start.into_iter().collect();
+-        let Some(mut here) = go((n, lab, near_sum), &mut route.iter().copied()) else {
++        let Some(mut here) = go((n, lab, near_sum, Paid::default()), &mut route.iter().copied()) else {
+             continue;
+         };
+         let mut climbed: Vec<Vec<usize>> = Vec::new();
+@@ -716,11 +731,12 @@ fn value_why(
+             climbed.push(route.clone());
+             let len = route.len();
+             // the point after each first k steps
+-            let mut pre = vec![(n, lab, near_sum)];
++            let mut pre = vec![(n, lab, near_sum, Paid::default())];
+             for &i in &route {
+-                let (at, clock, sum) = pre[pre.len() - 1];
+-                let c = clock + st(at, i);
+-                pre.push((i, c, sum + gain(i, c)));
++                let (at, clock, sum, paid) = pre[pre.len() - 1];
++                let paid = purse.place(paid, i, &items);
++                let c = (clock + st(at, i)).max(purse.at(paid));
++                pre.push((i, c, sum + gain(i, c), purse.stands(paid, i, &items, c)));
+             }
+             let r = &route;
+             let mut next: Option<(f32, Move)> = None;
+@@ -798,9 +814,11 @@ fn value_why(
+     }
+     // the route that won, each place with when it is done
+     let mut best = (best_route.0, near.clone());
+-    let (mut at, mut clock) = (n, lab);
++    let (mut at, mut clock, mut paid) = (n, lab, Paid::default());
+     for &i in &best_route.1 {
+-        clock += st(at, i);
++        paid = purse.place(paid, i, &items);
++        clock = (clock + st(at, i)).max(purse.at(paid));
++        paid = purse.stands(paid, i, &items, clock);
+         best.1.push((i, clock));
+         at = i;
+     }
+@@ -911,7 +929,10 @@ fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h
+             // place off it read as never theirs: each deadline went to the horizon and the route search grew to all 72
+             // places of the map, ~1 s a candidate (sim, v1a22 tape, 2026-12-09)
+             // (their constructors as ours: `fleet_times`, from their start after their commander's opening)
+-            if let Some((ct, every, u)) = first_con_of(b, their).map(|(_, c, u)| (lab + c, c, u)) {
++            // (and paid for as ours are: what their commander built before the lab, then the lab)
++            let near: Vec<(usize, f32)> = route.iter().copied().filter(|x| x.1 <= lab).collect();
++            let purse = purse_of(b, their, items, &near, lab);
++            if let Some((ct, every, u)) = first_con_of(b, their).map(|(_, c, u, _)| (lab + c, c, u)) {
+                 let w0: Vec<f32> = items
+                     .iter()
+                     .map(|it| { let _t = super::econ::TimeOnDrop::new(b, "start.their_con"); walk(u, &q, &it.0) })
+@@ -919,7 +940,7 @@ fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h
+                 // (the places their commander builds before the lab are its; the rest of its route is no claim: it walked to
+                 // 77 of the map's 80 places by the horizon, and those skipped left their constructors three)
+                 let skip: Vec<bool> = t.iter().map(|x| x.is_finite()).collect();
+-                let f = fleet_times(b, u, items, &w0, ct, every, &skip, h);
++                let f = fleet_times(b, u, items, &w0, ct, every, &skip, h, &purse);
+                 for (ti, fi) in t.iter_mut().zip(f) {
+                     *ti = ti.min(fi);
+                 }
+@@ -934,13 +955,14 @@ fn their_times_search(b: &Brain, g: &Game, them: Them, com: &Def, their: &Def, h
+         // before frame 0 (g7v7a replayed: `start_route=33460/690`), where from a known start it weighs under 40
+         (None, Some(r)) => {
+             let nearest = |p: &Vec3| Vec3::new(p.x.clamp(r.x0, r.x1), 0.0, p.z.clamp(r.z0, r.z1));
+-            if let Some((lab, every, u)) = first_con_of(b, their) {
++            if let Some((lab, every, u, _)) = first_con_of(b, their) {
+                 let ways = fighter_ways(b, their, |l| l.build_time / their.build_speed.max(f32::EPSILON));
+                 for (k, it) in items.iter().enumerate() {
+                     fight[k] = first_fighter(&ways, |d| b.walk_len(d, nearest(&it.0), it.0));
+                 }
+                 let w0: Vec<f32> = items.iter().map(|it| place_walk(b, u, &nearest(&it.0), &it.0)).collect();
+-                let cons = fleet_times(b, u, items, &w0, lab + every, every, &vec![false; items.len()], h);
++                let purse = purse_of(b, their, items, &[], lab);
++                let cons = fleet_times(b, u, items, &w0, lab + every, every, &vec![false; items.len()], h, &purse);
+                 let pts: Vec<Vec3> = grid(r, their.build_distance)
+                     .iter()
+                     .map(|q| Vec3::new(q.x, g.elevation(q.x, q.z), q.z))
+@@ -1789,8 +1811,20 @@ mod first_free_tests {
+ /// race of two constructors to dozens of places, decided by seconds: v1a23 `cand (942,2538)` lost 13,000 of value
+ /// against `(1378,4132)` on fifteen middle places reached 1-47 s apart. `skip`: places another builder takes first.
+ /// Bounded by the places: a constructor is added only while one is needed and out before the horizon
++/// A constructor and a place are there no sooner than the side can have paid for them, in the order they are taken
++/// (`purse`). Taken for free, 267 of our real games forecast the third extractor at 1:09 on average and had it at 4:15
+ #[allow(clippy::too_many_arguments)]
+-fn fleet_times(b: &Brain, u: &Def, items: &[Item], w0: &[f32], first: f32, every: f32, skip: &[bool], h: f32) -> Vec<f32> {
++fn fleet_times(
++    b: &Brain,
++    u: &Def,
++    items: &[Item],
++    w0: &[f32],
++    first: f32,
++    every: f32,
++    skip: &[bool],
++    h: f32,
++    purse: &Purse,
++) -> Vec<f32> {
+     let n = items.len();
+     let build = |i: usize| items[i].2 / u.build_speed.max(f32::EPSILON);
+     let mut order: Vec<usize> = (0..n).filter(|&i| !skip[i] && w0[i].is_finite()).collect();
+@@ -1798,18 +1832,23 @@ fn fleet_times(b: &Brain, u: &Def, items: &[Item], w0: &[f32], first: f32, every
+     // (free at, where: None for the start)
+     let mut cons: Vec<(f32, Option<usize>)> = Vec::new();
+     let mut t = vec![f32::INFINITY; n];
++    let mut paid = Paid::default();
+     for i in order {
+         let at = |c: &(f32, Option<usize>)| c.0 + c.1.map_or(w0[i], |j| place_walk(b, u, &items[j].0, &items[i].0)) + build(i);
+         // no walk is shorter than the line (`least_s`)
+         let least = |c: &(f32, Option<usize>)| c.0 + c.1.map_or(w0[i], |j| least_s(u, &items[j].0, &items[i].0)) + build(i);
+         let mut best = first_free(cons.len(), |k| least(&cons[k]), |k| at(&cons[k]));
+-        let next = first + cons.len() as f32 * every.max(1.0 / super::FPS);
++        let next = (first + cons.len() as f32 * every.max(1.0 / super::FPS)).max(purse.at(paid.and(u.cost_e, u.cost_m)));
+         if next < h && best.is_none_or(|b| at(&(next, None)) < b.0) {
++            paid = paid.and(u.cost_e, u.cost_m);
+             cons.push((next, None));
+             best = Some((at(&(next, None)), cons.len() - 1));
+         }
+         let Some((ti, k)) = best else { continue };
++        let with = purse.place(paid, i, items);
++        let ti = ti.max(purse.at(with));
+         if ti < h {
++            paid = purse.stands(with, i, items, ti);
+             t[i] = ti;
+             cons[k] = (ti, Some(i));
+         }
+@@ -1953,7 +1992,7 @@ fn com_route(
+     h: f32,
+ ) -> (Vec<(usize, f32)>, f32) {
+     // the places in reach of the start and the lab first (`opening`), then the walk
+-    let (out, lab) = opening(b, u, &q, items, net, &|_| h, g.current(g.res_e));
++    let (out, lab) = opening(b, u, &q, items, net, &|_| h, b.start_e);
+     (walk_route(b, g, items, net, u, q, h, lab, out), lab)
+ }
+ 
+@@ -2093,8 +2132,8 @@ fn grid(r: Rect, step: f32) -> Vec<Vec3> {
+ }
+ 
+ /// The first constructor a commander `com` stands up: (the commander's seconds on the lab, the lab's on the
+-/// constructor, its def) - the commander builds the lab and the lab the constructor, the fastest pair among its options
+-fn first_con_of<'a>(b: &'a Brain, com: &Def) -> Option<(f32, f32, &'a Def)> {
++/// constructor, its def, the lab's def) - the commander builds the lab and the lab the constructor, the fastest pair among its options
++fn first_con_of<'a>(b: &'a Brain, com: &Def) -> Option<(f32, f32, &'a Def, &'a Def)> {
+     com.options
+         .iter()
+         .filter_map(|&o| b.def(o))
+@@ -2110,7 +2149,7 @@ fn first_con_of<'a>(b: &'a Brain, com: &Def) -> Option<(f32, f32, &'a Def)> {
+                             .iter()
+                             .any(|&x| b.def(x).is_some_and(|x| x.is_mex()))
+                 })
+-                .map(move |u| (l.build_time / com.build_speed.max(f32::EPSILON), u.build_time / l.build_speed, u))
++                .map(move |u| (l.build_time / com.build_speed.max(f32::EPSILON), u.build_time / l.build_speed, u, l))
+         })
+         .min_by(|x, y| (x.0 + x.1).total_cmp(&(y.0 + y.1)))
+ }
+@@ -2206,7 +2245,222 @@ fn opening(
+         clock += w + build(i);
+         out.push((i, clock));
+     }
+-    (out, clock + first_con_of(b, u).map_or(0.0, |x| x.0))
++    // the lab is done when it is built and paid for: what is left of the store, then the commander's own make
++    let lab = first_con_of(b, u).map_or(clock, |(s, _, _, l)| (clock + s).max(wait_for(l.cost_e - e_left, u.make_e)));
++    (out, lab)
++}
++
++/// The second by which `make` a second has brought `short` more than the store holds: 0 when it holds enough
++fn wait_for(short: f32, make: f32) -> f32 {
++    if short <= 0.0 { 0.0 } else { short / make.max(f32::EPSILON) }
++}
++
++/// What a side can have paid for since its lab, by when, in metal and in energy: a place or a constructor is done no
++/// sooner than both are there. Energy is bought with metal (a generator), so the two are one budget (`Purse::at`).
++/// The start's forecast paid for nothing after the lab, only walked and built: over 268 of our real games it had the
++/// third extractor at 1:09 where it stood at 4:15, and 16 places by 3:00 where there were under 3. Every start then read
++/// as a race over the whole map, and on Pinewood we started beside two spots where all four players of its two 1v1s start
++/// beside three (runs/replays.db 54bc046b, c425ee6a). With energy charged and metal not, each start still had 57 places
++struct Purse {
++    /// when the lab stands, and the metal then left in store and made a second
++    t0: f32,
++    m: f32,
++    m_make: f32,
++    /// with the k first generators built: (the second the last of them stands, the energy left at `t0` had they all stood
++    /// and been paid for from there on, the energy made a second)
++    gens: Vec<(f32, f32, f32)>,
++    /// a generator's metal
++    gen_m: f32,
++    /// the first `spots` places are extractors, at this energy and metal each; the rest is water, whose cost in metal is
++    /// each place's own (`Item`'s value) and whose energy a Tidal Generator makes back within some twenty seconds
++    spots: usize,
++    e_mex: f32,
++    m_mex: f32,
++}
++
++/// What was spent since the lab, and what the extractors built since then bring: `rate` metal a second, and `late` the
++/// metal they did not make before each stood (the sum of rate times its second), so they made rate * t - late by t
++#[derive(Clone, Copy, Default)]
++struct Paid {
++    e: f32,
++    m: f32,
++    rate: f32,
++    late: f32,
++}
++
++impl Paid {
++    /// This, and one thing more of `e` energy and `m` metal
++    fn and(self, e: f32, m: f32) -> Paid {
++        Paid { e: self.e + e, m: self.m + m, ..self }
++    }
++}
++
++impl Purse {
++    /// The first second the side can have paid all of `p`, never sooner than the lab: with more generators the energy is
++    /// there sooner and the metal later, so the best number of them is where the two meet, found by halving
++    fn at(&self, p: Paid) -> f32 {
++        let energy = |k: usize| {
++            let (t, e, rate) = self.gens[k];
++            t.max(self.t0 + wait_for(p.e - e, rate))
++        };
++        let metal = |k: usize| {
++            let short = p.m + k as f32 * self.gen_m + p.late - self.m - p.rate * self.t0;
++            self.t0 + wait_for(short, self.m_make + p.rate)
++        };
++        // the first number whose metal comes no sooner than its energy, or past which one more brings no energy sooner
++        let (mut lo, mut hi) = (0, self.gens.len() - 1);
++        while lo < hi {
++            let k = (lo + hi) / 2;
++            if metal(k) >= energy(k) || energy(k + 1) >= energy(k) { hi = k } else { lo = k + 1 }
++        }
++        // (at the crossing the one before may still be the sooner)
++        let done = |k: usize| energy(k).max(metal(k));
++        done(lo).min(done(lo.saturating_sub(1)))
++    }
++
++    /// `p` with place `i` of `items` paid for too
++    fn place(&self, p: Paid, i: usize, items: &[Item]) -> Paid {
++        if i < self.spots { p.and(self.e_mex, self.m_mex) } else { p.and(0.0, items[i].3) }
++    }
++
++    /// `p` with what place `i` makes from `t` on, when it is an extractor (water makes energy: its own cost, no more)
++    fn stands(&self, p: Paid, i: usize, items: &[Item], t: f32) -> Paid {
++        if i >= self.spots { return p }
++        Paid { rate: p.rate + items[i].1, late: p.late + items[i].1 * t, ..p }
++    }
++}
++
++/// `Purse::gens`: from `t0` with `e` and `m` in store, making `e_make` and `m_make` a second, the side puts up one
++/// generator after another (`gen`: energy a second, build seconds, energy and metal cost), each done when it is built
++/// and paid for. It stops when the next would not pay its own energy back before `h`
++fn gens(t0: f32, e: f32, m: f32, e_make: f32, m_make: f32, gen: Option<(f32, f32, f32, f32)>, h: f32) -> Vec<(f32, f32, f32)> {
++    let mut out = vec![(t0, e, e_make)];
++    let Some((make, secs, ge, gm)) = gen else { return out };
++    let (mut t, mut e, mut m, mut rate, mut base) = (t0, e, m, e_make, e);
++    while make > 0.0 && t < h {
++        let step = secs.max(1.0 / super::FPS).max(wait_for(ge - e, rate)).max(wait_for(gm - m, m_make));
++        if (h - t - step) * make <= ge {
++            break;
++        }
++        t += step;
++        e += rate * step - ge;
++        m += m_make * step - gm;
++        rate += make;
++        // what it did not make between the lab and now, and its cost
++        base -= ge + make * (t - t0);
++        out.push((t, base, rate));
++    }
++    out
++}
++
++/// The purse of a side whose commander `com` had the places `near` and then the lab at `lab`: the starting store and the
++/// commander's make up to then, less those, then the best generator the commander can put anywhere on land, one after
++/// another (the winners have 3 by 1:00, 8 by 2:00 and 11 by 4:00, runs/replays.db, 108 1v1 winners). The metal is the
++/// store's, the commander's and those extractors'; later extractors' comes in as each stands (`Purse::stands`)
++fn purse_of(b: &Brain, com: &Def, items: &[Item], near: &[(usize, f32)], lab: f32) -> Purse {
++    let mex = com.options.iter().filter_map(|&o| b.def(o)).find(|d| d.is_mex());
++    let spots = b.spots.len().min(items.len());
++    let (e_mex, m_mex) = mex.map_or((0.0, 0.0), |d| (d.cost_e, d.cost_m));
++    let (lab_e, lab_m) = first_con_of(b, com).map_or((0.0, 0.0), |(_, _, _, l)| (l.cost_e, l.cost_m));
++    let mine = || near.iter().filter(|x| x.0 < spots);
++    let k = mine().count() as f32;
++    let e = (b.start_e + com.make_e * lab - k * e_mex - lab_e).max(0.0);
++    let dug: f32 = mine().map(|&(i, t)| items[i].1 * (lab - t).max(0.0)).sum();
++    let m = (b.start_store_m + com.make_m * lab + dug - k * m_mex - lab_m).max(0.0);
++    let m_make = com.make_m + mine().map(|&(i, _)| items[i].1).sum::<f32>();
++    let ev = b.defs.e_per_m.max(f32::EPSILON);
++    let gen = com
++        .options
++        .iter()
++        .filter_map(|&o| b.def(o))
++        .filter(|d| d.tidal_gen <= 0.0)
++        .filter_map(|d| b.e_rates.get(&d.id).map(|&r| (r / d.value(ev).max(f32::EPSILON), r, d)))
++        .max_by(|x, y| x.0.total_cmp(&y.0).then(y.2.id.cmp(&x.2.id)))
++        .map(|(_, r, d)| (r, d.build_time / com.build_speed.max(f32::EPSILON), d.cost_e, d.cost_m));
++    // generators are drawn as far as anyone asks: to when the commander's own make alone would have paid for every place
++    let need = items.len() as f32 * e_mex;
++    let mut h = lab + need / com.make_e.max(f32::EPSILON);
++    if !h.is_finite() {
++        h = lab;
++    }
++    let gen_m = gen.map_or(0.0, |g| g.3);
++    Purse { t0: lab, m, m_make, gens: gens(lab, e, m, com.make_e, m_make, gen, h), gen_m, spots, e_mex, m_mex }
++}
++
++#[cfg(test)]
++mod purse_tests {
++    use super::{gens, wait_for, Item, Paid, Purse};
++    use crate::game::Vec3;
++
++    /// Armada's opening as the engine has it: a store of 1,000 each, 30 energy and 2 metal a second, three extractors of
++    /// 2 metal a second before the lab (50 metal and 500 energy each, the lab 470 and 1,050), and a Wind Turbine of 175
++    /// energy and 43 metal in 5.6 s making 10 a second
++    fn purse() -> (f32, Purse) {
++        let lab = wait_for(3.0 * 500.0 + 1050.0 - 1000.0, 30.0);
++        let (m, m_make) = (1000.0 + 2.0 * lab + 6.0 * (lab - 20.0) - 150.0 - 470.0, 8.0);
++        let gens = gens(lab, 0.0, m, 30.0, m_make, Some((10.0, 5.6, 175.0, 43.0)), 600.0);
++        (lab, Purse { t0: lab, m, m_make, gens, gen_m: 43.0, spots: 40, e_mex: 500.0, m_mex: 50.0 })
++    }
++
++    /// The seconds the places after the third are paid for, one constructor (120 metal, 1,750 energy) for every two
++    fn paid(p: &Purse, n: usize) -> Vec<f32> {
++        let items: Vec<Item> = vec![(Vec3::new(0.0, 0.0, 0.0), 2.0, 0.0, 0.0); n];
++        let (mut spent, mut t) = (Paid::default(), Vec::new());
++        for i in 0..n {
++            if i % 2 == 0 {
++                spent = spent.and(1750.0, 120.0);
++            }
++            spent = p.place(spent, i, &items);
++            let at = p.at(spent);
++            spent = p.stands(spent, i, &items, at);
++            t.push(at);
++        }
++        t
++    }
++
++    /// No place stands before it is paid for, in energy and in metal: the 108 1v1 winners of runs/replays.db have their
++    /// fourth extractor at 2:25 and their eighth at 3:45, the walks in it, and paid for nothing we had sixteen by 3:00
++    #[test]
++    fn a_place_is_done_no_sooner_than_it_is_paid() {
++        let (lab, p) = purse();
++        assert!((45.0..75.0).contains(&lab), "lab {lab}");
++        let t = paid(&p, 30);
++        assert!((80.0..=145.0).contains(&t[0]), "fourth {t:?}");
++        assert!((130.0..=225.0).contains(&t[4]), "eighth {t:?}");
++        assert!(t[12] > 180.0, "sixteenth {t:?}");
++    }
++
++    /// Metal is owed as energy is: the same energy with metal to pay is later, and with an extractor standing sooner again
++    #[test]
++    fn metal_is_charged_and_an_extractor_pays_it() {
++        let (lab, p) = purse();
++        let e = p.at(Paid::default().and(3000.0, 0.0));
++        let dear = Paid::default().and(3000.0, 2000.0);
++        assert!(p.at(dear) > e);
++        assert!(p.at(Paid { rate: 6.0, late: 6.0 * lab, ..dear }) < p.at(dear));
++    }
++
++    /// The opposite: what the store already holds is not waited for, and generators bring a far payment sooner than
++    /// the commander's own make alone
++    #[test]
++    fn a_full_store_and_generators_do_not_wait() {
++        let full = Purse { t0: 50.0, m: 500.0, m_make: 0.0, gens: gens(50.0, 3000.0, 500.0, 30.0, 0.0, None, 600.0), gen_m: 0.0, spots: 9, e_mex: 500.0, m_mex: 50.0 };
++        assert_eq!(full.at(Paid::default().and(2500.0, 400.0)), 50.0);
++        let (lab, p) = purse();
++        assert!(p.at(Paid::default().and(10_000.0, 0.0)) < lab + 10_000.0 / 30.0 * 0.6);
++    }
++
++    /// Halving finds the same second as trying every number of generators
++    #[test]
++    fn halving_finds_the_best_number_of_generators() {
++        let (_, p) = purse();
++        for k in 0..400 {
++            let q = Paid::default().and((k % 20) as f32 * 900.0, (k / 20) as f32 * 150.0);
++            let one = |n: usize| Purse { t0: p.t0, m: p.m - n as f32 * p.gen_m, m_make: p.m_make, gens: vec![p.gens[n]], gen_m: 0.0, spots: 40, e_mex: 500.0, m_mex: 50.0 };
++            let all = (0..p.gens.len()).map(|n| one(n).at(q)).fold(f32::INFINITY, f32::min);
++            assert!((p.at(q) - all).abs() < 0.01, "{} against {all}: {} {}", p.at(q), q.e, q.m);
++        }
++    }
+ }
+ 
+ #[cfg(test)]
+diff --git a/core-rs/src/build.rs b/core-rs/src/build.rs
+index 58cc163..877f642 100644
+--- a/core-rs/src/build.rs
++++ b/core-rs/src/build.rs
+@@ -239,6 +239,12 @@ fn written(name: &str) -> Written {
+ /// where the game's unit scripts are: BAR's `scripts/Units`, beside this code's folder
+ pub const UNIT_SCRIPTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../ref/bar_game/scripts/Units");
+ 
++/// Offline only: whether the unit scripts are in `dir`. Asked before the world in memory starts (`Play::new`): a missing
++/// folder answers for every unit as a Lua script does (`offline_cob`: None), so nothing told it from one
++pub fn scripts_in(dir: &std::path::Path) -> bool {
++    std::fs::read_dir(dir).into_iter().flatten().flatten().any(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("cob")))
++}
++
+ /// Offline only: the compiled script (`.cob`) the game runs for this unit, read once; None when the game runs a Lua one
+ /// or the file is not there. BAR's `unit_script.lua` gadget runs a Lua script in place of the def's `script` when one of
+ /// the same base name, `.cob` read as `.lua`, lies anywhere under `scripts/Units`: `corlab.lua` for `Units/CORLAB.cob`,
+@@ -838,6 +844,20 @@ mod tests {
+         assert_eq!(far(&mut s), Some(0.0));
+     }
+ 
++    /// A folder that is missing, or holds no compiled script, is told from one that has them
++    #[test]
++    fn a_missing_script_folder_is_seen() {
++        let d = std::env::temp_dir().join(format!("anv_scripts_{}", std::process::id()));
++        assert!(!scripts_in(&d));
++        std::fs::create_dir_all(&d).unwrap();
++        std::fs::write(d.join("corlab.lua"), "").unwrap();
++        assert!(!scripts_in(&d));
++        std::fs::write(d.join("CORCK.COB"), "").unwrap();
++        let there = scripts_in(&d);
++        std::fs::remove_dir_all(&d).unwrap();
++        assert!(there);
++    }
++
+     #[test]
+     fn a_fallen_upgrade_gives_the_ground_back_to_what_it_stood_on() {
+         let (mut s, c) = flat();
+diff --git a/core-rs/src/play.rs b/core-rs/src/play.rs
+index 7f2b77f..8643792 100644
+--- a/core-rs/src/play.rs
++++ b/core-rs/src/play.rs
+@@ -1604,6 +1604,11 @@ impl Play {
+         // beside it every unit crept through every turn (runs/sim/csp1-8, op50L_5-8: our commander 9 elmos behind v1a50's
+         // at f=120, its first extractor built from 167 off instead of 160)
+         assert!(crate::build::offline_files(), "no unit files in {}: the world in memory would be wrong", crate::build::UNIT_FILES);
++        // nor without the unit scripts: built in a copy that had `ref/game` and not these, constructors began building
++        // before their arms were out and nothing said so (runs/sim/pine_q3e61_1-4 and pine_split1_1-4, both void:
++        // the same game with the scripts went another way from f=3450)
++        let scripts = std::path::Path::new(crate::build::UNIT_SCRIPTS);
++        assert!(crate::build::scripts_in(scripts), "no unit scripts in {}: the world in memory would be wrong", crate::build::UNIT_SCRIPTS);
+         let rez_e = facts.get("Mod_getResurrectEnergyCostFactor").map_or(0.5, |_| facts.n("Mod_getResurrectEnergyCostFactor") as f32);
+         let map_w = facts.n("Map_getWidth") as f32 * SQ;
+         // each team's allyteam, from the setup script (`[teamN] ... allyteam=K;`, its newlines escaped on the tape)
