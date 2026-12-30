@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2026-12-30: a player of ours puts its first factory off job by job, on a full metal store ("your brains is paralyzed")
+
+Owner: "fix the extractor standstill, then play a real 4v4 +100%" / "there is something wrong somewhere" / "i mean your brains is paralyzed".
+- The owner's game, player 5: first factory at 5:07 (the others 1:24-1:31), 860-1,250 metal unspent from 1:00 to 4:00 (store about 1,050-1,250), 3 extractors at 5:00 (the others 5-9). Up to 62 s between two of its
+  build or factory decisions (f=7101-8957), 57 and 47 s before that.
+- Not one game: of 32 players of ours in 8 recorded 4v4s, 3 had their first factory after 3:30 (v1a238 players 1 and 3, 3:40 and 3:37; this one). The other 29: 0:30-2:16.
+- What happens: the round's split gives the factory (`[ANV-COMMAND] ... corap@2072,3120`), then the builder's own order (`weigh_builder`, the plans played forward) puts a small job first, "first: the
+  others wait least after it", and the plan is made anew every 10-60 s, each time with the factory some places down. v1a238 player 3, 0:10-1:46: solar, extractor, solar, solar, wind, extractor, solar,
+  converter, radar. At f=2597 the converter first was told 3,142, the factory first 2,720.
+- Second fault: a constructor given by an ally takes the factory over from the Commander beside the site. v1a238 player 1, f=2131: walk 130 s; the Commander's list then has no factory at all.
+- NOT known yet: why the plans played forward value the early factory so low. The extractor standstill 10:00-25:00 is a different question, not answered: every player lost about as many as it built, and
+  player 7 had 2-3 constructors alive (`tools/mex_still.py`).
+- Disproved in passing: Stilettos and an EMP silo in the owner's game (their log entries had a count of 0.0).
+
 ## 2026-12-30: 839238d lost 4v4 to four human players on Angel Crossing, over at about 29:30
 
 Kept in runs/owner_angelcrossing_2026-12-30 (infolog, demo). Owner asked what to make of Europa_moon's remarks:
