@@ -4817,9 +4817,8 @@ impl Brain {
             let pack = |cands: &Hunters, k: usize| -> Vec<(i32, f32)> {
                 let _t = super::econ::TimeOnDrop::new(self, "hunt.pack");
                 let ours = cands[..k].iter().map(|c| c.2.range_ground).sum::<f32>() / k.max(1) as f32;
-                // the farthest of them (they stand nearest first): no way of theirs comes nearer to a foe than its distance from
-                // the raider less this one's
-                let far = cands[..k].last().map_or(0.0, |c| c.1.d2(&rpos));
+                // the farthest of them: no way of theirs comes nearer to a foe than its distance from the raider less this one's
+                let far = cands[..k].iter().map(|c| c.1.d2(&rpos)).fold(0.0, f32::max);
                 let mut firsts = firsts.borrow_mut();
                 let of = armed
                     .iter()
@@ -4836,6 +4835,21 @@ impl Brain {
                     })
                     .collect::<Vec<_>>();
                 super::econ::merge_kinds(&of)
+            };
+            // whom that counts, for the log: each kind, those that stand with the raider + those only on a hunter's way
+            let who = |hunters: &Hunters| -> String {
+                let ours = hunters.iter().map(|c| c.2.range_ground).sum::<f32>() / hunters.len().max(1) as f32;
+                let mut of: BTreeMap<i32, (f32, f32)> = BTreeMap::new();
+                for (&(id, p, reach, speed, u, eid), &now) in armed.iter().zip(&gap) {
+                    let here = if eid == rid { 1.0 } else { in_pack(now, if speed > 0.0 { reach + ours } else { reach }, u) };
+                    let way = hunters.iter().map(|c| in_pack(seg_dist(p, c.1, rpos), reach, u)).fold(here, f32::max);
+                    if way > 0.0 {
+                        let e = of.entry(id).or_default();
+                        (e.0, e.1) = (e.0 + here, e.1 + way - here);
+                    }
+                }
+                let of: Vec<String> = of.iter().filter(|x| x.1 .0 + x.1 .1 >= 0.05).filter_map(|(&k, w)| Some(format!("{}:{:.1}+{:.1}", self.def(k)?.name, w.0, w.1))).collect();
+                of.join(",")
             };
             // the fight nearest to won of those asked, for the log of a raider left: (us over them, hunters, seconds, us, them)
             let nearest_won = std::cell::Cell::new((0.0f32, 0usize, 0.0f32, 0.0f32, 0.0f32));
@@ -4869,7 +4883,19 @@ impl Brain {
             // runs home (`on_it`). Hunters only from the faster let a lone Incisor #3493 kill a Solar and two frames at our
             // outpost (2360,500) from f=27058 to f=27535 while 69 of 72 free stood by, slower than it (sim ts_v1a35)
             let mut cands: Vec<(i32, Vec3, &Def)> = able.iter().copied().filter(|p| stays > 0.0 || p.2.speed > rd.speed).collect();
-            cands.sort_by(|a, b| a.1.d2(&rpos).total_cmp(&b.1.d2(&rpos)));
+            // - and before them those whose way there is clear (`clear_way`): a foe on any hunter's way is fought by the whole hunt,
+            // so one picked out of a base under attack brought its besiegers along. Two Grunts (86 metal) were read as 4,763 that way
+            // and 11 sent at them, two Titans (27,000 metal) among them; the base one of them left fell (v1a250 37:03). Replayed, the
+            // hunts of v1a250's T3 sent 54,460 metal for 79,708, those of v1a249 62,652 for 83,165, as many hunts for no less saved
+            let near: BTreeMap<i32, (bool, f32)> = cands
+                .iter()
+                .map(|c| {
+                    let d = c.1.d2(&rpos);
+                    let foes = armed.iter().zip(&gap).map(|(a, &now)| (now, a.2, a.4, a.1));
+                    (c.0, (!clear_way(d, foes, |p| seg_dist(p, c.1, rpos)), d))
+                })
+                .collect();
+            cands.sort_by(|a, b| near[&a.0].0.cmp(&near[&b.0].0).then(near[&a.0].1.total_cmp(&near[&b.0].1)));
             let choose = |cands: &Hunters| -> (usize, usize) {
                 let top = reach_k(cands);
                 (fewest(cands, top), top)
@@ -4880,6 +4906,8 @@ impl Brain {
             if !with_ours(&cands, want.max(top.min(1)), |u| self.world.own.contains_key(&u)) {
                 cands.retain(|p| self.world.own.contains_key(&p.0));
                 firsts.take();
+                // (the nearest to won was one of the longer list)
+                nearest_won.take();
                 (want, top) = choose(&cands);
             }
             let cands = &cands[..];
@@ -4892,7 +4920,7 @@ impl Brain {
                 _ if top == 0 => format!("not met, runs home first: gap={:.0} mid={to_mid0:.0}", cands[0].1.d2(&rpos)),
                 _ if want == 0 => {
                     let (_, k, t, a, b) = nearest_won.get();
-                    format!("no win with {top} of {}: nearest n={k} t={t:.0} us={a:.0} them={b:.0}", free.len())
+                    format!("no win with {top} of {}: nearest n={k} t={t:.0} us={a:.0} them={b:.0} of=[{}]", free.len(), who(&cands[..k]))
                 }
                 _ => String::new(),
             };
@@ -5128,10 +5156,11 @@ impl Brain {
                 // take whom a hunt paid it for)
                 gains.insert(rid, saved - loss + post_part.get());
                 said.insert(rid, format!(
-                    "[ANV-HUNT] f={f} {} #{rid} at ({:.0},{:.0}) n={} saved={saved:.0} loss={loss:.0} t={t:.0} us={a:.0} them={b:.0} stayed={:.0} met={:.0},{:.0} caught={:.0}/{:.0} razed={:.0}/{:.0} parts={:?}",
+                    "[ANV-HUNT] f={f} {} #{rid} at ({:.0},{:.0}) n={} saved={saved:.0} loss={loss:.0} t={t:.0} us={a:.0} them={b:.0} stayed={:.0} met={:.0},{:.0} caught={:.0}/{:.0} razed={:.0}/{:.0} parts={:?} of=[{}]",
                     rd.name, rpos.x, rpos.z, hs.len(), (f - self.army.came.get(&rid).copied().unwrap_or(f)) as f32 / FPS, rpos.x, rpos.z,
                     self.army.hunt_book.iter().filter(|x| x.caught).count(), self.army.hunt_book.len(),
-                    self.army.razes.came, self.army.razes.told_by(f), parts.get().map(|x| (x * 100.0).round() / 100.0)
+                    self.army.razes.came, self.army.razes.told_by(f), parts.get().map(|x| (x * 100.0).round() / 100.0),
+                    who(&cands.iter().copied().filter(|c| hs.contains(&c.0)).collect::<Vec<_>>())
                 ));
                 // the forecast: what dies of theirs is the raider and its pack (`pt[0]`, `pt[2]`), what dies of ours `loss`,
                 // each at the hunts' measured share (`pt[5]`, `pt[6]`); the rest of `saved` is what of ours it keeps standing
@@ -12029,6 +12058,13 @@ fn in_pack(gap: f32, near: f32, unsure: f32) -> f32 {
     }
 }
 
+/// Whether no foe covers a hunter's way to a raider `d` off but those that stand with the raider anyway (`in_pack`): each foe its
+/// distance from the raider, its reach, how unsure its place is, and the place; `off` is how near the way passes it (`hunt`)
+fn clear_way(d: f32, foes: impl Iterator<Item = (f32, f32, f32, Vec3)>, off: impl Fn(Vec3) -> f32) -> bool {
+    // (no way comes nearer to a foe than its distance from the raider less the way's length; an elmo for the rounding)
+    foes.filter(|f| f.0 > f.1 + f.2 && f.0 - d <= f.1 + f.2 + 1.0).all(|f| in_pack(off(f.3), f.1, f.2) <= 0.0)
+}
+
 /// Whether a set of hunters, the first `n` of `hunters`, is ours to lead: one of our own is in it. One that is all allies'
 /// is led by the ally nearest to the raider, who weighs the same
 fn with_ours(hunters: &[(i32, Vec3, &Def)], n: usize, ours: impl Fn(i32) -> bool) -> bool {
@@ -13617,6 +13653,24 @@ fn at_share(own: f32, pack: f32, raider: f32, fight: f32, away: f32, (catch, met
 
 #[cfg(test)]
 mod hunt_tests {
+    /// v1a250 37:03: the Grunt north of a base under attack. The hunter at the base has its besiegers on its way, the one north of
+    /// the Grunt has none, and is asked first. The opposite: foes that stand with the raider make no way unclear, they are fought
+    /// by whoever comes
+    #[test]
+    fn a_way_past_other_foes_is_not_clear() {
+        use super::{clear_way, seg_dist};
+        let at = |x: f32, z: f32| super::Vec3::new(x, 0.0, z);
+        let raider = at(40.0, 4646.0);
+        let clear = |from: super::Vec3, foes: &[(f32, super::Vec3)]| {
+            clear_way(from.d2(&raider), foes.iter().map(|f| (f.1.d2(&raider), f.0, 0.0, f.1)), |p| seg_dist(p, from, raider))
+        };
+        let besieger = (700.0, at(2300.0, 5900.0));
+        assert!(!clear(at(2563.0, 6618.0), &[besieger]));
+        assert!(clear(at(1500.0, 3000.0), &[besieger]));
+        let mate = (380.0, at(100.0, 4700.0));
+        assert!(clear(at(2563.0, 6618.0), &[mate]) && !clear(at(2563.0, 6618.0), &[mate, besieger]));
+    }
+
     /// v1a156: 5 of 12 raids, all lone raiders that died, never reached the raids' book, as a death empties the list of
     /// raiders before the raid is looked at: the open forecast tells that one was out. And 31 of 46 kills were booked as
     /// nothing taken (sims cor_n59_0-7): a raid took its building where that is gone, not where it stands or none was seen
