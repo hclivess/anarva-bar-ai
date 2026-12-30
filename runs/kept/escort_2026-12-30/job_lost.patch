@@ -1,0 +1,166 @@
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index 4c12b67..c0e2988 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -10852,7 +10852,11 @@ impl Brain {
+         }
+         for (id, to) in left {
+             match to {
+-                Some(p) => { self.leave_to.insert(id, p); }
++                Some(p) => {
++                    if self.leave_to.insert(id, p).is_none() {
++                        self.turned_back(g.ally, id);
++                    }
++                }
+                 None => { self.leave_to.remove(&id); }
+             }
+         }
+diff --git a/core-rs/src/brain/escort.rs b/core-rs/src/brain/escort.rs
+index 20266fc..0bb4be6 100644
+--- a/core-rs/src/brain/escort.rs
++++ b/core-rs/src/brain/escort.rs
+@@ -34,6 +34,11 @@ pub struct Met {
+     pub theirs: f32,
+ }
+ 
++/// The chance that a trip's job is lost to a foe: by death with chance `danger`, and `turns` trips turned back for each that ends so
++pub fn job_lost(danger: f32, turns: f32) -> f32 {
++    1.0 - (1.0 - danger.clamp(0.0, 1.0)).powf(1.0 + turns)
++}
++
+ /// The share of its own metal a force loses to one it meets: by the square law while it wins, all of it otherwise
+ pub fn lost_share(ours: f32, theirs: f32) -> f32 {
+     if ours > theirs { 1.0 - (1.0 - (theirs / ours).powi(2)).sqrt() } else { 1.0 }
+@@ -268,7 +273,10 @@ impl Brain {
+         let at = set_out + (out - set_out) * (gone / secs).min(1.0);
+         let way = self.way_deaths[d.flies as usize].dies(at, out, walk);
+         let danger = trip_danger(way, left - walk, self.builder_life(d, &to));
+-        (danger > 0.0).then_some((b, danger, d.value(self.defs.e_per_m) + o.worth.0.max(0.0), left))
++        // - the job is lost too when a foe turns it back, not only by its death. By death alone, v1a242 and v1a244 sent 10 escorts
++        //   for 146 trips told to end badly in 0.22; 36 % ended in death and two in five ran (`runs/kept/early_2026-12-30/escort.py`)
++        let job = o.worth.0.max(0.0) * job_lost(danger, self.world.turns);
++        (danger > 0.0).then(|| (b, danger, d.value(self.defs.e_per_m) + job / danger, left))
+     }
+ 
+     /// Who has the army's fighters, as `post:3,hunt:2`: told where no escort goes, since 237 of the 572 trips to 10:00 of
+@@ -454,6 +462,15 @@ mod escort_tests {
+         assert!(n >= 2 && v > 0.0, "{n} {v}");
+     }
+ 
++    /// v1a242/244: as many trips turned back as ended in death, the job is lost more often than the builder; by death alone, as often
++    #[test]
++    fn a_job_is_lost_by_running_too() {
++        assert_eq!(super::job_lost(0.0, 3.0), 0.0);
++        assert!((super::job_lost(0.2, 0.0) - 0.2).abs() < 1e-5);
++        assert!((super::job_lost(0.2, 1.0) - 0.36).abs() < 1e-5);
++        assert_eq!(super::job_lost(1.0, 1.0), 1.0);
++    }
++
+     /// The opposite: a safe trip gets nobody, and neither does one whose fighters are worth more where they stand
+     #[test]
+     fn a_safe_trip_or_a_busy_army_sends_nobody() {
+diff --git a/core-rs/src/brain/team.rs b/core-rs/src/brain/team.rs
+index e9d424a..d1e8432 100644
+--- a/core-rs/src/brain/team.rs
++++ b/core-rs/src/brain/team.rs
+@@ -38,6 +38,8 @@ crate::books! {
+     static SENT_RAIDS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// what aircraft took of each side: ally, the worth of all that fell to them first (`air_fell`)
+     static AIR_TOOK: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
++    /// each side's trips a foe turned back before their job, and those that ended in the builder's death on the way (`trip_lost`)
++    static TURNED: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// each party that ended, by side (`raid_each`)
+     static EACH_RAID: std::cell::RefCell<Vec<(i32, [f32; 6])>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// what the raids sent at a spot only guessed held found there, for each side: `RaidSpots`, one row a metal spot
+@@ -464,6 +466,16 @@ pub fn air_fell(ally: i32, worth: f32) {
+     add_up(&AIR_TOOK, ally, [worth, 0.0, 0.0, 0.0]);
+ }
+ 
++/// The side's trips lost to foes before their job, one more by death (`died`) or by turning back
++pub fn trip_lost(ally: i32, died: bool) {
++    add_up(&TURNED, ally, if died { [0.0, 1.0, 0.0, 0.0] } else { [1.0, 0.0, 0.0, 0.0] });
++}
++
++/// How many trips a foe turned back, and how many ended in death, of the whole side
++pub fn trips_lost(ally: i32) -> Vec<f64> {
++    summed(&TURNED, ally)
++}
++
+ /// What aircraft took of the whole side, as `air_fell` adds it up: nothing while none has fallen to one
+ pub fn air_took(ally: i32) -> Vec<f64> {
+     summed(&AIR_TOOK, ally)
+@@ -1031,6 +1043,7 @@ pub fn forget() {
+     RAIDS.with(|r| r.borrow_mut().clear());
+     SENT_RAIDS.with(|r| r.borrow_mut().clear());
+     AIR_TOOK.with(|r| r.borrow_mut().clear());
++    TURNED.with(|r| r.borrow_mut().clear());
+     EACH_RAID.with(|r| r.borrow_mut().clear());
+     GUESSED.with(|r| r.borrow_mut().clear());
+     SENT_SCOUTS.with(|r| r.borrow_mut().clear());
+@@ -1614,6 +1627,12 @@ impl Brain {
+             let _reader = crate::cause::Reader::new();
+             crate::tape::shared(g.id, &format!("Anv_allyAirTook {ally}"), || air_took(ally)).first().map_or(0.0, |&x| x as f32)
+         };
++        // and the trips to a job its foes turned back, for each that ended in death (`escort_trip`)
++        self.world.turns = {
++            let _reader = crate::cause::Reader::new();
++            let v = crate::tape::shared(g.id, &format!("Anv_allyTripsLost {ally}"), || trips_lost(ally));
++            v.get(1).filter(|&&d| d > 0.0).map_or(0.0, |d| (v[0] / d) as f32)
++        };
+         // and what our raids did, of all four teams' together: each team learned alone that a raid brings nothing, so the
+         // first of 47 teams was priced at its full worth, and of 162 raids sent to 10:00 in v1a142 to v1a154 four killed
+         // what they went for (62 found nothing there, 62 were beaten on the way)
+@@ -1801,6 +1820,14 @@ impl Brain {
+         }
+     }
+ 
++    /// Builder `u` leaves its walk for safety, its job out of its reach yet: a trip lost though nobody died
++    pub(crate) fn turned_back(&self, ally: i32, u: i32) {
++        let (Some(w), Some(o)) = (self.walking.get(&u), self.world.own.get(&u)) else { return };
++        if self.def(o.def).is_some_and(|b| o.pos.d2(&w.2) > b.build_distance) {
++            trip_lost(ally, false);
++        }
++    }
++
+     /// Builder `u`'s walk is over, by its next job or its death: the seconds walked are counted, and the death when it was
+     /// still out of reach of its job. One that came to its job and dies there is the site's to price (`exposure`), not
+     /// the way's. `[ANV-WAY]` closes what was told (`tools/way_close.py`)
+@@ -1815,6 +1842,9 @@ impl Brain {
+         // as far as it came by its walk's own time
+         let came = set_out + (job_out - set_out) * (took / secs).min(1.0);
+         walked(g.ally, air, took, (set_out, came), died.then_some(fell_out));
++        if died {
++            trip_lost(g.ally, true);
++        }
+         // the walk where it went and the rest at the job, for how long a new constructor would live there (`builder_life`)
+         lived(g.ally, air, (took, set_out, came), (gone - took, job_out), dead.then_some(fell_out));
+         g.log(&format!(
+diff --git a/core-rs/src/play.rs b/core-rs/src/play.rs
+index c76f09a..fd3a7db 100644
+--- a/core-rs/src/play.rs
++++ b/core-rs/src/play.rs
+@@ -6357,6 +6357,11 @@ impl Play {
+                 let v = crate::brain::team::air_took(self.ally.get(t).copied().unwrap_or(-1));
+                 std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
+             }
++            // the trips of our side that foes turned back and that ended in death
++            "shared" if key.starts_with("Anv_allyTripsLost ") => {
++                let v = crate::brain::team::trips_lost(self.ally.get(t).copied().unwrap_or(-1));
++                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
++            }
+             // what our side's own raids were weighed at and did
+             "shared" if key.starts_with("Anv_allyRaidsSent ") => {
+                 let v = crate::brain::team::raids_ended(self.ally.get(t).copied().unwrap_or(-1));
+diff --git a/core-rs/src/world.rs b/core-rs/src/world.rs
+index 55af5ad..7785829 100644
+--- a/core-rs/src/world.rs
++++ b/core-rs/src/world.rs
+@@ -396,6 +396,8 @@ pub struct World {
+     pub ally_bld: BTreeMap<i32, (i32, Vec3)>,
+     /// The worth aircraft took of the whole side so far, as our AIs tell each other (`team::air_took`)
+     pub air_took: f32,
++    /// Our side's trips to a job that a foe turned back, for each that ended in the builder's death (`team::trips_lost`)
++    pub turns: f32,
+     /// the extractors and labs of `ally_bld` still going up, and how far each is, read with the allies' list until they stand:
+     /// BAR hands an upgrade ours begins at an ally's extractor to that ally at once, so the frame is none of `own`
+     pub ally_frames: BTreeMap<i32, AllyFrame>,
