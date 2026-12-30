@@ -61,21 +61,8 @@ flowchart TD
   the horizon, theirs taken as ours while unseen.
 - `dps_vs(a, mix)` (army.rs:335, cached per mix; `dps_vs_now`, army.rs:357): a's dps against a mix, each target weighted by
   its health, times `in_reach`.
-- `in_reach(a, t)` (army.rs:377): the share of its life `a` fires at `t`: an outranged unit walks the range gap under
-  fire first (rs064: Pawns ranked over Hammers and Warriors and about 30 died to Pounders and Brutes).
-  `in_reach_n(a, t, shooters, walkers)` is the same for a group: every `t` fires the whole walk and the walkers share
-  it (`dps_vs_k(a, k, mix)` passes the counts; `force_of`, `force_on`, `force_value_t` and the `MixSum`s use it), and
-  what out-ranges gives ground while it fires, once it has turned about: half a turn at its turn rate
-  (`180 / turn_rate` s) the gap closes at `a.speed`, and what is left of it at `a.speed - t.speed`; a kind as fast or
-  faster that is not caught in its turn is never reached (0), a tower stands. Without the turn (d6e3220) a Pawn
-  (speed 87, range 180) took 5.8 s for the 35 elmos onto a Grunt (81, range 215), longer than a Pawn lives: the
-  army read `ours=0` with 3 to 16 units in it from 2:43 to 5:23 of v1a46, no raid and no attack went out, and their
-  losses by 6:00 were 43 metal where v1a44 took 1,766. Unmodelled: a unit that backs away without turning, and a
-  turret that fires while its body retreats. v1a45: one against one at its own speed, the Welder (range 280) read `r=0.93`
-  and was made 20 times into Tzars (650), Tigers, a Banisher and Negotiators; all 20 died for 5,500 damage on the
-  Tzars. `decide` on v1a45 with the counts and the speed: no Welder after 16:40, the lab makes Rocketeers,
-  Recluses, Sharpshooters and Hounds. The count is also why many cheap units answer a few slow-firing ones: sixty
-  walkers take a sixtieth each, and a shot kills at most what it hits (`defs::dps_reach`, overkill).
+- `in_reach(a, t)`: the share of a fight `a` fires at `t`, (own reach / their reach) squared where `t` outranges it and can hurt it, else 1 (`reach_share`). It took the place of a walk under fire worked out from speed, turn rate, health and the number walking
+  (2026-12-30): that model called 51 % of real players' fights near even in metal, this one 65 % (4v4) and 76 % (1v1, held out). Unmodelled: that many cheap units close on a few slow guns together; only the shots a slow gun has are capped (`dps_n`).
 - `group_spacing` (army.rs:437): the median distance from each mobile unit to its nearest mobile neighbour, ours and theirs
   in sight, squared (rs180); area damage over a group uses it (`defs.spacing`).
   A kind's spacing is kept from the look that saw the most of it (`Brain::spacing_kept`, set in `army_start`): a

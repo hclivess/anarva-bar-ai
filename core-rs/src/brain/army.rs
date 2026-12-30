@@ -978,6 +978,42 @@ impl MixSum {
     }
 }
 
+/// The share of a fight a gun of reach `own` fires against one of reach `theirs`: the ground it covers of what theirs covers,
+/// (own / theirs) squared; all of it where it is not outranged. It takes the place of a walk under fire worked out from
+/// speed, turn rate, health and how many walk: put to 362 decided fights of 4v4 replays the forecast with that walk called
+/// 71 % right and 51 % of those near even in metal, with this 77 % and 65 %; on 140 of 1v1 replays, looked at only after the
+/// rule was picked, 71 and 59 % against 77 and 76 % (PROGRESS.md, 2026-12-30)
+fn reach_share(own: f32, theirs: f32) -> f32 {
+    if own >= theirs {
+        1.0
+    } else {
+        (own / theirs).powi(2)
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::reach_share;
+
+    /// A gun outranged fires for less of the fight the further it is outranged, by the square: a Grunt's 200 on a Rocketeer's
+    /// 475 for a sixth of it. Two armies of one metal then rank as they did in the replays: read at full fire, damage and
+    /// health for the metal set the short cheap guns first, against what they did (rank agreement -0.64, 19 kinds)
+    #[test]
+    fn an_outranged_gun_fires_for_the_ground_it_covers() {
+        assert!((reach_share(200.0, 400.0) - 0.25).abs() < 1e-6);
+        assert!(reach_share(200.0, 475.0) < reach_share(300.0, 475.0));
+    }
+
+    /// The opposite case, so the rule isn't overdone: a gun not outranged fires for all of it and no more, and one outranged
+    /// a little loses little, never everything (the walk it replaced read none at all for one no faster than its target)
+    #[test]
+    fn a_gun_not_outranged_fires_for_all_of_it() {
+        assert_eq!(reach_share(400.0, 400.0), 1.0);
+        assert_eq!(reach_share(650.0, 380.0), 1.0);
+        assert!(reach_share(380.0, 400.0) > 0.9);
+    }
+}
+
 /// `Brain::raid_ctx`: the raid on our side (`inv`), our army (`mine`) and its force against it (`ours`), and what the
 /// raid stands to take (`stake`).
 struct RaidCtx {
@@ -1151,8 +1187,8 @@ fn enters(a: Vec3, b: Vec3, c: Vec3, r: f32) -> Option<f32> {
 
 /// The chance a party is beaten where it stands. `foes`: each kind that may meet it, by how many are expected; `beats`:
 /// whether such a list beats the party. One or more expected are there. Less than one is a chance that a whole one is: it
-/// either stands there and fires as one, or is not there. The fire on a walk counts a share of a unit as one unit where it
-/// stands (`reach_parts`), so a Commander 2% likely to be there left a lone raider no shot and beat it for certain: 17 of
+/// either stands there and fires as one, or is not there. Read as one unit where it
+/// stands, a Commander 2% likely to be there left a lone raider no shot and beat it for certain: 17 of
 /// 64 parties turned back with less than one foe expected, and a foe named was near 2 of them (sims n57, cor_n57, 8 seeds)
 fn beaten_odds(foes: &[(i32, f32)], beats: impl Fn(&[(i32, f32)]) -> bool) -> f32 {
     let (sure, maybe): (Vec<(i32, f32)>, Vec<(i32, f32)>) = foes.iter().partition(|x| x.1 >= 1.0);
@@ -1630,59 +1666,28 @@ impl Brain {
     }
 
     /// Damage per second of `a` against a mix, each target weighted by the health it brings (damage spreads over
-    /// what is there to hit: the targets `a` can hurt, as it fires on nothing else).
+    /// what is there to hit: the targets `a` can hurt, as it fires on nothing else), for the share of the ground its gun
+    /// covers of theirs (`in_reach`). Kept by the kind and the mix: the same however many of `a` there are
     pub fn dps_vs(&self, a: &Def, mix: &[(i32, f32)]) -> f32 {
-        self.dps_vs_g(a, 1.0, mix, false)
-    }
-
-    /// `dps_vs` for one of `k` of its kind: what out-ranges them fires on the `k` as they walk in, each taking its share
-    /// (`in_reach_n`)
-    pub fn dps_vs_k(&self, a: &Def, k: f32, mix: &[(i32, f32)]) -> f32 {
-        self.dps_vs_g(a, k, mix, true)
-    }
-
-    /// `gives`: the mix is free to give ground as it fires (two armies meeting in the open). One that came for what
-    /// stands here (a raider on an extractor, with the commander beside it) leaves its raid when it backs off, so it
-    /// stands, and `a` closes at its own speed: with every target giving ground, `armcom dps=0.0` against a Brute at
-    /// frame 1 (faster, and it out-ranges the commander), the opening held nothing by its commander, turned at 64 s
-    /// and weighed 191 plans where it had weighed 131 (v1a42 replayed, 1:00: 34 ms)
-    fn dps_vs_g(&self, a: &Def, k: f32, mix: &[(i32, f32)], gives: bool) -> f32 {
         let stamp = (
             self.defs.e_inc.to_bits(),
             self.defs.e_sto_theirs.to_bits(),
             self.spacing_gen,
             self.defs.landed_n,
         );
-        let key = (
-            a.id,
-            gives,
-            mix.iter()
-                .map(|&(d, w)| (d, w.to_bits()))
-                .collect::<Vec<_>>(),
-        );
+        let key = (a.id, mix.iter().map(|&(d, w)| (d, w.to_bits())).collect::<Vec<_>>());
         let g = self.dps_gen.of(stamp);
-        let (flat, walks) = match self.dps_cache.get(g, &key) {
-            Some(v) => v,
-            None => {
-                let v = self.dps_vs_now(a, mix, gives);
-                self.dps_cache.put(key, v.clone());
-                v
-            }
-        };
-        let mut m = flat;
-        for &(hpw, dps, life, close, t) in walks.iter() {
-            m.add(hpw, dps, Self::walk_share(life, close, self.def(t).map_or(k, |td| self.fire_shares(td, a, k))));
+        if let Some(v) = self.dps_cache.get(g, &key) {
+            return v;
         }
-        m.rate()
+        let v = self.dps_vs_now(a, mix).rate();
+        self.dps_cache.put(key, v);
+        v
     }
 
-    /// `a`'s damage on a mix, apart from how many of `a` there are: the sums over the targets it need not walk to (or
-    /// never reaches, `MixSum`), and for each target it must close on its health, the dps on it and the walk's two
-    /// times (`reach_parts`). Kept so, a new count of `a` is a sum over the few kinds that out-range it; keyed by the count,
-    /// every count the opening's plans tried was the whole mix weighed again (perf tape v1a42 1:00: 36 ms a frame)
-    fn dps_vs_now(&self, a: &Def, mix: &[(i32, f32)], gives: bool) -> (MixSum, std::rc::Rc<[(f32, f32, f32, f32, i32)]>) {
-        let mut flat = MixSum::default();
-        let mut walks = Vec::new();
+    /// `dps_vs` worked out: the sums over the targets (`MixSum`)
+    fn dps_vs_now(&self, a: &Def, mix: &[(i32, f32)]) -> MixSum {
+        let mut m = MixSum::default();
         // a blast lands among the whole mix standing there, whatever their kinds: it hits as many as stand inside it of
         // all of them (`splash`, capped by the count), each kind its share. Counted among its own kind alone, a kind
         // fielded by the dozen took every Goliath shell's whole blast and a kind just added took one target's: a new
@@ -1692,103 +1697,23 @@ impl Brain {
         let n_all = mix.iter().map(|p| p.1).sum::<f32>().max(1.0);
         for &(t, w) in mix {
             if let Some(td) = self.def(t) {
-                let (hpw, dps) = (w * td.health, self.defs.dps_n(a, td, n_all));
                 // a unit fires on what it can hurt: its damage spreads over those targets' health, not the whole mix's
                 // (`MixSum::add` counts none it can't hurt). Spread over all of ours, a Crasher (it hits aircraft only)
                 // read weak against our Banshees as our ground's health diluted it; Banshees ranked first at the
                 // Aircraft Plant from 3:31, and the army was 38% T1 air at 6:00 (sim mr3, the composition gate; the 3
                 // same-map 1v1 winners: none)
-                match self.reach_parts(a, td, w, gives) {
-                    Ok(r) => flat.add(hpw, dps, r),
-                    Err((life, close)) => walks.push((hpw, dps, life, close, t)),
-                }
+                m.add(w * td.health, self.defs.dps_n(a, td, n_all), self.in_reach(a, td));
             }
         }
-        (flat, walks.into())
+        m
     }
 
-    /// The walk on a target that out-ranges `a`: Ok(the share of its life it fires) where no count of `a` changes it
-    /// (1: not out-ranged or not hurt; 0: never reached), else the life of one `a` alone under all the shooters' fire
-    /// and the time the gap takes to close
-    fn reach_parts(&self, a: &Def, t: &Def, shooters: f32, gives: bool) -> Result<f32, (f32, f32)> {
-        let gap = (self.defs.range_vs(t, a) - self.defs.range_vs(a, t)).max(0.0);
-        if gap <= 0.0 {
-            return Ok(1.0);
-        }
-        let incoming = self.defs.dps(t, a) * shooters.max(1.0);
-        if incoming <= 0.0 {
-            return Ok(1.0);
-        }
-        // the gap closes at what `a` has over `t`: one that out-ranges it gives ground as it fires, as a player backs
-        // its Tzars off a Welder, and one as fast or faster is never reached at all. A tower stands (speed 0). Closed
-        // at `a`'s own speed, every slow short-ranged kind read as if their line stood still for it. One that does
-        // not give ground (`dps_vs_g`) is closed on at `a`'s own speed
-        //
-        // It gives ground only once it has turned about, and `a` closes at its full speed for that half turn (the
-        // unit's own turn rate). Closed at the difference from the first step, a gap of 35 took a Pawn (87) 5.8 s on a
-        // Grunt (81) that turns about in under a second, longer than one Pawn lives under it: `ours=0` for an army of
-        // 3 to 16 from 2:43, no raid and no attack in the minutes v1a44 won by (their losses by 6:00: 1,766 in v1a44,
-        // 43 in v1a46, lost at 36:02). A Tzar's half turn leaves a Welder most of the gap still to close at 9 a second
-        if !gives || t.speed <= 0.0 {
-            // along: the gap between two units already fighting, shut along the line of fire
-            return Err((a.health / incoming, gap / a.speed.max(f32::EPSILON)));
-        }
-        let turn = if t.turn_rate > 0.0 { 180.0 / t.turn_rate } else { 0.0 };
-        let left = gap - a.speed * turn;
-        if left <= 0.0 {
-            // along: the gap between two units already fighting, shut along the line of fire
-            return Err((a.health / incoming, gap / a.speed.max(f32::EPSILON)));
-        }
-        let over = a.speed - t.speed;
-        if over <= 0.0 {
-            return Ok(0.0);
-        }
-        Err((a.health / incoming, turn + left / over))
-    }
-
-    /// How many lives of one `a` the fire of `t` must take to kill `walkers` of `a` walking at it together: the walkers,
-    /// less what one shot's blast takes beyond its target (`dps_n` over `dps`). Shared one each, sixty Pawns lived sixty
-    /// times one Pawn's life under a Goliath's shells, though each 900 shell (area 130) took several: 54 Pawns read
-    /// 20,437 against two Goliaths and Fidos (range 650, no walk) 14,278 (v1a52 25:00, `decide --labs`), and Goliaths
-    /// killed 109 of ours, 32,704 metal, Hammers 49 of them for no Goliath (deep capture: 627 dps a shooting second on
-    /// massed Hammers, 257 on one)
-    pub fn fire_shares(&self, t: &Def, a: &Def, walkers: f32) -> f32 {
-        let one = self.defs.dps(t, a);
-        let all = self.defs.dps_n(t, a, walkers.max(1.0));
-        if one > 0.0 && all > one {
-            walkers * one / all
-        } else {
-            walkers
-        }
-    }
-
-    /// The share of its life a walker fires: its life alone times the walkers that share the fire, less the walk
-    fn walk_share(life: f32, close: f32, walkers: f32) -> f32 {
-        let life = life * walkers.max(1.0);
-        ((life - close) / life).max(0.0)
-    }
-
-    /// The share of its life `a` fires at `t`: one outranged walks the gap under fire first, at its speed, while `t`'s
-    /// dps on it runs its health down; it fires for what is left (none if it dies first, or can't move). From the unit
-    /// facts alone (rs064: Pawns ranked first over Hammers and Warriors - armpw=3.066 armham=2.076 - and ~30 died to
-    /// Pounders and Brutes at 13:34-14:01; the force had no range in it, so a Pawn under a Pounder's shells counted its
-    /// full dps from the first second)
+    /// The share of a fight `a` fires at `t` (`reach_share`): all of it on one that can't hurt it
     pub fn in_reach(&self, a: &Def, t: &Def) -> f32 {
-        self.in_reach_n(a, t, 1.0, 1.0)
-    }
-
-    /// `in_reach` for `walkers` of `a` closing on `shooters` of `t`: every `t` fires the whole walk and the walkers
-    /// share it. One against one, a Welder (range 280) read `r=0.93` over their mix with 6 Tzars (range 650) in it and
-    /// was made 20 times: all 20 died, 15,423 metal of ours to Tzars, for 5,500 damage on them (v1a45 18:14-28:37;
-    /// owner, 2026-12-10: "sending slow low range welders against tzars and tigers"). The same count is why many
-    /// cheap units are the answer to a few slow-firing ones: sixty walkers take a sixtieth each (owner, 2026-12-10:
-    /// "banishers have a high reload time and the most effective method against them is spam"). A kind held as a
-    /// share of one unit (their budget's mix) is one unit where it stands
-    pub fn in_reach_n(&self, a: &Def, t: &Def, shooters: f32, walkers: f32) -> f32 {
-        match self.reach_parts(a, t, shooters, true) {
-            Ok(r) => r,
-            Err((life, close)) => Self::walk_share(life, close, self.fire_shares(t, a, walkers)),
+        if self.defs.dps(t, a) <= 0.0 {
+            return 1.0;
         }
+        reach_share(self.defs.range_vs(a, t), self.defs.range_vs(t, a))
     }
 
     /// Where a member that holds for the others stands: `from`, or, inside the reach of an armed building of theirs we
@@ -1962,10 +1887,7 @@ impl Brain {
         )
     }
 
-    /// The group's force on `against`. Every member walks the gap to what out-ranges it together, so the fire on the
-    /// walk is shared by the whole group, not by each entry alone: given one entry a unit, every Pawn read as one Pawn
-    /// under the fire of 13 Grunts (0.4 s to live, a gap of 35 to close) and fired nothing; 35 Pawns read 642 against
-    /// their 3,854, and 84% of the raids they met were refused at `loss=inf` (v1a49 8:53, 7,125 metal raided unmet).
+    /// The group's force on `against`: each kind's damage on it (`dps_vs`) and health, times how many there are.
     /// The kinds are summed first, so a kind is weighed once however many of it there are
     pub fn force_of(&self, units: &[(i32, f32)], against: &[(i32, f32)]) -> Force {
         let mut kinds: Vec<(&Def, f32)> = Vec::new();
@@ -1977,10 +1899,9 @@ impl Brain {
                 }
             }
         }
-        let walkers: f32 = kinds.iter().map(|k| k.1).sum();
         let mut f = Force::default();
         for &(d, w) in &kinds {
-            f.dps += w * self.dps_vs_k(d, walkers, against);
+            f.dps += w * self.dps_vs(d, against);
             f.hp += w * d.health;
         }
         f
@@ -2079,7 +2000,7 @@ impl Brain {
                 // on our army when it can hurt it: the army is what fights it. The more of the two over-read it - our
                 // buildings stand packed, a blast hits many - and the army sat idle while stronger from 3:00 to 17:00
                 // (rs090 f=21600: `ours=3567 enemy=13235` while BARb's army was 3034 to our 4190 at 14:00)
-                let on_us = self.dps_vs_k(d, w, us);
+                let on_us = self.dps_vs(d, us);
                 f.dps += w * if on_us > 0.0 {
                     on_us
                 } else {
@@ -3087,7 +3008,7 @@ impl Brain {
             // engine it lands 0.93-1.03 of its damage on a Thug, still or running (runs/range0), where memory landed
             // 0.44-0.59 before shells flew from a body's middle (`play.rs` `fire`; sim ht0's 17 Blitzes lost to Thugs)
             // - and each side's walk counted at the numbers that walk and fire, as `force_value_t` counts them
-            // (`in_reach_n`): the `n_t` of `t` close on the `w` of this kind and share its fire, as the `w` close on
+            // (`in_reach`): the `n_t` of `t` close on the `w` of this kind and share its fire, as the `w` close on
             // the `n_t`. One against one, a Pawn (87, reach 180, 370 hp) never reached a Wolverine (48, reach 710, a
             // 300 shell every 7.1 s) that gives ground: 10.7 s to close against 8.8 s to live. The pairing read as
             // one they can't hurt, `corwolv=16.765(... did=1.00[armpw:1.00:1.00:0/0@inf] ...)`, the Vehicle Plant's
@@ -3095,8 +3016,8 @@ impl Brain {
             // went at the Pawns in an intercept (owner's game 2026-12-19 on Comet Catcher, `[ANV-FORM] f=10837
             // intercept n=2 ... corwolv`; owner: "you jsut sent artillery to die against raiders"). Six Pawns for
             // their metal walk under one shell in 7 s and reach them
-            let on_t = w * (self.defs.dps_n(a, t, n_t.max(1.0)) * self.in_reach_n(a, t, n_t.max(1.0), w)).max(0.0);
-            let on_a = (self.defs.dps_n(t, a, n_us) * self.in_reach_n(t, a, w, n_t.max(1.0))).max(0.0);
+            let on_t = w * (self.defs.dps_n(a, t, n_t.max(1.0)) * self.in_reach(a, t)).max(0.0);
+            let on_a = (self.defs.dps_n(t, a, n_us) * self.in_reach(t, a)).max(0.0);
             // the metal of this kind its fire takes a second: its share of our health, times the dps on it, over its
             // health, times its cost
             let m_lost = w * a.value(ev) * on_a;
@@ -3164,7 +3085,7 @@ impl Brain {
         }
         let c = self.force_ctx();
         let w_old = c.us.iter().find(|p| p.0 == d.id).map_or(0.0, |p| p.1);
-        let adds = self.dps_vs_k(d, w_old + n, &c.them);
+        let adds = self.dps_vs(d, &c.them);
         // a unit that hurts nothing they field, nor any fighter their metal could answer with, adds no force: they need
         // not shoot it, so its health shields nothing of ours. Counted by the square law, its health alone read as
         // force: a Fighter `dps=0 fight=2425` against Cortex ground with no air, and Fighters and Construction
@@ -3172,7 +3093,7 @@ impl Brain {
         // 2xarmca +armfig`, 10:00 army T1 air 17%; the 3 same-map 1v1 winners 0%)
         if !c.them.is_empty()
             && adds <= 0.0
-            && c.answer.iter().all(|&(i, _)| self.def(i).is_none_or(|r| self.dps_vs_k(d, n, &[(r.id, 1.0)]) <= 0.0))
+            && c.answer.iter().all(|&(i, _)| self.def(i).is_none_or(|r| self.dps_vs(d, &[(r.id, 1.0)]) <= 0.0))
         {
             return (self.raid_value_in(&c, d, n), 0.0);
         }
@@ -3188,25 +3109,24 @@ impl Brain {
         // holds (`splash`), which an army past a few dozen fills either way
         // `dps_vs(a, &us)` from the sums taken once a frame: the kind added is the only term that changes (rs264 decide
         // 12:00: rebuilt over the whole mix for every attacker at every spot, 7 us a call, 545k calls a game minute)
-        // `ka`: how many of `a` walk at ours, as the sums were taken with (`force_ctx`)
         let n_us = c.us.iter().map(|p| p.1).sum::<f32>();
         // the kind's own part of an attacker's sums at `w` of it (`MixSum::add`, as `force_ctx` summed it); its health
         // counts only to an attacker that can hurt it (`dps_vs_now`)
-        let term = |a: &Def, w: f32, ka: f32| {
+        let term = |a: &Def, w: f32| {
             let mut t = MixSum::default();
             if w > 0.0 {
                 let all = (n_us - w_old + w).max(1.0);
-                t.add(w * d.health, self.defs.dps_n(a, d, all), self.in_reach_n(a, d, w, ka));
+                t.add(w * d.health, self.defs.dps_n(a, d, all), self.in_reach(a, d));
             }
             t
         };
-        let with_new = |a: &Def, m: MixSum, ka: f32| m.swap(term(a, w_old, ka), term(a, w_old + n, ka));
-        let plus = |a: &Def, m: MixSum, ka: f32| with_new(a, m, ka).rate();
+        let with_new = |a: &Def, m: MixSum| m.swap(term(a, w_old), term(a, w_old + n));
+        let plus = |a: &Def, m: MixSum| with_new(a, m).rate();
         let on = |set: &[(i32, f32, MixSum, f32)]| {
             let mut f = Force::default();
             for &(u, w, m, on_base) in set {
                 if let Some(a) = self.def(u) {
-                    let on_us = plus(a, m, w);
+                    let on_us = plus(a, m);
                     f.dps += w * if on_us > 0.0 { on_us } else { on_base };
                     f.hp += w * a.health;
                 }
@@ -3226,15 +3146,14 @@ impl Brain {
         // 16:09) killed about 70 of our aircraft 16:00-30:00 and never died, `armkam=0.699 ... did=0.26` at 25:03 with
         // Banshees made at 5-8 a minute (sim shot37 f=45107; 15,000 metal of air lost to the two of them). What the new
         // units add is counted for the share of the fight they live (`lives`, below)
-        let stack = w_old + n;
         let fire: f32 = en_set
             .iter()
             .filter_map(|&(u, ka, m, _)| self.def(u).map(|a| (a, ka, m)))
             .map(|(a, ka, m)| {
                 // each of the `ka` goes through the whole mix in its `time`, the kind's stack with it: the stack goes
                 // down at `ka` over that time a second (whole shots, `MixSum`)
-                let hit = self.defs.dps_n(a, d, (n_us + n).max(1.0)) * self.in_reach_n(a, d, stack, ka);
-                let mm = with_new(a, m, ka);
+                let hit = self.defs.dps_n(a, d, (n_us + n).max(1.0)) * self.in_reach(a, d);
+                let mm = with_new(a, m);
                 if hit > 0.0 && mm.time > 0.0 { ka / mm.time } else { 0.0 }
             })
             .sum();
@@ -3256,7 +3175,7 @@ impl Brain {
                 .max_by(|a, b| a.0.strength().total_cmp(&b.0.strength()))
                 .unwrap_or((en, 0.0))
         };
-        let (met, hurt_new) = answer(en_with, &|r, m| plus(r, m, 1.0));
+        let (met, hurt_new) = answer(en_with, &|r, m| plus(r, m));
         // the enemy spends the metal either way: against our army with the new units, or against it without them
         let base = answer(c.en, &|_, m: MixSum| m.rate()).0;
         let lasts = (with.hp / met.dps.max(f32::EPSILON)).min(met.hp / with.dps.max(f32::EPSILON));
@@ -3292,12 +3211,12 @@ impl Brain {
         // 2026-12-15: "of course youd send t1 vs t2"). The towers fire on our mix with the new units in it, as their
         // army does (`plus`: the area of a Doomsday's shot takes more of a clump of one kind), and the new units' fire
         // there is spread over their army and their towers by health, closing on a tower that does not give ground
-        // (`dps_vs_g`: one outranged walks the gap under fire first)
+        // (`dps_vs`)
         let tw = |with_new: bool| {
             let mut f = Force::default();
             for &(u, w, m) in &c.towers {
                 if let Some(a) = self.def(u) {
-                    let on = if with_new { plus(a, m, w) } else { m.rate() };
+                    let on = if with_new { plus(a, m) } else { m.rate() };
                     f.dps += w * on;
                     f.hp += w * a.health;
                 }
@@ -3309,7 +3228,7 @@ impl Brain {
         let tw_set: Vec<(i32, f32)> = c.towers.iter().map(|&(u, w, _)| (u, w)).collect();
         let (hp_them, hp_tw) = (hp_of(&c.them), hp_of(&tw_set));
         let adds_far = if hp_tw > 0.0 {
-            (adds * hp_them + self.dps_vs_g(d, w_old + n, &tw_set, false) * hp_tw) / (hp_them + hp_tw)
+            (adds * hp_them + self.dps_vs(d, &tw_set) * hp_tw) / (hp_them + hp_tw)
         } else {
             adds
         };
@@ -3608,12 +3527,12 @@ impl Brain {
         let fighters = self.their_fighters();
         // each shell among all of ours standing together, whatever their kind (`dps_vs_now`)
         let n_us = us.iter().map(|p| p.1).sum::<f32>().max(1.0);
-        let sum = |a: &Def, ka: f32| {
+        let sum = |a: &Def| {
             let mut m = MixSum::default();
             for &(t, w) in &us {
                 if let Some(td) = self.def(t) {
                     // spread over what `a` can hurt, kind by kind in whole shots (`MixSum`, `dps_vs_now`)
-                    m.add(w * td.health, self.defs.dps_n(a, td, n_us), self.in_reach_n(a, td, w, ka));
+                    m.add(w * td.health, self.defs.dps_n(a, td, n_us), self.in_reach(a, td));
                 }
             }
             m
@@ -3622,7 +3541,7 @@ impl Brain {
         let with_sums = |set: &[(i32, f32)]| -> Vec<(i32, f32, MixSum, f32)> {
             set.iter()
                 .map(|&(u, w)| match self.def(u) {
-                    Some(a) => (u, w, sum(a, w), self.dps_vs(a, &e.base)),
+                    Some(a) => (u, w, sum(a), self.dps_vs(a, &e.base)),
                     None => (u, w, MixSum::default(), 0.0),
                 })
                 .collect()
@@ -3630,7 +3549,7 @@ impl Brain {
         let (seen, scaled) = (with_sums(&e.seen), with_sums(&e.scaled));
         let answer = fighters
             .iter()
-            .map(|&i| (i, self.def(i).map(|a| sum(a, 1.0)).unwrap_or_default()))
+            .map(|&i| (i, self.def(i).map(|a| sum(a)).unwrap_or_default()))
             .collect();
         // their armed buildings we have seen, by kind: a tower stands where it was seen, so the one look is enough
         let towers: Vec<(i32, f32, MixSum)> = {
@@ -3640,7 +3559,7 @@ impl Brain {
                     *m.entry(e.def).or_default() += 1.0;
                 }
             }
-            m.into_iter().filter_map(|(u, w)| self.def(u).map(|a| (u, w, sum(a, w)))).collect()
+            m.into_iter().filter_map(|(u, w)| self.def(u).map(|a| (u, w, sum(a)))).collect()
         };
         let c = std::rc::Rc::new(ForceCtx {
             them,

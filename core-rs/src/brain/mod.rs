@@ -879,7 +879,7 @@ pub struct Brain {
     /// `dps_vs` by (shooter, mix), under the stamp of everything else it reads (their energy income and store, the
     /// group spacing, the shots measured): emptied when the stamp moves. Every spot's retake asked each kind's dps
     /// against the same raid again (rs266 31:00 replayed: `rt.force=19/381` ms of a 45 ms frame)
-    pub dps_cache: memo::Memo<(i32, bool, Vec<(i32, u32)>), (crate::brain::army::MixSum, std::rc::Rc<[(f32, f32, f32, f32, i32)]>)>,
+    pub dps_cache: memo::Memo<(i32, Vec<(i32, u32)>), f32>,
     /// the stamp `dps_cache` turns by: their energy income and store, the group spacing (bits), the shots measured
     pub dps_gen: memo::Gen<(u32, u32, u32, u64)>,
     /// bumped when any side's spacing moves (`group_spacing`): the dps cache's stamp

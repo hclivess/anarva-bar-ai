@@ -17868,10 +17868,9 @@ impl Brain {
                         return format!("{}={:.3}", d.name, p.0);
                     }
                     let n: f32 = them.iter().map(|t| t.1).sum::<f32>().max(f32::EPSILON);
-                    let mine = self.force_ctx().us().iter().find(|p| p.0 == d.id).map_or(0.0, |p| p.1) + 1.0;
                     let r: f32 = them
                         .iter()
-                        .filter_map(|&(t, k)| self.def(t).map(|td| self.in_reach_n(d, td, k, mine) * k))
+                        .filter_map(|&(t, k)| self.def(t).map(|td| self.in_reach(d, td) * k))
                         .sum::<f32>()
                         / n;
                     // the value's three parts for the batch: the fight with their army as it answers, the raid on our side,

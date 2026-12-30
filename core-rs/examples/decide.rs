@@ -269,15 +269,14 @@ fn main() {
             );
             for d in lab.options.iter().filter_map(|&o| b.defs.all.iter().find(|x| x.id == o)).filter(|d| d.mobile && b.is_fighter(d)) {
                 let k = metal / d.cost_m.max(f32::EPSILON);
-                // and against each kind of theirs: its dps on one, and the lives of one the fire of that kind takes to
-                // kill the group walking at it (`fire_shares`: a blast takes several)
+                // and against each kind of theirs: its dps on one, theirs on one and on the group, the share it fires (`in_reach`)
                 if opt("--each").is_some() {
                     let nn = k.min(secs * 60.0 * lab.build_speed / d.build_time.max(f32::EPSILON) / 60.0);
                     for &(t, w) in c.them().iter() {
                         if let Some(td) = b.def(t) {
-                            println!("    {} vs {}x{w:.1}: dps1={:.1} k={:.1} shares={:.1} them_on_one={:.1} them_on_k={:.1} in_reach={:.2}",
-                                d.name, td.name, b.dps_vs(d, &[(t, w)]), b.dps_vs_k(d, nn, &[(t, w)]), b.fire_shares(td, d, nn),
-                                b.defs.dps(td, d), b.defs.dps_n(td, d, nn), b.in_reach_n(d, td, w, nn));
+                            println!("    {} vs {}x{w:.1}: dps1={:.1} them_on_one={:.1} them_on_k={:.1} in_reach={:.2}",
+                                d.name, td.name, b.dps_vs(d, &[(t, w)]),
+                                b.defs.dps(td, d), b.defs.dps_n(td, d, nn), b.in_reach(d, td));
                         }
                     }
                 }
@@ -289,8 +288,8 @@ fn main() {
                 let stand = ((secs - walk - turn) / secs.max(f32::EPSILON)).max(0.0);
                 let present = reached * stand * stand;
                 println!(
-                    "  {:<10} m={:<5} e={:<6} hp={:<6} speed={:<5.0} turn={:<4.0} per_min={per_min:<5.1} n_metal={k:<6.1} n={n:<6.1} walk={walk:<5.0} reached={reached:.2} lasts={lasts:<5.1} present={present:.3} dps_vs={:<7.2} dps_k={:<7.2} force={force:.0} raid={:.0} worth={:.0}",
-                    d.name, d.cost_m, d.cost_e, d.health, d.speed, d.turn_rate, b.dps_vs(d, c.them()), b.dps_vs_k(d, n, c.them()), b.raid_value(d, n), force * present
+                    "  {:<10} m={:<5} e={:<6} hp={:<6} speed={:<5.0} turn={:<4.0} per_min={per_min:<5.1} n_metal={k:<6.1} n={n:<6.1} walk={walk:<5.0} reached={reached:.2} lasts={lasts:<5.1} present={present:.3} dps_vs={:<7.2} force={force:.0} raid={:.0} worth={:.0}",
+                    d.name, d.cost_m, d.cost_e, d.health, d.speed, d.turn_rate, b.dps_vs(d, c.them()), b.raid_value(d, n), force * present
                 );
             }
         }
