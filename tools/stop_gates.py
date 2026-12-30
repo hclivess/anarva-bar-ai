@@ -230,7 +230,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("noaa", "overpaid", "opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "slowlab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "silent", "shortsight", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("kepthome", "noaa", "overpaid", "opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "slowlab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "silent", "shortsight", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -988,12 +988,12 @@ def priced(w, text, g00):
 
 
 def calls_end(w, text):
-    """`unclosed`, the calls' half: a base calls fighters home (`[ANV-HOME] ordered`) until the raider is gone (`over`). Two calls or
+    """`kepthome`: a base calls fighters home (`[ANV-HOME] ordered`) until the raider is gone (`over`). Two calls or
     more with not one ever over: those called stay home for good. Alone in a 1v1 no call was ever looked at again (v1a249: 61
     calls, none over, 39 of 78 fighters called home at 23:23 with twice their army; v1a248 13; the owner's game on Forge 4)"""
     calls = re.findall(r"\[ANV-HOME\] f=(\d+) \d+ ordered to", text)
     if len(calls) >= 2 and not re.search(r"\[ANV-HOME\] f=\d+ over ", text):
-        w.fail("unclosed", int(calls[1]) // 30, "fighters called home are never let go",
+        w.fail("kepthome", int(calls[1]) // 30, "fighters called home are never let go",
                f"{len(calls)} calls home from f={calls[0]}, not one over")
 
 

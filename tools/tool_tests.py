@@ -1816,7 +1816,7 @@ class RaidsAreClosed(unittest.TestCase):
     def test_calls_home_that_never_end_are_told(self):
         """v1a249: 61 calls home and none over. One call still on, or calls of which one ended (v1a247: 57 of 68), pass"""
         call = "[ANV-HOME] f=%d 4 ordered to (8544,2816) units=[1, 2, 3, 4]"
-        self.assertEqual(self.calls(call % 300, call % 900), [("unclosed", 30)])
+        self.assertEqual(self.calls(call % 300, call % 900), [("kepthome", 30)])
         self.assertEqual(self.calls(call % 300), [])
         self.assertEqual(self.calls(call % 300, call % 900, "[ANV-HOME] f=960 over at (1,2), 4 still on it: dead"), [])
 
