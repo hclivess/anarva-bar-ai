@@ -7,6 +7,24 @@ use crate::defs::Def;
 use crate::game::{Game, Vec3};
 use crate::world::Job;
 
+/// Seconds from now (`now`, the clock) before which a radar shows nothing: until their first fighter can be out (`first`), unless
+/// some of theirs is unseen already (`unseen_m`)
+fn shows_from(unseen_m: f32, first: f32, now: f32) -> f32 {
+    if unseen_m > 0.0 || !first.is_finite() { 0.0 } else { (first - now).max(0.0) }
+}
+
+#[cfg(test)]
+mod shows_from_tests {
+    use super::shows_from;
+
+    /// v1a245 0:14, their first fighter at 1:26: needed 72 s on; at once when one is out, or known and unseen
+    #[test]
+    fn a_radar_is_needed_from_their_first_fighter() {
+        assert_eq!(shows_from(0.0, 86.0, 14.0), 72.0);
+        assert_eq!((shows_from(0.0, 86.0, 100.0), shows_from(300.0, 86.0, 14.0)), (0.0, 0.0));
+    }
+}
+
 impl Brain {
     /// The radars we have or are putting up, each with its reach, but for the one of kind `opt` being asked about and the
     /// job of builder `id`
@@ -160,6 +178,10 @@ impl Brain {
             } else {
                 0.0
             };
+            // - and until then it shows nothing: needed from their first fighter on, as a tower from the raid (`Pick::from`). As
+            //   needed at once, a radar, a floating radar and a Tidal stood before the first plant, up at 1:47, and all three were
+            //   shot within the minute (v1a245 f=422, `radar v=2023` before `lab v=1197`)
+            let from = shows_from(unseen_m, first, secs);
             let info = unseen_m.max(grown) * cover * left / h.max(f32::EPSILON);
             // what it saves is metal of ours (the army not thrown at what it could not place, the buildings answered
             // in time), so it is priced as our metal is, like its cost: in plain metal against a cost at `p_m`, a
@@ -171,7 +193,7 @@ impl Brain {
             // (the commander's own list adds it once this round's risks are in, `Brain::jobs`)
             let trips = if b.commander { 0.0 } else { self.eye_trips(g, eco, pos, d.radar, left, &radars) };
             let (v, face) = eco.valued(|e| (lost / secs * left * answered + info + warns) * e.p_m - e.cost(d));
-            out.push(Pick { def: opt, pos, value: v + trips, face: face + trips, busy: tt + tb, what: "radar", note: format!("[warns={warns:.0} trips={trips:.0} lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from: 0.0, pair: None, risk: 0.0, fight: None });
+            out.push(Pick { def: opt, pos, value: v + trips, face: face + trips, busy: tt + tb, what: "radar", note: format!("[warns={warns:.0} trips={trips:.0} lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from, pair: None, risk: 0.0, fight: None });
             return Then::NextOption;
         }
         Then::NextKind

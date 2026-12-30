@@ -121,6 +121,25 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- THE OPENING: THREE FAULTS WITH ONE RESULT, THE FACTORY AFTER RADARS (after v1a245's plant at 1:47). Not yet played in a real game.
+  1. The extractors the lab's constructors will take (`x`) were held at one share for good, 1 while no foe was seen; now each stands
+     as the plan's own do, by the raid that comes (`stands_over`; the flat `spot_held` is out). Replayed on real games, promised then
+     x share held v stood: Hooked 1v1 5 -> 1.8 (0.7 stood) by 2:55; 4v4 8 -> 2.9 (4.7) by 3:30, 13 -> 5.6 (6.5) by 5:13, 21 -> 9.7
+     (8.5) by 8:25 (`x_held.py`). v1a245 0:00: Vehicle Plant 29,583, Hovercraft Platform 21,361 (32,849 and 32,258 in the version
+     before it). Alone it played worse in 1v1.
+  2. In the plan's run a job short of energy was passed over for the next one it could pay, which took the energy it waited for:
+     at v1a245 0:14 the plant was done at 81 s wherever the order had it, a radar before it at 4 s, all orders worth the same within 2%.
+     Now only jobs that take no energy go before one that waits (`takes_energy`, `a_job_waiting_for_energy_keeps_it`).
+  3. A radar was needed at once, though its own price counts their army from their first fighter on; now from then (`shows_from`).
+  - Each test seen failing without its fix. econ.rs, sim.rs, radar.rs.
+  - Hooked 1v1 in memory, Armada/Legion/Cortex tapes, 6 seeds each, to 15:00, no bonus, won/lost/open: installed
+    5/7/6; fix 1 alone 3/9/6; all three 8/7/3. First constructor, Legion: 67-77 s (fix 1 alone 128 s to never).
+    Army at 5:00 installed/all three: Armada 199/140, Legion 180/240, Cortex 506/161: smaller for two of three.
+  - Fix 1 alone, Salt Reef 4v4 in memory, 4 seeds, army 14:00 14,762 against 11,687 (seeds spread 4-8k: no proof).
+  - NOT the cause: the told build seconds of the first factory (100 real ones, told 34-40 s, true 22-24): told with a radar's energy gone first,
+    the true ones built without it (`lab_b.py`).
+  - OPEN: the plan of 0:00 is thrown away at 0:14 ("their clock set by its own lab") and made anew with half the horizon (1,598 -> 826 s, what we
+    own over an income the first extractor doubled): a constructor goes from 7,280 to 215, the plant's fighters from 7,246 to 938.
 - THE FINITE LIFE OF A CONSTRUCTOR IS OUT AGAIN (in for two hours on 2026-12-30, played in v1a245). The estimate fits the
   deaths better, but the opening gets worse while the extractors it promises (`x`) stay priced for constructors that never die.
   Hooked 1v1 in memory with the tapes of three factions, seeds 1-6 to 15:00, no bonus, won/lost/open:
@@ -135,7 +154,12 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     at 2.6 against a Nereus at 10.5 (v1a245 1:48). In 23 real 1v1s there the Commander began 1 extractor over 1,200 from home
     by 5:00, the constructors 39.
   - Main now, the same 18 games: Armada 1/1/4, Legion 1/5/0, Cortex 3/1/2; the openings are 03883e6's. No gain shown.
-    The 4v4 army at 5:00 of 2,371 was the finite life's in the main (2,019 with it alone): it is not to be claimed for main.
+    The 4v4 army at 5:00 stays doubled without the finite life (Salt Reef in memory, seeds 1-4, no bonus, ours/BARb's): 5:00
+    2,362/2,796 (03883e6: 1,134/2,619), 10:00 10,599/8,992 (8,217/8,973), 14:00 11,687/18,019 (12,544/16,750); killed 8,076, lost
+    17,108 by 14:00 (8,411, 14,700). So the slow fighters' part is enough for it, and by 14:00 nothing is left of the lead. (Written here before it was
+    measured: "it is not to be claimed for main". That was a guess, and wrong.)
+  - DISPROVED: the Commander's walk orders cancel its D-gun. v1a224-245, target dead within 2 s: 18 of 32 tries with a walk order
+    in the half second after, 113 of 259 without (`dgun_close.py`).
 - REAL GAME v1a245 (e4a4ff4, 1v1, Hooked, Legion v BARb hard_aggressive Cortex +100%): LOST at 5:53, sooner than v1a243 (7:03).
   - Army 0/0 at 1:00, 280/720 at 3:00, 190/1,475 at 5:00; metal income 4/8, 3/16, 2.5/16; killed 146, lost 699 by 5:00. No
     constructor was ever made; the factory, a Hovercraft Platform, stood at 1:47 (24-61 s in 20 of the 22 real games before it there).

@@ -11,7 +11,7 @@ import statistics
 import sys
 from pathlib import Path
 
-GOT = re.compile(r"([a-z]+@-?\d+,-?\d+):got=[^\[]*\[[^\]]*?\bxt=([\d@./]+)")
+GOT = re.compile(r"([a-z]+@-?\d+,-?\d+):got=[^\[]*\[[^\]]*?\bxt=([\d@./*]+)")
 FIRST = re.compile(r"\[ANV-ORDER\] f=(\d+) u=(\d+) n=\d+ .*?\border ([a-z]+@-?\d+,-?\d+)")
 BUILT = re.compile(r"\[f=(\d+)\].*\[ANV\] built (?:arm|cor|leg)mex(?:t\d+)? t=")
 PLANS = re.compile(r"\[ANV-[A-Z]+\] f=(\d+) u=(\d+) .*?\bxt=")
@@ -29,7 +29,7 @@ def read(lines):
         elif m := PLANS.search(line):
             at = plans.setdefault((m[1], m[2]), {})
             for job, xt in GOT.findall(line):
-                at[job] = {int(n): float(s) for n, s in (p.split("@") for p in xt.split("/") if "@" in p)}
+                at[job] = {int(n): float(s.split("*")[0]) for n, s in (p.split("@") for p in xt.split("/") if "@" in p)}
     return said, sorted(stood)
 
 

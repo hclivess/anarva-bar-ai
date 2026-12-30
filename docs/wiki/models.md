@@ -27,6 +27,8 @@ A player reads the bars and works out the next half-minute in their head ("start
 engine's own rules, from the state `Brain::sim_state` reads off the live game.
 
 - A job starts when its builder reaches the site, and draws build power × cost / build time of each resource.
+- A job short of energy waits, and no later job takes that energy from it: only one that takes none goes before it
+  (`Flow::takes_energy`, 2026-12-30). A radar is needed from their first fighter on (`Pick::from`), not at once.
 - A shortage is shared in turns, not given to the oldest: the income comes in a lump each half second (the slow update), and frame after frame every builder that can pay a whole step takes one, in creation order, until the lump is gone (Recoil `CUnit::AddBuildPower`, a whole step or none; v1a42 0:25-0:55, the store empty with one producer: the commander got 18% of its steps and the Vehicle Plant 19%, where oldest-first gave the commander all and forecast its extractor in 17 s; it took 33); the upkeep is cut by its share, and an extractor's unpaid upkeep costs its metal (`CUnit::SlowUpdate`).
 - A finished producer adds its income (an extractor over an old one the difference, `extracts_more`); a finished converter adds
   what it converts (`Flow::conv_e`), of energy above the store's level only; a finished lab starts drawing for what it makes. A planned building's upkeep (an

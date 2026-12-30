@@ -63,6 +63,13 @@ pub struct Flow {
     pub who: u8,
 }
 
+impl Flow {
+    /// Whether it draws on the energy store for good: it costs energy and makes none (one that makes some answers a shortage)
+    fn takes_energy(&self) -> bool {
+        self.e > 0.0 && self.gives_e <= 0.0
+    }
+}
+
 /// a flow's origin (`Flow::who`): the commander's build, a constructor's or resurrector's, a turret's, a lab's production,
 /// a raise
 pub const WHO_COM: u8 = 1;
@@ -566,12 +573,17 @@ impl State {
                     // extractor at 63 s that the game refused at 0:37 and 0:48, and beat the extractor first by 1.8% on it
                     // (v1a182 f=2; true: 78-352 s or never in the seven Cortex games on Hooked, v1a173, 176, 179-182).
                     // None of them payable, the builder waits for the energy
+                    // - and while one waits for its energy, no later job takes that energy from it: only one that costs none or
+                    //   makes some goes before it. v1a245 f=422, 708 of the plant's 1,550 energy in store: wherever the order had
+                    //   the plant it was done at 81 s, the radar before it at 4 s on the energy it waited for, and all orders were
+                    //   worth the same within 2%; a radar, a floating radar and a Tidal went up first, the plant at 1:47
                     let mut pick = None;
+                    let mut saving = false;
                     for x in 0..c.pool.len() {
                         if x == read.len() {
                             read.push(false);
                         }
-                        if read[x] {
+                        if read[x] || saving && s.flows[c.pool[x]].takes_energy() {
                             continue;
                         }
                         let w = match at {
@@ -583,6 +595,7 @@ impl State {
                             pick = Some((x, walk));
                             break;
                         }
+                        saving = true;
                     }
                     // (another free builder walks at another speed, or builds at another power: it looks for itself)
                     let Some((x, walk)) = pick else { continue };
@@ -1127,7 +1140,7 @@ impl State {
     /// energy, is always taken: it is the answer to a shortage (econ.rs `is_e_answer`)
     fn e_pays(&self, i: usize, t: f32, walk: f32, power: f32) -> bool {
         let f = &self.flows[i];
-        if f.e <= 0.0 || f.gives_e > 0.0 || !f.left.is_finite() {
+        if !f.takes_energy() || !f.left.is_finite() {
             return true;
         }
         let end = t + walk + f.left / power.max(f32::EPSILON);
@@ -1395,6 +1408,24 @@ mod tests {
                 assert_eq!(full, res, "copy after position {p}, store {e}");
             }
         }
+    }
+
+    /// v1a245 f=422: the factory waits for energy; the Solar goes before it, the radar, which would take that energy, does not.
+    /// With the energy there each keeps its place
+    #[test]
+    fn a_job_waiting_for_energy_keeps_it() {
+        let play = |e: f32| {
+            let mut s = State { m: 1000.0, e, e_make: 10.0, ..base() };
+            s.flows.push(Flow { m: 5.0, e: 50.0, left: 10.0, ..Default::default() });
+            s.flows.push(Flow { m: 1.0, e: 30.0, left: 10.0, ..Default::default() });
+            s.flows.push(Flow { m: 15.0, left: 10.0, gives_e: 20.0, ..Default::default() });
+            let crew = Crew { pool: vec![0, 1, 2], first_walk: vec![0.0; 3], walk: vec![vec![0.0; 3]; 3], power: 1.0, slow: 1.0, ..Default::default() };
+            s.run_crew(120.0, &crew).done
+        };
+        let d = play(350.0);
+        assert!(d[2] < d[0] && d[0] < d[1], "Solar, factory, radar: {d:?}");
+        let d = play(900.0);
+        assert!(d[0] < d[1] && d[1] < d[2], "as ordered: {d:?}");
     }
 
     /// A builder passes over the job whose energy won't be there and takes the next it can pay, as the game does; the

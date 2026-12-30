@@ -13273,8 +13273,6 @@ impl Brain {
                         None => std::iter::once(f0).chain(rest.iter().copied()).collect(),
                     }
                 };
-                // the share a lone extractor is held at against the raid (spot_hold)
-                let spot_held = self.spot_hold(g).0;
                 // the open extractor spots (where, metal) for the lab's constructors, by the extractor they build: the
                 // frame's own, the same for every plan. Asked again in each plan, each spot walked every unit and asked
                 // the engine whether it can be built (rs266 1:00 replayed: `plans.expand=439/275` of a 462 ms frame)
@@ -13622,12 +13620,12 @@ impl Brain {
                     let kept_far = kept_of(0.0);
                     let kept_home = if com_m > 0.0 { kept_of(com_m) } else { Vec::new() };
                     let kept_from = |t: f32, home: bool| {
-                        let kept = if home && com_m > 0.0 { &kept_home } else { &kept_far };
-                        let last = kept.len() - 1;
-                        let x = t.clamp(0.0, h) / crate::brain::sim::STEP;
-                        let k = (x.floor() as usize).min(last);
-                        kept[k] + (kept[(k + 1).min(last)] - kept[k]) * (x - k as f32)
+                        kept_at(if home && com_m > 0.0 { &kept_home } else { &kept_far }, crate::brain::sim::STEP, t)
                     };
+                    // the share of the seconds `a`..`b` an extractor beyond the commander stands: what the lab's constructors will take
+                    // meets the same raid as the plan's own. Held at one share for good, 1 while no foe was seen, v1a245's
+                    // Hovercraft Platform won the opening at 0:00 on them (x=17,770 of 29,974; no constructor made, lost at 5:53)
+                    let held_over = |a: f32, b: f32| stands_over(&kept_far, crate::brain::sim::STEP, a, b);
                     let got: f32 = order
                         .iter()
                         .enumerate()
@@ -13842,7 +13840,7 @@ impl Brain {
                                 if let Some(c) = made_free.iter_mut().filter(|c| **c < free + each).min_by(|a, b| a.total_cmp(b)) {
                                     let done = *c + walk_s + tb;
                                     let gain = ally_leaves(takes, done, by_order);
-                                    let net = gm * eco.p_m * spot_held * gain - mx.value(ev);
+                                    let net = gm * eco.p_m * held_over(done, by_order) * gain - mx.value(ev);
                                     if net > 0.0 {
                                         *c = done;
                                         sum += net;
@@ -13854,7 +13852,7 @@ impl Brain {
                                 let done = free + each + walk_s + tb;
                                 let gain = ally_leaves(takes, done, by_order);
                                 let lost = lab_m * each * eco.use_m * (1.0 - (free + each).min(h) / h);
-                                let net = gm * eco.p_m * spot_held * gain - paid - lost;
+                                let net = gm * eco.p_m * held_over(done, by_order) * gain - paid - lost;
                                 if net > 0.0 {
                                     free += each;
                                     sum += net;
@@ -13869,7 +13867,7 @@ impl Brain {
                     stands.sort_by(f32::total_cmp);
                     let promised = [1, 2, 3, 5, 8, 13, 21, 34]
                         .iter()
-                        .filter_map(|&n| stands.get(n - 1).map(|t| format!("{n}@{t:.0}")))
+                        .filter_map(|&n| stands.get(n - 1).map(|t| format!("{n}@{t:.0}*{:.2}", held_over(*t, t + 1.0))))
                         .collect::<Vec<_>>()
                         .join("/");
                     // what the plan makes and throws away: each job above is counted for what it makes to the horizon,
@@ -18743,6 +18741,37 @@ mod outlives_tests {
         assert_eq!((outlives(f32::INFINITY, f32::INFINITY), outlives(f32::INFINITY, 300.0)), (0.0, 0.0));
         assert_eq!(outlives(60.0, f32::INFINITY), 1.0);
         assert!((outlives(300.0, 300.0) - 0.368).abs() < 0.001);
+    }
+}
+
+/// What is left at second `t` of `kept`: the standing seconds from each step of `dt` to the horizon, as a share of it (the last is 0)
+fn kept_at(kept: &[f32], dt: f32, t: f32) -> f32 {
+    let last = kept.len() - 1;
+    let x = (t / dt).clamp(0.0, last as f32);
+    let k = x.floor() as usize;
+    kept[k] + (kept[(k + 1).min(last)] - kept[k]) * (x - k as f32)
+}
+
+/// The share of the seconds `a`..`b` that a building stands, by the same `kept`; 0 for none of them
+fn stands_over(kept: &[f32], dt: f32, a: f32, b: f32) -> f32 {
+    let h = (kept.len() - 1) as f32 * dt;
+    let (a, b) = (a.min(h), b.min(h));
+    if b > a { (kept_at(kept, dt, a) - kept_at(kept, dt, b)) * h / (b - a) } else { 0.0 }
+}
+
+#[cfg(test)]
+mod stands_over_tests {
+    use super::stands_over;
+
+    /// a raid from second 100 of 400 that holds all but a quarter: a spot taken before it stands in full until then, one
+    /// taken after it a quarter of its time (v1a245 0:00 read every spot of the lab's constructors as held for good)
+    #[test]
+    fn a_promised_spot_meets_the_raid_that_comes() {
+        let kept = [1.0 * 0.25 + 0.75 * 0.25, 0.75 * 0.25, 0.5 * 0.25, 0.25 * 0.25, 0.0];
+        assert!((stands_over(&kept, 100.0, 0.0, 100.0) - 1.0).abs() < 1e-3);
+        assert!((stands_over(&kept, 100.0, 150.0, 400.0) - 0.25).abs() < 1e-3);
+        assert!((stands_over(&kept, 100.0, 50.0, 150.0) - 0.625).abs() < 1e-3);
+        assert_eq!(stands_over(&kept, 100.0, 500.0, 900.0), 0.0);
     }
 }
 

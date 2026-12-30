@@ -811,7 +811,8 @@ was made from 6:00 on.
 
 ### `expand_close.py`: when the orders said our next extractors would stand, against when they did
 A builder's order is chosen for the extractor spots its plan opens and when (`x`), the largest part of an opening's value;
-the plan logs those times (`xt=1@16/2@106`: the next one 16 s from then, the second 106 s).
+the plan logs those times (`xt=1@16*1.00/2@106*0.30`: the next one 16 s from then, the second 106 s, held at 0.30 against
+their raid at that second).
 `python -I tools/expand_close.py <infolog>...` sets each chosen order's times against the extractors that stood after it, by
 how many stood and not by place, and counts those within half to twice, too soon, too late and never.
 
