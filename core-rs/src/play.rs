@@ -316,6 +316,8 @@ pub struct Wpn {
     /// in the air. Left to its category mask (NOTSUB, which fliers carry too), 30 Shadows bombed 76 of our Banshees in
     /// flight (sim gate 2026-12-11)
     pub dropped: bool,
+    /// a torpedo launcher: takes no target out of the water (`aims_at`)
+    pub torpedo: bool,
     /// the arc it may fire in: its middle off the hull's front (`UnitDef_WeaponMount_getMainDir`, radians) and the cosine
     /// of its half (`getMaxAngleDif`; -1: all round). Recoil `CWeapon::CheckTargetAngleConstraint`: a target outside is
     /// never taken. `armmart`, `armart` and `corwolv` hold 90 degrees either side: in 49 real games the
@@ -531,6 +533,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
                 impact_only: f.n(&format!("WeaponDef_isImpactOnly {w}")) != 0.0,
                 spares_self: f.n(&format!("WeaponDef_isNoExplode {w}")) != 0.0 || f.n(&format!("WeaponDef_isNoSelfDamage {w}")) != 0.0,
                 dropped,
+                torpedo: kind == "TorpedoLauncher",
                 mid: {
                     let m = f.arr_prefix(&format!("UnitDef_WeaponMount_getMainDir {d} {i}"));
                     if m.len() >= 3 && (m[0] != 0.0 || m[2] != 0.0) { m[0].atan2(m[2]) as f32 } else { 0.0 }
@@ -1563,6 +1566,30 @@ pub fn barb_teams(script: &str, teams: usize) -> Vec<usize> {
         })
     };
     (1..teams).filter(|&t| t + 1 == teams || named(t)).collect()
+}
+
+/// Whether mount `w` takes a target of this `category`, flying or not, over ground `up` high (under 0: water): a bomb takes
+/// nothing in the air, a torpedo launcher nothing out of the water (Recoil `CTorpedoLauncher::TestTarget`, `TargetInWater`).
+/// Without the last, a coastal launcher beside our base killed the commander on dry land at 4:21 and 4:37 of two memory games
+/// on Hooked (hk_slow_2, _4)
+fn aims_at(w: &Wpn, category: i32, flies: bool, up: f32) -> bool {
+    w.only & category != 0 && !(w.dropped && flies) && !(w.torpedo && (flies || up >= 0.0))
+}
+
+#[cfg(test)]
+mod aims_tests {
+    use super::{aims_at, Wpn};
+
+    /// a torpedo hits what stands in water and nothing on land or in the air; a gun hits both, a bomb nothing that flies
+    #[test]
+    fn a_torpedo_takes_nothing_out_of_the_water() {
+        let gun = Wpn { only: 1, ..Default::default() };
+        let torpedo = Wpn { torpedo: true, ..gun.clone() };
+        assert!(!aims_at(&torpedo, 1, false, 12.0) && !aims_at(&torpedo, 1, true, -20.0));
+        assert!(aims_at(&torpedo, 1, false, -5.0));
+        assert!(aims_at(&gun, 1, false, 12.0) && aims_at(&gun, 1, false, -5.0) && !aims_at(&gun, 2, false, 12.0));
+        assert!(!aims_at(&Wpn { dropped: true, ..gun }, 1, true, 12.0));
+    }
 }
 
 #[cfg(test)]
@@ -5073,7 +5100,7 @@ impl Play {
     /// whether mount `w` may fire on `e` at all: its target categories share a bit with `e`'s (Recoil
     /// `CWeapon::TestTarget`, `onlyTargetCategory`), so a ground gun never shoots a flier nor an anti-air missile a Pawn
     fn can_hit(&self, w: &Wpn, e: &Unit) -> bool {
-        self.defs.get(&e.def).is_some_and(|d| w.only & d.category != 0 && !(w.dropped && d.flies))
+        self.defs.get(&e.def).is_some_and(|d| aims_at(w, d.category, d.flies, self.elevation(e.pos[0], e.pos[2])))
     }
 
     /// One its side has on radar alone is ten times as far down, its health read as 10,000 (the same function)

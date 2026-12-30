@@ -143,9 +143,15 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     finite life alone: 2,019 at 5:00. More fighters early don't make up for how they fight.
   - Hooked 1v1 in memory, seeds 1-4: first constructor 3:05-4:34 / 1:25 (the winners' 1:31-1:46), but 3 of 4 lost by 12:00
     (10:52, 4:21, 4:37) against 2 of 4 (11:45, 9:53). The two at 4:20-4:40 fell to a tower beside the base.
+    WRONG WORLD, corrected: that tower was a coastal torpedo launcher (`cordl`), and memory let a torpedo hit a commander on dry
+    land. The engine refuses a target out of the water (`TorpedoLauncher.cpp`, `TargetInWater`); so does `play.rs` now
+    (`aims_at`, its test seen failing without). Played again, seeds 1-8 to 15:00, no bonus: before the fixes 1 won, 4 lost, 3
+    open; with them 4 won, 2 lost, 2 open. Both sides stay poor there: we hold 7-11 metal a second at 8:00.
+    Open the other way round: our own forecast gives a torpedo nothing against a Commander that wades (`in_water` is the
+    kind's, not the place's); 5 real Commanders fell to armtl and cortl (v1a199, 202, 211, 220 among them).
   - FOUND there, open, next: the Commander's `leave` goes to a cover point it already stands at (20 away, in the tower's reach,
     35 s until dead). In 34 real games 19 of 91 fallen Commanders had most of their last 30 s of `leave` orders under 64 long;
-    v1a243's last one too.
+    v1a243's last one too. (The memory case itself was the torpedo launcher's; the real 19 stand, cause not worked out.)
   - New gates `held0` (32 on v1a244's log, 0 replayed) and `nan`. The opening's promise `xt=` read against the truth: 13
     extractors told by 5:35, 6.8 stood (36 players); `xt` counts spots an ally may take, so nothing is concluded yet.
   - Scripts: `runs/kept/openings_2026-12-30/`.
