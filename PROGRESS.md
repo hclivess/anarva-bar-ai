@@ -121,6 +121,12 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- v1a248 (bb6617d, 1v1, Forge v2.3, Cortex against BARb hard_aggressive Armada +100 %): LOST 26:55. Killed 29,485, lost 29,194; army 2,536 at 9:00 and 2,472 at 18:00 while 9,588 fell, 11,526 at 24:00, 1,091 at the end; Commander
+  killed 26:48 by a Razorback. Played to test the fixes of the evening ("test games with your fixes" / "about the things i complained about"; `runs/kept/tactics_2026-12-30/complaints.py`):
+  - Goals with hunters called in: 31 sent, 55 units in all, most of one unit at an extractor, none of 10. The fix let more small errands out, no attack.
+  - Army turned home 6 times (the owner's game 2 by the same minute): `falls_back` ends at home where nothing on the way holds.
+  - Guns held fire 18 times and were released 18 times. `[ANV-CLOSE]` 9 times, all one Dragon (aircraft); no Juggernaut was built, so its distance is not tested.
+  - Correction: "we never attack" was wrong. The owner's game had 43 goals sent, 35 of 10 units or more, the first big ones at 51 min; none before.
 - FORGE, THE GAME AGAINST BARb, 14:00-41:00 (2a57263, Cortex; the owner watching, each remark in issue 156 and followed in the log):
   - "you are tremoring your own base because there are some pawns in it, be careful": five of our own buildings in three seconds (24:04-24:07), 2,490 metal of ours by then. `World::own_fire` (since 2026-12-19) was
     only counted, read by nobody. FIXED (`defs::blast_costs`, `micro`, `[ANV-FIRE]`; test `a_slow_blast_is_not_fired_into_our_own_base`, fails without): a foe whose surroundings are ours is no target
