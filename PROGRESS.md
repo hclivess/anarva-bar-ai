@@ -121,6 +121,20 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- DISPROVED: "THE COMMANDER'S TRIPS ARE PRICED TOO SAFE" (`runs/kept/early_2026-12-30/com_trips.py`, v1a238-242, 244, 247). 914 jobs our Commanders were really sent to, 21 ended in
+  its death. The whole price (`com_risk` + `stay` over the stake) summed to 122 deaths: six times too fearful. By its size it does tell them apart:
+
+  | priced | trips | dead | mean priced |
+  |---|---|---|---|
+  | 0 | 358 | 0.6 % | 0 % |
+  | to 5 % | 193 | 0.5 % | 1.7 % |
+  | 5-20 % | 167 | 4.2 % | 11.4 % |
+  | 20-50 % | 115 | 1.7 % | 29.6 % |
+  | over 50 % | 81 | 11.1 % | 81.6 % |
+
+  - `com_close.py` is no yardstick in a 4v4: it counts every foe that came near as fought by the Commander alone, and 66 of 92 trips weighed in v1a247 "would have died".
+  - One real fault seen, not coded: `com_meets` gives a foe in sight a chance to be met by the ground it could walk, also one that fires already (v1a247 T1 f=22247: safety
+    `t_die` 8-10 s, two Wasps firing, the job's `way=0.10`). On its own it would make an already too fearful price dearer.
 - REAL GAME v1a247 (2a57263, 4v4, Salt Reef 1.1, Armada v BARb hard_aggressive Cortex, +100 % bonus): LOST at 21:12. Our side/theirs:
 
   | minute | army | metal a second | killed by us/by them |
