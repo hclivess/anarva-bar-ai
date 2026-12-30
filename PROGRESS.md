@@ -121,6 +121,18 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- NO ARMY AT 5:00 IN THE LAST REAL 4v4 (`runs/kept/early_2026-12-30/first5.py`, a player, 80 player-games of the winners of 20 4v4 replays, other maps than ours):
+
+  | at 5:00 | metal a second | army | extractors |
+  |---|---|---|---|
+  | winners | 18.0 | 862 | 7.4 |
+  | v1a244 (Angel Crossing, +100 %, 03883e6) | 10.1 | 119 | 3.5 |
+  | main in memory (Salt Reef, +100 %) | 15.7 | 635 | |
+
+  Memory's 635 isn't seen in a real game yet: v1a246 is to show it.
+- WHY RAIDERS NEAR A RUNNING CONSTRUCTOR ARE LEFT ALONE (`why_left.py`, `no_line.py`; v1a240, 241, 242, 244, 2:00-12:00): in 82 of 155 runs our side had at least the foes' metal near (1,500 against 1,000).
+  The nearest foe was hunted in 15; the constructor's own player had nobody free in 18, would have lost alone in 14; 19 have no hunt line, 17 of them aircraft, which hunts leave out.
+  Hunters free of their hunt could have been there first in 40 of 78 trips told `free=0` (straight line and a quarter more). Counted by a hunter's end, 298 of 1,175 hunts ended with the raider dead (`hunt_ends.py`).
 - THE THREE OPENING FIXES (612326f) IN 4v4 WITH THE +100 % BONUS: MORE ARMY, STILL BEHIND. Salt Reef in memory, seeds 1-4 to 10:00, means, ours/theirs:
 
   | version, minute | army | metal a second | lost |
