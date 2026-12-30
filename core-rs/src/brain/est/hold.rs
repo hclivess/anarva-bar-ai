@@ -855,6 +855,10 @@ pub struct Raids {
     past: f64,
     /// how many a raid took
     lost: f64,
+    /// what the front was told to lose with its body there until its last telling, what it is told a second since, and from which second
+    front: std::cell::Cell<(f64, f64, f64)>,
+    /// the worth of our buildings raids took
+    fell: f64,
     /// the sums of our whole side, as last read (`Brain::read_walks`)
     pub side: Vec<f64>,
 }
@@ -888,15 +892,42 @@ impl Raids {
     }
 
     /// This team's sums, as the whole side adds them up (`team::raids_are`)
-    pub fn sums(&self) -> [f64; 4] {
-        [self.open.0, self.open.1, self.past, self.lost]
+    pub fn sums(&self) -> [f64; SUMS] {
+        let (told, rate, from) = self.front.get();
+        [self.open.0, self.open.1, self.past, self.lost, told, rate, rate * from, self.fell]
+    }
+
+    /// The front is told to lose `rate` a second from `now` on, with the body that holds it there. Answers whether that is news
+    pub fn front_told(&self, now: f32, rate: f32) -> bool {
+        let (told, was, from) = self.front.get();
+        if was == rate as f64 {
+            return false;
+        }
+        self.front.set((told + was * (now as f64 - from), rate as f64, now as f64));
+        true
+    }
+
+    /// A raid took a building of ours worth `worth`
+    pub fn front_fell(&mut self, worth: f32) {
+        self.fell += worth as f64;
+    }
+
+    /// The part of what fronts are told to lose that raids take: the worth of our side's buildings they took over what its fronts were
+    /// told to lose all game, beside one telling (`one`: what is told for the seconds weighed) taken as it was told, so a
+    /// game's first counts whole. Every fighter off the line was charged what was told: v1a241's players, ahead 66,900 to 37,773
+    /// in army, were told 400,696 lost with all their fighters there, 3,054 fell in the next 300 s, and a won fight was refused at
+    /// `worth=5966 loss=1367 held=24527`; seven games .004 to .059 (`tools/front_close.py`)
+    pub fn front_share(&self, now: f32, one: f32) -> f32 {
+        let &[_, _, _, _, told, rate, from, fell] = self.side.as_slice() else { return 1.0 };
+        let (told, one) = (told + rate * now as f64 - from, one.max(1.0) as f64);
+        ((fell + one) / (told.max(0.0) + one)).min(1.0) as f32
     }
 
     /// The chance that a building still stands after `secs`, where we win `fight` of a raid. While none of ours was lost
     /// the game has not shown how often raids come, and the first one is taken as coming: a Bot Lab 1,150 from home fell to
     /// two Incisors at 2:32, a minute after it was done (rs163)
     pub fn stands(&self, frame: i32, fight: f32, secs: f32) -> f32 {
-        let &[takes_up, from, past, lost] = self.side.as_slice() else { return fight };
+        let &[takes_up, from, past, lost, ..] = self.side.as_slice() else { return fight };
         let open = past + (takes_up * frame as f64 - from) / crate::brain::FPS as f64;
         if lost <= 0.0 || open <= 0.0 {
             return fight;
@@ -906,9 +937,31 @@ impl Raids {
     }
 }
 
+/// How many sums a team tells of the raids on it (`Raids::sums`)
+pub const SUMS: usize = 8;
+
 #[cfg(test)]
 mod raids_tests {
     use super::Raids;
+
+    /// v1a241: told 100 lost a second for 20 minutes and 3,000 fell: leaving the front for 280 s costs little of what is told. The
+    /// opposites: with nothing told yet it costs all of it, and where as much fell as was told it goes on costing that
+    #[test]
+    fn a_front_that_loses_little_holds_no_army_back() {
+        let after = |fell: f32| {
+            let mut r = Raids::default();
+            assert!(r.front_told(0.0, 100.0));
+            assert!(!r.front_told(600.0, 100.0));
+            r.front_fell(fell);
+            r.side = r.sums().to_vec();
+            r.front_share(1_200.0, 100.0 * 280.0)
+        };
+        assert!(after(3_000.0) < 0.25, "{}", after(3_000.0));
+        assert!(after(120_000.0) > 0.95);
+        let mut r = Raids::default();
+        r.side = r.sums().to_vec();
+        assert_eq!(r.front_share(60.0, 28_000.0), 1.0);
+    }
 
     /// Ten buildings up at the start, each told that a raid there is lost, one of them shot after 600 s
     fn one_of_ten() -> Raids {

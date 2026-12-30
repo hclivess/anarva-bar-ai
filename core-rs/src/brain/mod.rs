@@ -6488,7 +6488,9 @@ impl Brain {
         if let Some(x) = self.world.deaths.get(fell).filter(|x| self.def(x.3).is_some_and(|k| k.flies)) {
             team::air_fell(g.ally, self.def(x.0).map_or(0.0, |d| d.value(self.defs.e_per_m)));
         }
-        if self.raids.gone(u, g.frame, self.world.deaths.len() > fell) {
+        let taken = self.world.deaths.get(fell).and_then(|x| self.def(x.0).filter(|d| !d.mobile).map(|d| d.value(self.defs.e_per_m) * x.5.min(1.0)));
+        self.raids.front_fell(taken.unwrap_or(0.0));
+        if self.raids.gone(u, g.frame, self.world.deaths.len() > fell) || taken.is_some() {
             team::raids_are(g.ally, g.team, self.raids.sums());
         }
         if let Some(j) = jam {

@@ -45,7 +45,7 @@ crate::books! {
     /// and its scouts' looks the same way (`scout_ended`)
     static SENT_SCOUTS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what raids took of each team's buildings (`est::hold::Raids::sums`): ally, team, the sums
-    static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
+    static RAIDS: std::cell::RefCell<Vec<(i32, i32, [f64; crate::brain::est::hold::SUMS])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// where each team's fighters stand, as last told: (ally, team, frame, kind/x/z/count of each clump in a row)
     static FIGHTERS: std::cell::RefCell<Vec<(i32, i32, i32, Vec<f64>)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// each team's front and who holds it, as last told: (ally, team, frame, `front_row`)
@@ -560,7 +560,7 @@ pub fn lives_told(ally: i32) -> Vec<f64> {
 }
 
 /// Team `team`'s sums of what raids took of its buildings, in the place of the last ones it told
-pub fn raids_are(ally: i32, team: i32, sums: [f64; 4]) {
+pub fn raids_are(ally: i32, team: i32, sums: [f64; crate::brain::est::hold::SUMS]) {
     RAIDS.with(|r| {
         let mut r = r.borrow_mut();
         r.retain(|x| (x.0, x.1) != (ally, team));
@@ -848,7 +848,7 @@ pub fn fighters(ally: i32, team: i32, frame: i32) -> Vec<f64> {
 pub fn raids(ally: i32) -> Vec<f64> {
     RAIDS.with(|r| {
         let r = r.borrow();
-        (0..4).map(|i| r.iter().filter(|x| x.0 == ally).map(|x| x.2[i]).sum()).collect()
+        (0..crate::brain::est::hold::SUMS).map(|i| r.iter().filter(|x| x.0 == ally).map(|x| x.2[i]).sum()).collect()
     })
 }
 

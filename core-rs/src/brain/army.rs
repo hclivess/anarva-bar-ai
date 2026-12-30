@@ -673,9 +673,15 @@ mod way_back_tests {
 /// army is in the fight those gone are at, and can't come here meanwhile: counted in both, their whole army held its base
 /// and came at the front left behind, and v1a210 refused its largest target in 159 looks from 20:00 to 30:00, nearly all of
 /// them fights it won (30 for 10 buildings, `us=6821 them=4762`, `held=9555` over `worth=3361`)
-fn front_lost((stake, comes, dps, hp): (f32, f32, f32, f32), with: Force, left: Force, tied: f32, secs: f32, h: f32) -> f32 {
-    let hold = |b: Force, comes: f32| share(Force { dps: dps + b.dps, hp: hp + b.hp }.strength(), comes);
-    stake * (hold(with, comes) - hold(left, comes * (1.0 - tied))).max(0.0) * (secs / h.max(1.0 / FPS)).min(1.0)
+fn front_lost(front: (f32, f32, f32, f32), with: Force, left: Force, tied: f32, secs: f32, h: f32) -> f32 {
+    let (stake, comes, dps, hp) = front;
+    let gone = (stake, comes * (1.0 - tied), dps, hp);
+    (front_goes(gone, left) - front_goes(front, with)).max(0.0) * (secs / h.max(1.0 / FPS)).min(1.0)
+}
+
+/// What a front loses over the horizon with the body `with` there: its stake at the share of what comes that it doesn't hold
+fn front_goes((stake, comes, dps, hp): (f32, f32, f32, f32), with: Force) -> f32 {
+    stake * (1.0 - share(Force { dps: dps + with.dps, hp: hp + with.hp }.strength(), comes))
 }
 
 /// The part of their army (`mix`: kind, number) met in a fight (`met`, its towers and all), by worth: 0 none, 1 all of it
@@ -2857,7 +2863,10 @@ impl Brain {
         }
         let left = without_kinds(body, gone);
         let tied = tied_part(mix, met, |k| self.def(k).map_or(0.0, |d| d.value(self.defs.e_per_m)));
-        front_lost(front, self.force_of(body, mix), self.force_of(&left, mix), tied, secs, self.h)
+        let with = self.force_of(body, mix);
+        // at the part of what fronts are told to lose that raids do take (`Raids::front_share`)
+        let part = self.raids.front_share(self.now, front_goes(front, with) * secs / self.h.max(1.0 / FPS));
+        front_lost(front, with, self.force_of(&left, mix), tied, secs, self.h) * part
     }
 
     /// What a kind of ours has done against what they field now, in this game, over what the forecast expected of it:
@@ -10693,6 +10702,12 @@ impl Brain {
                         held_log.push(format!("walk={said}@{:.0}", to.map_or(0.0, |q| q.d2(&c))));
                     }
                     self.army.front.set(front.map_or((0.0, 0.0, 0.0, 0.0), |x| (x.1, x.2, x.3, x.4)));
+                    // told to the book that closes it against what falls
+                    let holds: Vec<(i32, f32)> = super::econ::merge_kinds(&self.front_body().iter().map(|u| (u.1, 1.0)).collect::<Vec<_>>());
+                    let goes = front_goes(self.army.front.get(), self.force_of(&holds, &self.enemy_mix()));
+                    if self.raids.front_told(self.now, goes / self.h.max(1.0 / FPS)) {
+                        super::team::raids_are(g.ally, g.team, self.raids.sums());
+                    }
                     bare = front.is_none();
                     let front = front.map_or(self.home, |x| x.0);
                     self.time_part("mode.fronts", &mut tp);
