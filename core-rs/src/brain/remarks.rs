@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 /// What was said already
 #[derive(Debug, Default)]
 pub struct Remarks {
+    /// big kills told of so far: the next line of `big_kill`
+    bigs: usize,
     /// the raiders of the raids we asked help against and the building each went for, while they are on our side (`raids`):
     /// bounded by the enemies known
     raids: BTreeMap<i32, Vec3>,
@@ -115,7 +117,10 @@ impl Remarks {
         self.big = self.big.max(k.value);
         Some(match k.commander {
             true => format!("One {} down. Nothing personal!", k.name),
-            false => format!("Your {} was lovely while it lasted xd", k.name),
+            false => {
+                self.bigs += 1;
+                big_kill(&k.name, self.bigs - 1)
+            }
         })
     }
 
@@ -199,6 +204,24 @@ pub fn help(units: &str, ours: &str, place: &str) -> String {
     format!("help {place}! {units} on my {ours}")
 }
 
+/// What is said of the `n`th big kill told of: the lines in turn, none again before all were said. One line alone was said of
+/// every one before (four times on Forge, 2026-12-30; owner: "you have one phrase for everything?")
+fn big_kill(name: &str, n: usize) -> String {
+    let lines = [
+        "Your {} was lovely while it lasted xd",
+        "That {} looked expensive. Was it?",
+        "One {} less to worry about, phew",
+        "RIP {}, you fought well",
+        "Send another {}, that was fun!",
+        "I was scared of that {}, ngl",
+        "{} down! That took all my courage",
+        "Nice {}! I mean, it was",
+        "Your {} and I had a disagreement",
+        "Bye bye {}, thanks for the metal",
+    ];
+    lines[n % lines.len()].replace("{}", name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +303,15 @@ mod tests {
         assert!(r.killed(kill(5000.0)).is_some_and(|l| l.contains("Fusion Reactor")));
         assert!(r.killed(kill(5000.0)).is_none(), "no bigger than the last");
         assert!(r.killed(kill(9000.0)).is_some());
+    }
+
+    /// Ten big kills in one game are told in ten different lines, each naming what fell
+    #[test]
+    fn no_line_is_said_twice_before_all_were() {
+        let said: std::collections::BTreeSet<String> = (0..10).map(|n| super::big_kill("Thor", n)).collect();
+        assert_eq!(said.len(), 10);
+        assert!(said.iter().all(|l| l.contains("Thor")));
+        assert_eq!(super::big_kill("Thor", 10), super::big_kill("Thor", 0));
     }
 
     /// "gg" comes with their last commander, or with ours, and once; where a commander's death ends nothing, never so
