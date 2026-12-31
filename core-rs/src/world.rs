@@ -1239,7 +1239,7 @@ pub const CRASHED: i32 = -8;
 /// was its `last`. A plane shot down falls for 118 frames (median, 257 at most: v1a101) and takes no more damage
 /// (`CUnit::DoDamage`), then dies of the crash with nobody named (`ForcedKillUnit(nullptr, ..)`): 109 of the 111 planes
 /// v1a101 lost with no killer had one, and what they cost us against Crossbows and Whistlers was never counted
-/// (`Brain::did`). One eaten by its own side or blown up on order was not shot down, whatever hit it before
+/// (`team::traded`). One eaten by its own side or blown up on order was not shot down, whatever hit it before
 pub fn killer_of(attacker: i32, cause: i32, last: Option<i32>) -> i32 {
     if attacker < 0 && cause == CRASHED { last.unwrap_or(-1) } else { attacker }
 }

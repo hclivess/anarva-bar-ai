@@ -320,26 +320,18 @@ order is recorded in `fac_order` (frame, def, value + 1). It is cleared on the l
 really empty when the event is handled: the update of the same frame may already have given it the next unit (self05
 f=5550: the lab left the economy state 5700-6750 while the engine pulled 85 e/s more than the model).
 
-**The forecast weighed by what the kind has done** (`did_rel`, army.rs; `Brain::did`, fed by `on_enemy_damaged` and
-`on_destroyed`, events only). For each pairing (our kind, their kind) the Brain keeps the metal our kind destroyed of
-theirs (damage landed x the victim's metal per hp) and the metal of ours that kind killed. A fighter's return in the lab
-is `(did x force_value - paid) / cost`, `paid` being the batch's cost less the metal the store throws away while the lab
-makes it: the store now plus the engine's measured income less draw (`Game::usage`) over the batch's build time, above the
-store's size (sim gateR 14:00-16:30: priced at face, both plants idle beside a full store threw 4,060 metal; gateS 216).
-`did` is, over their kinds weighed by the metal they field of each now
-(`enemy_mix`, `m`): `sum m (destroyed + c) / sum m (lost + c)`, `c` being one unit of the kind (a pairing that never met
-reads 1: the forecast stands). The ratio of the sums, not the mean of each pairing's ratio: averaged, the kinds that
-can't shoot back outvoted the one that kills it (sim rc2a: 84 of 138 Banshees dead to Slashers, ~4k destroyed for 24k
-lost, `armkam ... did=1.44`). Those of the kind lost to a killer never seen (every one lost, `World::lost_kinds`, less those a
-known kind killed) are booked to their kinds that out-range it, by the metal they field of each, or to the whole mix
-when none does: a shell from past our sight was never booked, so the kinds that killed most left no record (v1a45:
-`armzeus ... did=1.03` to `1.09` with 20 of 20 Welders dead). The exchange itself, not the exchange over our whole army's (as it was until v1a37): over the army's,
-a kind read above 1 whenever the rest lost worse, and no record could say a whole tier loses (v1a37 27:45: `armjanus
-... did=1.19` with 50 of 51 Januses dead, the army at 10,272 destroyed for 57,220 lost, the unmet Bulldog at 1.00 beneath
-it). By pairing, not in all: the Pawn's kills of Grunts say nothing
-of it against a Sumo. v1a34: the lab made 39 Pawns at 25:00-30:00 into Sumos, Arbiters and Sheldons, which killed 57 of
-the 86 Pawns lost and lost none to them; replayed, the Pawn's `did` falls to 0.60-0.77 from 23:00 and the Mace and
-Rocketeer pass it.
+**The forecast weighed by what the kind has done** (`did_rel`, `trade_rel` in army.rs). For each pairing (our kind, their
+kind) one record for all players of our side (`team::traded`, `team::trades`): the metal our kind destroyed of theirs, each
+kill shared by the damage landed (`kill_shares`), and the metal of ours that kind killed, killers never seen under -1. A
+fighter's return in the lab is `(did x force_value - paid) / cost`, `paid` being the batch's cost less the metal the store
+throws away while the lab makes it.
+`did` sets it against what all our fighters did together (`army`, destroyed over lost): one unit of the kind is taken as known,
+in all at the army's rate, in each pairing at what the kind did in all, and the pairings with the kinds its guns can hit are
+averaged in log by the metal they field of each now. What it lost to kinds it can't hit is a cost of all its pairings
+(`stray`): left out, Crossbows read 10.21 (sim es_tr_1). A kind not fielded yet reads 1.
+Until 2026-12-31 each player kept its own pairings against a forecast of each (`army_exchange`): a few units a cell, and nearly
+every kind read 0.92-1.0 with hundreds dead (v1a260). Known weakness, met in v1a37: where all do badly, one that does a little less
+badly reads above 1 and above a better kind not made yet.
 
 **Log:** `[ANV-FAC] f= execute <name> kind v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> |`
 (econ.rs:8013), then the top 4 and every constructor and scout candidate `name=v(n= r= did= dps= hp= c= fight= raid=)`, and

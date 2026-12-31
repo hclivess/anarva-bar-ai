@@ -145,12 +145,10 @@ fn main() {
             let row: Vec<String> = ds.iter().map(|t| format!("{}={:.1}", t.name, b.defs.dps_n(a, t, k))).collect();
             println!("dps {} vs {}", a.name, row.join(" "));
         }
-        // and the share of its life each fires on the other (`in_reach`) and the duel's exchange (`duel_exchange`), the two
-        // the lab's record is set against: Stumpies read `@0.00` on Sumos (sim shot18 f=46022) and their one shared kill
-        // counted as beating the forecast
+        // and the share of its life each fires on the other (`in_reach`)
         for a in &ds {
-            let row: Vec<String> = ds.iter().map(|t| format!("{}={:.2}/{:.3}", t.name, b.in_reach(a, t), b.duel_exchange(a, t))).collect();
-            println!("reach/x {} vs {}", a.name, row.join(" "));
+            let row: Vec<String> = ds.iter().map(|t| format!("{}={:.2}", t.name, b.in_reach(a, t))).collect();
+            println!("reach {} vs {}", a.name, row.join(" "));
         }
         return;
     }

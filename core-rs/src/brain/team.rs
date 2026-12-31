@@ -34,6 +34,9 @@ crate::books! {
     static WALKS: std::cell::RefCell<Vec<Walks>> = const { std::cell::RefCell::new(Vec::new()) };
     /// how long each side's builders lived on their jobs (`Fates`): ally, the record of all its teams
     static FATES: std::cell::RefCell<Vec<(i32, Fates)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// what each kind of fighter of a side did with each kind of theirs, all its players' together (`traded`): (ally, ours, theirs or -1
+    /// for a killer never seen), (destroyed, lost)
+    static TRADES: std::cell::RefCell<std::collections::BTreeMap<(i32, i32, i32), (f32, f32)>> = const { std::cell::RefCell::new(std::collections::BTreeMap::new()) };
     /// what each side's own raids were weighed at and what they did (`raid_ended`): ally, the sums of all its teams
     static SENT_RAIDS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what aircraft took of each side: ally, the worth of all that fell to them first (`air_fell`)
@@ -1005,6 +1008,7 @@ pub fn forget() {
     TRIPS.with(|t| t.borrow_mut().clear());
     WALKS.with(|w| w.borrow_mut().clear());
     FATES.with(|f| f.borrow_mut().clear());
+    TRADES.with(|t| t.borrow_mut().clear());
     RAIDS.with(|r| r.borrow_mut().clear());
     SENT_RAIDS.with(|r| r.borrow_mut().clear());
     AIR_TOOK.with(|r| r.borrow_mut().clear());
@@ -1030,6 +1034,24 @@ impl Need {
         let ahead: f32 = self.gap[r].iter().skip(past).sum();
         (ahead.min(self.room[r]) - self.sent[r]).max(0.0)
     }
+}
+
+/// Books what a fighter of `kind` destroyed of `theirs`, or lost to it, for all players of the side
+pub fn traded(ally: i32, kind: i32, theirs: i32, took: f32, lost: f32) {
+    TRADES.with(|t| {
+        let mut t = t.borrow_mut();
+        let r = t.entry((ally, kind, theirs)).or_default();
+        *r = (r.0 + took, r.1 + lost);
+    });
+}
+
+/// What the side's fighters of `kind` did with each of their kinds so far (theirs, destroyed, lost), and what all its fighters did
+pub fn trades(ally: i32, kind: i32) -> (Vec<(i32, f32, f32)>, (f32, f32)) {
+    TRADES.with(|t| {
+        let t = t.borrow();
+        let all = t.range((ally, i32::MIN, i32::MIN)..=(ally, i32::MAX, i32::MAX)).fold((0.0, 0.0), |s, x| (s.0 + x.1 .0, s.1 + x.1 .1));
+        (t.range((ally, kind, i32::MIN)..=(ally, kind, i32::MAX)).map(|x| (x.0 .2, x.1 .0, x.1 .1)).collect(), all)
+    })
 }
 
 /// Tells our allies which raiders we hunt now, at each hunt round and each economy round

@@ -2817,6 +2817,15 @@ class PushAside(unittest.TestCase):
             self.assertEqual(open(f, "rb").read(), b"two\r\n")
 
 
+class DidClose(unittest.TestCase):
+    """The side's one record is read from a lab's line, an unseen killer and a negative price with it"""
+
+    def test_a_lab_line(self):
+        import did_close
+        line = "[ANV-FAC] f=9 next x | corthud=-0.5(n=3 r=-0.50 did=0.81[armham:514/1279 ?:0/90 of 4000/9000] dps=4) corak=1.0(n=1 r=1.00 did=1.00[of 4000/9000] dps=1)"
+        self.assertEqual(did_close.records(line), {"corthud": ({"armham": (514, 1279), "?": (0, 90)}, (4000, 9000)), "corak": ({}, (4000, 9000))})
+
+
 class HuntClose(unittest.TestCase):
     """A foe counts at a hunt's raider only when its gun reaches there (v1a260: all within 900 counted made a true forecast look false)"""
 

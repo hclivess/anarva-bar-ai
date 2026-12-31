@@ -528,6 +528,8 @@ pub struct Brain {
     pub defs: Defs,
     pub world: World,
     pub setup: Setup,
+    /// our side's number, by which what its players share is kept (`team::trades`)
+    pub ally: i32,
     pub spots: Vec<Spot>,
     /// where each of our tidal generators can stand, sampled once at its footprint: (def, the points it can be built at)
     pub tide_sites: Vec<(i32, Vec<Vec3>)>,
@@ -1030,8 +1032,6 @@ pub struct Brain {
     /// `lab_output_value`'s curve: (lab, site, seconds as a power of two, share of its full draw, metal priced below 1) ->
     /// worth, for the 10 s round (`plant_round`)
     pub lab_out_cache: memo::Memo<(i32, u32, u32, i32, usize, bool), f32>,
-    /// `did_parts` by kind, for the frame
-    pub did_cache: memo::Memo<i32, (f32, Vec<(i32, f32, f32, f32, f32, f32)>)>,
     /// Each lab's fighter beside each constructor kind, by the split's own measure (`split_value`), until the news
     pub split_fighter: memo::Memo<(i32, i32), i32>,
     /// When a foe reaches a reclaim stand and when our guns do (`reclaim_best`), by the stand's size and cell, for the
@@ -1322,18 +1322,8 @@ pub struct Brain {
     /// (the buildings of ours each living raider has hit, by raider and building; all such visits so far): how often a
     /// building of ours on our side is come for, which a tower site behind the front is weighed at (`job_tower`)
     pub raid_visits: (BTreeSet<(i32, i32)>, f32),
-    /// what each of our kinds has done against each of theirs in this game, by (ours, theirs): (the metal of theirs it
-    /// destroyed, each unit of theirs killed shared among our kinds by the damage each landed on it (`landed`); the metal
-    /// of it that kind killed). Booked as damage landed, whether the unit died or not, a hit on one that drove off and
-    /// lived read as metal destroyed: Blitzes read `did=1.05` at 9:00 with none of theirs killed and 252 lost, and 0.68
-    /// at 12:00 against a true 438 for 2,268, 47 of 55 made dead by 15:00, 22 to Incisors that lost 9 (sim gu1,
-    /// `unfinished` at 15:23). The lab weighs a kind's
-    /// forecast by it over what they field now (`did_rel`): the forecast held Pawns first against Sumos, Arbiters and
-    /// Sheldons while 57 of 86 Pawns lost died to those three kinds and killed none of them (v1a34). By pairing, not
-    /// in all: a Pawn's kills of Grunts say nothing of it against a Sumo (in all it read 1.25, above every other kind)
-    pub did: BTreeMap<(i32, i32), (f32, f32)>,
     /// the damage each of our kinds has landed on each unit of theirs still alive, by their unit: (our kind, hp), booked
-    /// into `did` when it dies, and dropped with it or when it is found gone
+    /// into our side's record (`team::traded`) when it dies, and dropped with it or when it is found gone
     pub landed: BTreeMap<i32, Vec<(i32, f32)>>,
     /// each unit of ours whose energy weapon is landing hits: (the frame of its last hit, the energy/s it fires at, its
     /// reload in frames). A shot of an energy weapon takes its cost from the store as it fires (Beamer 6, LLT 20, HLT 75,
@@ -2064,6 +2054,7 @@ impl Brain {
             defs,
             world: World::default(),
             setup,
+            ally: g.ally,
             spots,
             tide_sites,
             e_rates,
@@ -2240,7 +2231,6 @@ impl Brain {
             hit_book: (0.0, 0.0),
             raid_last: None,
             raid_visits: (BTreeSet::new(), 0.0),
-            did: Default::default(),
             landed: Default::default(),
             firing: Default::default(),
             post_book: Default::default(),
@@ -2291,7 +2281,6 @@ impl Brain {
             split_cache: memo::Memo::new("split_cache", memo::Forget::Update),
             lab_out_cache: memo::Memo::new("lab_out_cache", memo::Forget::Round),
             hunt_fights: memo::Memo::new("hunt_fights", memo::Forget::Unused),
-            did_cache: memo::Memo::new("did_cache", memo::Forget::Frame),
             // not at a claim: a claim takes one spot from the constructors' stream and changes no fighter's trade against
             // their reply. Forgotten at every claim, each builder's pick weighed every fighter of every lab again (v1a04
             // replayed 32:00: `lab.fighter` 907 misses and `lab.split` 13,866 a game minute for 217 picks)
@@ -6254,7 +6243,7 @@ impl Brain {
 
     /// A unit of ours lost to `attacker` (negative: none): its plan records let go, a raid party waiting on it gathered, a building killed by the
     /// enemy weighed again as a job (one we ate, one replaced by a stronger extractor or a frame left to decay is no
-    /// loss), its builders' orders on a killed frame dropped, and its metal counted against the killer's kind (`did`)
+    /// loss), its builders' orders on a killed frame dropped, and its metal counted against the killer's kind (`team::traded`)
     pub fn on_destroyed(&mut self, g: &mut Game, u: i32, attacker: i32) {
         self.walk_over(g, u, true);
         self.turret_base.remove(&u);
@@ -6476,23 +6465,17 @@ impl Brain {
         self.engaged.remove(&u);
         self.leave_claim.remove(&u);
         self.walk_best.remove(&u);
-        // a finished unit of ours killed by one of theirs: its kind's metal lost (`did`)
+        // a finished unit of ours killed by one of theirs: its kind's metal lost (`team::traded`)
         // a building (or the commander, a stop of a raider's tour too) razed by a raider whose tour was told
         if let Some(d) = self.world.own.get(&u).and_then(|o| self.def(o.def)).filter(|d| !d.mobile || d.commander) {
             let v = d.value(self.defs.e_per_m);
             self.army.razes.razed(attacker, v);
         }
-        if let Some(by) = self.world.enemies.get(&attacker).map(|e| e.def) {
-            let lost = self
-                .world
-                .own
-                .get(&u)
-                .filter(|o| o.done)
-                .and_then(|o| self.def(o.def).map(|d| (o.def, d.value(self.defs.e_per_m))));
-            if let Some((k, m)) = lost {
-                self.did.entry((k, by)).or_default().1 += m;
-                // the record moved: the kind's weighing kept for the frame goes with it
-                self.did_cache.clear();
+        // (whoever killed it: a shell from past our sight has no name, and the kinds that die to those were never booked)
+        let by = self.world.enemies.get(&attacker).map_or(-1, |e| e.def);
+        if let Some(o) = self.world.own.get(&u).filter(|o| o.done) {
+            if let Some(d) = self.def(o.def).filter(|d| army::fights(d)) {
+                team::traded(self.ally, d.id, by, 0.0, d.value(self.defs.e_per_m));
             }
         }
         self.eye_dead(g, u);
@@ -7052,7 +7035,7 @@ impl Brain {
         }
     }
 
-    /// An enemy `e` hit by our `attacker`: the damage as metal counted for our kind against theirs (`did`), the hit
+    /// An enemy `e` hit by our `attacker`: the damage kept for our kind's part of the kill (`landed`), the hit
     /// recorded (`landed_hit`), the shooter's reach checked (`range_grew`) and the enemy's flank turned toward it
     pub fn on_enemy_damaged(&mut self, g: &mut Game, e: i32, attacker: i32, dmg: f32, weapon: i32) {
         let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
@@ -8961,14 +8944,15 @@ impl Brain {
                 b.army.raid_killed(at, v, all.into_iter());
             });
         }
-        // its metal destroyed, shared among our kinds by the damage each landed on it (`did`)
+        // its metal destroyed, shared among our kinds by the damage each landed on it (`team::traded`)
         if let Some(on) = self.landed.remove(&e) {
             let vd = self.world.enemies.get(&e).map_or(-1, |x| x.def);
             if let Some((m, health)) = self.def(vd).map(|v| (v.value(self.defs.e_per_m), v.health)) {
                 for (k, part) in army::kill_shares(&on, health) {
-                    self.did.entry((k, vd)).or_default().0 += m * part;
-                    // the record moved: the kind's weighing kept for the frame goes with it
-                    self.did_cache.clear();
+                    if self.def(k).is_some_and(army::fights) {
+                        team::traded(self.ally, k, vd, m * part, 0.0);
+                        self.army.fought_took += m * part;
+                    }
                 }
             }
         }

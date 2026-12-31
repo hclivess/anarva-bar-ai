@@ -206,6 +206,8 @@ pub struct Army {
     pub body_rate: (f32, f32),
     /// the worth of each fighter of ours that died times the seconds it lived (`fought_record`)
     pub fought_dead: f32,
+    /// the worth of theirs our own fighters destroyed, each kill at the part of it they landed (`kill_shares`)
+    pub fought_took: f32,
     /// What falls to those who come (`raze_rate`): the worth of our buildings their ground units took so far
     pub razed: f32,
     /// ...and their fighters seen on our own ground so far: who is counted already, and the worth of them all
@@ -2827,7 +2829,6 @@ impl Brain {
     /// its seconds there, the dead ones' too). Asked once a goal search, bounded by the units we have.
     pub(super) fn fought_record(&self, now: i32) -> (f32, f32) {
         let ev = self.defs.e_per_m;
-        let took = self.did.iter().filter(|x| self.def(x.0 .0).is_some_and(fights)).map(|x| x.1 .0).sum();
         let alive: f32 = self
             .world
             .own
@@ -2835,7 +2836,7 @@ impl Brain {
             .filter(|o| o.done)
             .filter_map(|o| self.def(o.def).filter(|d| fights(d)).map(|d| d.value(ev) * (now - o.born).max(0) as f32 / FPS))
             .sum();
-        (took, alive + self.army.fought_dead)
+        (self.army.fought_took, alive + self.army.fought_dead)
     }
 
     /// The units that hold our front (id, kind): the body the front was weighed with. Told to our allies with what the front
@@ -2867,250 +2868,34 @@ impl Brain {
         front_lost(front, with, self.force_of(&left, mix), tied, secs, self.h) * part
     }
 
-    /// What a kind of ours has done against what they field now, in this game, over what the forecast expected of it:
-    /// its metal destroyed over the pairings with each of their kinds, over what the forecast's exchange for each
-    /// (`army_exchange`) expected of the metal it lost there, with one unit of the pairing (ours lost or theirs destroyed, the larger) at that exchange as what is known before the two
-    /// have met (a pairing that never met reads 1: the forecast stands; one unit's outcome moves it by half), each
-    /// pairing weighed by the metal they hold of that kind (`enemy_mix`). The lab's forecast for the kind is weighed
-    /// by it. The exchange itself, not the exchange over our whole army's: taken over the army's, a kind read above 1
-    /// whenever the rest lost worse, and no record could say a whole tier loses (v1a37 27:45: `armjanus ... did=1.19`
-    /// with 50 of 51 Januses dead, 13 to Tzars, 9 to Banishers, 7 to Tigers, 7 to Karganeths, the army at 10,272
-    /// destroyed for 57,220 lost; the unmet Bulldog and Starlight read 1.00 beneath it and the Janus was made 51 times)
+    /// What a kind of ours has done in this game against what they field now, over what our fighters did together, by all of our
+    /// side's players (`team::trades`, `trade_rel`): the lab's price for the kind is weighed by it (`fighters_gain`), and a new
+    /// lab's units too. By pairing: a Pawn's kills of Grunts say nothing of it against a Sumo (v1a34). Each player's own pairings,
+    /// set against a forecast of each, held a few units a cell and read 0.92-1.0 for nearly every kind with hundreds of them
+    /// dead: `corthud ... did=0.94`, 353 lost for 0.52 killed a metal (v1a260). At 20-35 minutes of v1a254-260 the price ranked our
+    /// kinds as they traded in the ten minutes after at 0.41, the price times this record at 0.56 (`what_foretells.py`). Tier 1
+    /// was 41-64 % of the fighters made at 25:00-30:00 (owner: "tbh you build kinda too many t1 and not enough t2 units")
+    /// - over the kinds its guns can hit: an anti-air bot is there for their aircraft, and set against all that walks it would read
+    /// as next to nothing and no more be made. What it lost to the rest was spent on that all the same (`stray`): left out,
+    /// Crossbows read 10.21 with nothing lost to an aircraft, and anti-air took 35 % of the fighters' metal at 15:00-20:00 where
+    /// it had 5 % (sim es_tr_1)
     pub fn did_rel(&self, d: &Def) -> f32 {
-        self.did_parts(d).0
-    }
-
-    /// `did_rel` with its pairings: each kind of theirs, its weight and its log of the game over the forecast, for the
-    /// lab's line to say which pairings make a kind's record (`[ANV-FAC] ... did=` read 9.06 on Hammers with 124 of
-    /// them dead for 31 kills, sim ji0 f=54946, and nothing said which pairing lifted it)
-    pub fn did_parts(&self, d: &Def) -> (f32, Vec<(i32, f32, f32, f32, f32, f32)>) {
-        // kept for the frame: it reads the world as read this frame, their kinds and our record, and each lab valuation
-        // asked it again for every fighter: `lab.out` 6,649 calls and 10.5 s of one game minute (sim gs_3 36:00)
-        if let Some(v) = self.kept(&self.did_cache, &d.id) {
-            return v;
-        }
         // a bomber's record is its runs', already in what the next run costs (`BombBook`): weighed here too it would count
         // every loss twice
-        let v = if self.is_bomber(d) { (1.0, Vec::new()) } else { self.did_parts_now(d) };
-        self.did_cache.put(d.id, v.clone());
-        v
-    }
-
-    /// `did_parts` worked out (kept for the frame by it)
-    fn did_parts_now(&self, d: &Def) -> (f32, Vec<(i32, f32, f32, f32, f32, f32)>) {
-        let mut parts: Vec<(i32, f32, f32, f32, f32, f32)> = Vec::new();
-        let c = d.value(self.defs.e_per_m);
-        let mut mix = self.enemy_mix();
-        // and their armed buildings we know that can hit the kind: it meets them too, and what it lost to them is booked
-        // (`on_unit_destroyed`) - left out of the weighing, a loss to a tower counted neither as booked nor as unseen.
-        // Pawns read `did=0.69` and were made at 30:00 while they had destroyed 1,350 for 5,600 lost since 20:00, 19 of
-        // them to Light Laser Towers; Warriors 5,810 for 18,411 against Doomsdays and Sentinels (sim gate 2026-12-15,
-        // `armpw=7.254` over `armbull=2.912`)
-        for e in self.world.enemies.values() {
-            if self.def(e.def).is_some_and(|td| !td.mobile && td.is_armed() && self.defs.range_vs(td, d) > 0.0) {
-                match mix.iter_mut().find(|x| x.0 == e.def) {
-                    Some(x) => x.1 += 1.0,
-                    None => mix.push((e.def, 1.0)),
-                }
-            }
+        if self.is_bomber(d) {
+            return 1.0;
         }
-        // those of the kind lost to a killer never seen: every one lost, less those a known kind killed. A shell from
-        // past our sight came from what out-ranges the kind, so they are theirs, by the metal of each they hold; with
-        // none that does, the whole mix's. Left out, the kinds that killed most were the ones never booked: `armzeus
-        // ... did=1.03`, then `1.09`, with 20 of 20 Welders dead to Tzars, Negotiators and a Banisher that fired from
-        // past their sight (v1a45 f=38895-42720)
-        let booked: f32 = self.did.range((d.id, i32::MIN)..=(d.id, i32::MAX)).map(|x| x.1 .1).sum();
-        let unseen = (self.world.lost_kinds.get(&d.id).copied().unwrap_or(0.0) * c - booked).max(0.0);
-        let metal = |t: i32, k: f32| self.def(t).map_or(0.0, |td| k * td.value(self.defs.e_per_m));
-        let far = |t: i32| self.def(t).is_some_and(|td| self.defs.range_vs(td, d) > self.defs.range_vs(d, td));
-        // asked only once one was lost so: before it, every pairing reads as booked
-        let (far_m, all_m): (f32, f32) = if unseen > 0.0 {
-            (mix.iter().filter(|x| far(x.0)).map(|x| metal(x.0, x.1)).sum(), mix.iter().map(|x| metal(x.0, x.1)).sum())
-        } else {
-            (0.0, 0.0)
-        };
-        let (mut sum, mut w) = (0.0f32, 0.0f32);
-        for (t, k) in mix {
-            let m = metal(t, k);
-            let (kd, kl) = self.did.get(&(d.id, t)).copied().unwrap_or((0.0, 0.0));
-            let theirs = if unseen <= 0.0 {
-                0.0
-            } else if far_m > 0.0 {
-                if far(t) { unseen * m / far_m } else { 0.0 }
-            } else {
-                unseen * m / all_m.max(f32::EPSILON)
-            };
-            // what the kind destroys against what it loses over the whole mix, each pairing weighed by the metal they
-            // hold of it and the metal that changed hands in it, not each alike. Each alike, the kinds that cannot
-            // shoot back outvoted the one that kills it: 138 Banshees made 15:00-26:00, 84 dead to Slashers, ~4,000
-            // destroyed for 24,000 lost, and the record read `armkam ... did=1.44` while Pillagers that never fire at
-            // air held 3,290 of the mix's 6,600 at 1.00 each (sim rc2a f=36030, `cormistx8.1 corraidx14.0`)
-            // - and against what the forecast expected of the pairing, not against an even trade: the forecast already
-            // holds the kind's exchange by the square law, so the record scales it only by how far the game fell short
-            // of it or passed it. Set against an even trade, a kind the forecast held three times better than it was
-            // stayed ahead with its record at half: Blitzes read `did=0.49` and `armflash=2.875` over `armbull=2.145`
-            // at 23:42 with Karganeths, Goliaths and Reapers out, the forecast before the record about 5.9 a metal; 134
-            // Blitzes made, 14 killed by Karganeths, 12 by Goliaths, 7 by Reapers (sim gw1; owner, 2026-12-15: "of
-            // course youd send t1 vs t2")
-            // Each pairing's destroyed over its own exchange, with no prior and weighed alike, read `armstump ...
-            // did=5.40` (sim gx1 f=45106, Stouts made at 10.2 a metal over Bulldogs at 1.7 against Karganeths, Shivas
-            // and Catapults) where the forecast expected next to nothing of a pairing and a few kills came of it; with
-            // one unit at the forecast as the prior, and the pairing weighed by the metal traded in it, a few kills move
-            // it by what they were against what was lost there. A pairing one side can't
-            // hurt the other in holds no exchange to set the record against, and is left to the forecast, which
-            // already counts it (`force_value_t`: a kind that hurts nothing adds no force)
-            // - and the forecast is the kind's exchange inside our army as it stands (`army_exchange`), as the lab's force
-            // weighs it, not alone: a kind that fires from behind the rest kills while the rest takes the fire, and set
-            // against its lone duel that read as the game beating the forecast. 44 Shellshockers were made by 14:41,
-            // `armart ... did=2.89 fight=446` at 10:03 with 22 of them made and none lost or killing alone, over Blitzes
-            // at `did=0.34`; Incisors then killed 15 extractors, 8 Blitzes, 9 Rovers and 4 Shellshockers (sim hm0
-            // f=18061-26448; the 18 Armada 1v1 winners who opened a Vehicle Plant made 5 Shellshockers in all by 15:00,
-            // 814 Blitzes)
-            // - each pairing's game against its forecast, `(destroyed + x c) / (x (lost + c))`, averaged in log over the
-            // pairings, each weighed by the metal they hold of the kind and the metal that changed hands there. Summed as
-            // destroyed over the forecast's expectation, each pairing weighed by its own exchange: a pairing the kind cannot
-            // be hurt in bore `x` in the thousands and outweighed every one that was fought, and the record stood at 1
-            // whatever came of the fights: Blitzes `did=0.96` with 13 lost and 2 Incisors killed, the Shadow scout plane
-            // at `x=2106` weighing 60.8M against the Brutes' 3.2M (sim dd1 12:00; the same metal-weighted, 0.33), and
-            // the lab made 60 Blitzes by 11:00 against Grunts, Thugs and Storms that killed 31 of them for 9 (sim hs0).
-            // In log, a pairing the game beat by some factor and one it fell short of by the same factor cancel
-            // - and a pairing the forecast holds they can't hurt the kind in (`x` without end: it outranges them) still
-            // counts what they did to it: the record's limit as `x` grows, `c / (lost + c)`, which is 1 until one is lost
-            // and falls with each. Left out, the Thugs that walked under the Shellers' range were never booked against
-            // them: `armart=8.497 ... did=1.00[corgator:1.00:1.00]` with 16 Thugs in the mix and 4 Shellers lost to them,
-            // and the Vehicle Plant made 15 Shellers and 29 Blitzes while 28 Thugs took the commander at 14:52 (sim yv3
-            // f=20235)
-            // - and a pairing the forecast holds the kind destroys nothing in (`x` 0: outranged, or it can't aim at them)
-            // still counts what it lost there, as what it destroyed against what it lost, one unit of it on each side:
-            // 1 until one is lost and falling with each, rising only with a kill the forecast did not expect. Left out,
-            // the Pawns lost to Goliaths, Shivas and Karganeths were weighed nowhere, the record stood on the Light Laser
-            // Towers alone, `armpw=12.646 ... did=3.19[corllt:0.98:3.29:8/377,corthud:0.02]`, over Hammers at 0.18, and
-            // 56 Pawns were made after 25:00, 65 dead for 10 kills, 18 to Shivas, 13 to Goliaths, 12 to Karganeths (sim
-            // zg4 f=46080)
-            let x = self.def(t).map_or(1.0, |td| self.army_exchange(d, td));
-            if x.is_nan() {
-                continue;
-            }
-            // - and the prior is one unit of the pairing on each side, the larger of one of ours lost and one of theirs
-            // destroyed at the forecast's exchange, so that one unit's outcome moves it by half whichever side it fell on.
-            // Taken as one of ours alone, a cheap kind's share of one tower's death read as a record: the Rovers'
-            // damage on two Toasters that Hammers and Bulldogs killed booked 211 against a prior of one Rover at 37,
-            // `armfav=15.286 ... did=2.99[cortoast:0.64:6.63:211/0]` over Stumpies at 3.770, and the Vehicle Plant made
-            // 75 Rovers 25:45-30:06, 23 of them dead to one Pillager in one frame (the gate's game in memory,
-            // 2026-12-17, f=48030 and f=54738)
-            let ct = self.def(t).map_or(c, |td| td.value(self.defs.e_per_m));
-            let wt = m * (kd + kl + theirs + c);
-            let ln = if x <= 0.0 {
-                let one = c.max(ct);
-                ((kd + one) / (kl + theirs + one)).ln()
-            } else if x.is_finite() {
-                let one = c.max(ct / x);
-                ((kd + x * one) / (x * (kl + theirs + one))).ln()
-            } else {
-                (c / (kl + theirs + c)).ln()
-            };
-            sum += wt * ln;
-            w += wt;
-            parts.push((t, wt, ln, kd, kl + theirs, x));
-        }
-        if w > 0.0 {
-            parts.iter_mut().for_each(|p| p.1 /= w);
-            ((sum / w).exp(), parts)
-        } else {
-            (1.0, parts)
-        }
-    }
-
-    /// The exchange the forecast expects of kind `d` against kind `t`, the same metal of each meeting: metal of theirs
-    /// destroyed per metal of ours lost, by the square law the force is weighed with (`force_value_t`). Each side's
-    /// strength per metal is `sqrt(dps x hp)` over its cost, its dps on the other taken at the share of its life it
-    /// fires (`in_reach`); the stronger destroys all of the other and loses `1 - sqrt(1 - r^2)` of itself, `r` the
-    /// weaker's strength over its own. Infinite where `t` can't hurt `d`, 0 where `d` can't hurt `t`; `did_rel`
-    /// sets the game's record of the pairing against it
-    pub fn duel_exchange(&self, d: &Def, t: &Def) -> f32 {
         let ev = self.defs.e_per_m;
-        let s = |a: &Def, b: &Def| {
-            (self.defs.dps_n(a, b, 1.0) * self.in_reach(a, b) * a.health).max(0.0).sqrt() / a.value(ev).max(f32::EPSILON)
-        };
-        Self::square_exchange(s(d, t), s(t, d))
-    }
-
-    /// The square law's exchange between two sides of strength per metal `sd` (ours) and `st` (theirs): the stronger
-    /// destroys all of the other and loses `1 - sqrt(1 - r^2)` of itself, `r` the weaker's strength over its own
-    fn square_exchange(sd: f32, st: f32) -> f32 {
-        if sd <= 0.0 {
-            return 0.0;
-        }
-        if st <= 0.0 {
-            return f32::INFINITY;
-        }
-        if sd >= st {
-            1.0 / (1.0 - (1.0 - (st / sd).powi(2)).sqrt()).max(f32::EPSILON)
-        } else {
-            1.0 - (1.0 - (sd / st).powi(2)).sqrt()
-        }
-    }
-
-    /// The exchange the forecast expects of kind `d` against kind `t` inside our army as it stands (`force_ctx().us()`,
-    /// one of `d` added where none is fielded), as `force_value_t` weighs that army: the army's exchange against `t` by
-    /// the square law (`square_exchange`, the strengths per metal as `duel_exchange` takes them), of which `d` destroys
-    /// its share of the army's dps on `t` and loses its share of the metal `t`'s fire takes, `t` spreading its fire over
-    /// our health as the force does. Alone in the army it is `duel_exchange`. 0 where `d` can't hurt `t`, infinite where
-    /// `t` can't hurt `d`
-    pub fn army_exchange(&self, d: &Def, t: &Def) -> f32 {
-        let ev = self.defs.e_per_m;
-        let c = self.force_ctx();
-        let added = (!c.us().iter().any(|p| p.0 == d.id)).then_some((d.id, 1.0));
-        // how many of ours stand together: a shell of `t` lands among them all, whatever their kind (`dps_vs_now`)
-        let n_us = c.us().iter().chain(added.iter()).map(|p| p.1).sum::<f32>().max(1.0);
-        let (mut kill, mut kill_d, mut lost, mut lost_d) = (0.0f32, 0.0f32, 0.0f32, 0.0f32);
-        let (mut hp, mut on_hp, mut cost) = (0.0f32, 0.0f32, 0.0f32);
-        // the same metal of `t` as of our army: as many of them stand together as our army's metal buys
-        let n_t = c.us().iter().chain(added.iter())
-            .filter_map(|&(k, w)| self.def(k).map(|a| w * a.value(ev)))
-            .sum::<f32>() / t.value(ev).max(f32::EPSILON);
-        for &(k, w) in c.us().iter().chain(added.iter()) {
-            let Some(a) = self.def(k) else { continue };
-            // our dps on `t`, and `t`'s on one of ours, each at the share of its life it fires (`in_reach`), and each
-            // shell on all it lands among: ours on the `n_t` of `t`, theirs on all `n_us` of ours whatever their kind
-            // (`dps_n`, as the force takes it, `dps_vs_now`): a Thug's
-            // shell (aoe 18) falls among packed Blitzes as the force's forecast has it. Its effect is small (a Blitz
-            // against a Thug x=2.60 on one unit, 3.18 counted so; sims dd5, dd6), and the Blitz's edge stands: in the
-            // engine it lands 0.93-1.03 of its damage on a Thug, still or running (runs/range0), where memory landed
-            // 0.44-0.59 before shells flew from a body's middle (`play.rs` `fire`; sim ht0's 17 Blitzes lost to Thugs)
-            // - and each side's walk counted at the numbers that walk and fire, as `force_value_t` counts them
-            // (`in_reach`): the `n_t` of `t` close on the `w` of this kind and share its fire, as the `w` close on
-            // the `n_t`. One against one, a Pawn (87, reach 180, 370 hp) never reached a Wolverine (48, reach 710, a
-            // 300 shell every 7.1 s) that gives ground: 10.7 s to close against 8.8 s to live. The pairing read as
-            // one they can't hurt, `corwolv=16.765(... did=1.00[armpw:1.00:1.00:0/0@inf] ...)`, the Vehicle Plant's
-            // first pick over Gators and Pillagers at 3:28 with Pawns raiding our extractors. Two Wolverines then
-            // went at the Pawns in an intercept (owner's game 2026-12-19 on Comet Catcher, `[ANV-FORM] f=10837
-            // intercept n=2 ... corwolv`; owner: "you jsut sent artillery to die against raiders"). Six Pawns for
-            // their metal walk under one shell in 7 s and reach them
-            let on_t = w * (self.defs.dps_n(a, t, n_t.max(1.0)) * self.in_reach(a, t)).max(0.0);
-            let on_a = (self.defs.dps_n(t, a, n_us) * self.in_reach(t, a)).max(0.0);
-            // the metal of this kind its fire takes a second: its share of our health, times the dps on it, over its
-            // health, times its cost
-            let m_lost = w * a.value(ev) * on_a;
-            hp += w * a.health;
-            on_hp += w * a.health * on_a;
-            cost += w * a.value(ev);
-            kill += on_t;
-            lost += m_lost;
-            if k == d.id {
-                kill_d += on_t;
-                lost_d += m_lost;
-            }
-        }
-        if kill_d <= 0.0 || hp <= 0.0 || cost <= 0.0 {
-            return 0.0;
-        }
-        if lost_d <= 0.0 {
-            return f32::INFINITY;
-        }
-        let s_us = (kill * hp).sqrt() / cost;
-        let s_t = (on_hp / hp * t.health).max(0.0).sqrt() / t.value(ev).max(f32::EPSILON);
-        Self::square_exchange(s_us, s_t) * (kill_d / kill) / (lost_d / lost)
+        let hits = |t: i32| self.def(t).is_none_or(|t| self.defs.dps(d, t) > 0.0);
+        let (own, all) = super::team::trades(self.ally, d.id);
+        let (own, rest): (Vec<_>, Vec<_>) = own.into_iter().partition(|x| hits(x.0));
+        let stray = rest.iter().map(|x| x.2).sum::<f32>();
+        // their fighters, and their armed buildings we know, which it meets too: Pawns were made at 30:00 with 19 of them dead
+        // to Light Laser Towers since 20:00 and nothing weighed for it (sim gate 2026-12-15)
+        let towers = self.world.enemies.values().filter(|e| self.def(e.def).is_some_and(|t| !t.mobile && t.is_armed())).map(|e| (e.def, 1.0));
+        let mix = self.enemy_mix().into_iter().chain(towers).filter(|x| hits(x.0));
+        let field: Vec<(i32, f32)> = mix.filter_map(|(t, k)| Some((t, k * self.def(t)?.value(ev)))).collect();
+        trade_rel(&own, stray, all, d.value(ev), &field)
     }
 
     /// How many of itself a raider of this kind counts as against a post: the raiders of the kind posts were sent
@@ -3348,7 +3133,7 @@ impl Brain {
             v
         };
         // weighed by what our parties took of what they were sent for (`raid_book`), one unit of the kind at the forecast
-        // as what is known before any party ended, as the record weighs a kind's fights (`did_parts`). Forecast alone,
+        // as what is known before any party ended, as the record weighs a kind's fights (`trade_rel`). Forecast alone,
         // 17 Blitzes read `prey=64591` at 27:47 against `fight=11118`, and the Vehicle Plant made 27-42 Blitzes a minute
         // 20:00-36:00 while the parties had taken 1,506 of the 7,937 they were sent for and Blitzes destroyed 3,651 for
         // 18,150 lost, to Intimidators, Goliaths, Light Laser Towers and Catapults (sim yq2 f=50010, `[ANV-RAIDB]`)
@@ -12742,6 +12527,26 @@ pub(super) fn kill_shares(on: &[(i32, f32)], health: f32) -> Vec<(i32, f32)> {
     on.iter().map(|&(k, hp)| (k, hp / all)).collect()
 }
 
+/// What a kind destroyed for each metal it lost against what they `field` (their kind, metal), over what all our fighters did together
+/// (`all`: destroyed, lost). `own` is its record with each of their kinds it can hit, `stray` what it lost to those it can't, a cost of
+/// each pairing by the metal they field. One unit of it (`one`) is taken as known: in all at the
+/// army's rate, in each pairing at what the kind did in all. So a kind not fielded yet reads 1, one unit's outcome moves it by half,
+/// and hundreds make it what they did. The pairings count by the metal they field of each, in log, where twice and half cancel
+fn trade_rel(own: &[(i32, f32, f32)], stray: f32, all: (f32, f32), one: f32, field: &[(i32, f32)]) -> f32 {
+    let one = one.max(f32::EPSILON);
+    let rate = |took: f32, lost: f32, known: f32| (took + known * one) / (lost + one);
+    let army = rate(all.0, all.1, 1.0);
+    let sum = own.iter().fold((0.0, stray), |s, x| (s.0 + x.1, s.1 + x.2));
+    let kind = rate(sum.0, sum.1, army);
+    let w: f32 = field.iter().map(|x| x.1).sum();
+    let mut ln = 0.0f32;
+    for &(t, m) in field {
+        let (took, lost) = own.iter().find(|x| x.0 == t).map_or((0.0, 0.0), |x| (x.1, x.2));
+        ln += m * (rate(took, lost + stray * m / w.max(f32::EPSILON), kind) / army).max(f32::EPSILON).ln();
+    }
+    if w > 0.0 { (ln / w).exp() } else { kind / army }
+}
+
 /// Who sets a party's pace: its slowest (unit, speed), the lowest number of equals
 fn pace_of(party: impl Iterator<Item = (i32, f32)>) -> Option<i32> {
     party.min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).map(|p| p.0)
@@ -14773,5 +14578,55 @@ mod foremost_tests {
         b.raid_field = [(33, at(9.0), 5.0)].into();
         b.raid_next(|_| true);
         assert_eq!(b.raid_legs.iter().map(|p| p.x).collect::<Vec<_>>(), vec![9.0]);
+    }
+}
+
+#[cfg(test)]
+mod trade_tests {
+    use super::*;
+
+    /// The Thugs of v1a260 (54,151 metal lost, 28,313 killed) and Pyros (28,900, 24,900) against an army at 0.57: the Pyro is worth
+    /// more of its forecast than the Thug, where both read about 1. The opposite: a kind that never fought is taken at the army's
+    /// rate however badly that army does, one unit's loss moves it by half and no more, and a kill lifts it
+    #[test]
+    fn a_kind_is_weighed_by_what_it_did_beside_the_rest() {
+        let all = (153_510.0, 269_867.0);
+        let field = [(1, 1000.0)];
+        let (thug, pyro) = (trade_rel(&[(1, 28_313.0, 54_151.0)], 0.0, all, 180.0, &field), trade_rel(&[(1, 24_900.0, 28_900.0)], 0.0, all, 296.0, &field));
+        assert!(thug < 0.95 && pyro > 1.45, "{thug} {pyro}");
+        assert!((trade_rel(&[], 0.0, all, 180.0, &field) - 1.0).abs() < 1e-3);
+        assert!((trade_rel(&[(-1, 0.0, 180.0)], 0.0, all, 180.0, &field) - 0.5).abs() < 1e-3);
+        assert!(trade_rel(&[(1, 180.0, 0.0)], 0.0, all, 180.0, &field) > 1.5);
+        assert!((trade_rel(&[], 0.0, (0.0, 0.0), 180.0, &[]) - 1.0).abs() < 1e-3);
+    }
+
+    /// By pairing: a kind that beats their Grunts (1) and dies to their Mammoths (2) is worth less once Mammoths are what they field,
+    /// and with a kind it never met (3) it is taken at what it did in all
+    #[test]
+    fn a_record_counts_against_what_they_field() {
+        let own = [(1, 6000.0, 2000.0), (2, 500.0, 5000.0)];
+        let at = |field: &[(i32, f32)]| trade_rel(&own, 0.0, (10_000.0, 10_000.0), 50.0, field);
+        assert!(at(&[(1, 900.0), (2, 100.0)]) > 1.5 && at(&[(1, 100.0), (2, 900.0)]) < 0.3);
+        assert!((at(&[(3, 500.0)]) - 6500.0 / 7000.0).abs() < 0.02);
+    }
+
+    /// An anti-air bot that aircraft never hit but tanks killed is weighed by both: 900 of aircraft for 1,800 lost, in an army at 1, is
+    /// half. The opposite: with nothing lost at all it reads over 1, so anti-air that works goes on being made
+    #[test]
+    fn what_it_lost_to_those_it_cant_hit_is_its_cost() {
+        let at = |stray: f32| trade_rel(&[(1, 900.0, 0.0)], stray, (10_000.0, 10_000.0), 140.0, &[(1, 500.0)]);
+        assert!((0.4..0.65).contains(&at(1800.0)), "{}", at(1800.0));
+        assert!(at(0.0) > 2.0);
+    }
+
+    /// Four players' Thugs are one record: what one player's lost another's price knows of, and the other side's is its own
+    #[test]
+    fn the_sides_players_keep_one_record() {
+        super::super::team::traded(71, 5, 1, 100.0, 400.0);
+        super::super::team::traded(71, 5, 1, 50.0, 200.0);
+        super::super::team::traded(71, 6, 2, 300.0, 100.0);
+        super::super::team::traded(72, 5, 1, 900.0, 0.0);
+        assert_eq!(super::super::team::trades(71, 5), (vec![(1, 150.0, 600.0)], (450.0, 700.0)));
+        assert_eq!(super::super::team::trades(73, 5), (vec![], (0.0, 0.0)));
     }
 }

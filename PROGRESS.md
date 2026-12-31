@@ -139,7 +139,10 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     `did` as it stands reads 0.92-1.0 for nearly every kind: it is kept per player and per pairing, a few units each.
   - DISPROVED on the way: "the price has no connection to how a unit fights" (rank agreement about 0, `priced_v_did.py`): it read prices only where the kind had just been picked. Over every line the price agrees.
     Caveat: killed per metal lost goes to who fires last and from afar; one that takes the fire for others gets nothing for it.
-  - BEING PRACTISED, NOT in main, NOT installed: one record by pairing for the whole side (`team::trades`, `trade_rel`; +148/-291 lines). A single row a kind foretells as well (0.56) but would have dropped the owner's rule to close by pairing; pairings that start
+  - IN MAIN: the record below. Practice v dddf6d6, same seeds: 4v4 score 50.5 v 49.7 (5 games each, +0.8 +-2.5, can't tell), at 19:00 our army 29,878 v 25,832, theirs 25,160 v 29,876, killed 23,474 v 21,992, lost 33,120 v 36,026, buildings and income as before;
+    1v1 55.2 v 57.4 (24 each, 13/6/5 v 14/5/5, can't tell). Kept for the truer forecast, the army and less code, not for the score. The late game it is meant for is past what practice games play. Repriced at 25-45 minutes of v1a254-260 (`tiers_repriced.py`, 18 points) tier 1
+    is on top 3 times where it was 11; in what followed it was never the best tier. Watch: anti-air 7-28 % of the fighters' metal at 15:00-20:00 for 5-8 %.
+  - One record by pairing for the whole side (`team::trades`, `trade_rel`; +148/-291 lines). A single row a kind foretells as well (0.56) but would have dropped the owner's rule to close by pairing; pairings that start
     from what the kind did in all do too (0.56), pairings alone 0.49. Its first version left out what anti-air lost to ground units: Crossbows read 10.21 and anti-air took 35 % of the fighters' metal at 15:00-20:00 for 5 % before; corrected, with a test.
 - WHERE v1a260 WAS LOST, two causes DISPROVED. (`tools/hunt_close.py`, `kept/hunts_2026-12-31/`)
   - Not the hunts' forecast. 43 of 134 fighters lost at 9:00-15:00 were last named by a hunt, and everyone within 900 of the raider counted, hunts were told 1.3 times the foe and stood at 0.9 when sent. That yardstick was wrong: of the foes
@@ -164,7 +167,7 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
 - OUR BASE IS SET BESIDE THE WINNERS' AFTER EVERY 4v4. Owner: "good that you have a database of plays youve seen and did absolutely nothing about". It was a script run by hand once; now `tools/bases.py`, run by
   `overview.py` after each game, tells the furthest group in metal first, and that is the next work. Two tests. v1a258 at 20 min, a player: Solars 12.8 v 1.9 (+1,693 metal), Construction Turrets 1.2 v 7.0
   (-1,322), wind/tidal 13.8 v 40.6 (-1,159). Medians of 10 recorded games on mixed maps: a gap says where to look, not why (wind differs by map).
-- FAR TOO MANY ADVANCED CONSTRUCTORS (in the tree, NOT finished, NOT installed). Owner: "learn to scale"; "learn to share t2 lab and share advanced constructors". To 20:00 a team of ours made 14, 22 and 17 of them (v1a254, 256, 258) for 9, 20 and 18
+- FAR TOO MANY ADVANCED CONSTRUCTORS (in main and installed since dddf6d6). Owner: "learn to scale"; "learn to share t2 lab and share advanced constructors". To 20:00 a team of ours made 14, 22 and 17 of them (v1a254, 256, 258) for 9, 20 and 18
   advanced extractors; the winners of ten recorded team games 5 for 17 (medians, a team of four; `space_2026-12-31/adv_con.py`). Three faults found in what a constructor is told to be worth (`constructor_value_now`):
   - What our own builders can do was read off the idle ones alone, so an upgrade was the new one's own while 3-5 advanced ones were at work (88 of 148 jobs). Now each builder in the schedule has its kind (`able`, `crew_takes`).
     Alone this made it worse: worth per cost 0.8 -> 4.6 (T2) and 2.2 -> 8.2 (T3) in v1a256 replayed, for plain constructors had wrongly counted as able to upgrade.

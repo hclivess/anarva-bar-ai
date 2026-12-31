@@ -18083,20 +18083,18 @@ impl Brain {
                     // (and toward the target the attack can't take yet, `siege_value`: the larger of the two is in the value)
                     let sv = self.siege_value(d, k);
                     let fv = self.force_value(d, k, k * c) - rv - pv.max(sv);
-                    // the record with the three pairings that weigh most in it, each `kind:weight:factor:destroyed/lost@forecast`
-                    let (did, mut parts) = self.did_parts(d);
-                    parts.sort_by(|a, b| b.1.total_cmp(&a.1));
-                    let by: Vec<String> = parts
-                        .iter()
-                        .take(3)
-                        .map(|x| format!("{}:{:.2}:{:.2}:{:.0}/{:.0}@{:.2}", self.def(x.0).map_or("?", |t| t.name.as_str()), x.1, x.2.exp(), x.3, x.4, x.5))
-                        .collect();
+                    // the record with what it is made of: the kind's three largest pairings, `theirs:destroyed/lost`, and all our
+                    // fighters' (`team::trades`)
+                    let (mut own, all) = super::team::trades(self.ally, d.id);
+                    own.sort_by(|a, b| (b.1 + b.2).total_cmp(&(a.1 + a.2)));
+                    let by: String = own.iter().take(3).map(|x| format!("{}:{:.0}/{:.0} ", self.def(x.0).map_or("?", |t| t.name.as_str()), x.1, x.2)).collect();
+                    let by = format!("{by}of {:.0}/{:.0}", all.0, all.1);
                     format!(
                         "{}={:.3}(n={k:.0} r={r:.2} did={:.2}[{}] dps={:.0} hp={:.0} c={c:.0} cost={:.0} fight={fv:.0} raid={rv:.0} prey={pv:.0} siege={sv:.0})",
                         d.name,
                         p.0,
-                        did,
-                        by.join(","),
+                        self.did_rel(d),
+                        by,
                         self.dps_vs(d, &them),
                         d.health,
                         eco.cost(d),
