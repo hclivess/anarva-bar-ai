@@ -7523,7 +7523,7 @@ impl Brain {
             let none: Vec<String> = only
                 .iter()
                 .filter(|&&k| !out.iter().any(|j| j.def == k))
-                .filter_map(|&k| self.def(k).map(|d| format!("{}{}{}", d.name, if self.site_miss.borrow().contains(&k) { ":nosite".to_string() } else { self.kind_why.borrow().get(&k).map_or(":unpriced".to_string(), |w| format!(":{w}")) }, if d.is_mex() { self.spots_why(g, k, bid) } else { String::new() })))
+                .filter_map(|&k| self.def(k).map(|d| format!("{}{}{}", d.name, match self.kind_why.borrow().get(&k) { Some(w) => format!(":{w}"), None if self.site_miss.borrow().contains(&k) => ":nosite".to_string(), None => ":unpriced".to_string() }, if d.is_mex() { self.spots_why(g, k, bid) } else { String::new() })))
                 .collect();
             if !none.is_empty() {
                 g.log(&format!("[ANV-BELOW] f={} u={bid} no job of: {}", g.frame, none.join(",")));
@@ -12100,7 +12100,15 @@ impl Brain {
         self.pick_queue = queue;
         // a claim the builder no longer works on is released
         let own = &self.world.own;
-        self.claims.retain(|c| own.get(&c.2).is_some_and(|o| matches!(o.job, Job::Build { def, .. } if def == c.0)));
+        // (one that reclaims old generators for the building it puts there next keeps its ground: `clears`)
+        let next = &self.plan_next;
+        self.claims.retain(|c| {
+            own.get(&c.2).is_some_and(|o| match o.job {
+                Job::Build { def, .. } => def == c.0,
+                Job::Reclaim(at) => at == c.1 && next.get(&c.2) == Some(&(c.0, c.1)),
+                _ => false,
+            })
+        });
     }
 
     /// A cut pick that will not go on: its kept finds are let go, as when a pick ends
@@ -15610,6 +15618,9 @@ impl Brain {
                 }
             }
         }
+        if !held && self.clears(g, bid, &j) {
+            return Some(true);
+        }
         let ret = if held { 0 } else { self.build_order(g, bid, j.def, j.pos) };
         self.held_walk.remove(&bid);
         self.raids.ordered(bid, j.def, j.fight);
@@ -18516,6 +18527,34 @@ impl Brain {
             again,
             h
         ));
+        true
+    }
+
+    /// Whether old generators stand where `j` goes up (`over_old`): `bid` reclaims them first, and the building is its next job on that
+    /// ground, held for it. The engine drops a build order on ground that is taken the moment it is given (Recoil
+    /// `CBuilderCAI::GiveCommandReal`, `IsBuildPosBlocked`), so it can't be queued behind the reclaims
+    fn clears(&mut self, g: &mut Game, bid: i32, j: &Pick) -> bool {
+        let olds = if j.what == "energy" { self.old_under(g, j.def, j.pos) } else { Vec::new() };
+        if olds.is_empty() || !self.chain(g, bid, "job") {
+            return false;
+        }
+        for (i, &o) in olds.iter().enumerate() {
+            g.reclaim_unit(bid, o, if i == 0 { 0 } else { crate::game::OPT_SHIFT });
+        }
+        g.log(&format!(
+            "[ANV-CLEAR] f={} u={bid} {} old generators for {} at ({:.0},{:.0}) v={:.0}",
+            g.frame,
+            olds.len(),
+            self.def(j.def).map_or("?", |d| d.name.as_str()),
+            j.pos.x,
+            j.pos.z,
+            j.value
+        ));
+        self.eats_now(g.frame, bid, j.pos);
+        self.claims.push((j.def, j.pos, bid));
+        self.plan_next.insert(bid, (j.def, j.pos));
+        // and its site search finds that ground first, once it is free
+        self.site_ok.borrow_mut().insert(j.def, (Default::default(), self.home, j.pos));
         true
     }
 

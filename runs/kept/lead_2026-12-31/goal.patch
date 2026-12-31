@@ -1,0 +1,162 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 2a3fe28..b062a0a 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -61,6 +61,8 @@ pub struct Party {
+     pub raid_sent: i32,
+     /// the party out as it was sent: the worth and the loss it was weighed at, and each member with its value
+     pub raid_open: Option<(f32, f32, Vec<(i32, f32)>)>,
++    /// what it was weighed to bring in all, less what it costs, and the frame it is to be done by (`goals_cost`)
++    pub raid_pays: (f32, i32),
+     /// the building of theirs the party was sent at, where one was known there (none: a spot guessed)
+     pub raid_prey: Option<i32>,
+     /// the spot the party was sent to on a guess, none of theirs known there when it left
+@@ -128,6 +130,11 @@ impl Party {
+         !self.raid.is_empty() || self.raid_open.is_some()
+     }
+ 
++    /// Whether `u` goes with it, ours or an ally's
++    fn has(&self, u: i32) -> bool {
++        self.raid.contains_key(&u) || self.raid_allies.contains_key(&u)
++    }
++
+     /// The buildings it is sent at: the one it goes to and the rest of the field
+     fn aims(&self) -> impl Iterator<Item = i32> + '_ {
+         self.raid_prey.into_iter().chain(self.raid_field.iter().map(|x| x.0))
+@@ -572,13 +579,12 @@ impl Army {
+         }
+         n.map(|x| x.to_string()).join("/")
+     }
+-    /// Whether a goal may take `u`: one of the body, or one on a hunt and nothing else, whose hunt it then calls off and pays for
+-    /// (`hunts_cost`)
++    /// Whether a goal may take `u`: one of the body, or one on a hunt or a goal of our own, which it then calls off and pays for
++    /// (`hunts_cost`, `goals_cost`)
+     fn may_go(&self, u: &i32) -> bool {
+         !self.away(u)
+-            || self.hunt.contains_key(u)
++            || (self.hunt.contains_key(u) || self.goal_at(*u).is_some())
+                 && !self.mend.contains_key(u)
+-                && self.goal_at(*u).is_none()
+                 && !self.lent.contains_key(u)
+                 && !self.escort.contains_key(u)
+                 && !self.wing.contains(u)
+@@ -6354,6 +6360,8 @@ impl Brain {
+             .filter_map(|u| self.world.own.get(u))
+             .map(|o| (o.id, o.def, o.pos))
+             .chain(lent)
++            // - and the allies' on goals of ours: those can be called off for this one (`goals_cost`)
++            .chain(self.army.out.iter().flat_map(|p| p.raid_allies.iter().map(|(&u, a)| (u, a.0, a.1))))
+             // one with an enemy on it this tick is in a fight, not free: the fewest that just won where they gathered were
+             // beaten there a tick later by the next of theirs to come, and sent again from the same fight (v1a11
+             // f=17197-18187 at (2600-2800,2400), our base under their raid: 54 sends and ends to (5664,768), every one
+@@ -6780,7 +6788,8 @@ impl Brain {
+                 let ids: Vec<i32> = cands[..k].iter().map(|p| p.0).collect();
+                 // - and what the hunts it calls off were told to gain (`hunts_cost`)
+                 let held = fronts_lost(&fronts, &ids, |i, gone| self.front_without(fronts[i].0, &bodies[i], gone, &front_mix, &met, t))
+-                    + hunts_cost(&ids, &self.army.hunt, &self.army.hunt_gain);
++                    + hunts_cost(&ids, &self.army.hunt, &self.army.hunt_gain)
++                    + goals_cost(&ids, &self.army.out, t, f);
+                 (goal_pays(a > b, worth_b, loss_b, held, t), worth_b, loss_b, held, loss, gain)
+             };
+             // as many go as make the most of it, from the fewest that win up. The fewest alone win by a hair and are
+@@ -6810,6 +6819,7 @@ impl Brain {
+             if v > floor {
+                 let round = path.len() - 1 - usize::from(k > 1);
+                 best = Some(Goal {
++                    t,
+                     v,
+                     at,
+                     id,
+@@ -6861,7 +6871,7 @@ impl Brain {
+             .or(self.army.siege.take())
+             .filter(|s| Some(s.id) != went && largest_id == Some(s.id) && (s.id < 0 || enemies.contains_key(&s.id)));
+         match best.filter(|_| held_home.is_none()) {
+-            Some(Goal { v, at, id, party, weighed, now, mut field, path, note }) => {
++            Some(Goal { v, t, at, id, party, weighed, now, mut field, path, note }) => {
+                 // the prize is told apart from what is razed (`raid_prize`)
+                 let prizes = prizes.into_inner();
+                 let prize_of = |e: i32| prizes.get(&e).copied().unwrap_or(0.0);
+@@ -6907,6 +6917,13 @@ impl Brain {
+                 // - and one in contact is micro's till that ends: told its leg then (`raid_gather`, `raid_told`). Ordered
+                 // here all the same, the Pawn #4927 was refused (sim vl10 f=29257, the insubordination stop at 16:15)
+                 self.army.raid_at = at;
++                self.army.raid_pays = (v * t, f.saturating_add((t * FPS) as i32));
++                // the smaller goals it takes fighters from are off: what is left of their parties is free again
++                for p in self.army.out.iter_mut().filter(|p| p.is_out() && party.iter().any(|m| p.has(m.0))) {
++                    g.log(&format!("[ANV-RAIDP] f={f} end n={} spot ({:.0},{:.0}): called off for a larger one", p.raid.len() + p.raid_allies.len(), p.raid_at.x, p.raid_at.z));
++                    self.army.rested.extend(p.raid.keys().filter(|u| !ours.iter().any(|m| m.0 == **u)));
++                    *p = Party::default();
++                }
+                 for &(u, ..) in &ours {
+                     self.army.hunt.remove(&u);
+                     self.army.hunt_guard.remove(&u);
+@@ -12761,10 +12778,11 @@ fn fronts_lost(fronts: &[super::team::Front], ids: &[i32], lost: impl Fn(usize,
+     taken.filter(|(_, gone)| !gone.is_empty()).map(|(i, gone)| lost(i, &gone)).sum()
+ }
+ 
+-/// The goal a search found best: its value a second, the first building and its id, who goes (id, def, place, worth), the
++/// The goal a search found best: its value a second, the seconds it takes, the first building and its id, who goes (id, def, place, worth), the
+ /// worth and loss forecast, the first building's worth, the buildings after it, the way, and the words for the log
+ struct Goal {
+     v: f32,
++    t: f32,
+     at: Vec3,
+     id: i32,
+     party: Vec<(i32, i32, Vec3, f32)>,
+@@ -13210,6 +13228,15 @@ fn hunts_cost(ids: &[i32], hunt: &BTreeMap<i32, i32>, gain: &BTreeMap<i32, f32>)
+     off.iter().filter_map(|e| gain.get(e)).map(|g| g.max(0.0)).sum()
+ }
+ 
++/// What the goals out cost that a new one of `t` seconds with `ids` calls off: what each would still bring a second until it is done,
++/// for as long as the new one takes. So a new one pays only when it brings more a second than those, and one about to arrive is
++/// left alone (it can go after). Bound to their goals for good, 41 of 115 fighters were on small ones and 13 free (median) at 775 looks
++/// from 30:00 to 42:00 of v1a256: every large target "lost", with twice their army
++fn goals_cost(ids: &[i32], out: &[Party], t: f32, f: i32) -> f32 {
++    let off = out.iter().filter(|p| ids.iter().any(|&u| p.has(u)));
++    off.map(|p| p.raid_pays.0.max(0.0) * t / ((p.raid_pays.1 - f) as f32 / FPS).max(1.0 / FPS)).sum()
++}
++
+ /// Whether a hunt weighed again keeps its hunters from another raider: unless what came there since (`came`) is worth more
+ /// than the pack they hunt (`hunts`). What stood there when the hunt was weighed lost to it then, and a walk half made is
+ /// thrown away for nothing: 1,414 of 1,517 raiders left between 18:00 and 20:00 were alive, the next worth the same (v1a145)
+@@ -14270,20 +14297,38 @@ mod hunt_tests {
+     }
+ 
+     /// Forge, 2026-12-30, 47:02: a goal may take the fighters on hunts and is charged each hunt once. The opposite: one on its way
+-    /// to be mended or already on a goal is not taken, and a party with no hunter in it is charged nothing
++    /// to be mended or lent to an ally is not taken, and a party with no hunter in it is charged nothing
+     #[test]
+     fn a_goal_may_call_the_hunters_and_pays_their_hunts() {
+         let mut army = super::Army::default();
+         army.members.extend([1, 2, 3, 4, 5]);
+         army.hunt.extend([(2, 90), (3, 90), (4, 91), (5, 92)]);
+         army.hunt_gain.extend([(90, 300.0), (91, 50.0), (92, -20.0)]);
+-        army.raid.insert(4, Vec3::default());
++        army.lent.insert(4, (0, Vec3::default()));
+         let go: Vec<i32> = (1..=5).filter(|u| army.may_go(u)).collect();
+         assert_eq!(go, [1, 2, 3, 5]);
+         assert_eq!(super::hunts_cost(&go, &army.hunt, &army.hunt_gain), 300.0);
+         assert_eq!(super::hunts_cost(&[1], &army.hunt, &army.hunt_gain), 0.0);
+     }
+ 
++    /// v1a256 30:00-42:00: a party of 5 with 400 s to walk for 300 gives way to a large goal of 9,000 in 400 s, and pays for it once
++    /// however many go. The opposite: with 4 s left it is worth 30,000 to them, so it is finished first; a goal none of them is on is free
++    #[test]
++    fn a_larger_goal_calls_off_a_small_one_but_not_one_about_to_arrive() {
++        let mut p = super::Party { raid_pays: (300.0, 12_000), ..Default::default() };
++        p.raid.extend((1..=4).map(|u| (u, Vec3::default())));
++        p.raid_allies.insert(5, (7, Vec3::default()));
++        let mut army = super::Army::default();
++        army.members.extend(1..=4);
++        army.out.push(p);
++        assert!(army.may_go(&1));
++        let cost = |ids: &[i32], f| super::goals_cost(ids, &army.out, 400.0, f).round();
++        assert_eq!((cost(&[1, 2, 5, 9], 0), cost(&[5], 0), cost(&[9], 0)), (300.0, 300.0, 0.0));
++        assert_eq!(cost(&[1], 11_880), 30_000.0);
++        assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1], 0), 400.0) > 0.0);
++        assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1], 11_880), 400.0) < 0.0);
++    }
++
+     /// Forge, 2026-12-30: an army with nothing to walk to stays where it is, and one outgunned steps back out of their reach, not
+     /// home. The opposite: where nothing on the way is safe it does go home
+     #[test]

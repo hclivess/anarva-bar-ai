@@ -1614,6 +1614,54 @@ impl Brain {
         })
     }
 
+    /// The smaller generators of ours one of `def` at `p` would stand on (`old_on`)
+    pub fn old_under(&self, g: &Game, def: i32, p: Vec3) -> Vec<i32> {
+        let Some(d) = self.def(def) else { return Vec::new() };
+        old_on(&self.old_energy(g).collect::<Vec<_>>(), &body(d, p, 0), super::econ::energy_rate(d, g)).0
+    }
+
+    /// Our finished buildings that only make energy: id, what they make, their ground
+    fn old_energy<'a>(&'a self, g: &'a Game) -> impl Iterator<Item = (i32, f32, Rect2)> + 'a {
+        self.world.own.values().filter(|o| o.done).filter_map(move |o| {
+            let d = self.def(o.def).filter(|d| !d.mobile && !d.factory && !d.need_geo && d.weapons.is_empty())?;
+            let e = super::econ::energy_rate(d, g);
+            (e > 0.0).then(|| (o.id, e, body(d, o.pos, 0)))
+        })
+    }
+
+    /// The ground a generator of `def` can have by reclaiming smaller ones of ours: where the least energy is given up for it, among
+    /// the places centred on one of them. Owner, 2026-12-31: "why dont you reclaim old solars??? why do you not know how to scale????".
+    /// v1a256 kept 89 Solar Collectors and 82 Wind Turbines to 45:00 and built no Advanced Fusion Reactor in 87 minutes. Whether it
+    /// pays is its price's to say (`job_energy`). Worked out once for the ground as it stands
+    pub fn over_old(&self, g: &Game, def: i32) -> Option<(Vec3, Vec<i32>)> {
+        let d = self.def(def).filter(|d| !d.need_geo)?;
+        let key = (self.base_gen, self.claims_ground());
+        if let Some((_, x)) = self.site_old.borrow().get(&def).filter(|x| x.0 == key) {
+            return x.clone();
+        }
+        let er = super::econ::energy_rate(d, g);
+        let olds: Vec<_> = self.old_energy(g).collect();
+        let mut at: Vec<(f32, Vec3, Vec<i32>)> = olds
+            .iter()
+            .filter_map(|o| {
+                let p = Vec3::new(snap((o.2.x0 + o.2.x1) / 2.0, d.xsize), self.home.y, snap((o.2.z0 + o.2.z1) / 2.0, d.zsize));
+                let (ids, e) = old_on(&olds, &body(d, p, 0), er);
+                (!ids.is_empty() && e < er && g.can_build_without(def, p, 0, &ids)).then_some((e, p, ids))
+            })
+            .collect();
+        at.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let half = super::econ::footprint_half(d);
+        let sg = std::cell::OnceCell::new();
+        let found = at.into_iter().find(|(_, p, _)| {
+            let sg = sg.get_or_init(|| self.site_ground(g, def, d));
+            let b = block(g, d, *p, 0);
+            !sg.lanes.iter().any(|l| l.overlaps(&b)) && !self.killed_site(*p, half) && !(self.may_shut(sg, &b) && self.shuts(&sg.grounds, b, &sg.walkers))
+        });
+        let found = found.map(|x| (x.1, x.2));
+        self.site_old.borrow_mut().insert(def, (key, found.clone()));
+        found
+    }
+
     /// The stand in the water a generator of `def` goes up on: of `pts`, the nearest to `from` that the engine takes and
     /// that shuts nothing in (`nearest_clear`). The walls are tested only from the first stand that is free
     pub fn water_stand(&self, g: &Game, def: i32, pts: &[Vec3], from: Vec3) -> Option<Vec3> {
@@ -2543,6 +2591,30 @@ impl Brain {
             .iter()
             .find(|(p, _)| p.d2(&pos) < 1.0)
             .map_or_else(|| self.facing_to(pos), |&(_, f)| f)
+    }
+}
+
+/// Of our generators (`olds`: id, energy, ground) those that make less than `er` and stand on `on`, and what they make together. One that
+/// makes as much is no old one: a builder sent to a building that had just been finished would have reclaimed it (v1a256 replayed: 12 of
+/// 18 orders of team 2)
+fn old_on(olds: &[(i32, f32, Rect2)], on: &Rect2, er: f32) -> (Vec<i32>, f32) {
+    let under = || olds.iter().filter(|q| q.1 < er && q.2.overlaps(on));
+    (under().map(|q| q.0).collect(), under().map(|q| q.1).sum())
+}
+
+#[cfg(test)]
+mod old_tests {
+    use super::{old_on, Rect2};
+
+    /// Two Solar Collectors under an Advanced Solar Collector go. The opposites: one beside it stays, and an Advanced Solar finished
+    /// there is not reclaimed for another
+    #[test]
+    fn only_smaller_generators_on_the_ground_are_old() {
+        let at = |x: f32| Rect2 { x0: x, x1: x + 80.0, z0: 0.0, z1: 80.0 };
+        let on = Rect2 { x0: 40.0, x1: 104.0, z0: 0.0, z1: 64.0 };
+        let olds = [(1, 20.0, at(0.0)), (2, 20.0, at(80.0)), (3, 20.0, at(160.0)), (4, 80.0, at(40.0))];
+        assert_eq!(old_on(&olds, &on, 80.0), (vec![1, 2], 40.0));
+        assert_eq!(old_on(&olds[3..], &on, 80.0), (vec![], 0.0));
     }
 }
 

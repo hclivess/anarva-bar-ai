@@ -2130,10 +2130,15 @@ impl Game {
 
     /// Whether the ground takes a building there, worked out from what we know (`crate::build`): no engine question
     pub fn can_build_at(&self, def: c_int, p: Vec3, facing: i32) -> bool {
+        self.can_build_without(def, p, facing, &[])
+    }
+
+    /// The same once our buildings `gone` are reclaimed
+    pub fn can_build_without(&self, def: c_int, p: Vec3, facing: i32, gone: &[i32]) -> bool {
         let (w, h) = self.map_size();
         let c = self.corners();
         let g = crate::build::Ground { c: &c, w: (w / 8.0) as i32, h: (h / 8.0) as i32 };
-        self.sites.borrow_mut().fits(&g, def, p, facing).is_some()
+        self.sites.borrow_mut().fits_without(&g, def, p, facing, gone).is_some()
     }
 
     /// Drop `find_build_site`'s answers that looked at ground within `reach` of `at`: a building came or went there

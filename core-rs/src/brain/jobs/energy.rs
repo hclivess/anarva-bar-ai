@@ -70,12 +70,10 @@ impl Brain {
                         self.kind_why.borrow_mut().insert(opt, format!("pays_late[build={tb:.0} pay={left:.0} h={h:.0}]"));
                         return Then::NextOption;
                     }
-                    // the help stands at home, so the search reaches only as far as the builder pays walking alone: at the
-                    // helpers' pace the radius grew and the engine's site search with its square (v1a04 replayed, 13:00:
-                    // one search 36 ms, 27 of them the energy kind's). A build that pays only with help is sought at home,
-                    // within the builder's reach and its own footprint
-                    let alone = (h - self.build_secs(eco, b.build_speed, d) - left).max(0.0);
-                    (self.home, b.build_distance + (d.xsize.max(d.zsize) * 8) as f32 + b.speed * alone)
+                    // as far as the builder walks in the time the build with that help leaves. Taken from the build by the builder alone,
+                    // an Advanced Fusion Reactor (313,000 work, 1,740 s for one Advanced Construction Bot) had no time to walk and was
+                    // sought only within the builder's reach of the start, long full: 442 times `nosite` in v1a256, none built in 87 minutes
+                    (self.home, b.build_distance + (d.xsize.max(d.zsize) * 8) as f32 + b.speed * walk)
                 }
             };
             // a stand in the water is the site: the engine took the whole footprint there and it walls nothing in (`water_stand`). Its
@@ -89,7 +87,10 @@ impl Brain {
             } else {
                 self.site(g, opt, at, radius)
             };
-            let Some(pos) = found else {
+            // - or the ground of smaller generators of ours, reclaimed for it (`over_old`)
+            let old = if water.is_some() { None } else { self.over_old(g, opt).filter(|x| x.0.d2(&at) <= radius) };
+            let sites: Vec<_> = found.map(|p| (p, Vec::new())).into_iter().chain(old).collect();
+            if sites.is_empty() {
                 if water.is_some() {
                     g.log(&format!(
                         "[ANV-TIDE] f={} u={bid} {} stand ({:.0},{:.0}) buildable, the engine's site search r={radius:.0} found none",
@@ -100,9 +101,17 @@ impl Brain {
                 // f=10231: `armsolar:unpriced` after its site at (824,2200) was called out of reach)
                 self.kind_why.borrow_mut().insert(opt, format!("nosite[at={:.0},{:.0} r={radius:.0}]", at.x, at.z));
                 return Then::NextOption;
-            };
+            }
+            self.site_miss.borrow_mut().remove(&opt);
+            let picks = sites.into_iter().map(|(pos, olds)| {
             let tt = self.travel_secs(g, b, o.pos, pos);
+            // what stands there is reclaimed first: its metal comes back, its energy has to be made again (`given_up`)
+            let (lost, back, work) = olds.iter().filter_map(|u| self.def(self.world.own.get(u)?.def)).fold((0.0, 0.0, 0.0), |s, q| {
+                (s.0 + energy_rate(q, g), s.1 + q.cost_m, s.2 + q.build_time)
+            });
             let (tb, crew, waits) = self.crew_secs(g, eco, bid, pos, d, er * floor);
+            let clear = work / b.build_speed.max(f32::EPSILON);
+            let (again, tb) = (lost / er, tb + clear);
             // energy lets our spending run only for the part of the shortage still open (the demand less the income,
             // what is being built and the stock spread over the time left); beyond it, it is worth what a converter
             // makes of it
@@ -117,7 +126,7 @@ impl Brain {
             // the energy that fills the gap at the price of a second energy binds (`Eco::p_e_bind`): `short` holds its
             // share of the time already (sim shot5 f=32601: a Solar `v=-216` at `pE=0.017`, `short=79.8`, the stall at 18:28)
             // (the frame's risk where it stands and the commander's are priced below, for every job alike)
-            let v = (useful * eco.p_e_bind + (er - useful) * floor) * left - eco.cost(d) - waits;
+            let v = (useful * eco.p_e_bind + (er - useful) * floor) * left - eco.cost(d) - waits + given_up(back * eco.p_m, again * eco.cost(d), lost * eco.p_e.max(floor), tb);
             // at face: the metal it lets be spent, one for one
             let ratio = if eco.dem_e > 0.0 {
                 eco.dem_m / eco.dem_e
@@ -125,24 +134,51 @@ impl Brain {
                 0.0
             };
             let face = (useful * ratio.max(floor) + (er - useful) * floor) * left
-                - d.value(ev) - waits;
+                - d.value(ev) - waits + given_up(back, again * d.value(ev), lost * ratio.max(floor), tb);
             // when it has to stand: when the energy runs short
             let from = due(&eco.gap_e, er, tt + tb, self.plans.len());
-            out.push(Pick {
+            (v / (tt + tb * (1.0 + again)).max(f32::EPSILON), Pick {
                 def: opt,
                 pos,
                 value: v,
                 face,
                 busy: tt + tb,
                 what: "energy",
-                note: format!("[er={er:.1} short={short:.1} pE={:.3} bind={:.3} floor={floor:.3} over={over:.0} due={from:.0} left={left:.0} tt={tt:.0} tb={tb:.0} crew={crew:.0}/{waits:.0} cost={:.0}]", eco.p_e, eco.p_e_bind, eco.cost(d)),
+                note: format!("[er={er:.1} short={short:.1} pE={:.3} bind={:.3} floor={floor:.3} over={over:.0} due={from:.0} left={left:.0} tt={tt:.0} tb={tb:.0} crew={crew:.0}/{waits:.0} cost={:.0} olds={} back={back:.0} lost={lost:.0}]", eco.p_e, eco.p_e_bind, eco.cost(d), olds.len()),
                 from,
                 pair: None, risk: 0.0, fight: None,
+            })
             });
+            // the free ground or the old generators', whichever is worth more a second of the builder's time, the time to make the old
+            // ones' energy again counted: without it a Solar Collector took a Wind Turbine's ground at 1:59 to save a few steps
+            // (v1a256 replayed, team 2)
+            out.extend(picks.max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1));
             // an energy building is weighed by this kind alone: priced (whatever its sign), the option is done with
             return Then::NextOption;
         }
         Then::NextKind
+    }
+}
+
+/// What reclaiming old generators changes in a new one's price: the metal they give back (`back`, priced) less what their energy costs to
+/// make `again` in the new kind, and the energy they no longer make (`lost` a second, priced) for the `secs` until the new one stands
+fn given_up(back: f32, again: f32, lost: f32, secs: f32) -> f32 {
+    back - again - lost * secs
+}
+
+#[cfg(test)]
+mod old_tests {
+    use super::given_up;
+
+    /// A Solar Collector (155 metal, 20 energy) under an Advanced Fusion Reactor (9,700 for 3,000) costs little to make again and gives its
+    /// metal back. The opposites: a Wind Turbine (40 for 8) under a Solar costs more to make again than it gives, and while energy is
+    /// short the Solar is worth more standing
+    #[test]
+    fn old_energy_is_given_up_only_for_what_makes_it_cheaper() {
+        assert!(given_up(155.0, 20.0 / 3000.0 * 9700.0, 20.0 * 0.004, 500.0) > 0.0);
+        assert!(given_up(40.0, 8.0 / 20.0 * 155.0, 8.0 * 0.004, 20.0) < 0.0);
+        assert!(given_up(155.0, 20.0 / 3000.0 * 9700.0, 20.0 * 0.286, 500.0) < 0.0);
+        assert_eq!(given_up(0.0, 0.0, 0.0, 500.0), 0.0);
     }
 }
 

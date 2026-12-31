@@ -601,8 +601,12 @@ impl Sites {
     }
     /// The middle a building of `def` ordered at `p` gets, when the ground takes it there
     pub fn fits(&mut self, g: &Ground, def: i32, p: Vec3, facing: i32) -> Option<(f32, f32)> {
+        self.fits_without(g, def, p, facing, &[])
+    }
+    /// The same once the buildings `gone` are reclaimed (`Brain::over_old`)
+    pub fn fits_without(&mut self, g: &Ground, def: i32, p: Vec3, facing: i32, gone: &[i32]) -> Option<(f32, f32)> {
         let span = self.span(g);
-        self.kinds.get(&def).and_then(|k| self.fits_in(k, g, p.x, p.z, facing, span))
+        self.kinds.get(&def).and_then(|k| self.fits_in(k, g, p.x, p.z, facing, span, gone))
     }
     /// The ground a builder levels before it puts power into a building at (x, z) (Recoil `CBuilder::StartBuild`, the
     /// `terraformLeft` of `CalculateBuildTerraformCost`): each footprint corner's height off the building's own height,
@@ -725,7 +729,8 @@ impl Sites {
         }
         "fits".into()
     }
-    fn fits_in(&self, k: &Kind, g: &Ground, px: f32, pz: f32, facing: i32, span: (f32, f32)) -> Option<(f32, f32)> {
+    #[allow(clippy::too_many_arguments)]
+    fn fits_in(&self, k: &Kind, g: &Ground, px: f32, pz: f32, facing: i32, span: (f32, f32), gone: &[i32]) -> Option<(f32, f32)> {
         let (xs, zs) = k.foot(facing);
         let (x, z) = (Self::snap(px, xs), Self::snap(pz, zs));
         let (x0, z0) = ((x / SQ) as i32 - xs / 2, (z / SQ) as i32 - zs / 2);
@@ -743,7 +748,7 @@ impl Sites {
             for sx in x0..x0 + xs {
                 // what stands on the square
                 let o = self.at[(sx + sz * self.w) as usize];
-                if o != 0 && !self.shares(k, facing, sx, sz, x0, z0, o) {
+                if o != 0 && !gone.contains(&o) && !self.shares(k, facing, sx, sz, x0, z0, o) {
                     return None;
                 }
                 if g.c.is_empty() {
@@ -814,14 +819,14 @@ impl Sites {
                 .copied()
                 .collect();
             near.sort_by(|a, b| (a.0 - p.x).hypot(a.1 - p.z).total_cmp(&(b.0 - p.x).hypot(b.1 - p.z)));
-            return near.into_iter().find_map(|v| self.fits_in(k, g, v.0, v.1, facing, span).filter(|q| free(q.0, q.1)));
+            return near.into_iter().find_map(|v| self.fits_in(k, g, v.0, v.1, facing, span, &[]).filter(|q| free(q.0, q.1)));
         }
         self.rings
             .iter()
             .take((4 * far * far) as usize)
             .find_map(|&(x, z)| {
                 let (px, pz) = (p.x + x as f32 * step, p.z + z as f32 * step);
-                self.fits_in(k, g, px, pz, facing, span).filter(|_| free(px, pz))
+                self.fits_in(k, g, px, pz, facing, span, &[]).filter(|_| free(px, pz))
             })
     }
 }
@@ -877,6 +882,18 @@ mod tests {
         assert_eq!((q.0 - 256.0).abs().max((q.1 - 256.0).abs()), 48.0);
         assert!(s.falls(7));
         assert_eq!(s.fits(&g, 1, p, 0), Some((256.0, 256.0)));
+    }
+
+    /// v1a256: 89 Solar Collectors stood where an Advanced Fusion Reactor found no ground. Ground is free once what stands on it is
+    /// reclaimed. The opposite: a second building there, not to be reclaimed, still blocks it
+    #[test]
+    fn ground_is_free_without_what_is_to_be_reclaimed() {
+        let (mut s, c) = flat();
+        let (g, p) = (Ground { c: &c, w: 64, h: 64 }, Vec3::new(256.0, 10.0, 256.0));
+        s.lands(7, 1, Vec3::new(240.0, 10.0, 256.0), 0);
+        assert_eq!((s.fits(&g, 1, p, 0), s.fits_without(&g, 1, p, 0, &[7])), (None, Some((256.0, 256.0))));
+        s.lands(8, 1, Vec3::new(272.0, 10.0, 256.0), 0);
+        assert_eq!(s.fits_without(&g, 1, p, 0, &[7]), None);
     }
 
     #[test]

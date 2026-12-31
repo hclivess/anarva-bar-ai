@@ -353,6 +353,12 @@ extra useful energy adds `more x (per_e x price - e_floor) x left` (rs120, rs132
 54 s; f2b2c46a Tidal 27 s, lab 38 s).
 **Note:** `[er= short=]`, `[lab_e= of fed= short_lab=]`.
 
+**How far a site is sought:** as far as the builder walks in the time the horizon leaves after the build with all its help (`crew_secs`) and the time to pay.
+
+**Old generators** (owner, 2026-12-31: "why dont you reclaim old solars??? why do you not know how to scale????"): beside the free site, the ground of smaller
+finished generators of ours is weighed (`over_old`, site.rs: where the least energy is given up). `given_up` adds their metal and takes off what their energy costs to make again
+in the new kind and what it would bring until the new one stands. If that ground wins, `clears` (econ.rs) sends the reclaims and keeps the new generator as the builder's next job.
+
 ### Nano turret (jobs/nano.rs:14-127)
 
 **Options:** each immobile builder, at a site in its build distance of one of our labs (rs106).

@@ -894,3 +894,9 @@ A foe out of sight keeps the health last read of it, healed forward by what its 
 never read, or last seen unfinished, counts whole. The missing health (`Group.lacks`) comes off the force expected at a
 place, and our own body's off ours. Damage output stays whole on both sides: a hurt unit fires in full until it dies.
 Not covered yet: a raider's price at our buildings, foes met on the way, and the length of a D-gun fight.
+
+## A larger goal takes the fighters of smaller ones
+
+A search for a goal counts our fighters on the body, on hunts and on goals of our own (`may_go`), and the allies' on our goals. Taking them calls those hunts and goals off, and the
+new one pays for them: `hunts_cost`, and `goals_cost` (what each would still bring a second, `raid_pays`, for as long as the new one takes). A goal about to arrive costs
+too much and is finished first. Those on their way to be mended, on escort or lent to an ally's goal are not counted.

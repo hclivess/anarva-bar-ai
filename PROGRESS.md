@@ -121,6 +121,23 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- OLD GENERATORS MAKE ROOM FOR LARGER ONES, AND THE ADVANCED FUSION REACTOR FINDS ITS GROUND. Owner, 2026-12-31: "you dodnt build advanced fusion either i bet",
+  "why dont you reclaim old solars??? why do you not know how to scale????", "do it now idiot".
+  - **Cause of the missing Advanced Fusion:** its site was sought only as far as a builder could walk in the time left after building it ALONE (313,000 work,
+    1,740 s for one Advanced Construction Bot: no time at all), so only beside the start, which is full. The price itself already counted the help. The walk is
+    now what the build with that help leaves (`job_energy`). v1a256 replayed, team 2 to 32:00: no site 74 times before, 0 now; ordered 4 times, 0 before.
+  - **Old generators:** `over_old` finds the ground where the least energy has to go for the new one; the price takes their metal back, less what their energy costs
+    to make again in the new kind and what it brings until then (`given_up`). The builder reclaims them and the new one is its next job there, the ground held (`clears`,
+    `[ANV-CLEAR]`): the engine drops a build order given on ground that is taken.
+  - Two faults of the first version, found in the replay: a Solar Collector took another generator's ground at 1:59 to save a few steps (the energy to be made again cost
+    nothing); and 12 of 18 clearings of team 2 were of a generator no smaller than the new one, likely the same building just finished. Only smaller ones count now.
+  - Checked: 721 tests, the three new ones seen failing without their part. NOT checked: the full gate, perf_check (the wider search's time), a real game.
+    What an old generator is reclaimed for its metal alone, with no larger one to take its place, is not built.
+- A LARGER ATTACK MAY TAKE THE FIGHTERS OF SMALLER ONES. Fighters on a goal of our own were bound to it to its end: 41 of 115 at the searches of v1a256 from 30:00 to 42:00,
+  13 free, and every large target "lost". `may_go` lets them be counted; `goals_cost` charges the new goal what each one called off would still bring a second, for as long as the
+  new one takes, so one about to arrive is finished first. Logged `end ... called off for a larger one`. 718 tests, the new one seen failing without the fix.
+  In one practice game (Salt Reef, 20 min, seed 1) 37 parties were called off; what it is worth is not measured. Those lent to allies' goals (24) and the allies' bound ones (38)
+  are still not counted (`runs/kept/lead_2026-12-31`).
 - v1a256 (ad94c08; 4v4 Salt Reef, Armada against BARb hard_aggressive as Cortex, +0 %): LOST at 87:22, AFTER A LEAD OF MORE THAN TWO TO ONE THAT WAS NOT USED.
   Same setup as v1a250, v1a254 and v1a255 (46:42, 42:38, 37:57), one game each.
   - Army, ours against theirs: 20:00 33,813/28,264; 25:00 49,069/40,208; 30:00 82,527/42,352; 35:00 115,088/53,141; 40:00 122,911/108,563; 50:00
@@ -134,6 +151,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     12,080 (10,623, 9,318, 21,395). They stay in: no worse than any game before it. That they caused the lead is not shown.
   - Fault in them: every armed building in range counts as at hand. From 15:00 "those at hand win" refused 90 places; at 37 no moving unit of ours had the attackers
     in range, at 29 of those a Basilica did. At 50:14 five Basilicas were "at hand" against 39,260 metal in a base.
+  - No Advanced Fusion Reactor (owner: "you dodnt build advanced fusion either i bet"): none begun in 87 minutes, 14 Fusion Reactors at 50:00; BARb's first begun
+    33:25, done 43:25. `[ANV-BELOW]` leaves it without a job 633 times, 442 `nosite`, 46 `pays_late`; ordered twice, never begun. Cause and fix above.
+  - Why the lead was not used: at the 775 searches for an attack from 30:00 to 42:00 that found none, 13 fighters were free (median) of 115 own and 74 of
+    the allies'; 41 of ours on goals already out, 24 lent to an ally's, 8 on hunts. The largest target took 14,295 strength against 7,171
+    (`runs/kept/lead_2026-12-31/who_is_free.py`).
   - Walks home 15:00-24:00 with no foe near the goal: 64 (31, 20, 27): 23 mending, 22 the body's post. BARb 231 by a slightly looser test.
 - A BASE CALLS FOR HELP WHEN A BUILDING IS HIT, AT THE PRICE OF THOSE WHO HIT, AND ONLY WHO REACHES THEM IS AT HAND. Judged in v1a256, see there: kept.
   - 467 of the 699 calls of v1a247, v1a250, v1a252 and v1a254 were made with no building within 900 hit in the 10 s before: 61 % of all their cost, 25 %
