@@ -121,6 +121,21 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- NO WALK INTO MORE THAN WE BRING THERE (`walks_into_more`, `halt_walks`; docs/wiki/army.md). Owner: "yeah you need to learn how to fight",
+  "fix it right now systematically and in a lean way", "there should not be that many functions taht send the army home". One check where
+  every walk of a fighter goes through: more foes than ours by the place it reaches in 10 s, and it stands instead; a fight under way isn't left.
+  - Back-test by metal on v1a241 to v1a252, 8:00-15:00 (`rule_backtest.py`): it marks 719 walks, 36 % of them dead within 30 s, and 312 of the
+    470 fallen fighters before contact.
+  - The code itself replayed on v1a250 to 12:00 (`halts_right.py`) does much less: 84 walks stopped, 12 of them (14 %) dead within 30 s in the
+    game as played, and 10 of the 35 that fell at under half the odds stopped in time. A replay's units don't follow our new orders, so this is
+    a rough figure, not a forecast.
+  - Practice 4v4s on v1a252's map to 15:00, +0 %: score 48.9 (5 seeds) against 49.7 (8), can't tell; killed for lost 0.76 against 0.77 on the
+    same five. No gain shown. Kept for a real game to judge by `both_sides.py` and `who_came.py`, as practice doesn't show the fault; it comes
+    out if they don't improve.
+  - Tests `meet_tests` seen failing without it and with a fight under way left too. 721 library tests pass. Not run: gate.py, perf_check.
+  - 126 lines added, none removed: the parts' own turning back is still there, to be taken out if this holds.
+- THE WISH AT PLAIN METAL, LEFT OUT (`face`; six practice 4v4s to 20:00): 47.1 against 49.1, can't tell, no gain. Neither price fix for the early
+  advanced plant is kept.
 - OUR FIGHTERS WALK INTO FORCES TWICE THEIR SIZE THAT WE KNOW OF (v1a241, 244, 247, 250, 252, real 4v4s; scripts in
   `runs/kept/losses_2026-12-31/`; no game code changed yet). Owner: "yeah you need to learn how to fight", "tactics and unit composition".
   - Fighters lost 8:00-15:00: ours 55,440 metal, 49 % of it with under half the enemy's metal within 900 and 79 % outnumbered; BARb's

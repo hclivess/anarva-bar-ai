@@ -5656,6 +5656,60 @@ impl Brain {
         }
     }
 
+    /// The foes `u` meets on the next 10 s of a walk to `to` (as long as an order stands), when they are stronger than what we
+    /// bring there: (our strength, theirs). None: it may go on. Each side counts whoever has its guns on that place by then
+    /// (`meet_at`), ours with the allies' fighters and our towers, theirs as seen in the last 10 s; the plans weigh their towers.
+    /// Of the fighters' metal we lost at under half the odds in five real 4v4s (v1a241 to v1a252, 8:00-15:00: 49 % of all, BARb's
+    /// 19 %) 77 % had walked at the foes itself (BARb 42 %), who were known 10 s before in 175 of 238 deaths: attack parties,
+    /// hunts, called allies, each weighing its own goal and not who stands on the way. This back-tested on those games marks 312
+    /// of the 470 fallen before any contact, some five walks a player and minute (docs/wiki/army.md)
+    pub(crate) fn walks_into_more(&self, g: &Game, u: i32, to: Vec3) -> Option<(f32, f32)> {
+        let (at, d) = self.world.own.get(&u).and_then(|o| self.def(o.def).map(|d| (o.pos, d)))?;
+        let guns = |d: &Def| d.is_armed() && !d.flies && !d.builder;
+        let one = |id: i32, at: Vec3| self.def(id).filter(|d| guns(d)).map(|d| Meets { def: id, at, range: d.range_ground, speed: if d.mobile { d.speed } else { 0.0 } });
+        if d.flies || !guns(d) {
+            return None;
+        }
+        let foes: Vec<Meets> = self
+            .world
+            .enemies
+            .values()
+            .filter(|e| !e.building && (e.los || e.radar || g.frame - e.seen <= army::REDECIDE_FRAMES))
+            .filter_map(|e| one(e.def, e.pos))
+            .collect();
+        if foes.is_empty() {
+            return None;
+        }
+        let mut ours: Vec<Meets> = self.world.own.values().filter(|o| o.done).filter_map(|o| one(o.def, o.pos)).collect();
+        for c in team::fighters(g.ally, g.team, g.frame).chunks_exact(4) {
+            ours.extend(std::iter::repeat_n(one(c[0] as i32, Vec3 { x: c[1] as f32, y: at.y, z: c[2] as f32 }), c[3] as usize).flatten());
+        }
+        let me = Meets { def: d.id, at, range: d.range_ground, speed: d.speed };
+        let (us, them) = meet_at(&me, to, army::REDECIDE_FRAMES as f32 / FPS, &ours, &foes)?;
+        let (s, t) = (self.force_of(&us, &them).strength(), self.force_of(&them, &us).strength());
+        (t > s).then_some((s, t))
+    }
+
+    /// Halts every fighter of ours whose walk or chase under way now leads into more than we bring (`walks_into_more`): it
+    /// stands out of their reach, its errand kept, and is sent on when ours are there or they are gone. No walk home
+    fn halt_walks(&mut self, g: &mut Game) {
+        let walks: Vec<(i32, Vec3)> = self
+            .army
+            .moved_at
+            .iter()
+            .filter(|(u, _)| weighs_the_way(self.commander(**u)) && g.unit_order_count(**u) > 0)
+            .filter_map(|(&u, &(_, to))| Some((u, self.army.chasing.get(&u).and_then(|e| self.world.enemies.get(e)).map_or(to, |e| e.pos))))
+            .collect();
+        for (u, to) in walks {
+            let Some((us, them)) = self.walks_into_more(g, u, to) else { continue };
+            let by = self.commander(u);
+            self.army.slot.remove(&u);
+            self.army.chasing.remove(&u);
+            g.log(&format!("[ANV-HALT] f={} #{u} by={by} to=({:.0},{:.0}) us={us:.0} them={them:.0}", g.frame, to.x, to.z));
+            self.stop_unit(g, u, by);
+        }
+    }
+
     /// Every move of a unit goes out here, the army's and safety's (a builder's leave, fight or rescue walk; sim ch7
     /// f=19170-19200: safety walked the commander at a foe three times in 30 frames, the churn stop at 10:44), from the unit's commander only (`chain`): the army's pass gives the
     /// place (formation), or the part it handed the unit to (a chase, a raid party, the scout); a unit in contact is
@@ -5680,6 +5734,11 @@ impl Brain {
         // refused when another part commands it: its place is forgotten, so the army sends it again once the unit is
         // back under it
         if !self.chain(g, u, from) {
+            self.army.slot.remove(&u);
+            return false;
+        }
+        // nor into more than we bring there: it is asked again at the part's next look
+        if weighs_the_way(from) && self.walks_into_more(g, u, to).is_some() {
             self.army.slot.remove(&u);
             return false;
         }
@@ -5820,6 +5879,10 @@ impl Brain {
             return false;
         }
         let Some(at) = self.world.enemies.get(&e).map(|x| x.pos) else { return false };
+        // (nor is a foe run down into more than we bring there, as a walk is not)
+        if weighs_the_way(from) && self.walks_into_more(g, u, at).is_some() {
+            return false;
+        }
         // the army's place for it is let go: it is sent there again once the chase is over
         self.army.slot.remove(&u);
         self.army.patrol.remove(&u);
@@ -9395,6 +9458,68 @@ fn shot_lines(com: (Vec3, Vec3), foe: (Vec3, Vec3), range: f32) -> Option<[ShotL
         return None;
     }
     Some([ShotLine { from: com.0, to: foe.0, range }, ShotLine { from: com.1, to: foe.1, range }])
+}
+
+/// Whether a part's walks are weighed against who stands on them (`walks_into_more`): the army's errands. Not what leaves a fire
+/// or goes to be mended, nor micro's steps in a fight, nor a scout, sent to see them
+fn weighs_the_way(part: &str) -> bool {
+    matches!(part, "army" | "raid" | "hunt" | "escort")
+}
+
+/// A unit's guns on the map: its kind, where it stands, how far it fires and how fast it walks
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Meets {
+    def: i32,
+    at: Vec3,
+    range: f32,
+    speed: f32,
+}
+
+/// Who meets where `me` is `secs` on, walking straight at `to`: the kinds of `ours` and of the `foes` that have that place in
+/// their range by then. None when no foe does, or when the fight is on already, one of them or it in the other's range: that is
+/// micro's, and nobody turns from it here
+pub(crate) fn meet_at(me: &Meets, to: Vec3, secs: f32, ours: &[Meets], foes: &[Meets]) -> Option<(Vec<(i32, f32)>, Vec<(i32, f32)>)> {
+    // along: 10 s of walk over open ground, not a way around
+    let k = (me.speed * secs / me.at.d2(&to).max(f32::EPSILON)).min(1.0);
+    let p = Vec3 { x: me.at.x + (to.x - me.at.x) * k, y: me.at.y, z: me.at.z + (to.z - me.at.z) * k };
+    let there = |v: &[Meets]| -> Vec<(i32, f32)> { v.iter().filter(|q| q.at.d2(&p) <= q.range + q.speed * secs).map(|q| (q.def, 1.0)).collect() };
+    let them = there(foes);
+    if them.is_empty() || foes.iter().any(|q| q.at.d2(&me.at) <= q.range.max(me.range)) {
+        return None;
+    }
+    Some((there(ours), them))
+}
+
+#[cfg(test)]
+mod meet_tests {
+    use super::{meet_at, weighs_the_way, Meets, Vec3};
+
+    /// A Grunt-like gun at `x`
+    fn gun(def: i32, x: f32) -> Meets {
+        Meets { def, at: Vec3 { x, y: 0.0, z: 0.0 }, range: 200.0, speed: 60.0 }
+    }
+
+    /// v1a250 8:30: a Rocketeer and a Tick walked on at a force ten times their metal that radar showed. The foes that can be
+    /// where it will be count, and only ours that can
+    #[test]
+    fn a_walk_meets_who_can_be_there() {
+        let to = Vec3 { x: 3000.0, y: 0.0, z: 0.0 };
+        let foes = [gun(1, 1300.0), gun(1, 1350.0), gun(1, 1400.0), gun(1, 2500.0)];
+        let (us, them) = meet_at(&gun(2, 0.0), to, 10.0, &[gun(2, 0.0), gun(2, -900.0)], &foes).expect("foes ahead");
+        assert_eq!((us.len(), them.len()), (1, 3));
+    }
+
+    /// The opposite: walking away from them meets nobody, a short walk ends before them, a fight that is on is not left, and
+    /// leaving a fire, mending and micro are not weighed
+    #[test]
+    fn a_fight_that_is_on_and_a_way_out_are_left_alone() {
+        let to = |x: f32| Vec3 { x, y: 0.0, z: 0.0 };
+        let foes = [gun(1, 1300.0)];
+        assert!(meet_at(&gun(2, 0.0), to(-3000.0), 10.0, &[], &foes).is_none());
+        assert!(meet_at(&gun(2, 0.0), to(100.0), 10.0, &[], &foes).is_none());
+        assert!(meet_at(&gun(2, 1150.0), to(3000.0), 10.0, &[], &foes).is_none());
+        assert!(!weighs_the_way("safe") && !weighs_the_way("mend") && !weighs_the_way("micro") && weighs_the_way("raid"));
+    }
 }
 
 /// What a D-gun shot saves of our commander, in metal: what the fight against all the foes on it costs without the shot,

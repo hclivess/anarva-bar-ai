@@ -8631,6 +8631,7 @@ impl Brain {
                 r.notes,
             ),
             None => {
+                self.halt_walks(g);
                 let alive = self.army_start(g, &mut tp);
                 // a raider a hunt is on is answered: the army does not weigh an intercept of it too. Weighed again without
                 // the hunters, the army went intercept on the hunted Leveler and attack once the hunt ended, 10 reversals in
