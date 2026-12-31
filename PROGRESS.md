@@ -121,6 +121,18 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- v1a254 (1f6b7a9; 4v4 Salt Reef, Armada against BARb hard_aggressive as Cortex, +0 %): LOST at 42:38. THE WALK CHECK COMES OUT AGAIN. Same
+  setup as v1a250, one game each:
+  - 8:00-15:00: fighters lost at under half the odds 51 % of the metal (v1a250 58), 9,555 metal of fighters lost (11,826) for 4,066 of theirs
+    (4,162). 15:00-25:00: 45 % (28), 55,431 lost (30,651) for 22,377 (22,515), with our income at 99 a second at 20:00 against 268 in v1a250.
+    Not clearly better, which was the condition for keeping it. The worse half is not shown to be the check's doing.
+  - The check stopped 547 walks (halts of one fighter within 20 s counted once): 187 of the fighters fell within 30 s all the same, and of the 611
+    that fell at under half the odds from 8:00 on 124 had been stopped in the 30 s before. 511 of 637 halts were members of attack parties, each
+    stopped alone; half were 200 away again within 14 s.
+  - Kept: `runs/kept/losses_2026-12-31/walks_into_more.patch`, with its tests. The finding stands (we walk into forces we know of); a stop of
+    single fighters at the last 10 s doesn't mend it.
+  - Largest warnings: 390,390 metal lost for 117,634; 331 raiders through the lower left corner and 182 through the upper left; 191 units
+    raised from wrecks, 146 of them our dead (we 14); 214 extractors lost against 50.
 - v1a253 (1f6b7a9; 1v1 Hooked, Armada against BARb hard_aggressive as Cortex, +0 %): WON at 8:13. The first real win at +0 %, after v1a249
   and v1a251 lost there and v1a250 and v1a252 in 4v4. One win doesn't raise the bonus.
   - How: their Commander walked into our base at 67 to 71 % health and killed an extractor, a Pawn, a Mace and an Incisor there; a Sentry and
@@ -128,7 +140,7 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     and 3 extractors lost and none of theirs taken.
   - The walk check stopped 4 walks in the game: it is not what won it.
   - Behind the same-map winners first in army (2:00), then metal (3:00), extractors (5:00) and energy (6:00).
-- NO WALK INTO MORE THAN WE BRING THERE (`walks_into_more`, `halt_walks`; docs/wiki/army.md). Owner: "yeah you need to learn how to fight",
+- NO WALK INTO MORE THAN WE BRING THERE (taken out again after v1a254, see there; `walks_into_more`, `halt_walks`). Owner: "yeah you need to learn how to fight",
   "fix it right now systematically and in a lean way", "there should not be that many functions taht send the army home". One check where
   every walk of a fighter goes through: more foes than ours by the place it reaches in 10 s, and it stands instead; a fight under way isn't left.
   - Back-test by metal on v1a241 to v1a252, 8:00-15:00 (`rule_backtest.py`): it marks 719 walks, 36 % of them dead within 30 s, and 312 of the

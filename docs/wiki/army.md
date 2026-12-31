@@ -531,16 +531,6 @@ Owner: "army moves one by one", "your formations are shit" (rs228: more members 
 - A hurt fighter is mended by a builder that found nothing better (`repair_pick`, econ.rs), where it stands and only while
   it stays in the builder's reach. No fighter is pulled back to a repairer yet: allowed (owner, 2026-12-26), not coded.
 
-### No walk into more than we bring there (`walks_into_more`, `halt_walks`, `meet_at`; brain/mod.rs)
-
-Every walk and chase of a fighter for the army, a raid, a hunt or an escort is weighed where it is given (`army_go`, `chase_unit`) and at
-the start of each army tick while it is under way (`halt_walks`). The place is where the fighter will be 10 s on, straight ahead; each side
-counts the armed ground units that have it in range by then: ours with the allies' fighters and our finished towers, theirs as seen or on radar
-in the last 10 s, without their towers (the plans weigh those). Stronger foes (`Force::strength`) and the order isn't given, or the walk is
-stopped where it is (`[ANV-HALT]`) and given again at the part's next look. Not weighed: a way out of fire, mending, micro's steps and scouts;
-nor a fighter with a foe already in its range, or in the foe's: nobody leaves a fight by this. What it can't see: foes neither seen nor on radar, and a
-bend in the way.
-
 ### Giving the order (army.rs:5185-5329)
 
 - `changed` = the target moved by more than the body's walk in 2 slow updates, or the mode changed.
