@@ -64,6 +64,8 @@ def main():
         for k in ("play", "decide"):
             shutil.copy2(os.path.join(ROOT, "core-rs", "target", "quick", "examples", k + ".exe"), exe.replace("play_", k + "_"))
         print("built", exe, flush=True)
+    if (a.only or a.seeds) and not a.base and not a.teams_base:
+        sys.exit("nothing played: name the version to compare with (--base for 1v1s, --teams-base for 4v4s)")
     if not a.base and not a.teams_base:
         return
     if not os.path.exists(exe):
