@@ -121,6 +121,13 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- v1a253 (1f6b7a9; 1v1 Hooked, Armada against BARb hard_aggressive as Cortex, +0 %): WON at 8:13. The first real win at +0 %, after v1a249
+  and v1a251 lost there and v1a250 and v1a252 in 4v4. One win doesn't raise the bonus.
+  - How: their Commander walked into our base at 67 to 71 % health and killed an extractor, a Pawn, a Mace and an Incisor there; a Sentry and
+    our fighters killed it at 8:07. Before that we were behind: lost 1,247 metal for 621 killed to 8:00, army 640 against 580, 3 constructors
+    and 3 extractors lost and none of theirs taken.
+  - The walk check stopped 4 walks in the game: it is not what won it.
+  - Behind the same-map winners first in army (2:00), then metal (3:00), extractors (5:00) and energy (6:00).
 - NO WALK INTO MORE THAN WE BRING THERE (`walks_into_more`, `halt_walks`; docs/wiki/army.md). Owner: "yeah you need to learn how to fight",
   "fix it right now systematically and in a lean way", "there should not be that many functions taht send the army home". One check where
   every walk of a fighter goes through: more foes than ours by the place it reaches in 10 s, and it stands instead; a fight under way isn't left.
