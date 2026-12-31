@@ -6400,6 +6400,11 @@ impl Play {
                 let got = crate::brain::team::claim(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, &units);
                 format!("{}\t{}", n(1.0), n(f64::from(got)))
             }
+            // who leads the one attack of our side
+            "shared" if key.starts_with("Anv_attack ") => {
+                let got = crate::brain::team::leads_attack(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, key.ends_with('1'));
+                format!("{}\t{}", n(1.0), n(f64::from(got)))
+            }
             // the fronts our allied AIs hold, and who holds them
             "shared" if key.starts_with("Anv_allyFronts ") => {
                 let v = crate::brain::team::fronts_told(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame);

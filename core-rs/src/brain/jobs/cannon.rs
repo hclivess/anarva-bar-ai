@@ -62,16 +62,24 @@ pub(crate) fn goes_up(all: &[Standing], first: usize) -> f32 {
     down.iter().map(|&i| all[i].1).sum()
 }
 
+/// Whether a cannon may be aimed at a target: a building of theirs we know of, and with `walkers` whatever goes on the ground and is
+/// in sight or on radar now. Aimed at buildings alone, our Basilisks were silent with none known (`known=0`) while Vanguards (3,300
+/// metal, reach 1,450) shot our base down: 258,731 metal lost to them in v1a264. They stood still in 85 % of their looks, and one that
+/// stood was still in the blast when the shell came down 87 % of the time (`runs/kept/fire_2026-12-31/cannon_hits.py`)
+pub(crate) fn may_aim(mobile: bool, flies: bool, in_sight: bool, walkers: bool) -> bool {
+    !mobile || walkers && !flies && in_sight
+}
+
 impl Brain {
-    /// Their buildings we know of within `d`'s reach of `at`, not taken as razed by shots of ours (`pulsed`): each one's
-    /// id, place, worth (`Brain::kill_worth`: the same as for an attack, a bomber and a hunt) and the seconds one `d` takes to raze it
-    pub(crate) fn cannon_targets(&self, g: &Game, d: &Def, at: Vec3) -> Vec<(i32, Vec3, f32, f32)> {
+    /// Their buildings we know of, and with `walkers` their ground units in sight (`may_aim`), within `d`'s reach of `at`, not taken as
+    /// razed by shots of ours (`pulsed`): each one's id, place, worth (`Brain::kill_worth`: the same as for an attack, a bomber and a hunt) and the seconds one `d` takes to raze it
+    pub(crate) fn cannon_targets(&self, g: &Game, d: &Def, at: Vec3, walkers: bool) -> Vec<(i32, Vec3, f32, f32)> {
         let theirs = self.their_bp();
         self.world
             .enemies
             .values()
             .filter(|e| e.pos.d2(&at) <= d.range_ground && !pulsed(&self.army.pulsed, e.pos, e.seen))
-            .filter_map(|e| self.def(e.def).filter(|t| !t.mobile).map(|t| (e, t)))
+            .filter_map(|e| self.def(e.def).filter(|t| may_aim(t.mobile, t.flies, e.los || e.radar, walkers)).map(|t| (e, t)))
             .map(|(e, t)| {
                 let secs = t.health / self.dps_vs(d, &[(t.id, 1.0)]).max(f32::EPSILON);
                 (e.id, e.pos, self.kill_worth(g, t, e.pos, theirs), secs)
@@ -98,7 +106,8 @@ impl Brain {
         let have = self.world.own.values().filter(|q| q.def == opt).count()
             + self.claims.iter().filter(|c| c.0 == opt && c.2 != bid).count();
         let of = |at: Vec3, left: f32| {
-            let t: Vec<(f32, f32)> = self.cannon_targets(g, d, at).iter().map(|x| (x.2, x.3)).collect();
+            // (a cannon is bought for the buildings it razes: who walks may be gone before it stands)
+            let t: Vec<(f32, f32)> = self.cannon_targets(g, d, at, false).iter().map(|x| (x.2, x.3)).collect();
             let (worth, secs) = razes(&t, have as f32 * left, left);
             (worth, secs, t.len())
         };
@@ -151,6 +160,15 @@ mod tests {
     }
 
     /// 600 s of one gun at a base: a lab of 2,900 razed in 60 s goes first, then an extractor, and the wall of little worth last.
+    /// v1a264: no building known and Vanguards in sight, the guns silent. A cannon may aim at what walks in sight, never at what flies or
+    /// is out of sight; and when it is weighed for buying only buildings count
+    #[test]
+    fn a_cannon_may_aim_at_what_walks_in_sight() {
+        assert!(super::may_aim(true, false, true, true));
+        assert!(!super::may_aim(true, false, false, true) && !super::may_aim(true, true, true, true));
+        assert!(!super::may_aim(true, false, true, false) && super::may_aim(false, false, false, false));
+    }
+
     /// The opposites: a target it can't raze in the time counts nothing, guns we have take theirs first, and nothing in
     /// reach is worth nothing
     #[test]

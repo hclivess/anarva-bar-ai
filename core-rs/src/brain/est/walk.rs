@@ -913,6 +913,31 @@ pub(crate) fn later_by(to: (f32, f32), v: (f32, f32), speed: f32) -> f32 {
     (speed / closing).max(1.0)
 }
 
+/// When one that walks `walk` seconds to where it can fire at a place is there, `later` times that by the pace it is closing at
+/// (`later_by`): at once with the place in its reach already, however it moves. Multiplied out, no walk times never was no number, and who
+/// stood with the place in reach was left out of the fight: at 98:20 of v1a264 36,810 metal of theirs could fire where our
+/// Commanders were sent, one or two were counted, and three Commanders died within a minute
+pub(crate) fn fires_from(walk: f32, later: f32) -> f32 {
+    if walk <= 0.0 { 0.0 } else { walk * later }
+}
+
+#[cfg(test)]
+mod fires_from_tests {
+    use super::{fires_from, later_by, who_joins};
+
+    /// One that stands with the place in its reach is in the fight from the start; one that stands out of reach never comes, one
+    /// closing in does when it gets there
+    #[test]
+    fn one_that_stands_in_reach_is_in_the_fight() {
+        let still = later_by((1000.0, 0.0), (0.0, 0.0), 50.0);
+        let closing = later_by((1000.0, 0.0), (50.0, 0.0), 50.0);
+        let come = |walk: f32, later: f32| who_joins(1, 5.0, 10.0, |_| fires_from(walk, later), |_| fires_from(walk, later), |_| 1.0);
+        assert_eq!(come(0.0, still), vec![(0, 0.0)]);
+        assert!(come(3.0, still).is_empty());
+        assert_eq!(come(3.0, closing), vec![(0, 3.0)]);
+    }
+}
+
 /// Who of `n` comes to a fight before it is over, and when: it starts at `go`, lasts `fight` seconds with who is there, and
 /// each that comes makes it longer by its own `kill`, which may let the next in. `least(i)` is never over `walk(i)`: one it
 /// keeps out is not walked, and one walked and too late is not walked again as the fight grows. A fight that never ends

@@ -648,12 +648,16 @@ impl Brain {
     }
 
     /// Each cannon of ours (`is_cannon`) whose target is down by its fire's reckoning, or seen gone, is given its next: the
-    /// building of theirs worth the most a second of its fire that no other of ours is at. What it was at counts as razed until
-    /// seen again (`pulsed`): a death out of our sight is told to nobody. With nothing in reach it waits for the count of
-    /// buildings known to change
+    /// building or ground unit in sight of theirs (`may_aim`) worth the most a second of its fire that no other of ours is at. A building
+    /// it was at counts as razed until seen again (`pulsed`): a death out of our sight is told to nobody. One that walks is let go once
+    /// it is out of sight. With nothing in reach it waits for the count of those it may aim at to change
     fn cannon_fire(&mut self, g: &mut Game) {
         let f = g.frame;
-        let known = self.world.enemies.values().filter(|e| e.building).count() as i32;
+        let aimable = |e: &crate::world::Enemy| {
+            e.building || self.def(e.def).is_some_and(|t| super::jobs::cannon::may_aim(t.mobile, t.flies, e.los || e.radar, true))
+        };
+        let known = self.world.enemies.values().filter(|e| aimable(e)).count() as i32;
+        let held: Vec<i32> = self.army.cannons.values().map(|c| c.0).filter(|t| self.world.enemies.get(t).is_some_and(aimable)).collect();
         let guns: Vec<(i32, Vec3, i32)> =
             self.world.own.values().filter(|o| o.done && self.def(o.def).is_some_and(is_cannon)).map(|o| (o.id, o.pos, o.def)).collect();
         self.army.cannons.retain(|u, _| guns.iter().any(|x| x.0 == *u));
@@ -661,9 +665,9 @@ impl Brain {
             let was = self.army.cannons.get(&u).copied();
             match was {
                 Some((-1, n)) if n == known => continue,
-                Some((t, until)) if t >= 0 && f < until && self.world.enemies.contains_key(&t) => continue,
+                Some((t, until)) if t >= 0 && f < until && held.contains(&t) => continue,
                 Some((t, until)) if t >= 0 && f >= until => {
-                    if let Some(at) = self.world.enemies.get(&t).map(|e| e.pos) {
+                    if let Some(at) = self.world.enemies.get(&t).filter(|e| e.building).map(|e| e.pos) {
                         self.army.pulsed.push((at, 0.0, f));
                         let enemies = &self.world.enemies;
                         self.army.pulsed.retain(|s| enemies.values().any(|e| pulsed(std::slice::from_ref(s), e.pos, e.seen)));
@@ -672,7 +676,7 @@ impl Brain {
                 _ => {}
             }
             let Some(d) = self.def(def) else { continue };
-            let targets = self.cannon_targets(g, d, pos);
+            let targets = self.cannon_targets(g, d, pos, true);
             // with what goes up beside each when it falls: a reactor in the middle of a base before one alone
             let near: Vec<Standing> = targets
                 .iter()
@@ -692,7 +696,12 @@ impl Brain {
             if !self.chain(g, u, "eyes") {
                 continue;
             }
-            g.attack_ground(u, at, 0);
+            // one that walks is followed by the engine's own aim, a building out of sight only takes fire at its place
+            if self.world.enemies.get(&id).is_some_and(|e| e.building) {
+                g.attack_ground(u, at, 0);
+            } else {
+                g.attack(u, id, 0);
+            }
             self.army.cannons.insert(u, (id, f + (secs * FPS) as i32));
             g.log(&format!("[ANV-CANNON] f={f} #{u} fires at #{id} ({:.0},{:.0}) worth={worth:.0} secs={secs:.0} known={known}", at.x, at.z));
         }

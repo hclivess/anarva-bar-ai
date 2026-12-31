@@ -4526,7 +4526,7 @@ impl Brain {
                 // one look a round at whether the party stands at its leg, however many of it stopped
                 Due::Gather => {
                     if !std::mem::replace(&mut gathered, true) {
-                        self.each_goal(|b| b.raid_gather(g));
+                        self.raid_gather(g);
                     }
                 }
             }
@@ -8935,14 +8935,10 @@ impl Brain {
         self.army.hunt_killed(e, v);
         // the kill of a goal's party, booked to the goal (its buildings are booked as they fall, `raid_fell`)
         if let Some(at) = self.world.enemies.get(&e).filter(|x| self.def(x.def).is_some_and(|d| d.is_armed())).map(|x| x.pos) {
-            self.each_goal(|b| {
-                let own = b.army.raid.keys().filter_map(|u| b.world.own.get(u)).map(|o| (o.def, o.pos));
-                let all: Vec<(Vec3, f32)> = own
-                    .chain(b.army.raid_allies.values().copied())
-                    .filter_map(|(d, p)| Some((p, b.def(d)?.range_ground)))
-                    .collect();
-                b.army.raid_killed(at, v, all.into_iter());
-            });
+            let own = self.army.raid.keys().filter_map(|u| self.world.own.get(u)).map(|o| (o.def, o.pos));
+            let all: Vec<(Vec3, f32)> =
+                own.chain(self.army.raid_allies.values().copied()).filter_map(|(d, p)| Some((p, self.def(d)?.range_ground))).collect();
+            self.army.raid_killed(at, v, all.into_iter());
         }
         // its metal destroyed, shared among our kinds by the damage each landed on it (`team::traded`)
         if let Some(on) = self.landed.remove(&e) {

@@ -694,7 +694,7 @@ v     = (worth - loss - held) / the slowest member's trip
 ```
 
 The book is the forecast set against what happened: this party's forecast counts as one more outcome beside the ended
-parties' of the whole side (`team::raids_ended`), so with none ended it stands as it is. A spot only guessed held is priced by what the side's raids found at that very spot too (`guess_worth`, `team::guess_ended`): each one that found it empty lowers the next guess there, and a building of theirs known on it keeps its price. Each end logs `[ANV-RAIDB] f= party of n weighed worth= loss= spot=: took= lost=;
+parties' of the whole side (`team::raids_ended`), so with none ended it stands as it is. Each end logs `[ANV-RAIDB] f= party of n weighed worth= loss= spot=: took= lost=;
 all so far worth= took= loss= lost=`. A raid took its worth where the building it was sent at, or found at a guessed spot,
 is gone from what we know of theirs (`Army::raid_took`), whatever ended it. A party that died to the last unit is closed by its
 open forecast (until 2026-12-26 neither held: 51 of 178 never ended in the book, 31 of 46 kills counted as nothing taken, sims cor_n59_0-7). The fix of both lost games: raid-model.md. The sent line shows both (`worth=weighed/forecast loss=weighed/forecast held=`).
@@ -774,11 +774,18 @@ A building of theirs is no goal when our own guns kill it before a party could w
 damage a second of those that reach it). Until v1a210 being in reach was enough, and a Juno, which reaches the whole map and
 harms no building, left its player with no goal from the second it stood.
 
-A player holds as many goals as pay (`Army::out`, each a `Party` with its own fighters, way and field; `raid_parties`): each look
-follows every goal out (`each_goal`), then weighs one more for whoever is on none. What a goal of ours or an ally's is out for is
-no second goal (`is_aimed`), and an ally's free fighters are lent whatever other goals are out. Until v1a210 a player held one and
-planned nothing while it lasted: 31 fighters out at 37:00 and some 600 at home. `army.goal` is the goal in hand, blank between
-looks; whoever asks about all of them reads `Army::goals`.
+**One attack for the whole side (2026-12-31;** owner: "merge the attacks into one big attack - simplify the code, test that" / "please
+think about how you organize the attack"**).** One of our players leads it, by a book our AIs share (`team::leads_attack`: taken, kept, let go when it finds
+nothing worth attacking, lapsed after `REDECIDE_FRAMES` without a word), and the free fighters of all four go with it (`Army::goal`, a `Party`; `raid_parties`).
+Each look follows it, then weighs a larger one for its place (`Army::out` holds it meanwhile, `goal_cost`). Until then every player held as many as paid: five or
+more were out at once most of the time in six 4v4s, 17 fighters (median) in the largest.
+- *Who is free.* A fighter is left out where ours who can fire at its place lose to theirs who can (`fires_at`, once for each piece of ground). Until then each
+  was held alone against all of theirs: 63 % of all fighters were left out from 50:00 on in v1a264, 43 % from 40:00 in v1a256, more the larger both armies were.
+- *Lining up.* The last stop before the target lies where the first gun of theirs we know the place of begins to reach the way (`line_up`), and the party goes on
+  from there once it is together (`raid_gather`).
+- *The order.* Each stops its own reach short of a stop (`stands_off`): short guns in front, long ones behind, all of them firing at one place together. No pace is
+  kept on the way to the line and from it.
+- *Joining.* A party beaten where it stands first asks who of ours beside it would win it (`joiners`).
 
 Raiding members count as away for the body's posts (`leave`, `away`). Before (guessed spots): `present` = the share of
 their spots they hold sent 46 of 48 vs104 parties to ground with nothing on it.
@@ -906,7 +913,7 @@ Whether those at hand hold a base (`home_calls`) counts every gun of ours that r
 
 ## A larger goal takes the fighters of smaller ones
 
-A search for a goal counts our fighters on the body, on hunts and on goals of our own (`may_go`), and the allies' on our goals. Taking them calls those hunts and goals off, and the
-new one pays for them: `hunts_cost`, and `goals_cost` (what each would still bring a second, `raid_pays`, for as long as the new one takes). A goal about to arrive costs
+A search for a goal counts our fighters on the body, on hunts and on the attack out (`may_go`), and the allies' on it. Taking them calls those hunts and that attack off, and the
+new one pays for them: `hunts_cost`, and `goal_cost` (what it would still bring a second, `raid_pays`, for as long as the new one takes). A goal about to arrive costs
 too much and is finished first. A party made up for the most part of one already out is no larger goal and never goes: it is the same fighters turning round (v1a258: 120 of 143
 called off so). Those on their way to be mended, on escort or lent to an ally's goal are not counted.

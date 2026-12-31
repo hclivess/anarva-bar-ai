@@ -11502,8 +11502,8 @@ impl Brain {
                 others.len(),
                 t_go,
                 line.iter().map(|x| x.1).sum::<f32>(),
-                |i| self.line_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground) * later[i],
-                |i| self.walk_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground) * later[i],
+                |i| super::est::walk::fires_from(self.line_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground), later[i]),
+                |i| super::est::walk::fires_from(self.walk_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground), later[i]),
                 |i| fight_line(others[i].0, others[i].1).1,
             );
             let joined = come.len();

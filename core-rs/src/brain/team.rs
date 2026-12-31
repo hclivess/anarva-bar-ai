@@ -22,6 +22,8 @@ pub struct Need {
 crate::books! {
     /// The units the goals of our AIs took: ally side, team, frame, unit (`claim`)
     static CLAIMS: std::cell::RefCell<Vec<(i32, i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Which of our players leads its side's attack: ally side, team, frame it last said so (`leads_attack`)
+    static ATTACK: std::cell::RefCell<Vec<(i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The last need of each of our AIs. The engine calls them all from its simulation thread
     static NEEDS: std::cell::RefCell<Vec<Need>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The hunters each of our AIs has on raiders met in a fight (`hunters_on`): ally side, team, frame, the rows
@@ -43,8 +45,6 @@ crate::books! {
     static AIR_TOOK: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// each party that ended, by side (`raid_each`)
     static EACH_RAID: std::cell::RefCell<Vec<(i32, [f32; 6])>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// what the raids sent at a spot only guessed held found there, for each side: `RaidSpots`, one row a metal spot
-    static GUESSED: std::cell::RefCell<Vec<(i32, RaidSpots)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// and its scouts' looks the same way (`scout_ended`)
     static SENT_SCOUTS: std::cell::RefCell<Vec<(i32, [f32; 4])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// what raids took of each team's buildings (`est::hold::Raids::sums`): ally, team, the sums
@@ -506,45 +506,9 @@ fn add_up(book: &'static crate::seat::Book<Vec<(i32, [f32; 4])>>, ally: i32, did
     });
 }
 
-/// The spots raided on a guess, by place: the worth the raids were weighed at, and that of those which found it held
-pub type RaidSpots = std::collections::BTreeMap<(i32, i32), [f32; 2]>;
-
-/// The key of a spot in `RaidSpots`: its place, whole units of the map (the same spot for every team of the side)
-pub fn spot_key(p: &Vec3) -> (i32, i32) {
-    (p.x as i32, p.z as i32)
-}
-
-/// A raid of the side reached a spot it was sent to on a guess, weighed at `worth`: found held by them or empty
-pub fn guess_ended(ally: i32, at: &Vec3, worth: f32, held: bool) {
-    GUESSED.with(|g| {
-        let mut g = g.borrow_mut();
-        let i = g.iter().position(|x| x.0 == ally).unwrap_or_else(|| {
-            g.push((ally, RaidSpots::new()));
-            g.len() - 1
-        });
-        let s = g[i].1.entry(spot_key(at)).or_default();
-        s[0] += worth;
-        s[1] += if held { worth } else { 0.0 };
-    });
-}
-
-/// What the whole side's raids were weighed at and did, as `raid_ended` adds them up, then a row of four for each spot
-/// raided on a guess (x, z, worth weighed, worth of those that found it held): nothing while none has ended
+/// What the whole side's raids were weighed at and did, as `raid_ended` adds them up: nothing while none has ended
 pub fn raids_ended(ally: i32) -> Vec<f64> {
-    let mut v = summed(&SENT_RAIDS, ally);
-    if !v.is_empty() {
-        GUESSED.with(|g| {
-            for (at, s) in g.borrow().iter().filter(|x| x.0 == ally).flat_map(|x| &x.1) {
-                v.extend([at.0 as f64, at.1 as f64, s[0] as f64, s[1] as f64]);
-            }
-        });
-    }
-    v
-}
-
-/// The spots' rows of `raids_ended`
-pub fn guesses(told: &[f64]) -> RaidSpots {
-    told.get(4..).unwrap_or(&[]).chunks_exact(4).map(|r| ((r[0] as i32, r[1] as i32), [r[2] as f32, r[3] as f32])).collect()
+    summed(&SENT_RAIDS, ally)
 }
 
 /// What the whole side's scouts were told to find and found, as `scout_ended` adds them up: nothing while none has ended
@@ -787,6 +751,35 @@ pub fn claim(ally: i32, team: i32, frame: i32, units: &[i32]) -> bool {
     })
 }
 
+/// Whether `team` leads the one attack of its side: it does already, or nobody does. With `lead` false it lets go. Looked up and taken in
+/// one hold of the book, as `claim`. One that said nothing for as long as a plan holds leads no longer: it fell
+pub fn leads_attack(ally: i32, team: i32, frame: i32, lead: bool) -> bool {
+    ATTACK.with(|r| {
+        let mut r = r.borrow_mut();
+        r.retain(|a| (0..=army::REDECIDE_FRAMES).contains(&(frame - a.2)) && (a.0, a.1) != (ally, team));
+        let free = lead && !r.iter().any(|a| a.0 == ally);
+        if free {
+            r.push((ally, team, frame));
+        }
+        free
+    })
+}
+
+#[cfg(test)]
+mod attack_tests {
+    use super::leads_attack;
+
+    /// v1a264: five and more attacks out at once. One leads, until it lets go or falls silent; the other side's is its own
+    #[test]
+    fn a_side_has_one_attack_and_one_who_leads_it() {
+        assert!(leads_attack(90, 1, 100, true) && !leads_attack(90, 2, 100, true));
+        assert!(leads_attack(91, 5, 100, true), "the other side");
+        assert!(leads_attack(90, 1, 130, true), "kept by who leads it");
+        assert!(!leads_attack(90, 1, 160, false) && leads_attack(90, 2, 160, true), "let go, another leads");
+        assert!(leads_attack(90, 3, 160 + crate::brain::army::REDECIDE_FRAMES + 1, true), "one that fell");
+    }
+}
+
 /// Our allies' free fighters that no other ally's goal has called (unit, kind, place, what it is bound to: `FREE_OF_ALL`), and the raiders an ally
 /// already leads a joint hunt on: read when a raider of ours is won by no set of our own (`Brain::hunt`)
 pub fn free_of_allies(g: &Game) -> (Vec<(i32, i32, Vec3, i32)>, std::collections::BTreeSet<i32>) {
@@ -1004,6 +997,7 @@ pub fn trips(ally: i32, team: i32, frame: i32) -> Vec<f64> {
 /// The needs and hunts of one game end with its last AI: the library outlives a game
 pub fn forget() {
     NEEDS.with(|n| n.borrow_mut().clear());
+    ATTACK.with(|a| a.borrow_mut().clear());
     HUNTS.with(|h| h.borrow_mut().clear());
     TRIPS.with(|t| t.borrow_mut().clear());
     WALKS.with(|w| w.borrow_mut().clear());
@@ -1013,7 +1007,6 @@ pub fn forget() {
     SENT_RAIDS.with(|r| r.borrow_mut().clear());
     AIR_TOOK.with(|r| r.borrow_mut().clear());
     EACH_RAID.with(|r| r.borrow_mut().clear());
-    GUESSED.with(|r| r.borrow_mut().clear());
     SENT_SCOUTS.with(|r| r.borrow_mut().clear());
     FIGHTERS.with(|r| r.borrow_mut().clear());
     FREE.with(|r| r.borrow_mut().clear());
@@ -1630,7 +1623,6 @@ impl Brain {
             crate::tape::shared(g.id, &format!("Anv_allyRaidsSent {ally}"), || raids_ended(ally))
         };
         self.army.raid_book = std::array::from_fn(|i| did.get(i).map_or(0.0, |&x| x as f32));
-        self.army.raid_spots = guesses(&did);
         // and each party on its own, so an army is priced by armies and not by the single units sent before it
         let each = {
             let _reader = crate::cause::Reader::new();
@@ -1740,7 +1732,7 @@ impl Brain {
         // ever ended in a 1v1: 61 calls and none over in v1a249, 39 of 78 fighters still called home at 23:23 and 67 of 98 at
         // 25:02, with twice their army and every attack turned down for want of units (owner, 2026-12-30: "can you stop walking
         // your wntire army back to your base?")
-        self.each_goal(|b| b.goal_allies(g));
+        self.goal_allies(g);
         self.home_follow(g);
         if self.world.ally_home.is_empty() {
             return;
