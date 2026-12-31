@@ -7,7 +7,7 @@ Owner, 2026-12-31: "rework all remaining manual tasks to tools". Each version ha
 One game at a time (owner: "only 1 by 1"), and none while a real game runs, whose speed is judged.
 
     python -I -X utf8 tools/practice.py <version> --build            (the code as it stands here, kept as runs/sim/bin/play_<version>.exe)
-    python -I -X utf8 tools/practice.py <version> --base fr --teams-base hit [--only 1v1|4v4]
+    python -I -X utf8 tools/practice.py <version> --base fr --teams-base hit [--only 1v1|4v4|late] [--seeds 1,2]
 """
 import argparse
 import os
@@ -25,9 +25,12 @@ LOW = 0x40  # idle priority: the owner's PC stays usable
 def games(version, only=None):
     """Every practice game of a version: (its folder, the tape played on, further arguments)."""
     out = []
-    if only != "4v4":
+    if only == "late":  # what a change does to tier 2 and 3 comes after the 20 minutes the others play (owner: "why are you not priorizing t3 in lategame?")
+        out += [(f"el_{version}_{s}", 254, ["--teams", "8", "--minutes", "38"], s) for s in range(1, 5)]
+        only = "none"
+    if only not in ("4v4", "none"):
         out += [(f"tn_{tp}_{version}_{s}", tp, ["--minutes", "15"], s) for s in range(1, 9) for tp in (251, 243, 187)]
-    if only != "1v1":
+    if only not in ("1v1", "none"):
         out += [(f"es_{version}_{s}", 254, ["--teams", "8", "--minutes", "20"], s) for s in range(1, 6)]
     return [(d, f"runs/v1a{tp}/g00/tape_0.txt", a + ["--seed", str(s), "--barb-seed", str(s)]) for d, tp, a, s in out]
 
@@ -50,7 +53,8 @@ def main():
     ap.add_argument("--build", action="store_true")
     ap.add_argument("--base")
     ap.add_argument("--teams-base")
-    ap.add_argument("--only", choices=("1v1", "4v4"))
+    ap.add_argument("--only", choices=("1v1", "4v4", "late"), help="late: four 4v4s of 38 minutes, played only when asked for")
+    ap.add_argument("--seeds", help="only these, as 1,2: two versions turn about, so a long series tells something before its end")
     a = ap.parse_args()
     exe = os.path.join(SIM, "bin", f"play_{a.version}.exe")
     if a.build:
@@ -65,6 +69,8 @@ def main():
     if not os.path.exists(exe):
         sys.exit(f"no {exe}: --build first")
     for d, tape, args in games(a.version, a.only):
+        if a.seeds and args[args.index("--seed") + 1] not in a.seeds.split(","):
+            continue
         log = os.path.join(SIM, d, "g00", "infolog.txt")
         minutes = int(args[args.index("--minutes") + 1])
         if os.path.exists(log) and finished(open(log, encoding="utf8", errors="replace").read(), minutes):
@@ -76,8 +82,8 @@ def main():
                            cwd=ROOT, creationflags=LOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         print(d, "exit", r.returncode, flush=True)
     tn = lambda v: ",".join(f"sim/tn_{tp}_{v}_" for tp in (251, 243, 187))
-    for only, base, of in (("1v1", a.base, tn), ("4v4", a.teams_base, lambda v: f"sim/es_{v}_")):
-        if base and a.only in (None, only):
+    for only, base, of in (("1v1", a.base, tn), ("4v4", a.teams_base, lambda v: f"sim/es_{v}_"), ("late", a.teams_base, lambda v: f"sim/el_{v}_")):
+        if base and (a.only == only or a.only is None and only != "late"):
             print("==", only, flush=True)
             subprocess.run([sys.executable, "-I", "-X", "utf8", "tools/score.py", f"{base}={of(base)}", f"{a.version}={of(a.version)}"], cwd=ROOT)
 

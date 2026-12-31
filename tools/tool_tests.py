@@ -2750,6 +2750,10 @@ class Practice(unittest.TestCase):
         self.assertEqual((len(a), len(p.games("x", "1v1")), len(p.games("x", "4v4"))), (29, 24, 5))
         self.assertEqual([x[1:] for x in a], [x[1:] for x in b])
         self.assertEqual(len({x[0] for x in a + b}), 58)
+        # the long ones only when asked for, and nothing else with them
+        late = p.games("x", "late")
+        self.assertEqual([x[0] for x in late], [f"el_x_{s}" for s in range(1, 5)])
+        self.assertTrue(all("38" in x[2] for x in late))
 
     def test_finished_or_cut_short(self):
         import practice as p
