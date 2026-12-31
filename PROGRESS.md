@@ -126,6 +126,12 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
+- WHY OUR ATTACKS TAKE SO LITTLE: A FOE OUT OF SIGHT IS SMEARED OVER ALL IT COULD HAVE RUN TO (`runs/kept/attack_2026-12-31/{came,known,strays}.py`; v1a262, 260, 258; no fix yet). Of 121 parties of 3 and more at a seen goal 63 ended `beaten`, told 2.29 to 1 for us (median). True metal of theirs within 1,200 of the goal in those: 2,285
+  when we set off, 3,743 at the end; in 33 of the 63 more stood there at the start than we sent. Strength told per true metal: ours 0.94, theirs 0.34.
+  - Their army's size is known well (`budget` 6,210 v 7,414 true at 10:30, 18,967 v 19,398 at 22:30, v1a262). Its place isn't: `Enemy::uncertainty` is speed x seconds unseen, and `them_in` counts one for (reach / that)^2.
+  - Their fighters after 30 / 60 / 120 / 240 s are 969 / 1,496 / 2,131 / 2,626 from where they stood (median): 0.58 / 0.44 / 0.30 / 0.18 of the furthest possible.
+  - Both sides: counting every remembered foe in full won later (sim kh). What is counted must follow how far they really go, no more. `uncertainty` has other readers (hunts, scouts): each is looked at before it changes.
+  - Not separated yet: what came to the goal from elsewhere while we walked.
 - LARGE ATTACKS ARE NOT TURNED DOWN UNFAIRLY: OURS TAKE FAR LESS THAN THEY ARE TOLD (`runs/kept/attack_2026-12-31/{why_refused,cut_backtest,just_approved}.py`). At 8:00-16:00 of v1a262, 260 and 258, 292 of the 356 looks refused on price would have paid by the forecast alone: `party_does` left
   0.02-0.06 of it (median). Suspected as the fault, and DISPROVED: over ten games (v1a247-250, 252, 254, 255, 258, 260, 262) the 190 parties of 3 and more at a seen goal took 0.11-0.19 of what they were told by size, and 0.41-0.75 of what the cut left. They took 142k and lost 164k; the value they were sent at hardly told the good from the bad
   (highest fifth: told 186k after the cut, took 38k).
