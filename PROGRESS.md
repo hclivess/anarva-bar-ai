@@ -121,11 +121,22 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- v1a259 (ee5e54f; 1v1 Hooked, Legion against BARb hard_aggressive as Cortex, +0 %) LOST at 16:45, in the opening. Our first extractor stood at 2:59 (won 1v1s v1a253 0:14, v1a257 0:13; the map's three recorded winners 0:10-1:32),
+  so we lived on the Commander's 2 metal a second for three minutes, had no fighter at 4:00 (theirs 386 metal) and never got above 7.2 a second. Killed 2,440 metal, lost 6,168.
+  - Not from today's change: v1a251 (same factions, lost) took the same first steps at the same seconds, plant 0:25, Solar 0:36 and 0:47, with the same prices at 0:26. No generator was built slowly on purpose (`[ANV-PACED]` 0).
+  - The plan at 0:00 put the plant before the extractor by 30,150 against 29,583 (2 %) and promised the first extractor at 1:07, the second at 1:32. Closed over six 1v1s (`openings_2026-12-30/xt_close.py`): a second extractor
+    promised for 1:16-2:01 stood at 1:14-5:39, or not by 7:00. The forecast that picks the opening doesn't hold.
+  - At 1:10 the plan weighed "Solar first" and "extractor first" and gave both 24,781 to the digit; of the 4 orders it weighed in the game 2 came out all alike (v1a251 5 of 8, v1a257 3 of 9). A tie is no decision. Why they
+    tie is NOT found yet: the two orders finish their jobs at the same seconds with the names swapped (93/195 s and 195/93 s). NEXT.
 - SPACE. Owner, 2026-12-31: "that's why you win 1v1s but not 4v4s - space". Measured (`runs/kept/space_2026-12-31/`), 8:00 to 25:00, v1a254-256 and v1a258 on Salt Reef:
   - When a building of ours fell to them, 5-7 % of our fighters stood within 900 of it, and in 8-23 % of the cases none; in the won 1v1 v1a257 it was 91 % and never. The space is that much larger.
   - BARb is spread as thinly (4-6 %) and lost 50-100 buildings in that time where we lost 181-311. It has 76-92 towers for 14,950-19,310 metal at 20:00, we 29-46 for 3,220-5,910.
   - The winners of recorded team games (19 games, 8 still going at 20:00; scaled to four players) have 28 towers for 5,400 metal then, and 27,532 metal of fighters (ours 23,250-33,813). So neither more towers nor a larger army is
-    what players have over us: what is left is where the fighters stand (likely, not tested). The front line stays the next large step.
+    what players have over us.
+  - That what is left is where the fighters stand was tested next, and DISPROVED as the main gap (`met.py`, `beside.py`): when a building of ours fell to ground fighters within 900, ours there were 1.4-1.6 times as strong
+    in v1a254, 256 and 258 (0.8 in v1a255). Winning players lose a building with 0.5 of the attackers' strength there (20 games). Our fighters stand there and it falls all the same.
+  - Nor is it that they don't act: 22-24 % were attacking and the killer was in reach of 12-19 % of them, but in BARb's mirror 7-20 %. Differences that are left: BARb has 18-71 such losses, we 115-174; and a
+    third of ours there were guarding another unit (BARb's 3-5 %). The cause is NOT found.
 - A FAR GUN DOESN'T HOLD A BASE. Help was not called where "those at hand win", a Basilica 4,000 off counted with its health as if it stood in the fight (v1a256 50:14: five of them against 39,260
   metal; v1a258: at 16 of 45 such answers no moving unit of ours had the attackers in range). Its damage still counts, its health only if they get to it before help is there (`meets`, army.rs).
 - v1a258 (a91144b; 4v4 Salt Reef, Armada against BARb hard_aggressive as Cortex, +0 %): LOST at 65:33. Killed 421,778 metal, lost 839,497. Its first two Advanced Fusion Reactors ever
