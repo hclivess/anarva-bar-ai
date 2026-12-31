@@ -31,6 +31,8 @@ winners of recorded team games (3-5 a side, all maps; 19, 14 and 10 sides at 10,
   advanced plants 10 % against 10-22 % (four of them in v1a258), fighters 43 % against 41-50 %.
 - **Constructors** (`builders_lost.py`, a player, without the Commander): winners have 4.6 at 8:00, make 3.8 (669 metal) and lose 1.8 to 15:00; we have 7.2-8.2, make 6.0-8.2 (1,334-2,230 metal) and lose 2.8-5.0. The largest single
   item of v1a256 is nine Advanced Construction Vehicles, bought by each player apart. (BARb makes 6-10.)
+- **Wind generators come in rows.** Winners of seven recorded team games with a mean wind of 8-12.5: one builder raises 7.5 in a row, 48 apart, 95 % of them in rows of three or more; 19.5 a player by 10:00 beside 4.8 Solars.
+  One walk, then the same job again beside it. Ours raised 1.0-1.3 in a row (v1a254-258; `runs/kept/wind_2026-12-31/rows.py`).
 - **Advanced constructors, a team of four, by 20:00** (medians; ten recorded team games, `runs/kept/space_2026-12-31/adv_con.py`): winners made 5, the first at 11.3 min, for 17 advanced extractors.
   Ours in v1a254, 256 and 258: 14, 22 and 17 for 9, 20 and 18. More constructors didn't upgrade more: nothing paid for the work.
 - Not evidence of a cause: the winners' maps are mixed and ours is mostly Salt Reef, so wind against Solar depends on the map. Construction Turrets and plants don't.

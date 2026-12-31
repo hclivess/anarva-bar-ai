@@ -121,6 +121,14 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- WIND GENERATORS IN ROWS (in the tree, NOT installed, being practised). Owner: "you keep watching real player games but you never take any notes really, your base composition has not changed ever". The largest gaps of the base
+  comparison were Solars (too many) and wind (too few). Not the map: Salt Reef's mean wind is 10.5, and seven recorded team games with 8-12.5 have winners at 19.5 wind generators and 4.8 Solars a player by 10:00,
+  ours at 5.8-8.8 and 7.2-8.2 (`runs/kept/wind_2026-12-31/`: wind.py, rows.py).
+  - What winners do: one builder raises 7.5 wind generators one after another, 48 apart; 95 % of theirs stand in rows of 3 or more. Ours: 1.0-1.3, and 0-23 %.
+  - Why: a builder's list holds one site of each kind, and the order search only orders the list. A Solar and a wind generator, two answers to one shortage, were both built, by turns.
+    In 128 of 274 choices of a Solar (v1a258) wind in a row from one walk was worth more a second.
+  - Now the best kind for the shortage alone is offered (`best_generator`), its test seen failing by mutation. Replays of v1a258 to 16:00: Solars ordered 24 -> 17 (T0) and 9 -> 4 (T2), wind 25 -> 27 and 6 -> 12.
+  - Disproved on the way: metal priced too low as the cause. With the store empty now and in 30 s the price binds in 88 % (v1a256) and 85 % (v1a258) of the choices, and the forecast of the metal store is right to a few percent.
 - OUR BASE IS SET BESIDE THE WINNERS' AFTER EVERY 4v4. Owner: "good that you have a database of plays youve seen and did absolutely nothing about". It was a script run by hand once; now `tools/bases.py`, run by
   `overview.py` after each game, tells the furthest group in metal first, and that is the next work. Two tests. v1a258 at 20 min, a player: Solars 12.8 v 1.9 (+1,693 metal), Construction Turrets 1.2 v 7.0
   (-1,322), wind/tidal 13.8 v 40.6 (-1,159). Medians of 10 recorded games on mixed maps: a gap says where to look, not why (wind differs by map).
