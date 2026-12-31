@@ -1,0 +1,63 @@
+diff --git a/core-rs/src/brain/mod.rs b/core-rs/src/brain/mod.rs
+index 316eeef..8c5156a 100644
+--- a/core-rs/src/brain/mod.rs
++++ b/core-rs/src/brain/mod.rs
+@@ -7681,7 +7681,8 @@ impl Brain {
+             // the candidates ranked by worth before any is traced, and the first clear one taken: one trace in the usual
+             // case, as when one in reach was enough (rs266 39:00, f=68760: 74 ms of a 107 ms frame here, every target traced
+             // from every unit). Worth: threat x this unit's damage a second on it (flank side included, `World::flank_k`)
+-            // over the health left after the fire already given to it lands for one of this unit's reloads; one that dies
++            // over the health left after the fire already given to it (`fire_comes`: of guns that are firing at it) lands for
++            // one of this unit's reloads; one that dies
+             // before this unit's next shot would land is ranked last (the shot is spent). Among equals (what deals us
+             // nothing: buildings, builders), its value killed a second; then the nearest
+             let reload_s = reload as f32 / FPS;
+@@ -7717,8 +7718,9 @@ impl Brain {
+             let best = held.or_else(|| ranked.iter().find(|r| clear_from(r.4, r.5, o.pos.x, o.pos.z, y0)));
+             let in_reach = best.is_some();
+             if let Some(&(w, v, rate, left, e, ed)) = best {
+-                *given.entry(e.id).or_insert(0.0) += rate;
+-                given_by.insert(u, (e.id, rate));
++                let comes = fire_comes(rate, self.aim.get(&u) == Some(&e.id), fired);
++                *given.entry(e.id).or_insert(0.0) += comes;
++                given_by.insert(u, (e.id, comes));
+                 seen.push((u, e.id, e.def, last_shot));
+                 if self.aim.get(&u) != Some(&e.id) {
+                     aims.push((
+@@ -9145,6 +9147,14 @@ pub(crate) fn com_takes(
+     (others == 0 || side.is_some() && mates == 0, others == 0)
+ }
+ 
++/// What a gun set on a foe counts for as fire on it: its `rate` when it was set on it before this look (`on`) and has `fired`
++/// within its last reload, else nothing. Counted from the moment it was set, 0.27 of the promised damage came (v1a262, 260,
++/// 258, 256 to 20:00, `fire_close.py`): 1,551 times a gun left a foe alive in its range, 482 of them at half health or less,
++/// to others that weren't firing, and 44 % of their metal once at half health lived on and was mended, 15 % of ours
++fn fire_comes(rate: f32, on: bool, fired: bool) -> f32 {
++    if on && fired { rate } else { 0.0 }
++}
++
+ /// The fire already on foe `eid` (`given` a second) of units that are not `members` of the fight worked out
+ fn fire_beside(given: f32, by: &BTreeMap<i32, (i32, f32)>, eid: i32, members: impl Iterator<Item = i32>) -> f32 {
+     let own: f32 = members.filter_map(|u| by.get(&u)).filter(|x| x.0 == eid).map(|x| x.1).sum();
+@@ -9556,6 +9566,21 @@ mod dgun_tests {
+     }
+ }
+ 
++#[cfg(test)]
++mod fire_comes_tests {
++    use super::fire_comes;
++
++    /// A foe at half health (280 of 560) with four guns of 100 damage a second set on it, a second's reload: left to them while
++    /// they fire, still a target for the next gun while they don't, or while they fired at another
++    #[test]
++    fn only_guns_that_fire_at_it_count_as_killing_it() {
++        let left = |on: bool, fired: bool| 280.0 - (0..4).map(|_| fire_comes(100.0, on, fired)).sum::<f32>();
++        assert!(left(true, true) <= 0.0);
++        assert!(left(true, false) > 0.0);
++        assert!(left(false, true) > 0.0);
++    }
++}
++
+ #[cfg(test)]
+ mod fire_waits_tests {
+     use super::fire_waits;
