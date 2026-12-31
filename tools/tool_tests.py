@@ -2377,6 +2377,21 @@ class Watch(unittest.TestCase):
         self.assertIn("Spring.GetGameFrame(), hp <= 0 }", t)
         self.assertEqual(t.count("function widget:UnitGiven("), 1)
 
+    def test_what_lies_on_the_field_is_told(self):
+        """v1a261: 3,336 metal reclaimed of 29,037 fallen, and nothing said how much was left lying. Wrecks and heaps with their
+        metal and place; the map's own rocks apart, and trees, which hold none, left out"""
+        import lupa.luajit21 as lupa
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness", "LuaUI", "Widgets", "zz_ai_test_harness.lua"), encoding="utf-8") as fh:
+            t = fh.read()
+        self.assertIn("if n > 0 then logLying(n) end", t)
+        part = t[t.index("local natural = {}"):t.index("function logAll(tag)")].replace("local function logLying", "function logLying")
+        lua, out = lupa.LuaRuntime(), []
+        lua.globals().echo = out.append
+        lua.execute("Spring={GetAllFeatures=function() return F end,GetFeatureResources=function(f) return M[f] end,"
+                    "GetFeaturePosition=function(f) return f*100,0,50 end,Echo=echo} M={[1]=0,[2]=30,[11]=84.5,[12]=0,[13]=10}")
+        lua.execute(part + " F={1,2}; logLying(5); F={1,2,11,12,13}; logLying(1800)")
+        self.assertEqual(out, ["[HARNESS] lying f=1800 wrecks=2 metal=94 rocks=30 at=1536,512:94"])
+
     def test_a_report_opens_with_its_conclusions(self):
         """A page that opens with tables is refused (every page to v1a161 did); one in the new form passes"""
         import watch

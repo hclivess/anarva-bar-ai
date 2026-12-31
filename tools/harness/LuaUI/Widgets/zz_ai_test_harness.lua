@@ -532,6 +532,33 @@ local function techLine(teamID)
 		teamID, c.lab1, c.lab2, c.lab3, c.mex1, c.mex2, c.conv1, c.conv2, c.fus, c.nano, c.con, c.arm1, c.arm2, c.arm3, c.def)
 end
 
+-- What lies on the field a minute (owner, 2026-12-31: "when youre moving the frontline forward and winning, all the metal can be
+-- safely reclaimed using rezbots"): the wrecks and heaps, their metal left, and where the most of it lies. The map's own rocks, there
+-- at the start, apart. Until v1a261 only what fell and what was reclaimed was told, never what was left lying
+local natural = {}
+local function logLying(n)
+	local count, metal, rock, cells = 0, 0, 0, {}
+	for _, fid in ipairs(Spring.GetAllFeatures()) do
+		local m = Spring.GetFeatureResources(fid) or 0
+		if n <= 5 then
+			natural[fid] = true
+		elseif m > 0 and natural[fid] then
+			rock = rock + m
+		elseif m > 0 then
+			count, metal = count + 1, metal + m
+			local x, _, z = Spring.GetFeaturePosition(fid)
+			local key = math.floor(x / 1024) * 1024 + 512 .. "," .. math.floor(z / 1024) * 1024 + 512
+			cells[key] = (cells[key] or 0) + m
+		end
+	end
+	if n <= 5 then return end
+	local most = {}
+	for key, m in pairs(cells) do most[#most + 1] = { key, m } end
+	table.sort(most, function(a, b) return a[2] > b[2] end)
+	for i = 1, #most do most[i] = i <= 8 and string.format("%s:%d", most[i][1], most[i][2]) or nil end
+	Spring.Echo(string.format("[HARNESS] lying f=%d wrecks=%d metal=%d rocks=%d at=%s", n, count, metal, rock, table.concat(most, " ")))
+end
+
 function logAll(tag)
 	local teams = Spring.GetTeamList()
 	for i = 1, #teams do
@@ -706,8 +733,10 @@ function widget:GameFrame(n)
 	if n == 5 or n % 300 == 0 then
 		Spring.SendCommands("setmaxspeed " .. SPEED, "setminspeed " .. SPEED)
 	end
+	if n == 5 then logLying(n) end
 	if n % 1800 == 0 then
 		logAll("stats")
+		if n > 0 then logLying(n) end
 		-- LuaUI's memory each minute (KB): rs278 died of it at 15:17 (OOM, 1.5 GB) with nothing in the log before BAR's own
 		-- warnings at 60%; run_match.py now turns off every other widget, and this line shows whether that held
 		if collectgarbage then Spring.Echo(string.format("[HARNESS] lua f=%d kb=%d", n, collectgarbage("count"))) end
