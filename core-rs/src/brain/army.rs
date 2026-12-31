@@ -6313,15 +6313,9 @@ impl Brain {
             let t_min = quickest(&free, b.1);
             (worth > 0.0).then(|| (b.1, worth, rate, worth / t_min.max(1.0 / FPS), d.id, b.0))
         }));
-        // and each extractor of theirs forecast and not seen (`guessed`), weighed as a seen one is. Left out, with only
-        // seen spots raided, the raids all but stopped and every game went slower: sim kf (with the need floor below)
-        // 18:15/28:07/-/- against kd's 12:42/17:34/23:10/-, 0-2 parties a game. That ke_0's early parties ended at empty
-        // spots (`lit=0/8`) is for the scout to answer by looking, not for the raid to answer by staying home
-        spots.extend(guessed.iter().filter_map(|&(id, at, rate)| {
-            let worth = mex_v + rate * t_c(at);
-            let t_min = quickest(&free, at);
-            (worth > 0.0).then(|| (at, worth, rate, worth / t_min.max(1.0 / FPS), mex_id, id))
-        }));
+        // Only what was seen is a goal: a spot where an extractor of theirs is only forecast is for the scouts to look at
+        // (`claimed_unseen`). Raided unseen, 355 of the 688 parties of v1a256-261 went to a guess; 180 of the 203 that saw their
+        // spot found nothing there, 40 to 69 fighters at a time (owner, 2026-12-31: "why do you guess")
         // Their Commander, hidden: hunted where it can be, or a won game is never ended (m1v1n 30:00-40:00: 600 units stood
         // to the end while it lived at (8138,5816))
         let from = free.iter().fold(Vec3::default(), |a, m| a.add(&m.1)).scale(1.0 / free.len().max(1) as f32);

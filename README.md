@@ -218,6 +218,7 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | `bombed` | two or more bomber runs together lost more metal than they took |
 | `kepthome` | fighters called home to defend were never let go |
 | `unclosed` | a fight was never compared with its forecast |
+| `blindraid` | fighters sent at a spot nobody had seen (owner: "why do you guess") |
 | `marched` | a goal of the army's, told to pay off, lost more than it destroyed |
 | `comp` | a part of the army is far smaller than any human winner's |
 | `trade` | we lose more metal for each kill than human winners do |

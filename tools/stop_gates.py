@@ -230,7 +230,7 @@ UNSENT = re.compile(r"\[ANV-COMMAND\] f=(\d+) not sent: (#\d+ .* told by \w+, no
 START = re.compile(r"\[ANV-START\] (placed .*REFUSED.*|sent \(0,0\).*)")
 ASSIST = re.compile(r"\[ANV-ASSIST\] f=(\d+) u=(\d+) lab #")
 FIRSTU = re.compile(r"\[ANV-(?:ORDER|GO)\] f=\d+ u=(\d+) ")
-GATES = ("kepthome", "noaa", "overpaid", "opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "slowlab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "silent", "shortsight", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
+GATES = ("blindraid", "kepthome", "noaa", "overpaid", "opening", "stall", "t2", "t3", "comp", "commander", "start", "boost", "flee", "noradar", "spill", "duplab", "slowlab", "nomex", "insub", "apart", "door", "line", "dear", "churn", "unfinished", "outside", "idle", "unanswered", "dither", "repeat", "unbound", "reader", "decider", "compare", "ruledout", "diverge", "priced", "misjudged", "overrated", "bombed", "unshared", "deserted", "loner", "unclosed", "lean", "asking", "silent", "shortsight", "dud", "trade", "kind", "paid", "still", "slow", "raided", "eaten", "rebought", "against", "undone", "redecided", "refused", "alone", "stuck", "marched", "exposed", "unsent", "recurring")
 ESTALL = re.compile(r"\[HARNESS\] stats f=(\d+) dead=\w+ team=0 .*? e=(\d+)/(\d+)")
 # the Brain's own 5-second line (`[ANV-SIM]`, the measured store and income): the engine's stats come once a minute, and
 # v1a53's store sat at 1.2 of 1,200 from 1:15 to the end at 1:46 between them, the gate never seeing it (the build
@@ -874,6 +874,7 @@ def check(path, mapname=MAP, back=False):
     guard(w, text)
     aimless(w, text)
     marched(w, text)
+    blindraid(w, text)
     army_gates(w, os.path.dirname(path), mapname)
     still(w, text, mapname)
     raids(w, os.path.dirname(path), mapname)
@@ -1350,6 +1351,18 @@ def marched(w, text):
             w.fail("marched", f // 30, "a goal's party weighed a gain and lost more than it took",
                    f"f={f} party of {n} to a {spot} spot: weighed worth {wd} loss {wl}, took {d} lost {lost}")
             return
+
+
+def blindraid(w, text):
+    """`blindraid`: fighters sent at a spot where nothing of theirs was ever seen (`[ANV-RAIDB] ... spot=` held, empty or
+    unseen; one at a building seen reads `known`). The army goes for what was seen, a scout looks at the rest (owner,
+    2026-12-31: "empty? wdym? you dont scout anymore?" / "why do you guess"): 355 of the 688 parties of v1a256-261 went to a
+    guess, and 180 of the 203 that saw their spot found nothing"""
+    blind = [(int(f), int(n), s) for f, n, s in re.findall(r"\[ANV-RAIDB\] f=(\d+) party of (\d+) weighed .*? spot=(held|empty|unseen):", text)]
+    if blind:
+        f, n, s = max(blind, key=lambda b: b[1])
+        w.fail("blindraid", blind[0][0] // 30, "fighters sent at a spot nobody had seen",
+               f"{len(blind)} parties, the largest f={f} of {n}, its spot {s}")
 
 
 def stuck(w, text):

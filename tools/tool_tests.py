@@ -1796,6 +1796,20 @@ class EachTeamHasItsLabs(unittest.TestCase):
         self.assertTrue(self.fails(3, 1, 3))
 
 
+class SentBlind(unittest.TestCase):
+    """v1a256 29:27: 69 fighters sent at a spot forecast to hold an extractor, and it was empty. One sent at what was seen passes"""
+
+    def test_a_guess_is_told_and_a_building_seen_is_not(self):
+        told = []
+        w = type("W", (), {"fail": lambda _, gate, secs, what, evidence: told.append((gate, secs))})()
+        line = "[ANV-RAIDB] f=9000 party of 69 weighed worth=900 loss=2 spot=%s: took=0 lost=0; all so far"
+        stop_gates.blindraid(w, line % "known")
+        self.assertEqual(told, [])
+        for spot in ("empty", "unseen", "held"):
+            stop_gates.blindraid(w, line % spot)
+        self.assertEqual(told, [("blindraid", 300)] * 3)
+
+
 class RaidsAreClosed(unittest.TestCase):
     """Every raid party's forecast is closed: the ones that died to the last unit never were (cor_n59_0-7, 51 of 178)."""
 
