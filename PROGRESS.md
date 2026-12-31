@@ -121,6 +121,18 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- THE ARMY HARDLY EVER ARRIVES WHERE IT IS SENT (v1a254, v1a250; no game code changed). Owner: "there should not be that many functions taht
+  send the army home", "did you fix the incessant group walkbacks?"
+  - Who sends fighters back in v1a254 to 25:00 (orders replayed with the installed code, metal x ground given up, `walked_back.py`): the army's
+    place 26 %, escorts 23 %, attack parties 17 %, steps in contact 7 %, joining a party 6 %, mending 4 %.
+  - The army's place: of its looks while it had a place to go to, 13 in v1a254 found it arrived (`walk=there`; v1a250 15); 217 turned it to another
+    front on the way (`elsewhere` 113, `unpaid` 104; v1a250 147 and 84). A turn moves the place some 2,500 to 3,300, for a body of 5 to 7.
+  - Closed against the record, theirs within 900 in the next 60 s (`turns_close.py`): `unpaid` turns leave the place the foe comes to (more to the old
+    place 105 times, to the new 59, both games); `elsewhere` turns are right little more often than not (130 to 99).
+  - Not to retry as it was: only holding the place longer brought nothing before. What stands behind it is four bodies of 5 to 7, each choosing for itself.
+  - Escorts (`escort_close.py`; v1a250, v1a254, v1a252): escorted constructors died about as often as forecast (72 of 325 trips, 70 said), those told
+    `none` about twice as often as said (400 against 184; one constructor may count more than once, its time left taken as the escorted ones').
+    So not shown useless; switched off in six practice games on Salt Reef to see (`es_pair.sh`), running.
 - v1a254 (1f6b7a9; 4v4 Salt Reef, Armada against BARb hard_aggressive as Cortex, +0 %): LOST at 42:38. THE WALK CHECK COMES OUT AGAIN. Same
   setup as v1a250, one game each:
   - 8:00-15:00: fighters lost at under half the odds 51 % of the metal (v1a250 58), 9,555 metal of fighters lost (11,826) for 4,066 of theirs
