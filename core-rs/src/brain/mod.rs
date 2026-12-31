@@ -7104,7 +7104,7 @@ impl Brain {
         let by = self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).filter(|k| k.mobile && !k.flies).map(|k| k.value(ev));
         if let (Some(took), Some(by)) = (took, by) {
             let theirs = &self.world.enemies;
-            self.army.hitters.hit(attacker, by, took, g.frame, |e| theirs.contains_key(&e));
+            team::building_hit(g.ally, attacker, by, took, g.frame, |e| theirs.contains_key(&e));
         }
         // a nuke landed on ours: their launcher is known by it, seen or not (v1a66: the Apocalypse that hit at 33:07 was
         // never seen; `jobs::antinuke` weighs the Citadel against it)

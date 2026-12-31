@@ -210,8 +210,6 @@ pub struct Army {
     pub razed: f32,
     /// ...and their fighters seen on our own ground so far: who is counted already, and the worth of them all
     came_on_us: std::cell::RefCell<(BTreeSet<i32>, f32)>,
-    /// Those of theirs on the ground that hit a building of ours (`hit_ours`)
-    pub hitters: Hitters,
     pub order_frame: i32,
     /// members detached to run down one raider (unit -> enemy id); the rest of the army takes the main decision
     pub hunt: BTreeMap<i32, i32>,
@@ -1251,6 +1249,27 @@ fn enters(a: Vec3, b: Vec3, c: Vec3, r: f32) -> Option<f32> {
     }
     let s = along - half2.sqrt();
     (s >= 0.0 && s <= len).then_some(s)
+}
+
+/// Whether a Commander out of sight is still taken to be `at` its last place: until one of the `party` (place, sight) has it in sight.
+/// Unseen for some seconds it was gone from the goals, and 27 fighters 700 from it were turned away 20 s out, the Commander alive; booked
+/// as 13,747 told and nothing taken, it cut what later attacks were worth to 6-9 % for 17 minutes (v1a265 6:01)
+fn still_there(at: Vec3, mut party: impl Iterator<Item = (Vec3, f32)>) -> bool {
+    !party.any(|(p, los)| p.d2(&at) <= los)
+}
+
+#[cfg(test)]
+mod still_there_tests {
+    use super::still_there;
+    use crate::game::Vec3;
+
+    /// v1a265 6:21: nobody of the party has looked yet, so it goes on; once one has and nobody is there, he is gone
+    #[test]
+    fn a_commander_out_of_sight_is_looked_for_where_he_was() {
+        let at = |x: f32| Vec3::new(x, 0.0, 0.0);
+        assert!(still_there(at(700.0), [(at(0.0), 400.0), (at(100.0), 500.0)].into_iter()));
+        assert!(!still_there(at(700.0), [(at(0.0), 400.0), (at(350.0), 400.0)].into_iter()));
+    }
 }
 
 /// Those of ours (kind, place, how far it can fire within the time asked) who can fire at `at`, by kind: the same measure as theirs
@@ -6000,7 +6019,14 @@ impl Brain {
             .iter()
             .filter_map(|(&id, e)| {
                 self.def(e.def)
-                    .filter(|d| !d.mobile || (d.commander && e.uncertainty(&self.defs, f, 0.0) <= sight))
+                    // (and the one our attack is on its way to, until one of the party looks where it was seen last: `still_there`)
+                    .filter(|d| {
+                        !d.mobile
+                            || d.commander
+                                && (e.uncertainty(&self.defs, f, 0.0) <= sight
+                                    || self.army.raid_prey == Some(id)
+                                        && still_there(e.pos, self.army.raid.keys().filter_map(|u| self.world.own.get(u)).filter_map(|o| Some((o.pos, self.def(o.def)?.los)))))
+                    })
                     .map(|d| (id, e.pos, d.is_mex().then_some(d.extracts), d.value(ev)))
             })
             .collect();
@@ -6203,7 +6229,7 @@ impl Brain {
             let home = if beaten {
                 None
             } else {
-                let asked = self.home_calls(f, &all, spot, raze_s, to_take, |p, legs| them_in(&[(p, tick)], legs), || super::team::side_of_base(g));
+                let asked = self.home_calls(g, f, &all, spot, raze_s, to_take, |p, legs| them_in(&[(p, tick)], legs), || super::team::side_of_base(g));
                 self.home_asked(f, g, asked)
             };
             // those called are let go; the others go on where they still beat what is known at the spot, else all come home
@@ -6837,7 +6863,7 @@ impl Brain {
         let (to, takes_m) = best.as_ref().map_or((Vec3::default(), 0.0), |b| (b.at, b.weighed.0));
         let md = best.as_ref().and_then(|b| self.world.enemies.get(&b.id)).map_or(mex_id, |e| e.def);
         let raze_s = raze.get(&md).copied().unwrap_or(0.0);
-        let call = self.home_calls(f, &all, to, raze_s, takes_m, |p, legs| them_in(&[(p, tick)], legs), || super::team::side_of_base(g)).ok();
+        let call = self.home_calls(g, f, &all, to, raze_s, takes_m, |p, legs| them_in(&[(p, tick)], legs), || super::team::side_of_base(g)).ok();
         let held_home = call.as_ref().filter(|h| h.called.iter().any(|u| all.iter().any(|m| m.0 == *u)));
         if let Some(h) = &call {
             g.log(&format!("[ANV-RAIDP] f={f} {} {}", if held_home.is_some() { "kept" } else { "home" }, h.said));
@@ -7096,6 +7122,7 @@ impl Brain {
     /// the largest group. With the line, who is called: the fewest that win there
     fn home_calls(
         &self,
+        g: &Game,
         f: i32,
         party: &[(i32, Vec3, i32)],
         spot: Vec3,
@@ -7107,7 +7134,11 @@ impl Brain {
         let mut foes = self.foes_on_our_ground(true);
         // only those who hit a building within the last decision: in 467 of the 699 calls of v1a247 to v1a254 none had been hit in the 10 s
         // before; they were 61 % of all the calls' cost and held 25 % of what fell there in the next 60 s (`hurt_now.py`)
-        foes.retain(|x| self.army.hitters.last.get(&x.0).is_some_and(|l| f - l <= REDECIDE_FRAMES));
+        // - a building of any of our four: who leads the side's attack has everyone's fighters with it. Knowing only who hit its own, it let 36,000
+        //   metal of them gather for two minutes with no enemy near, while 14,000 to 18,000 of theirs razed the other three's
+        //   bases (v1a265, 24:30-26:30; lost at 29:04, the larger army ours until 26:00)
+        let (rate, hit) = super::team::hitters_of(g);
+        foes.retain(|x| hit.get(&x.0).is_some_and(|l| f - l <= REDECIDE_FRAMES));
         if foes.is_empty() {
             return Err(None);
         }
@@ -7132,7 +7163,6 @@ impl Brain {
         let lent: Vec<(i32, Vec3)> = party.iter().filter(|m| !self.world.own.contains_key(&m.0)).map(|m| (m.2, m.1)).collect();
         let record = self.fought_record(f);
         self.count_comers();
-        let rate = self.army.hitters.takes();
         let ev = self.defs.e_per_m;
         let ours: Vec<(Vec3, &Def)> = self
             .world
@@ -12201,11 +12231,11 @@ fn home_first(falls: &[(f32, f32)], now: f32, after: f32, most: f32, cost: f32) 
     (saved > cost).then_some(saved)
 }
 
-/// Those of theirs on the ground that hit a building of ours: when each did last, what they are worth together, and the worth they
+/// Those of theirs on the ground that hit a building of our side's (`team::building_hit`): when each did last, what they are worth together, and the worth they
 /// shot off our buildings so far (a building's worth times the share of its health)
 #[derive(Default)]
 pub struct Hitters {
-    last: BTreeMap<i32, i32>,
+    pub last: BTreeMap<i32, i32>,
     worth: f32,
     took: f32,
 }

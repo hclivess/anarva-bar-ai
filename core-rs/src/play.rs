@@ -6400,6 +6400,11 @@ impl Play {
                 let got = crate::brain::team::claim(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, &units);
                 format!("{}\t{}", n(1.0), n(f64::from(got)))
             }
+            // who of theirs hit a building of our side's
+            "shared" if key.starts_with("Anv_allyHitters ") => {
+                let v = crate::brain::team::hitters_told(self.ally.get(t).copied().unwrap_or(-1));
+                std::iter::once(n(v.len() as f64)).chain(v.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
+            }
             // who leads the one attack of our side
             "shared" if key.starts_with("Anv_attack ") => {
                 let got = crate::brain::team::leads_attack(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, key.ends_with('1'));

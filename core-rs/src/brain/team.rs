@@ -22,6 +22,8 @@ pub struct Need {
 crate::books! {
     /// The units the goals of our AIs took: ally side, team, frame, unit (`claim`)
     static CLAIMS: std::cell::RefCell<Vec<(i32, i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Who of theirs hit a building of each side's, and what they took (`building_hit`)
+    static HITTERS: std::cell::RefCell<Vec<(i32, army::Hitters)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Which of our players leads its side's attack: ally side, team, frame it last said so (`leads_attack`)
     static ATTACK: std::cell::RefCell<Vec<(i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The last need of each of our AIs. The engine calls them all from its simulation thread
@@ -751,6 +753,49 @@ pub fn claim(ally: i32, team: i32, frame: i32, units: &[i32]) -> bool {
     })
 }
 
+/// One of theirs, `e`, worth `worth`, shot `took` off a building of a player of `ally` (`Hitters::hit`)
+pub fn building_hit(ally: i32, e: i32, worth: f32, took: f32, frame: i32, lives: impl Fn(i32) -> bool) {
+    HITTERS.with(|h| {
+        let mut h = h.borrow_mut();
+        let i = h.iter().position(|x| x.0 == ally).unwrap_or_else(|| {
+            h.push((ally, army::Hitters::default()));
+            h.len() - 1
+        });
+        h[i].1.hit(e, worth, took, frame, lives);
+    });
+}
+
+/// Who hit a building of `ally`'s: what a worth of them takes (`Hitters::takes`), then each one's id and the frame of its last hit
+pub fn hitters_told(ally: i32) -> Vec<f64> {
+    HITTERS.with(|h| {
+        let h = h.borrow();
+        let Some((_, x)) = h.iter().find(|x| x.0 == ally) else { return Vec::new() };
+        std::iter::once(f64::from(x.takes())).chain(x.last.iter().flat_map(|(&e, &f)| [f64::from(e), f64::from(f)])).collect()
+    })
+}
+
+/// `hitters_told` of our side, read: what a worth of them takes, and when each hit last
+pub fn hitters_of(g: &Game) -> (f32, std::collections::BTreeMap<i32, i32>) {
+    let _reader = crate::cause::Reader::new();
+    let told = crate::tape::shared(g.id, &format!("Anv_allyHitters {}", g.ally), || hitters_told(g.ally));
+    let rows = told.get(1..).unwrap_or(&[]).as_chunks::<2>().0;
+    (told.first().map_or(0.0, |&r| r as f32), rows.iter().map(|r| (r[0] as i32, r[1] as i32)).collect())
+}
+
+#[cfg(test)]
+mod hitters_tests {
+    use super::{building_hit, hitters_told};
+
+    /// v1a265 24:30: one who razes a player's base is known to all of its side, whoever leads the attack; the other side is told nothing
+    #[test]
+    fn who_hits_one_of_us_is_known_to_all() {
+        building_hit(92, 31, 100.0, 50.0, 300, |_| true);
+        building_hit(92, 32, 100.0, 0.0, 400, |_| true);
+        assert_eq!(hitters_told(92), vec![0.25, 31.0, 300.0, 32.0, 400.0]);
+        assert!(hitters_told(93).is_empty());
+    }
+}
+
 /// Whether `team` leads the one attack of its side: it does already, or nobody does. With `lead` false it lets go. Looked up and taken in
 /// one hold of the book, as `claim`. One that said nothing for as long as a plan holds leads no longer: it fell
 pub fn leads_attack(ally: i32, team: i32, frame: i32, lead: bool) -> bool {
@@ -998,6 +1043,7 @@ pub fn trips(ally: i32, team: i32, frame: i32) -> Vec<f64> {
 pub fn forget() {
     NEEDS.with(|n| n.borrow_mut().clear());
     ATTACK.with(|a| a.borrow_mut().clear());
+    HITTERS.with(|h| h.borrow_mut().clear());
     HUNTS.with(|h| h.borrow_mut().clear());
     TRIPS.with(|t| t.borrow_mut().clear());
     WALKS.with(|w| w.borrow_mut().clear());
