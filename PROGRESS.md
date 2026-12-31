@@ -125,7 +125,7 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   send the army home", "did you fix the incessant group walkbacks?"
   - Who sends fighters back in v1a254 to 25:00 (orders replayed with the installed code, metal x ground given up, `walked_back.py`): the army's
     place 26 %, escorts 23 %, attack parties 17 %, steps in contact 7 %, joining a party 6 %, mending 4 %.
-  - The army's place: of its looks while it had a place to go to, 13 in v1a254 found it arrived (`walk=there`; v1a250 15); 217 turned it to another
+  - The army's place: of its looks while it had a place to go to, 13 in v1a254 found it arrived (`walk=there`; v1a250 13 too); 217 turned it to another
     front on the way (`elsewhere` 113, `unpaid` 104; v1a250 147 and 84). A turn moves the place some 2,500 to 3,300, for a body of 5 to 7.
   - Closed against the record, theirs within 900 in the next 60 s (`turns_close.py`): `unpaid` turns leave the place the foe comes to (more to the old
     place 105 times, to the new 59, both games); `elsewhere` turns are right little more often than not (130 to 99).
