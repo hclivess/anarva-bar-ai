@@ -24,6 +24,7 @@ lines). The work is spread over frames by count, never by the clock, for the sam
 | [live-page.md](live-page.md) | Watching a game: what the live page shows, how it is served, its API |
 | [development.md](development.md) | The loop a change goes through, the lanes, real games |
 | [gates.md](gates.md) | Every gate with its numbers and reasons, the decision gate, the install gate |
+| [real-games.md](real-games.md) | Every real game against BARb hard_aggressive from v1a199 on: map, factions, bonus, result |
 | [tools.md](tools.md) | Every tool, one section each |
 | [models.md](models.md) | The models (economy, world, ground, wind, flanking, unit scripts), how each is checked, the decision replay |
 | [replay-findings.md](replay-findings.md) | The replay analyzer, what it holds, and what top players' 1v1s say |
