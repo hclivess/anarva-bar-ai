@@ -121,11 +121,24 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
-- A BASE CALLS FOR HELP WHEN A BUILDING IS HIT, AT THE PRICE OF THOSE WHO HIT, AND ONLY WHO REACHES THEM IS AT HAND. To be judged by v1a256 on the same
-  setup as v1a250, v1a254 and v1a255.
+- v1a256 (ad94c08; 4v4 Salt Reef, Armada against BARb hard_aggressive as Cortex, +0 %): LOST at 87:22, AFTER A LEAD OF MORE THAN TWO TO ONE THAT WAS NOT USED.
+  Same setup as v1a250, v1a254 and v1a255 (46:42, 42:38, 37:57), one game each.
+  - Army, ours against theirs: 20:00 33,813/28,264; 25:00 49,069/40,208; 30:00 82,527/42,352; 35:00 115,088/53,141; 40:00 122,911/108,563; 50:00
+    196,691/210,824; 60:00 124,329/224,961. Killed/lost to the end: 681,750/1,407,058.
+  - 30:00-42:00 the bodies of all four stood on `defend` in nearly every `[ANV-ARMY]` line (244 of 256), while 93 parties went out. The largest attack until 50:00
+    was told at 29,219 strength; at 35:00 the largest crowd was 48,458 of 113,971 metal, theirs 18,108 of 48,119. The first at a tier 3 factory went at 51:57.
+  - Their answer from 37:58 was tier 3: 36 % of their army at 40:00, 48 % at 50:00. It killed 592,863 metal of ours for 143,568; Catapults 171,464 for 14,700.
+  - 48:00-60:00 the sides swapped bases: at 55:00 169,426 of our 219,060 metal was in the north-east, 69,896 of theirs in a base of ours. We lost 160,020
+    metal of buildings, they 73,281.
+  - The new calls: 27 with 156 fighters to 25:00 (v1a254 about 300 with 695), 37 with 993 after. Buildings lost to 15:00 1,942 metal (8,846, 2,090, 6,112), 15:00-25:00
+    12,080 (10,623, 9,318, 21,395). They stay in: no worse than any game before it. That they caused the lead is not shown.
+  - Fault in them: every armed building in range counts as at hand. From 15:00 "those at hand win" refused 90 places; at 37 no moving unit of ours had the attackers
+    in range, at 29 of those a Basilica did. At 50:14 five Basilicas were "at hand" against 39,260 metal in a base.
+  - Walks home 15:00-24:00 with no foe near the goal: 64 (31, 20, 27): 23 mending, 22 the body's post. BARb 231 by a slightly looser test.
+- A BASE CALLS FOR HELP WHEN A BUILDING IS HIT, AT THE PRICE OF THOSE WHO HIT, AND ONLY WHO REACHES THEM IS AT HAND. Judged in v1a256, see there: kept.
   - 467 of the 699 calls of v1a247, v1a250, v1a252 and v1a254 were made with no building within 900 hit in the 10 s before: 61 % of all their cost, 25 %
     of what fell there in the next 60 s. Priced by what those who hit us took so far (backtest on v1a247, v1a250, v1a254): 141 of 684 calls, 21 % of the
-    cost, 57 % of what fell in 60 s, 46 % of what fell in the 120 s from their arrival (`runs/kept/calls_2026-12-31/hurt_now.py`).
+    cost, 59 % of what fell in 60 s, 46 % of what fell in the 120 s from their arrival (`runs/kept/calls_2026-12-31/hurt_now.py`).
   - "Those at hand win" counted fighters due by the time of the slowest: at 19:23 of v1a255 20 due within 81 s, and the base was gone in 40, 6 to 12 of
     ours within 900 and guns worth 930 at most reaching the attackers, 10,000 metal within 2,500 (`at_hand.py`). Now only who reaches them or was called.
   - Buildings that fell 15:00-25:00 beside our own stronger fighters: 57 to 90 % of those fighters by metal had no foe in range, in v1a250, v1a254 and v1a255;
