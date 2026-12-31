@@ -4822,6 +4822,12 @@ impl Brain {
             // armed one that could have run there by then was counted: a lone Goblin (335) was read as 5,157-9,336, refused
             // 242 times and took six extractors
             let gap: Vec<f32> = armed.iter().map(|a| a.1.d2(&rpos)).collect();
+            // each of them by the health it has, as are our hunters below (`stands_for`)
+            let whole: Vec<f32> = armed
+                .iter()
+                .map(|a| self.world.enemies.get(&a.5).zip(self.def(a.0)).map_or(1.0, |(e, d)| stands_for(self.world.enemy_hp(e, d), d.health)))
+                .collect();
+            let whole = &whole;
             let pack = |cands: &Hunters, k: usize| -> Vec<(i32, f32)> {
                 let _t = super::econ::TimeOnDrop::new(self, "hunt.pack");
                 let ours = cands[..k].iter().map(|c| c.2.range_ground).sum::<f32>() / k.max(1) as f32;
@@ -4839,7 +4845,7 @@ impl Brain {
                         if w < 1.0 && now - far <= reach + u + 1.0 {
                             w = w.max(in_pack(firsts.way(n, k, |i| seg_dist(p, cands[i].1, rpos)), reach, u));
                         }
-                        (w > 0.0).then_some((id, w))
+                        (w > 0.0).then_some((id, w * whole[n]))
                     })
                     .collect::<Vec<_>>();
                 super::econ::merge_kinds(&of)
@@ -4863,7 +4869,8 @@ impl Brain {
             let nearest_won = std::cell::Cell::new((0.0f32, 0usize, 0.0f32, 0.0f32, 0.0f32));
             let wins = |cands: &Hunters, k: usize| -> bool {
                 let Some(t) = chase(cands, k) else { return false };
-                let us = super::econ::merge_kinds(&cands[..k].iter().map(|p| (p.2.id, 1.0)).collect::<Vec<_>>());
+                let us = cands[..k].iter().map(|p| (p.2.id, self.world.own.get(&p.0).map_or(1.0, |o| stands_for(o.hp, p.2.health))));
+                let us = super::econ::merge_kinds(&us.collect::<Vec<_>>());
                 let them = pack(cands, k);
                 let (a, b) = fight(&us, &them);
                 if a / b.max(f32::EPSILON) > nearest_won.get().0 {
@@ -13228,6 +13235,14 @@ fn hunts_cost(ids: &[i32], hunt: &BTreeMap<i32, i32>, gain: &BTreeMap<i32, f32>)
     off.iter().filter_map(|e| gain.get(e)).map(|g| g.max(0.0)).sum()
 }
 
+/// How many whole units of its kind one with `hp` of its `health` fights as: it deals the same until it dies, and dies that much sooner. A
+/// side's strength is the root of damage times health, and goes with its number, so the root of the share (0: never read, whole). Weighed
+/// whole, their Commander at 13 % and 4 % health was `no win` for a Thug and for seven of ours beside it: `them=786`, `them=2308` against
+/// 1,376 (v1a257 6:55, 16:19; won at 16:42, when it had walked on into them)
+fn stands_for(hp: f32, health: f32) -> f32 {
+    if hp > 0.0 && health > 0.0 { (hp / health).min(1.0).sqrt() } else { 1.0 }
+}
+
 /// What the goals out cost that a new one of `t` seconds with `ids` calls off: what each would still bring a second until it is done,
 /// for as long as the new one takes. So a new one pays only when it brings more a second than those, and one about to arrive is
 /// left alone (it can go after). Bound to their goals for good, 41 of 115 fighters were on small ones and 13 free (median) at 775 looks
@@ -14314,6 +14329,17 @@ mod hunt_tests {
         assert_eq!(go, [1, 2, 3, 5]);
         assert_eq!(super::hunts_cost(&go, &army.hunt, &army.hunt_gain), 300.0);
         assert_eq!(super::hunts_cost(&[1], &army.hunt, &army.hunt_gain), 0.0);
+    }
+
+    /// v1a257 16:19: their Commander at 4 % of its health is beaten by the seven that a whole one beats, 2,308 to 1,376. The opposites: at half
+    /// its health it isn't, nor by hunters at 4 % themselves, and one whose health was never read counts whole
+    #[test]
+    fn a_wounded_foe_is_weighed_by_the_health_it_has() {
+        let (us, them) = (1376.0, 2308.0);
+        assert!(us > them * super::stands_for(0.04 * 3700.0, 3700.0));
+        assert!(us < them * super::stands_for(0.5 * 3700.0, 3700.0));
+        assert!(us * super::stands_for(40.0, 1000.0) < them * super::stands_for(0.04 * 3700.0, 3700.0));
+        assert_eq!(super::stands_for(0.0, 3700.0), 1.0);
     }
 
     /// v1a256 30:00-42:00: a party of 5 with 400 s to walk for 300 gives way to a large goal of 9,000 in 400 s, and pays for it once

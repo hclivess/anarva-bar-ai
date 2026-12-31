@@ -135,7 +135,10 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
 - v1a257 (88c17e7; 1v1 Hooked, Cortex against BARb hard_aggressive as Armada, +0 %): WON at 16:49 (docs/spectator/v1a257.md). Not a strong game: up to 16:00 we had lost 7,718 metal to their
   2,443 and stood behind the map's winners in income, army and extractors; then their Commander walked alone into seven Thugs.
   - "Called off for a larger one" fired twice, both times the SAME units sent on to a farther goal after 10 s; all died for one Pawn. A party alone is no larger attack now (`goals_cost`).
-  - Open, the largest: a foe is weighed at full health. Their Commander at 13 % and at 4 % read `no win` (`force_of`); 29 refusals. No clearing came up in the game.
+  - The largest fault: a hunt weighed a foe at full health. Their Commander at 13 % and at 4 % read `no win`. FIXED after the game: each foe, and each hunter of ours, counts by the
+    health it has (`stands_for`: the root of its share, as strength goes with number). v1a257 replayed: at 6:59 the hunt goes out, us 257 against 243 (687 before);
+    whether the one Thug would have finished it is not known. At 16:19 it is still refused, for the Beamer beside it. Only hunts: attacks (goals), base calls and the hunt's own price
+    still weigh whole units. No clearing came up in the game.
 - OLD GENERATORS MAKE ROOM FOR LARGER ONES, AND THE ADVANCED FUSION REACTOR FINDS ITS GROUND. Owner, 2026-12-31: "you dodnt build advanced fusion either i bet",
   "why dont you reclaim old solars??? why do you not know how to scale????", "do it now idiot".
   - **Cause of the missing Advanced Fusion:** its site was sought only as far as a builder could walk in the time left after building it ALONE (313,000 work,

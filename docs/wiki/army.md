@@ -895,6 +895,11 @@ never read, or last seen unfinished, counts whole. The missing health (`Group.la
 place, and our own body's off ours. Damage output stays whole on both sides: a hurt unit fires in full until it dies.
 Not covered yet: a raider's price at our buildings, foes met on the way, and the length of a D-gun fight.
 
+## A wounded unit counts for what it still fights as
+
+In a hunt each foe, and each hunter, counts as the root of its share of health (`stands_for`): it deals the same until it dies and dies that much sooner, and strength is the root of
+damage times health. Goals, calls to a base and the hunt's price still count whole units.
+
 ## A larger goal takes the fighters of smaller ones
 
 A search for a goal counts our fighters on the body, on hunts and on goals of our own (`may_go`), and the allies' on our goals. Taking them calls those hunts and goals off, and the
