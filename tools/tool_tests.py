@@ -2708,6 +2708,142 @@ class ClearClose(unittest.TestCase):
 
 
 
+class NextGame(unittest.TestCase):
+    """The next real game is chosen from the table, and starts only on a new, pushed fix"""
+    G = [dict(run="v1a%d" % n, code="c", map=m, format=f, we=w, barb=b, bonus="+0 %", result="lost", at="1:00") for n, m, f, w, b in (
+        (257, "Hooked 1.1.1", "1v1", "Cortex", "Armada"), (258, "Salt Reef 1.1", "4v4", "Armada", "Cortex"), (259, "Hooked 1.1.1", "1v1", "Legion", "Cortex"))]
+
+    def test_formats_and_factions_take_turns(self):
+        import next_game as n
+        g = n.choose(self.G)
+        self.assertEqual((g["run"], g["format"], g["we"]), ("v1a260", "4v4", "Cortex"))
+        self.assertNotEqual(plain := n.plain(g["map"]), "salt reef 1.1", plain)
+        self.assertEqual(n.choose(self.G + [dict(self.G[1], run="v1a260", we="Cortex")])["format"], "1v1")
+        self.assertNotEqual(g["we"], g["they"])
+        self.assertEqual(n.longest_ago(["A_b", "C"], ["a b", "C", "A b"]), "C")
+
+    def test_nothing_starts_on_an_old_or_unpushed_version(self):
+        import next_game as n
+        self.assertEqual(n.in_the_way([], True, "core-rs/src/a.rs", "c", False, False, True), [])
+        self.assertEqual(len(n.in_the_way(["x"], False, "", "c", True, True, False)), 6)
+
+    def test_a_result_is_entered_once(self):
+        import next_game as n
+        team = lambda t, a, s: "[team%d]\n{\nallyteam=%d;\nside=%s;\n}\n" % (t, a, s)
+        script = "[game]\n{\nmapname=Pinewood_Derby_V1;\n" + team(0, 0, "Legion") + team(1, 1, "Cortex") + "}"
+        log = "[t=00:00:45.9][f=%07d] [HARNESS] RESULT winners=%d"
+        line = n.row("v1a300", script, "abcdef0123", log % (30169, 1))
+        self.assertEqual(line, "| v1a300 | abcdef0 | Pinewood Derby V1 | 1v1 | Legion | Cortex | +0 % | lost | 16:45 |")
+        self.assertIn("| won |", n.row("v1a300", script, "abcdef0123", log % (30169, 0)))
+        self.assertIsNone(n.row("v1a300", script, "abcdef0123", "no result"))
+        once = n.entered("# Games, v1a199 to v1a259\n| v1a259 | x |\n", line)
+        self.assertEqual(n.entered(once, line), once)
+        self.assertTrue(once.startswith("# Games, v1a199 to v1a300\n| v1a259 | x |\n| v1a300 |"))
+
+
+class Practice(unittest.TestCase):
+    """A version's series is the same games for every version, and a finished one isn't played again"""
+
+    def test_the_series(self):
+        import practice as p
+        a, b = p.games("x"), p.games("y")
+        self.assertEqual((len(a), len(p.games("x", "1v1")), len(p.games("x", "4v4"))), (29, 24, 5))
+        self.assertEqual([x[1:] for x in a], [x[1:] for x in b])
+        self.assertEqual(len({x[0] for x in a + b}), 58)
+
+    def test_finished_or_cut_short(self):
+        import practice as p
+        self.assertTrue(p.finished("[HARNESS] stats f=34200 dead", 20))
+        self.assertTrue(p.finished("[HARNESS] stats f=9000 dead\n[HARNESS] RESULT winners=1", 20))
+        self.assertFalse(p.finished("[HARNESS] stats f=9000 dead", 20))
+        self.assertFalse(p.finished("", 20))
+
+
+class ProveTest(unittest.TestCase):
+    """The fix is taken out, the test seen failing, and the file is back as it was, also when the run breaks off"""
+
+    def test_the_file_is_put_back(self):
+        import prove_test as p
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(d, "a.rs")
+            for raw in (b"let a = 1;\r\nfix(a);\r\n", b"let a = 1;\nfix(a);\n"):
+                open(f, "wb").write(raw)
+                run = lambda: "passed" if b"fix(a)" in open(f, "rb").read() else "failed"
+                self.assertEqual(p.prove(f, "= 1;\nfix(a);", "= 1;", run), ("failed", "passed"))
+                self.assertEqual(open(f, "rb").read(), raw)
+                with self.assertRaises(KeyError):
+                    p.prove(f, "fix(a);", "", lambda: {}["cut"])
+                self.assertEqual(open(f, "rb").read(), raw)
+                with self.assertRaises(ValueError):
+                    p.prove(f, "gone", "", run)
+
+    def test_what_cargo_said(self):
+        import prove_test as p
+        r = "test result: ok. %d passed; %d failed; 0 ignored"
+        self.assertEqual([p.verdict(x) for x in (r % (1, 0), r % (3, 1), r % (0, 0), "error[E0308]")], ["passed", "failed", "none", "no build"])
+
+
+class Remark(unittest.TestCase):
+    """The owner's words go in word for word, once, and nothing else in the body changes"""
+
+    def test_in_once_and_nothing_lost(self):
+        import remark as r
+        body = "Head\r\n- [x] done\r\n- [ ] \"old\"\r\nend"
+        new = r.added(body, "do it", "on a", "so", "2026-12-31")
+        self.assertEqual(new.replace('- [ ] (2026-12-31, on a) "do it": so\r\n', ""), body)
+        self.assertLess(new.index("do it"), new.index("old"))
+        self.assertIsNone(r.added(new, "do it"))
+        with self.assertRaises(ValueError):
+            r.added("no list", "do it")
+
+
+class PushAside(unittest.TestCase):
+    """An unfinished change is out of the tree while the rest is committed, and back byte for byte, also when the push fails"""
+
+    def test_out_and_back(self):
+        import push_main as p
+        with tempfile.TemporaryDirectory() as d:
+            git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=d, check=True, capture_output=True)
+            os.mkdir(os.path.join(d, "core"))
+            f = os.path.join(d, "core", "a.rs")
+            open(f, "wb").write(b"one\r\n")
+            git("init", "-q"), git("add", "."), git("commit", "-q", "-m", "x")
+            open(f, "wb").write(b"two\r\n")
+            seen = []
+            p.aside(d, "core", lambda: seen.append(open(f, "rb").read().strip()))
+            self.assertEqual((seen, open(f, "rb").read()), ([b"one"], b"two\r\n"))
+            with self.assertRaises(KeyError):
+                p.aside(d, "core", lambda: {}["fails"])
+            self.assertEqual(open(f, "rb").read(), b"two\r\n")
+
+
+class Habits(unittest.TestCase):
+    """Wind raised in a row by one builder is told from wind by turns with other jobs (v1a258: 1.2 in a row, the winners 8)"""
+
+    def test_a_row_and_turns(self):
+        import habits as h
+        self.assertEqual(h.in_rows({1: [(1, "win"), (2, "win"), (3, "win"), (4, "mex")], 2: [(5, "win"), (6, "solar"), (7, "win")]}), [3, 1, 1])
+        self.assertEqual(h.told([3, 1]), (2, 0.75))
+        self.assertEqual(h.told([]), (0.0, 0.0))
+
+    def test_ours_from_the_log(self):
+        import habits as h
+        go = "[ANV-GO] f=%d u=7 armwin@1,2 v=1"
+        w, row, made = h.ours([go % 100, go % 900, go % 20000, "x | wind now=10.0 ahead", "[ANV] built armacv t=800s", "[ANV] built armmoho t=850s", "[ANV] built armmex t=1200s"])
+        self.assertEqual((w, row, made), (10.0, (2, 0), {15: (1, 1), 20: (1, 1)}))
+
+
+class ReplayOrders(unittest.TestCase):
+    """Orders of two versions beside each other, the largest difference first, what both order alike left out"""
+
+    def test_beside(self):
+        import collections
+        import replay_orders as r
+        a = r.orders(["[ANV-GO] f=1 u=2 armwin@1,2 v=3", "[ANV-GO] f=1 u=2 armmex@1,2 v=3", "[ANV-FAC] f=9 next armacv constructor v=1", "[ANV-PICK] f=1 u=2 armwin@1"])
+        self.assertEqual(a, collections.Counter(win=1, mex=1, acv=1))
+        self.assertEqual([l.split() for l in r.beside({"a": a, "b": collections.Counter(win=5, mex=1)})], [["win", "1", "5"], ["acv", "1", "0"]])
+
+
 class Bases(unittest.TestCase):
     """Our base beside the winners' (v1a258): the furthest group is told first, short or over; the same base has no gap"""
 

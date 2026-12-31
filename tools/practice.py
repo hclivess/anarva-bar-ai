@@ -1,0 +1,86 @@
+"""A version's practice games, played one after another and scored against a version before it.
+
+Owner, 2026-12-31: "rework all remaining manual tasks to tools". Each version had its own shell script, copied and edited by hand.
+
+24 1v1s (three tapes, one a faction, seeds 1-8, 15 min) and five 4v4s on Salt Reef (seeds 1-5, 20 min) against BARb hard_aggressive at
++0 %, the same seeds for every version. A game that is finished is not played again, so a stopped series goes on where it stopped.
+One game at a time (owner: "only 1 by 1"), and none while a real game runs, whose speed is judged.
+
+    python -I -X utf8 tools/practice.py <version> --build            (the code as it stands here, kept as runs/sim/bin/play_<version>.exe)
+    python -I -X utf8 tools/practice.py <version> --base fr --teams-base hit [--only 1v1|4v4]
+"""
+import argparse
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SIM = os.path.join(ROOT, "runs", "sim")
+BARB = os.path.join(SIM, "barb_det_root", "recoil_2026.09.03", "AI", "Skirmish", "BARb", "stable").replace("\\", "/")
+LOW = 0x40  # idle priority: the owner's PC stays usable
+
+
+def games(version, only=None):
+    """Every practice game of a version: (its folder, the tape played on, further arguments)."""
+    out = []
+    if only != "4v4":
+        out += [(f"tn_{tp}_{version}_{s}", tp, ["--minutes", "15"], s) for s in range(1, 9) for tp in (251, 243, 187)]
+    if only != "1v1":
+        out += [(f"es_{version}_{s}", 254, ["--teams", "8", "--minutes", "20"], s) for s in range(1, 6)]
+    return [(d, f"runs/v1a{tp}/g00/tape_0.txt", a + ["--seed", str(s), "--barb-seed", str(s)]) for d, tp, a, s in out]
+
+
+def finished(log, minutes):
+    """Whether a game's log reaches its result or its last minute."""
+    last = re.findall(r"\[HARNESS\] stats f=(\d+)", log)
+    return "[HARNESS] RESULT" in log or bool(last) and int(last[-1]) >= (minutes - 1) * 1800
+
+
+def busy():
+    """What runs already and mustn't be played beside: a real game, or another practice game."""
+    t = subprocess.run(["tasklist", "/NH"], capture_output=True, text=True, errors="replace").stdout
+    return sorted(set(re.findall(r"^(spring-headless\.exe|play_\w+\.exe)", t, re.M)))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("version")
+    ap.add_argument("--build", action="store_true")
+    ap.add_argument("--base")
+    ap.add_argument("--teams-base")
+    ap.add_argument("--only", choices=("1v1", "4v4"))
+    a = ap.parse_args()
+    exe = os.path.join(SIM, "bin", f"play_{a.version}.exe")
+    if a.build:
+        subprocess.run(["cargo", "build", "-q", "--profile", "quick", "--example", "play", "--example", "decide", "-j", "8"],
+                       cwd=os.path.join(ROOT, "core-rs"), check=True)
+        os.makedirs(os.path.dirname(exe), exist_ok=True)
+        for k in ("play", "decide"):
+            shutil.copy2(os.path.join(ROOT, "core-rs", "target", "quick", "examples", k + ".exe"), exe.replace("play_", k + "_"))
+        print("built", exe, flush=True)
+    if not a.base and not a.teams_base:
+        return
+    if not os.path.exists(exe):
+        sys.exit(f"no {exe}: --build first")
+    for d, tape, args in games(a.version, a.only):
+        log = os.path.join(SIM, d, "g00", "infolog.txt")
+        minutes = int(args[args.index("--minutes") + 1])
+        if os.path.exists(log) and finished(open(log, encoding="utf8", errors="replace").read(), minutes):
+            continue
+        b = busy()
+        if b:
+            sys.exit("not played beside " + ", ".join(b) + "; run it again after")
+        r = subprocess.run([exe, tape, os.path.join("runs", "sim", d), "--bonus", "0", "--barb", BARB, "--barb-profile", "hard_aggressive", *args],
+                           cwd=ROOT, creationflags=LOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print(d, "exit", r.returncode, flush=True)
+    tn = lambda v: ",".join(f"sim/tn_{tp}_{v}_" for tp in (251, 243, 187))
+    for only, base, of in (("1v1", a.base, tn), ("4v4", a.teams_base, lambda v: f"sim/es_{v}_")):
+        if base and a.only in (None, only):
+            print("==", only, flush=True)
+            subprocess.run([sys.executable, "-I", "-X", "utf8", "tools/score.py", f"{base}={of(base)}", f"{a.version}={of(a.version)}"], cwd=ROOT)
+
+
+if __name__ == "__main__":
+    main()

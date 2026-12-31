@@ -45,6 +45,14 @@ working rules it runs one game at a time: `--games 1 --par 1`.
 
 `python -I -X utf8 tools/clear_close.py runs/<run> [n]`: each `[ANV-CLEAR]` closed with the order of the larger generator on that ground by the same builder; how many a kind, and
 the first `n` that never were. `reclaimed for nothing` counts those whose ground was clear (exit code 1); the others were called away or died first. Practice games' other players (`infolog_t1..3.txt`) are read too.
+- **The round, step by step, each a tool** (owner, 2026-12-31: "rework all remaining manual tasks to tools"):
+  - `remark.py "<words>"`: the owner's remark into issue 156, word for word, once.
+  - `prove_test.py <file> <test> --old .. --new ..`: takes the fix out, sees its test fail, puts it back.
+  - `practice.py <version> --build`, then `--base <v> --teams-base <v>`: 24 practice 1v1s and five 4v4s on the seeds every version plays, one at a time, scored by `score.py`. Goes on where it was stopped; not beside a real game.
+  - `replay_orders.py runs/<run> <version> <version>`: what versions order in the same recorded game, by kind (choices, not worth).
+  - `push_main.py --aside core-rs -F <message>`: commits and pushes the rest while an unfinished change waits, and puts that back.
+  - `next_game.py`: chooses the next real game from `real-games.md` (format, map, factions by turns), says what stands in the way, installs, plays, enters the result's row, and sets our base and habits beside the winners'. `--dry` only tells.
+  - `habits.py runs/<run>`: wind generators in a row by one builder, advanced constructors and what each upgrades, beside the winners of recorded team games. In `overview.py`.
 - `bases.py runs/<run>`: what a player of ours has standing at 10, 15 and 20 minutes beside the winners of recorded team games, by group, the largest gap in metal first (4v4 only; medians, mixed maps). Run after every game by `overview.py`; the largest gap is the next work (owner, 2026-12-31).
 - `scale_close.py <run>`: how each player of ours scales its energy, against 201 recorded players: first Advanced Solar and Fusion Reactor, small generators before it, generators reclaimed while
   others went up, minutes with a Fusion Reactor's metal lying. Exit code 1 with any fault.
