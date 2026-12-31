@@ -2691,5 +2691,18 @@ class Score(unittest.TestCase):
         self.assertEqual(end, (True, 2.0))
 
 
+
+class ClearClose(unittest.TestCase):
+    """A clearing counts as built on only by its own builder, kind and place (sim el_old_1: 11 of 12 never were)"""
+
+    def test_built_on_or_not(self):
+        import clear_close
+        go = "[ANV-GO] f=%d u=%d %s@%s v=9 t=1.0"
+        clear = "[ANV-CLEAR] f=100 u=7 1 old generators for armadvsol at (384,-80) v=595"
+        self.assertEqual(clear_close.close([clear, go % (900, 7, "armadvsol", "384,-80")])[0][4], 900)
+        for other in (go % (900, 8, "armadvsol", "384,-80"), go % (900, 7, "armrl", "384,-80"), go % (900, 7, "armadvsol", "400,-80")):
+            self.assertIsNone(clear_close.close([clear, other])[0][4])
+
+
 if __name__ == "__main__":
     unittest.main()

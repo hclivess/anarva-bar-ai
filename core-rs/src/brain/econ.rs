@@ -12101,11 +12101,11 @@ impl Brain {
         // a claim the builder no longer works on is released
         let own = &self.world.own;
         // (one that reclaims old generators for the building it puts there next keeps its ground: `clears`)
-        let next = &self.plan_next;
+        let next = &self.clearing;
         self.claims.retain(|c| {
             own.get(&c.2).is_some_and(|o| match o.job {
                 Job::Build { def, .. } => def == c.0,
-                Job::Reclaim(at) => at == c.1 && next.get(&c.2) == Some(&(c.0, c.1)),
+                Job::Reclaim(at) => at == c.1 && next.get(&c.2).is_some_and(|j| (j.def, j.pos) == (c.0, c.1)),
                 _ => false,
             })
         });
@@ -12362,6 +12362,24 @@ impl Brain {
     /// half way for a Solar `v=-52` 2,000 off at home, came back, and began nothing in 45 s (sim idle33 f=16502-17859,
     /// the unfinished stop at 9:55). One whose frame is already up is asked the same of the frame (`builds_on`)
     fn weigh_builder(&mut self, g: &mut Game, bid: i32) {
+        // one that reclaims old generators for a larger one goes on with it: the old one gone let its plan go as `a building lost`, and
+        // in 11 of 12 clearings the builder then took another job, the old generator given up for nothing (sim el_old_1, Salt Reef)
+        if let Some(j) = self.clearing.get(&bid).cloned() {
+            let left = self.old_under(g, j.def, j.pos).len();
+            match cleared(left, g.unit_order_count(bid) > 0 || self.in_flight(bid)) {
+                Cleared::Waits => return,
+                Cleared::Builds => {
+                    self.clearing.remove(&bid);
+                    self.claims.retain(|c| c.2 != bid);
+                    if self.issue_job_as(g, bid, j, false) == Some(true) {
+                        return;
+                    }
+                }
+                Cleared::Off => {
+                    self.clearing.remove(&bid);
+                }
+            }
+        }
         let walk = self.world.own.get(&bid).and_then(|o| match o.job {
             Job::Build { def, pos } if g.unit_order_count(bid) > 0 || self.in_flight(bid) => {
                 let foot = self.def(def).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32);
@@ -14807,7 +14825,7 @@ impl Brain {
                 let Some((d, b, at)) = self.def(j.def).filter(|d| d.cost_e > 0.0).zip(self.world.own.get(&bid).and_then(|o| self.def(o.def).map(|b| (b, o.pos)))).map(|(d, (b, at))| (d, b, at)) else {
                     return false;
                 };
-                let walk = self.walk_own(b, at, j.pos, b.build_distance);
+                let walk = self.begins_in(g, b, self.walk_own(b, at, j.pos, b.build_distance), j.def, j.pos);
                 let secs = self.frame_secs(b, d, j.pos);
                 self.e_frame(g, bid, b, d, (walk, secs), false).is_err()
             };
@@ -15601,7 +15619,7 @@ impl Brain {
         // its energy given by the side's one energy decision and booked, so every later draw of the round counts it
         // (`e_decide`); one it can't pay is not ordered
         if let Some((d, b, at)) = self.def(j.def).zip(self.world.own.get(&bid).and_then(|o| self.def(o.def).map(|b| (b, o.pos)))).map(|(d, (b, at))| (d, b, at)) {
-            let walk = self.walk_own(b, at, j.pos, b.build_distance);
+            let walk = self.begins_in(g, b, self.walk_own(b, at, j.pos, b.build_distance), j.def, j.pos);
             let secs = self.frame_secs(b, d, j.pos);
             match self.e_frame(g, bid, b, d, (walk, secs), true) {
                 Err((t, short)) => {
@@ -18530,11 +18548,11 @@ impl Brain {
         true
     }
 
-    /// Whether old generators stand where `j` goes up (`over_old`): `bid` reclaims them first, and the building is its next job on that
-    /// ground, held for it. The engine drops a build order on ground that is taken the moment it is given (Recoil
+    /// Whether old generators stand where `j` goes up (`over_old`): `bid` reclaims them first, and builds it on that ground, held for it, as
+    /// soon as they are gone (`clearing`). The engine drops a build order on ground that is taken the moment it is given (Recoil
     /// `CBuilderCAI::GiveCommandReal`, `IsBuildPosBlocked`), so it can't be queued behind the reclaims
     fn clears(&mut self, g: &mut Game, bid: i32, j: &Pick) -> bool {
-        let olds = if j.what == "energy" { self.old_under(g, j.def, j.pos) } else { Vec::new() };
+        let olds = self.old_under(g, j.def, j.pos);
         if olds.is_empty() || !self.chain(g, bid, "job") {
             return false;
         }
@@ -18552,9 +18570,7 @@ impl Brain {
         ));
         self.eats_now(g.frame, bid, j.pos);
         self.claims.push((j.def, j.pos, bid));
-        self.plan_next.insert(bid, (j.def, j.pos));
-        // and its site search finds that ground first, once it is free
-        self.site_ok.borrow_mut().insert(j.def, (Default::default(), self.home, j.pos));
+        self.clearing.insert(bid, j.clone());
         true
     }
 
@@ -18562,6 +18578,7 @@ impl Brain {
     fn eats_now(&mut self, frame: i32, w: i32, at: Vec3) {
         self.claims.retain(|c| c.2 != w);
         self.plan_next.remove(&w);
+        self.clearing.remove(&w);
         self.reclaim_queue.insert(w, vec![at]);
         self.raising.remove(&w);
         if let Some(o) = self.world.own.get_mut(&w) {
@@ -19440,5 +19457,36 @@ mod clock_moves_tests {
         assert!(clock_moves(true, None));
         assert!(!clock_moves(true, Some(3000)));
         assert!(!clock_moves(false, None));
+    }
+}
+
+/// What a builder that reclaims old generators for a larger one does now (`Brain::clearing`)
+#[derive(Debug, PartialEq)]
+enum Cleared {
+    Waits,
+    Builds,
+    Off,
+}
+
+/// It builds as soon as none of the old ones is `left`, goes on while it is `busy` with them, and is free again when it was called away
+fn cleared(left: usize, busy: bool) -> Cleared {
+    match (left, busy) {
+        (0, _) => Cleared::Builds,
+        (_, true) => Cleared::Waits,
+        _ => Cleared::Off,
+    }
+}
+
+#[cfg(test)]
+mod cleared_tests {
+    use super::{cleared, Cleared};
+
+    /// The generator an old one was reclaimed for is built once it is gone, whatever else could be done then. The opposites: not
+    /// before, and a builder called away from it is not held to it
+    #[test]
+    fn ground_that_was_cleared_is_built_on() {
+        assert_eq!(cleared(0, false), Cleared::Builds);
+        assert_eq!(cleared(1, true), Cleared::Waits);
+        assert_eq!(cleared(1, false), Cleared::Off);
     }
 }

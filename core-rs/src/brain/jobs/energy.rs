@@ -110,7 +110,7 @@ impl Brain {
                 (s.0 + energy_rate(q, g), s.1 + q.cost_m, s.2 + q.build_time)
             });
             let (tb, crew, waits) = self.crew_secs(g, eco, bid, pos, d, er * floor);
-            let clear = work / b.build_speed.max(f32::EPSILON);
+            let clear = work / b.reclaim_speed.max(f32::EPSILON);
             let (again, tb) = (lost / er, tb + clear);
             // energy lets our spending run only for the part of the shortage still open (the demand less the income,
             // what is being built and the stock spread over the time left); beyond it, it is worth what a converter

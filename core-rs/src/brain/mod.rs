@@ -1376,6 +1376,8 @@ pub struct Brain {
     /// rescuer -> the frame of its last rescue order: changed or dropped only where its minute has room (`Game::order_room`);
     /// `job_frame` moves at every look
     pub rescue_at: BTreeMap<i32, i32>,
+    /// builder -> the generator it goes on to build where it now reclaims smaller ones (`clears`)
+    pub clearing: BTreeMap<i32, econ::Pick>,
     /// builder -> the job its plan put after the one it was given (def, site): taken next unless gone (econ, the order)
     pub plan_next: BTreeMap<i32, (i32, Vec3)>,
     /// A plan let go: why, and the job it would have issued next (def, site). The full pick that follows says whether it
@@ -2374,6 +2376,7 @@ impl Brain {
             rescue: BTreeMap::new(),
             rescue_at: BTreeMap::new(),
             plan_next: BTreeMap::new(),
+            clearing: BTreeMap::new(),
             plan_was: BTreeMap::new(),
             plans: BTreeMap::new(),
             reclaim_queue: BTreeMap::new(),
@@ -6004,6 +6007,7 @@ impl Brain {
             }
         }
         self.claims.retain(|c| c.2 != u);
+        self.clearing.remove(&u);
         self.reclaim_queue.remove(&u);
         self.reclaim_gives.remove(&u);
         self.raising.remove(&u);
@@ -6540,6 +6544,7 @@ impl Brain {
         self.army.leave(u);
         *self.force_cache.borrow_mut() = None;
         self.claims.retain(|c| c.2 != u);
+        self.clearing.remove(&u);
         self.fac_order.remove(&u);
         self.fac_next.remove(&u);
         if gather {

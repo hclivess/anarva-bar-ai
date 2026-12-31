@@ -131,7 +131,10 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     `[ANV-CLEAR]`): the engine drops a build order given on ground that is taken.
   - Two faults of the first version, found in the replay: a Solar Collector took another generator's ground at 1:59 to save a few steps (the energy to be made again cost
     nothing); and 12 of 18 clearings of team 2 were of a generator no smaller than the new one, likely the same building just finished. Only smaller ones count now.
-  - Checked: 721 tests, the three new ones seen failing without their part. NOT checked: the full gate, perf_check (the wider search's time), a real game.
+  - Two more, found in a practice game (Salt Reef, el_old_1) with `tools/clear_close.py`: of 12 clearings 11 were never built on. The old generator gone let the
+    builder's plan go (`a building lost`) and it took another job: now the chosen job is kept and ordered as soon as the ground is clear (`clearing`). And the new one's
+    energy was kept from the end of the walk, not of the reclaim, so it was `64 short` when its turn came: the reclaim is counted (`begins_in`).
+  - Checked: 723 tests, the five new ones seen failing without their part. NOT checked: the full gate, perf_check (the wider search's time), a real game.
     What an old generator is reclaimed for its metal alone, with no larger one to take its place, is not built.
 - A LARGER ATTACK MAY TAKE THE FIGHTERS OF SMALLER ONES. Fighters on a goal of our own were bound to it to its end: 41 of 115 at the searches of v1a256 from 30:00 to 42:00,
   13 free, and every large target "lost". `may_go` lets them be counted; `goals_cost` charges the new goal what each one called off would still bring a second, for as long as the

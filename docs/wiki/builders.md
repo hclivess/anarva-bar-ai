@@ -357,7 +357,8 @@ extra useful energy adds `more x (per_e x price - e_floor) x left` (rs120, rs132
 
 **Old generators** (owner, 2026-12-31: "why dont you reclaim old solars??? why do you not know how to scale????"): beside the free site, the ground of smaller
 finished generators of ours is weighed (`over_old`, site.rs: where the least energy is given up). `given_up` adds their metal and takes off what their energy costs to make again
-in the new kind and what it would bring until the new one stands. If that ground wins, `clears` (econ.rs) sends the reclaims and keeps the new generator as the builder's next job.
+in the new kind and what it would bring until the new one stands. If that ground wins, `clears` (econ.rs) sends the reclaims, and `weigh_builder`
+orders the kept job (`clearing`) as soon as the ground is clear, its energy forecast from then (`begins_in`). Closed by `tools/clear_close.py`.
 
 ### Nano turret (jobs/nano.rs:14-127)
 
