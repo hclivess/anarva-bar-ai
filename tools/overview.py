@@ -152,6 +152,8 @@ def steps(run):
          PY + [t("help_close.py"), os.path.join("runs", run)], ROOT, None),
         ("lab_close", "constructors our teams bought of an ally's advanced lab, and labs built where an ally's could serve",
          PY + [t("lab_close.py"), os.path.join("runs", run)], ROOT, None),
+        ("bases", "our base beside the winners', the largest gap first: the next work (4v4)",
+         [sys.executable, "-P", "-X", "utf8", t("bases.py"), run], ROOT, None),
         ("spent", "where each side's metal went, by minute, and how much of it was lost",
          PY + [t("spent.py"), os.path.join("runs", run)], ROOT, None),
         ("share_close", "what our allied teams sent each other, the gifts regretted, and who stood empty beside a full ally",

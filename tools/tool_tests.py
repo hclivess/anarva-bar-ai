@@ -2708,6 +2708,28 @@ class ClearClose(unittest.TestCase):
 
 
 
+class Bases(unittest.TestCase):
+    """Our base beside the winners' (v1a258): the furthest group is told first, short or over; the same base has no gap"""
+
+    def test_furthest_first_and_none_when_alike(self):
+        import bases
+        won = {"converters": 100, "plants": 900, "Solars": 900}
+        self.assertEqual(bases.gaps({"converters": 90, "plants": 2000, "Solars": 500}, won),
+                         [("plants", 1100), ("Solars", -400), ("converters", -10)])
+        self.assertEqual(bases.gaps(dict(won), won), [])
+
+    def test_the_minutes_snapshot_is_read(self):
+        import bases
+        bases.U["armsolar"] = (155, 0, 0, 0, 0)
+        row = "%d\tarmsolar\tarmsolar\t1\t1\t100\t100\n"
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "h.txt")
+            with open(p, "w") as f:
+                f.write("18000\n" + "".join(row % t for t in range(8)) + "18460\n" + row % 0)
+            us, teams = bases.ours(p)
+        self.assertEqual((us[10][0]["Solars"], teams), (1.0, 8))
+
+
 class ScaleClose(unittest.TestCase):
     """A Solar Collector given up while others go up, a late Fusion Reactor and metal left lying are told (v1a258); a player who scales is not"""
 

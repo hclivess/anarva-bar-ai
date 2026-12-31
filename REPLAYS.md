@@ -3,6 +3,38 @@
 Every strategic claim in Anarvā is checked against replays and cites them ([CLAUDE.md](CLAUDE.md) §1).
 This file says what the library holds, where the parsed data lives, and which findings rest on which set.
 
+## What a winner's base is made of, and ours (2026-12-31)
+
+Owner: "you keep watching real player games but you never take any notes really, your base composition has not changed ever". Measured with `runs/kept/space_2026-12-31/bases.py`: buildings standing, a player, the
+winners of recorded team games (3-5 a side, all maps; 19, 14 and 10 sides at 10, 15 and 20 min) against our 4v4s.
+
+| At 20 min, a player | Winners | v1a215 | v1a231 | v1a254 | v1a258 |
+|---|---|---|---|---|---|
+| Construction Turrets | 9.6 | 1.0 | 0.5 | 3.0 | 1.2 |
+| Wind and Tidal | 43.0 | 13.0 | 11.5 | 8.8 | 13.8 |
+| Converters | 9.3 | 4.0 | 3.0 | 5.0 | 3.0 |
+| Solars | 6.2 | 11.2 | 9.5 | 9.2 | 12.8 |
+| Fusion and geothermal | 0.7 | 0 | 0.2 | 0 | 0 |
+| Plants | 1.8 | 3.0 | 3.0 | 2.8 | 2.0 |
+| Extractors, basic and advanced | 9.3 | 7.0 | 6.7 | 8.2 | 7.3 |
+| Towers | 11.8 | 10.5 | 4.8 | 11.5 | 8.2 |
+| Metal in all of it | 16,193 | 9,553 | 7,126 | 9,262 | 10,126 |
+
+- The remark holds: over 43 versions the shape of our base is the same. The winners put their build power into Construction Turrets (2.8 at 10 min, 5.1 at 15, 9.6 at 20), we into more plants.
+- **Few turrets are not our lack of build power** (`power.py`): without plants we have 43-80 build power per metal a second at 10-20 min in v1a254 and 20-42 in v1a258, the winners 26-43. They hold it in turrets (9.6 at 20 min) and
+  7.4 constructors, we in 10-11 constructors and more plants. So "more turrets" alone answers nothing; a turret in place of a constructor or of a second plant might (not tested).
+- Why so few are built: in about 90 % of our builders' choices 5:00-30:00 none is priced at all. `decided()` leaves turrets out as soon as metal or energy is short, over half of all choices. Where one is priced it is mostly
+  above zero and often first (v1a258 25-35 min: 58 of 100).
+- **The gap is income after 10:00** (`income.py`, medians; the mean at 15 min, 60, is one game's 268): winners 27 metal a second at 10 min, 34 at 12, 39 at 15, 53 at 18; ours 24-25 at 10 and 27-28 at 15. At 15 min they have
+  7.0 basic and 1.1 advanced extractors and 5.2 converters, we 7.8-10, 0.8-1.2 and 2.2-4.5. What makes up the difference isn't worked out yet (reclaim and richer spots aren't separated).
+- **Where the metal goes, 8:00-15:00** (`built.py`, 14 winning sides; much the same total a player, 13,704 against our 11,791-13,452): constructors 5 % against our 11-17 %, energy 13 % against 7-9 %, towers 12 % against 3-5 %,
+  advanced plants 10 % against 10-22 % (four of them in v1a258), fighters 43 % against 41-50 %.
+- **Constructors** (`builders_lost.py`, a player, without the Commander): winners have 4.6 at 8:00, make 3.8 (669 metal) and lose 1.8 to 15:00; we have 7.2-8.2, make 6.0-8.2 (1,334-2,230 metal) and lose 2.8-5.0. The largest single
+  item of v1a256 is nine Advanced Construction Vehicles, bought by each player apart. (BARb makes 6-10.)
+- **Advanced constructors, a team of four, by 20:00** (medians; ten recorded team games, `runs/kept/space_2026-12-31/adv_con.py`): winners made 5, the first at 11.3 min, for 17 advanced extractors.
+  Ours in v1a254, 256 and 258: 14, 22 and 17 for 9, 20 and 18. More constructors didn't upgrade more: nothing paid for the work.
+- Not evidence of a cause: the winners' maps are mixed and ours is mostly Salt Reef, so wind against Solar depends on the map. Construction Turrets and plants don't.
+
 ## Layout
 
 | Where | What | Count |
