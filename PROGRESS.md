@@ -121,7 +121,20 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
-- A CALL TO A BASE PAYS ONLY BECAUSE IT COUNTS THE FOE AS DEAD (fixed: a call must pay by what it saves; to be judged by v1a255). Owner:
+- v1a255 (60912c5; 4v4 Salt Reef, Armada against BARb hard_aggressive as Cortex, +0 %): LOST at 37:57. NO CALLS TO BASES IS NO ANSWER EITHER, taken out
+  again. Same setup as v1a250 and v1a254, one game each. The condition set before it: it comes out if bases fall because of it.
+  - 6 calls in the whole game. Buildings lost to 25:00: 27,507 metal (v1a254 11,408, v1a250 19,469). Fighters lost 15:00-25:00: 28,827 (55,431 with the walk
+    check in, 30,651), so nearly nothing saved against v1a250.
+  - A base fell for want of a call (spectator, 19:10-19:40): some 5,900 metal to attackers of 1,000 to 1,700, with 8,800 to 11,100 of ours 1,200 to
+    2,500 away, who came 20 to 30 s late. Another (17:49, with its Commander) had nobody near enough to call.
+  - Buildings lost 15:00-25:00 by who was there 2 s before (metal): ours the stronger within 900 10,218 (v1a254 4,017, v1a250 3,400); outnumbered within 2,500
+    too 6,927 (3,555, 2,697); ours stronger within 2,500 but not there 3,150 (796, 3,776). So most fell beside our own stronger fighters.
+  - Why the price can't tell: what a call saves is capped at an average, what theirs razed per worth of all who ever came (`raze_rate`). But a tenth of the
+    calls hold 86 % (v1a254) and 72 % (v1a250) of what fell within 900 in the next 60 s; at 129 of 304 and 172 of 309 nothing fell (one building may count for
+    several calls). Told to save: 61,764 and 85,254; fell though called: 321,900 and 121,131. Next: a price that tells those few from the rest, weighing
+    only those who can be there in time.
+  - The install failed first: Windows had removed 8 old files from the checkout in Temp; the install scripts restore it now (`runs/kept/scripts/`).
+- A CALL TO A BASE PAYS ONLY BECAUSE IT COUNTS THE FOE AS DEAD (a call held against what it saves alone was tried in v1a255 and taken out, see there; `runs/kept/losses_2026-12-31/calls_by_saved.patch`). Owner:
   "there should not be that many functions taht send the army home", "this has been everpresent and annoying as fuck".
   - 621 calls of v1a247, 250, 252 and 254 closed (`calls_close.py`; metal and energy as the log values them): told to save 160,000, to kill 2,106,000 and
     to cost 1,138,000; the called killed 287,000 and lost 535,000, 221,000 of it over 900 from the base. They killed more than they lost in 177 of

@@ -739,7 +739,7 @@ ends (`a base of ours needs them`), or is not begun. What falls before the party
 (`home_first`).
 
 What came of it (2026-12-31, 621 calls of four real 4v4s, `calls_close.py`): told to kill 2,106,000 worth for 1,138,000, killed 287,000 for 535,000. The
-group is counted as dead with every call. Since then a call must pay by what it saves alone (`home_first`); no call of v1a254, replayed to 25:00, does.
+group is counted as dead with every call. Held against what it saves alone (v1a255) no call paid and a base fell with ours near: the price is still the old one, and wrong (PROGRESS.md).
 
 Who is at hand already: guns that reach the group where they stand, and every fighter of ours or an ally's whose own order
 brings it there by then: by way of the place it is sent to (`bound_for`, `comes_by`; allies tell theirs, `Anv_allyAims`). Until

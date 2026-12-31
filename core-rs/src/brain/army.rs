@@ -7233,7 +7233,7 @@ impl Brain {
             let (after, to_take) = if ours_go { (after, to_take) } else { (f32::INFINITY, 0.0) };
             let theirs: f32 = foe.iter().filter_map(|x| self.def(x.0).map(|d| d.value(ev) * x.1)).sum();
             let costs = cost(&may.iter().filter(|m| called.contains(&m.0)).copied().collect::<Vec<_>>());
-            if let Some(saved) = home_first(&falls, now, after, rate, theirs, costs + to_take) {
+            if let Some(saved) = home_first(&falls, now, after, rate * theirs, theirs - costs - to_take) {
                 let said = format!("{said} after={after:.0}s saved={saved:.0} kills={theirs:.0} cost={costs:.0} left={to_take:.0} called={} met={:.0}", called.len(), count_on(&called));
                 let until = f.saturating_add((now * FPS) as i32);
                 return Ok(HomeCall { said, called, foe: foe_id, at, reach: d.range_ground, until });
@@ -12175,13 +12175,12 @@ fn without(them: &[(i32, f32)], md: i32) -> Vec<(i32, f32)> {
 }
 
 /// What a call saves by being at the base `now` rather than `after` its goal, when it pays: the worth that falls (when, worth)
-/// between the two, never above what a group worth `foe` really takes (`rate` of its worth, `raze_rate`), against `cost`, what the call costs and what
-/// the goal still has to take. What falls before it can be there is lost either way. Held against the goal alone, 3 foes called 66
-/// fighters over a 99 s walk (v1a226, 28:05). The group itself is no gain: counted as dead with each call, 621 calls of v1a247 to
-/// v1a254 were told to kill 2,106,000 worth for 1,138,000 and killed 287,000 for 535,000; 45 fighters walked to save 130 (v1a254, 18:25)
-fn home_first(falls: &[(f32, f32)], now: f32, after: f32, rate: f32, foe: f32, cost: f32) -> Option<f32> {
-    let saved = falls.iter().filter(|x| x.0 > now && x.0 <= after).map(|x| x.1).sum::<f32>().min(rate * foe);
-    (saved > cost).then_some(saved)
+/// between the two, never above `most`, what such a group really takes (`raze_rate`); and with `rest`, the group's own worth less
+/// what the call costs and what the goal still has to take, it is a gain. What falls before it can be there is lost either way.
+/// Held against the goal alone, 3 foes called 66 fighters over a 99 s walk (v1a226, 28:05)
+fn home_first(falls: &[(f32, f32)], now: f32, after: f32, most: f32, rest: f32) -> Option<f32> {
+    let saved = falls.iter().filter(|x| x.0 > now && x.0 <= after).map(|x| x.1).sum::<f32>().min(most);
+    (saved + rest > 0.0).then_some(saved)
 }
 
 /// The wave that starts a fight, of those `coming` (seconds, kind, how many; soonest first): the first to arrive until together
@@ -12383,18 +12382,16 @@ mod home_first_tests {
     }
 
     /// v1a226 28:05: three foes worth 400 would raze a base of 150,000 by the raze alone, and called 66 fighters over 99 s. What such
-    /// foes took so far bounds it (half their worth), and a call that costs more than that isn't made. A few
+    /// foes took so far bounds it (half their worth), and a call that costs more than that and their own worth isn't made. A few
     /// near ones still go, and a group that razes in earnest still calls many, also before anything of ours has fallen
     #[test]
     fn a_call_that_costs_more_than_it_saves_is_not_made() {
         let base = [(60.0, 50_000.0), (300.0, 100_000.0)];
         let foes = 400.0;
-        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 0.5, foes, 3000.0), None);
-        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 0.5, foes, 100.0), Some(200.0));
-        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 4.0, 8000.0, 20_000.0), Some(32_000.0));
-        assert!(home_first(&base, 40.0, f32::INFINITY, f32::INFINITY, foes, 3000.0).is_some());
-        // v1a254 18:25: 45 fighters called over 72 s at a cost of 2,926 to save 130, for 8 foes worth 3,003 counted as dead
-        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 130.0 / 3003.0, 3003.0, 2926.0), None);
+        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 0.5 * foes, foes - 3000.0), None);
+        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 0.5 * foes, foes - 100.0), Some(200.0));
+        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 4.0 * 8000.0, 8000.0 - 20_000.0), Some(32_000.0));
+        assert!(home_first(&base, 40.0, f32::INFINITY, f32::INFINITY, foes - 3000.0).is_some());
     }
 
     /// v1a222: 132 of 347 calls went to places with no building of ours within 900. Open ground and a base they reach only
@@ -12541,15 +12538,15 @@ mod home_first_tests {
     #[test]
     fn a_falling_base_calls_the_party_home() {
         let falls = [(20.0, 300.0), (60.0, 800.0), (120.0, 900.0), (400.0, 5000.0)];
-        assert_eq!(home_first(&falls, 40.0, 200.0, f32::INFINITY, 1.0, 600.0), Some(1700.0));
+        assert_eq!(home_first(&falls, 40.0, 200.0, f32::INFINITY, -600.0), Some(1700.0));
     }
 
     /// The opposite case: a raider that razes little before the goal is done, or a base that is lost before the party can
     /// be there, doesn't end a goal about to pay
     #[test]
     fn a_slow_raider_or_a_lost_base_ends_no_goal() {
-        assert_eq!(home_first(&[(50.0, 100.0), (300.0, 2000.0)], 40.0, 90.0, f32::INFINITY, 1.0, 600.0), None);
-        assert_eq!(home_first(&[(10.0, 4000.0)], 40.0, 200.0, f32::INFINITY, 1.0, 600.0), None);
+        assert_eq!(home_first(&[(50.0, 100.0), (300.0, 2000.0)], 40.0, 90.0, f32::INFINITY, -600.0), None);
+        assert_eq!(home_first(&[(10.0, 4000.0)], 40.0, 200.0, f32::INFINITY, -600.0), None);
     }
 
     /// The labs build for the target the attack can't take: a unit that turns its fight is worth most of it, one that changes
