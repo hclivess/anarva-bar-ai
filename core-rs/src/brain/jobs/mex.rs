@@ -81,8 +81,7 @@ impl Brain {
             // when an ally would take it: one lost to an ally says nothing of the ones past it that no ally is near)
             let mut lost: Vec<(Vec3, f32, f32, f32, f32, bool, f32)> = Vec::new();
             let lists = self.own_lists();
-            // the open spots, which a constructor builds from the nearest (`other_builder_at`), and how long one of ours stands
-            let free: Vec<Vec3> = self.spots.iter().zip(&open).filter(|(_, o)| **o).map(|(s, _)| s.pos).collect();
+            // how long one of ours stands
             let stands_for = self.mex_life(g);
             let guard_at = |p: Vec3| lists.fighters.iter().map(|f| f.0.d2(&p)).fold(f32::INFINITY, f32::min);
             // the upgrades of our side's extractors met here: standing, no way there, weighed, worth taking (`[ANV-UPS]`)
@@ -274,7 +273,7 @@ impl Brain {
                 // extractor 480 from home read below its cost and left the opening too, rs171 decide f=0).
                 let _m5 = TimeOnDrop::new(self, "mex.risk");
                 let other = if b.commander {
-                    self.other_builder_at(g, eco, s.pos, bid, &free, d.build_time)
+                    self.other_builder_at(g, s.pos, bid)
                 } else {
                     f32::INFINITY
                 };

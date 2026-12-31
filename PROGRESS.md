@@ -121,13 +121,15 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
-- WIND GENERATORS IN ROWS (in the tree, NOT installed, being practised). Owner: "you keep watching real player games but you never take any notes really, your base composition has not changed ever". The largest gaps of the base
+- ONE KIND OF GENERATOR FOR A SHORTAGE; WIND IN ROWS. Owner: "you keep watching real player games but you never take any notes really, your base composition has not changed ever". The largest gaps of the base
   comparison were Solars (too many) and wind (too few). Not the map: Salt Reef's mean wind is 10.5, and seven recorded team games with 8-12.5 have winners at 19.5 wind generators and 4.8 Solars a player by 10:00,
   ours at 5.8-8.8 and 7.2-8.2 (`runs/kept/wind_2026-12-31/`: wind.py, rows.py).
   - What winners do: one builder raises 7.5 wind generators one after another, 48 apart; 95 % of theirs stand in rows of 3 or more. Ours: 1.0-1.3, and 0-23 %.
   - Why: a builder's list holds one site of each kind, and the order search only orders the list. A Solar and a wind generator, two answers to one shortage, were both built, by turns.
     In 128 of 274 choices of a Solar (v1a258) wind in a row from one walk was worth more a second.
   - Now the best kind for the shortage alone is offered (`best_generator`), its test seen failing by mutation. Replays of v1a258 to 16:00: Solars ordered 24 -> 17 (T0) and 9 -> 4 (T2), wind 25 -> 27 and 6 -> 12.
+  - 24 practice 1v1s: 57.4 v 39.8 for ee5e54f (+17.6 +-13.9, BETTER; 14 won v 9), v 44.1 for the same code without this change (+13.2 +-15.7, can't tell). NOT by rows: that map has hardly any wind and no wind generator
+    was built. Energy at 5:00 was 104 a second v 83 and 62. Rows need Salt Reef: five 4v4s running (`kept/wind_2026-12-31/rw.sh`).
   - Disproved on the way: metal priced too low as the cause. With the store empty now and in 30 s the price binds in 88 % (v1a256) and 85 % (v1a258) of the choices, and the forecast of the metal store is right to a few percent.
 - OUR BASE IS SET BESIDE THE WINNERS' AFTER EVERY 4v4. Owner: "good that you have a database of plays youve seen and did absolutely nothing about". It was a script run by hand once; now `tools/bases.py`, run by
   `overview.py` after each game, tells the furthest group in metal first, and that is the next work. Two tests. v1a258 at 20 min, a player: Solars 12.8 v 1.9 (+1,693 metal), Construction Turrets 1.2 v 7.0
@@ -142,7 +144,8 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Each advanced constructor of ours was booked for 1,600-5,300 s by the upgrades in its own plan, and the same upgrades then all stood open for a new one. Now a planned job that is among those
     weighed books nobody (`booked`). Worth per cost 1.3 and 1.1; advanced constructors chosen after 8:00 in the replays: T2 10 -> 9, T3 5 -> 3 (a replay's orders aren't carried out, so these are choices, not units).
   - 729 tests pass; three new tests, each seen failing by mutation. Lines in core-rs with the extractor fix below: +188/-249.
-  - Practice games (`able_2026-12-31/po.sh`: 24 1v1s v ee5e54f, five 4v4s on Salt Reef v ad94c08) running. Not decided, not installed. Allies' advanced constructors are still not counted: NEXT.
+  - Practice games, with the extractor fix below: 24 1v1s 44.1 v 39.8 (ee5e54f; +4.3 +-14.1, can't tell); five 4v4s on Salt Reef 48.1 v 47.9 (ad94c08; +0.1 +-2.5). Advanced constructors by 20:00 9/18/14/16/16 v 17/18/15/17/24, upgraded
+    extractors 8/23/22/23/26 v 18/19/34/32/23. Less than the replays promised (9 and 3 for 10 and 5): no gain shown, kept as the truer price, not as an improvement. Ours still finish 1-2 upgrades each, the winners' 3.4: open.
 - AN EXTRACTOR IS ANOTHER BUILDER'S ONLY WHERE ITS PLAN HOLDS IT (v1a259, v1a251; in the tree, NOT installed yet). The Commander is worth only the time it saves on an extractor another builder will have (`other=`). Until now any
   constructor had every open spot, and so did the first one a begun plant would make. Closed over nine real games (85 prices to 6:00, `runs/kept/other_2026-12-31`, `openings_2026-12-30/other_close.py`): told 48 s at the median, stood after
   114 s or never; 65 % came later than twice the time told. This price had been corrected twice before (v1a168, v1a179), so it is worked out anew: `other_builder_at` reads the builders' plans. Out go `other_there`,
