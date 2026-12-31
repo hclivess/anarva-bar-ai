@@ -1,0 +1,71 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 8e0aba6..a9b7d2f 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -6467,7 +6467,7 @@ impl Brain {
+                 }
+                 continue;
+             }
+-            // our own first: an ally's is called only where ours are too few, or worth more with it. Then
++            // those on no goal first (`free_first`). Then our own: an ally's is called only where ours are too few, or worth more with it. Then
+             // fastest first: they get there before an answer and back out of it (sorted for the spots weighed only: for
+             // every spot, 512 sorts of the army a search, g8v8b t0 replayed, 22:00)
+             let mut cands = free.clone();
+@@ -6475,6 +6475,7 @@ impl Brain {
+             // (a guessed building has no id to call an ally by)
+             cands.retain(|p| id >= 0 || own(p.0));
+             cands.sort_by(|a, b| own(b.0).cmp(&own(a.0)).then(b.3.total_cmp(&a.3)).then(a.1.d2(&at).total_cmp(&b.1.d2(&at))));
++            free_first(&mut cands, &self.army.out, |p| p.0);
+             // the first `k` of them sent at the field's first building and the `n` after it: (time to the end, our strength,
+             // theirs, what the towers on the way take, the way). They gather where the foremost of them
+             // stands (`foremost`), on ground that is stood on, and set out together: with no tower on the way a party had no leg but
+@@ -13072,6 +13073,13 @@ fn stands_for(hp: f32, health: f32) -> f32 {
+     if hp > 0.0 && health > 0.0 { (hp / health).min(1.0).sqrt() } else { 1.0 }
+ }
+ 
++/// Those on no goal before those on one, each in the order they stood. By speed and way alone the party about to arrive stood first:
++/// each count of a new goal took it, was one party's or paid for calling it off, and 37 of the 50 looks of v1a261 18:00-24:30 were
++/// refused `held=inf`, 7 at over 20,000, with 98 fighters free and 24,160 of army against 2,051
++fn free_first<T>(cands: &mut [T], out: &[Party], id: impl Fn(&T) -> i32) {
++    cands.sort_by_key(|c| out.iter().any(|p| p.has(id(c))));
++}
++
+ /// What the goals out cost that a new one of `t` seconds with `ids` calls off: what each would still bring a second until it is done,
+ /// for as long as the new one takes. So a new one pays only when it brings more a second than those, and one about to arrive is
+ /// left alone (it can go after). Bound to their goals for good, 41 of 115 fighters were on small ones and 13 free (median) at 775 looks
+@@ -13080,12 +13088,18 @@ fn stands_for(hp: f32, health: f32) -> f32 {
+ /// Stopped only where all of them were one party (v1a257 2:52, 6:35), one unit more let it pass: 145 parties were called off in v1a258, 120 of
+ /// the 143 matched by a new one with half or more of its units from the one party, 10 s (median) after that set out. T3's 80 became 82 and
+ /// turned after 1 s at 29:10; none of the 16 largest arrived, with 65,851 of army against 31,688
++/// One past its time missed its forecast, so what is left of it is not known: it costs what it was to bring, the most that can be
++/// lost with it. Read as done within the frame, an extractor's party that was late cost 178,243,664 (v1a261 24:48, 22:12 on)
+ fn goals_cost(ids: &[i32], out: &[Party], t: f32, f: i32) -> f32 {
+     if out.iter().any(|p| 2 * ids.iter().filter(|&&u| p.has(u)).count() > ids.len()) {
+         return f32::INFINITY;
+     }
+     let off = out.iter().filter(|p| ids.iter().any(|&u| p.has(u)));
+-    off.map(|p| p.raid_pays.0.max(0.0) * t / ((p.raid_pays.1 - f) as f32 / FPS).max(1.0 / FPS)).sum()
++    off.map(|p| {
++        let left = (p.raid_pays.1 - f) as f32 / FPS;
++        p.raid_pays.0.max(0.0) * if left > 0.0 { t / left } else { 1.0 }
++    })
++    .sum()
+ }
+ 
+ /// Whether a hunt weighed again keeps its hunters from another raider: unless what came there since (`came`) is worth more
+@@ -14189,6 +14203,15 @@ mod hunt_tests {
+         assert_eq!(cost(&[1, 9], 11_880), 30_000.0);
+         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 9], 0), 400.0) > 0.0);
+         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 9], 11_880), 400.0) < 0.0);
++        // v1a261 24:48: a late one costs what it was to bring, not millions, however late
++        assert_eq!((cost(&[1, 9], 12_000), cost(&[1, 9], 15_000)), (300.0, 300.0));
++        // v1a261 23:10: the nearest are the party's, the free ones stand behind them: the free ones go, in their order, and call off
++        // nothing. The opposite: more than are free takes the party's as well, and pays for it
++        let mut ids = vec![1, 2, 3, 4, 9, 10, 11, 12, 13];
++        assert_eq!(cost(&ids[..5], 0), f32::INFINITY);
++        super::free_first(&mut ids, &army.out, |&u| u);
++        assert_eq!(ids, [9, 10, 11, 12, 13, 1, 2, 3, 4]);
++        assert_eq!((cost(&ids[..5], 0), cost(&ids[..6], 0)), (0.0, 300.0));
+         // v1a257: the same units with a farther goal are no larger attack, nor are they with one more (v1a258 29:10, 80 and 2)
+         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 2, 5], 0), 400.0) < 0.0);
+         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 2, 3, 4, 5, 9], 0), 400.0) < 0.0);

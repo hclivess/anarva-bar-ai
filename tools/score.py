@@ -93,8 +93,19 @@ def load(prefix):
     return out
 
 
+def whole(sets):
+    """The versions' games without those cut short: no result, and over a minute behind the longest open one. How many went"""
+    far = max((max(g[0]) for s in sets for x in s for g in x if not g[1] and g[0]), default=0)
+    kept = [[[g for g in x if g[1] or g[0] and max(g[0]) >= far - 1] for x in s] for s in sets]
+    return kept, sum(len(x) for s in sets for x in s) - sum(len(x) for s in kept for x in s)
+
+
 def main(argv):
     V = [(a.split('=')[0], [load(p) for p in a.split('=')[1].split(',')]) for a in argv]
+    kept, cut = whole([s for _, s in V])
+    V = [(n, s) for (n, _), s in zip(V, kept)]
+    if cut:
+        print(f'{cut} game(s) cut short left out (a crash, or still being played): play them again, or leave the same seeds out of the others')
     if not V or any(not g for _, s in V for g in s) or len({len(s) for _, s in V}) != 1:
         sys.exit('a version without games, or not the same number of setups')
     to = min(max(g[0]) if not g[1] else 10 ** 6 for _, s in V for x in s for g in x)

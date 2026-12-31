@@ -2680,6 +2680,13 @@ class Logic(unittest.TestCase):
 class Score(unittest.TestCase):
     """tools/score.py: a verdict only where luck can't explain the difference (2026-12-30: three trials judged by eye on four games each)"""
 
+    def test_a_crashed_game_doesnt_shorten_the_others(self):
+        """BARb crashed at 7:22 of a practice game of 20 minutes, and nine whole ones were scored to 7:00. A game lost early stays"""
+        import score
+        game = lambda to, end=None: ({m: 0 for m in range(1, to + 1)}, end)
+        kept, cut = score.whole([[[game(20), game(7)]], [[game(20), game(6, (False, 6.5)), game(19)]]])
+        self.assertEqual((cut, [len(x) for s in kept for x in s]), (1, [1, 3]))
+
     def test_luck_is_not_told_as_a_gain(self):
         """v1 and v2 as far apart as two versions of the same play: no verdict, and how many games it would take"""
         d, _, v, need = score.compare([[30.0, 34.0, 32.0, 36.0]], [[31.0, 37.0, 33.0, 34.0]])
