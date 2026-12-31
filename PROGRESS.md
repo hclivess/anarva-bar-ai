@@ -126,6 +126,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
+- A MANNED LINE ALONE DOESN'T HOLD THE EXTRACTORS (`runs/kept/line_2026-12-31/`; v1a258, 260, 262 at 5:00-20:00, 135 extractors fallen to a known killer). Before building it, counted: K places held by half our army, one saving an extractor
+  if its killer came within 500 in the last 90 s in a group no stronger than that place's share. With 5 places: the heaviest stretches of `line_up` 48, the extractors nearest their fighters 50, groups of extractors 24, random places on their walks 34; the ones that fell soon after,
+  known only in hindsight, 80. With 2: line 26, random 46. So half the army standing saves about a third.
+  - That 124 of the 135 killers passed a stretch within 400 first proves nothing: random places on their walks give 134.
+  - Raiding groups 30 s before (metal, median): 638, 761, 454; a quarter of them over 1,168-2,458. One Guard doesn't stop those.
 - v1a262 (5ba2273, 4v4 Comet Catcher, Legion v Cortex, +0 %) LOST 34:13. LOST BY THE EXTRACTORS: 36 v 29 at 10:00, 18 v 36 at 15:00, 3 v 48 at 20:00, with 16,808 of army v 14,815 at 15:00. Owner: "so you know what to fix".
   - 67 extractors of ours fell at 5:00-20:00 (23 of theirs), to raiders of 193 metal (median within 900), while we had 13,520 of army; at 55 of the 67 fighters worth at least the raiders stood within 2,000 (`mex_fell.py`).
   - Hunters were sent to 46 of them, after the raider was seen, and walk longer than the extractor stands (`mex_why.py`, LATE lines). So a hunt can't hold extractors: fighters and towers must stand there before (the front line, promised and not built).
