@@ -121,6 +121,25 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- OUR FIGHTERS WALK INTO FORCES TWICE THEIR SIZE THAT WE KNOW OF (v1a241, 244, 247, 250, 252, real 4v4s; scripts in
+  `runs/kept/losses_2026-12-31/`; no game code changed yet). Owner: "yeah you need to learn how to fight", "tactics and unit composition".
+  - Fighters lost 8:00-15:00: ours 55,440 metal, 49 % of it with under half the enemy's metal within 900 and 79 % outnumbered; BARb's
+    25,992, 19 % and 41 % (`both_sides.py`). In v1a250 and v1a241 to 12:00, with equal armies out (19,661 against 18,721), 56 % against 23 %.
+  - Who closed the distance in the 20 s before such a death (`who_came.py`): it walked at them itself in 77 % of the metal of ours (694
+    elmos, median), 42 % of BARb's; 10 s before, 76 against 42 %.
+  - We knew: 10 s before, the foes in our side's sight or radar there came to our metal there or more in 175 of 238 deaths
+    (`known_foes.py`, from the tapes).
+  - Which orders (`who_sent.py`, last order in a replay by today's code, v1a250 and v1a241 to 12:00): attack parties' marches 35 % of it,
+    hunts about 27 %, chases 10 %, the army's place 8 %, micro 8 %, mending 6 %.
+  - Disproved on the way: that few of ours shoot while the first falls (killer in reach of 19 % of its mates on average, BARb 16 %:
+    `not_in_reach.py`); that the foes were unseen (a first count by the units' own eyes only said so).
+  - Real games lose 2 to 6 metal for one killed to 15:00, practice games about 1.4: they don't show this fault, so its fix is judged by
+    these counts on real games.
+- THE EARLY ADVANCED PLANT: SMALLER THAN IT LOOKED. Practice 4v4s on v1a252's map to 20:00, +0 %, six seeds: none before 9:36 against as
+  it is: army 4,268 against 2,937 metal at 10:00 (more in all six), 5,073 against 3,332 at 15:00, 4,924 against 3,567 at 20:00; income about
+  equal to 12:00, 49 against 54 at 20:00; score 51.2 against 49.1, can't tell. An upgrade does pay (5 to 6 metal a second for some
+  775). Tried and left out: the wish's purse less what is promised to jobs under way (`owed_purse.patch`): score 48.7 against 49.1, the plant
+  no later, in replays partly earlier. The wish taken at plain metal, not times the plant owner's price of metal: being played.
 - WHERE OUR METAL GOES, AT EQUAL METAL (scripts in `runs/kept/plants_2026-12-31/`; no game code changed yet). Owner: "tactics and unit
   composition".
   - Disproved: our Aircraft Plant as a first plant costs games. Practice 4v4s on v1a252's map, +0 %, none allowed while a player has no

@@ -1,0 +1,82 @@
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index f3b819e..c68c59f 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -186,14 +186,14 @@ struct CrewJob {
+ /// Which jobs a crew takes until the horizon `h`: (builder, job, its gain, when it is begun). Our builders are free at `frees` (the
+ /// first `not_spot` of them take no spot), `new` constructors come one a lab's build time after another, each at its price; the jobs,
+ /// best first, go to the next one free.
+-/// A job is done no sooner than the purse (what is stored, what comes in a second) has paid for it and all before it; what is done
+-/// pays in. Only the constructors were counted as paid: at 1:51 of v1a235 (Angel Crossing 4v4) T2, with some 8 metal a second,
++/// A job is done no sooner than the purse (what is stored less what is promised to the jobs under way, so also below nothing; what
++/// comes in a second) has paid for it and all before it; what is done pays in. Only the constructors were counted as paid: at 1:51 of v1a235 (Angel Crossing 4v4) T2, with some 8 metal a second,
+ /// wished 62,269 of an ally's advanced constructors at 4,060 metal, for upgrades of 640 metal and 8,100 energy each. T3 put its
+ /// Commander and both constructors on an Advanced Vehicle Plant from 2:10 to 5:10 with 3 extractors, had 2 at 5:00, and the side
+ /// had upgraded 6 by 12:00. No side of 31 in our 4v4 replays began one with fewer than 4 of its own and 13 of the side's
+ fn crew_takes(jobs: &[CrewJob], frees: &[f32], not_spot: usize, new: (usize, f32, f32), purse: (f32, f32), h: f32) -> Vec<(usize, usize, f32, f32)> {
+     let mut free = frees.to_vec();
+-    let mut till = Till { at: 0.0, held: purse.0.max(0.0), inc: purse.1.max(0.0), coming: Vec::new() };
++    let mut till = Till { at: 0.0, held: purse.0, inc: purse.1.max(0.0), coming: Vec::new() };
+     for i in 0..new.0 {
+         free.push((i as f32 * new.1).max(till.pay(new.2)));
+     }
+@@ -264,6 +264,9 @@ mod crew_tests {
+         let worth = |x: &[(usize, usize, f32, f32)]| x.iter().map(|t| t.2).sum::<f32>();
+         assert!(worth(&poor) * 2.0 < worth(&rich), "{} {}", worth(&poor), worth(&rich));
+         assert!(rich.len() >= 35, "{}", rich.len());
++        // v1a252: with 2,000 promised to what is under way, the first upgrade is begun that much later
++        let first = |held: f32| crew_takes(&ups, &[], 0, (1, 40.0, 700.0), (held, 9.0), 870.0)[0].3;
++        assert!(first(-2000.0) > first(0.0) + 200.0, "{} {}", first(-2000.0), first(0.0));
+         let mex = vec![job(1000.0, 2.0, 60.0, 60.0); 3];
+         let one = crew_takes(&mex, &[], 0, (1, 20.0, 150.0), (200.0, 8.0), 870.0);
+         assert_eq!(one.iter().map(|t| t.3 as i32).collect::<Vec<_>>(), [0, 60, 120]);
+@@ -17302,7 +17305,12 @@ impl Brain {
+         // BARb's 11 (sim mn_1 f=30559 `new=1319>1319@0s/1057>520@90s`, lo_1; 31 of 39 same-map-kind 1v1 winners in
+         // runs/replays.db made the advanced constructor first)
+         // - and no job is done before what comes in has paid for it and those before it (`crew_takes`)
+-        let purse = (eco.m_cur + eco.e_cur / ev, eco.m_inc + eco.e_inc / ev);
++        //   - of the store only what the jobs under way leave (`sim::promised`). Counted whole, the first upgrade of an ally's
++        //     advanced constructor was wished at some 90 s after it (v1a252 4:10, 17,739 of the 22,743 metal T0's Advanced Bot Lab was
++        //     worth); ordered at 9:25 it was forecast at 550 s, two were done by 15:00, and the lab had taken four minutes of T0's
++        //     metal. Winners of 20 recorded 4v4s begin their first on 41,500 metal finished, that game's stood on some 9,000
++        let owed = super::sim::promised(&eco.base.flows, &eco.base.after);
++        let purse = (eco.m_cur - owed[0] + (eco.e_cur - owed[1]) / ev, eco.m_inc + eco.e_inc / ev);
+         let crew = |k: usize| crew_takes(&jobs, &frees, not_spot, (k, build, cv.value(ev)), purse, h);
+         let sched = |k: usize| -> f32 { crew(k).iter().map(|t| t.2).sum() };
+         let mut stream: Vec<f32> = Vec::new();
+diff --git a/core-rs/src/brain/sim.rs b/core-rs/src/brain/sim.rs
+index 5a5439c..c1add6a 100644
+--- a/core-rs/src/brain/sim.rs
++++ b/core-rs/src/brain/sim.rs
+@@ -78,6 +78,31 @@ pub const WHO_NANO: u8 = 3;
+ pub const WHO_LAB: u8 = 4;
+ pub const WHO_RAISE: u8 = 5;
+ 
++/// The metal and energy the jobs under way still take until they are done: what is promised of the store and the income before
++/// anything new is paid. The jobs a plan holds for later (`after`) are not promised, nor what a lab makes all along
++pub fn promised(flows: &[Flow], after: &[Option<(usize, f32)>]) -> [f32; 2] {
++    let under_way = |i: &usize| after.get(*i).is_none_or(|a| a.is_none()) && flows[*i].left.is_finite() && flows[*i].start.is_finite();
++    (0..flows.len()).filter(under_way).fold([0.0, 0.0], |s, i| {
++        let f = &flows[i];
++        [s[0] + f.m.max(0.0) * f.left.max(0.0), s[1] + f.e.max(0.0) * f.left.max(0.0)]
++    })
++}
++
++#[cfg(test)]
++mod promised_tests {
++    use super::{promised, Flow};
++
++    /// v1a252 15:07: two Vehicle Plants, two Dragon's Maws and a unit under way on 9 metal a second. What each still takes counts;
++    /// the opposite: a job only planned and a lab's endless making do not
++    #[test]
++    fn only_jobs_under_way_are_promised() {
++        let job = |m: f32, e: f32, left: f32| Flow { m, e, left, ..Default::default() };
++        let flows = [job(30.0, 80.0, 15.0), job(8.0, 22.0, 60.0), job(10.0, 80.0, f32::INFINITY), job(9.0, 130.0, 70.0)];
++        assert_eq!(promised(&flows, &[None, None, None, Some((0, 5.0))]), [930.0, 2520.0]);
++        assert_eq!(promised(&[], &[]), [0.0, 0.0]);
++    }
++}
++
+ /// The rank of a builder made after the state was taken: younger than every unit there
+ pub const NEW: f32 = f32::MAX;
+ 
