@@ -126,6 +126,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
+- WHY TIER 1 LINES GO ON LATE (owner, 2026-12-31: "why are you not priorizing t3 in lategame? you still need scouts and fodder, but that completely depends on the army setups"; "i dont think ive seen a single advanced converter from you").
+  - Finished factories, tier 1/2/3, ours v BARb's: v1a256 40:00 9/6/4 v 6/7/3; v1a258 35:00 10/2/1 v 6/5/2, 45:00 17/4/1 v 8/5/3; v1a260 40:00 8/5/1 v 7/6/2 (`why_no_t3.py`). Tier 3's share of the fighters' metal made and build power in use: `t3_and_power.py`.
+  - A factory makes its best unit whenever that is worth more than its cost (`lab_picks`, value above 0). It is not set against what another factory would make of the same metal. After 25:00 the tier 1 picks are priced at 2.1-3.1 a metal, the tier 3 ones at 1.3-2.3.
+  - DISPROVED: that reclaiming is priced too dear (one line of v1a258: 62,112 against 124) as the main cause. Keep or reclaim is asked only where nothing pays: 2, 1, 94, 36 and 1 times after 15:00 in v1a254, 255, 256, 258, 260. From 25:00 v1a258 built 16 tier 1 factories and lost 18, v1a256 26 and 35: mostly put up again.
+  - Advanced converters, ours v BARb's seen standing: 1/9, 0/14, 21/44, 7/31, 5/15 (v1a254-260), our first at 23-36 minutes; 6 of 10 winning teams of recorded 4v4s of 20 minutes and more had them, the first at 12-24. Cause not looked for yet.
 - TIER 1 MADE TOO LONG, and what foretells how a kind trades (v1a254-260, five 4v4s; scripts in `kept/v1a260_2026-12-31/`). Owner: "tbh you build kinda too many t1 and not enough t2 units". NOTHING CHANGED YET.
   - Tier 1's share of the fighters' metal made at 25:00-30:00: ours 41-64 %, BARb's 8-19 %; winners of team games 18 % at 15:00-20:00, 28 % at 25:00-30:00 (3 replays) (`tier_made.py`). From 14:00 our tier 1 killed 0.22-0.27 for each metal lost, our tier 2 0.45-0.77 (`tiers_trade.py`).
   - Out of its own gun's range of its killer died 33-41 % of our fighters' metal, 7-33 % of theirs (`even_fights.py`).
@@ -134,7 +139,8 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     `did` as it stands reads 0.92-1.0 for nearly every kind: it is kept per player and per pairing, a few units each.
   - DISPROVED on the way: "the price has no connection to how a unit fights" (rank agreement about 0, `priced_v_did.py`): it read prices only where the kind had just been picked. Over every line the price agrees.
     Caveat: killed per metal lost goes to who fires last and from afar; one that takes the fire for others gets nothing for it.
-  - NEXT: one record a kind for the whole side in place of the pairings of each player, in practice games first.
+  - BEING PRACTISED, NOT in main, NOT installed: one record by pairing for the whole side (`team::trades`, `trade_rel`; +148/-291 lines). A single row a kind foretells as well (0.56) but would have dropped the owner's rule to close by pairing; pairings that start
+    from what the kind did in all do too (0.56), pairings alone 0.49. Its first version left out what anti-air lost to ground units: Crossbows read 10.21 and anti-air took 35 % of the fighters' metal at 15:00-20:00 for 5 % before; corrected, with a test.
 - WHERE v1a260 WAS LOST, two causes DISPROVED. (`tools/hunt_close.py`, `kept/hunts_2026-12-31/`)
   - Not the hunts' forecast. 43 of 134 fighters lost at 9:00-15:00 were last named by a hunt, and everyone within 900 of the raider counted, hunts were told 1.3 times the foe and stood at 0.9 when sent. That yardstick was wrong: of the foes
     whose guns reach the raider, what a hunt counts, it was told 1.1-1.7 times the truth (v1a254, 256, 258, 260), under half of it in 2-7 %.
