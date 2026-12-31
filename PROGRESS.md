@@ -121,7 +121,7 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
-- A CALL TO A BASE PAYS ONLY BECAUSE IT COUNTS THE FOE AS DEAD (being tried, not on main: `runs/kept/losses_2026-12-31/calls_by_saved.patch`). Owner:
+- A CALL TO A BASE PAYS ONLY BECAUSE IT COUNTS THE FOE AS DEAD (fixed: a call must pay by what it saves; to be judged by v1a255). Owner:
   "there should not be that many functions taht send the army home", "this has been everpresent and annoying as fuck".
   - 621 calls of v1a247, 250, 252 and 254 closed (`calls_close.py`; metal and energy as the log values them): told to save 160,000, to kill 2,106,000 and
     to cost 1,138,000; the called killed 287,000 and lost 535,000, 221,000 of it over 900 from the base. They killed more than they lost in 177 of
@@ -130,7 +130,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Tried: a call is held against what it saves alone (`home_first`). Its test fails with the foe counted as dead; 719 library tests pass. In the replay of
     v1a254 to 25:00 no call is left of 154: by what they save none ever pays. The ground given up by walks toward home falls from some 240,000 to
     195,000 (metal x 1,000 elmos), the army's place now 31 % of it.
-  - Practice games on Salt Reef, five seeds against the installed code, running. If it holds, the calls' whole code can go.
+  - Practice 4v4s on Salt Reef to 20:00, +0 %, five seeds against the installed code: score 48.2 against 47.8, can't tell. Summed: army 128,541 against
+    106,944, metal lost 197,708 against 235,769, killed 123,252 against 156,654, income 1,274 against 1,221. No gain shown; kept on the 621 calls of
+    the real games, for v1a255 on v1a254's setup to judge. If it holds there, the calls' whole code goes.
+  - Two practice games ran at once from 04:17 to 04:33: the escort run's script was still alive (`ps` in Git Bash shows no arguments; found by its command
+    line in PowerShell). The escort question is still open: stopped after one of six games.
 - MOST OF WHAT WE LOSE FALLS WHILE LENT TO A CALL FOR HELP (v1a254; only tracing changed). Owner: "tactics and unit composition", "there should not be
   that many functions taht send the army home".
   - Who has our fighters, by the log's `held=` (told only where a constructor got no escort): the army's own body 10 % to 20:00, 16 to 20 % later;
