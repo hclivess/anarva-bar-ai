@@ -652,6 +652,16 @@ builders lost and to what, and the spots ordered most often. Run by hand; it jud
 - `tools/hands_focus.py <minutes> <run,run>`: whose guns reach a fighter when it first falls under 75% health, by the odds round it
 - `tools/hands_guns.py <minutes> <run,run>`: damage each kind deals a second with a target in reach, in our hands and in theirs, from the tapes' hits
 - `tools/hands_rounds.py <minutes> <run,run>`: a fighter's rounds in contact: how many, how each ends, health going in, own company round it
+- Scripts kept in `runs/kept/` that read a real game's recorder and log (2026-12-31; `python -P -X utf8 <script> …`, usage in each head):
+  - `losses_2026-12-31/calls_close.py <run> ..`: every call of fighters to a base, what it was told to save, kill and cost against what the called killed and lost.
+  - `losses_2026-12-31/trade_by_part.py <run> <orders> <from> <to>`: fighters lost and foes killed by the part of the Brain whose order the fighter carried last
+    (`<orders>` from `decide --orders`; its line ranges of `army.rs` are those of that day).
+  - `losses_2026-12-31/parties_took.py`: attack parties by how they ended, what they lost and killed.
+  - `losses_2026-12-31/both_sides.py`, `who_came.py <from> <to> <run> ..`: at what odds each side's fighters fell, and who closed the distance.
+  - `losses_2026-12-31/halts_right.py`, `rule_backtest.py`: a walk check judged against the record (the check itself was taken out).
+  - `tactics_2026-12-30/walked_back.py <run> <orders> [to]`: ground given up toward home, by the line that gave the order.
+  - `tactics_2026-12-30/turns_close.py <seconds> <run> ..`: the army's turns on its way, and whether the foe came to the old or the new place.
+  - `tactics_2026-12-30/escort_close.py <run> ..`: escorted and unescorted constructors' deaths against the danger forecast.
 - `tools/calls_close.py sim/a,sim/b <minutes>`: a base's calls for fighters told against what came, in memory games: theirs and ours counted, who was there at contact
 - `tools/order_losses.py sim/a,sim/b <minutes>`: under which order our fighters died and what they killed, in memory games
 - `tools/hands_chase.py <minutes> <run,run>`: what follows a hurt fighter that turned away

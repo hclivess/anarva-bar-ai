@@ -737,6 +737,10 @@ two bases fell).** `home_calls` asks, for each place of ours under attack, wheth
 and what falls between that second and the second it would be back from its goal. More than the goal still has to take: the goal
 ends (`a base of ours needs them`), or is not begun. What falls before the party could come is lost either way and not counted
 (`home_first`).
+
+What came of it (2026-12-31, 621 calls of four real 4v4s, `calls_close.py`): told to kill 2,106,000 worth for 1,138,000, killed 287,000 for 535,000. The
+group is counted as dead with every call. A call held against what it saves alone is being practised (PROGRESS.md); no call of v1a254 pays that way.
+
 Who is at hand already: guns that reach the group where they stand, and every fighter of ours or an ally's whose own order
 brings it there by then: by way of the place it is sent to (`bound_for`, `comes_by`; allies tell theirs, `Anv_allyAims`). Until
 then each fighter that *could* walk there counted: at v1a206 24:10 T1's 103 units, 2,500 from T3's falling base and bound for
