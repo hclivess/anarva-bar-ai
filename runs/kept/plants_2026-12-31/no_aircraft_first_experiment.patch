@@ -1,0 +1,25 @@
+diff --git a/core-rs/src/brain/jobs/lab.rs b/core-rs/src/brain/jobs/lab.rs
+index d6d8f1c..0e5378e 100644
+--- a/core-rs/src/brain/jobs/lab.rs
++++ b/core-rs/src/brain/jobs/lab.rs
+@@ -93,6 +93,7 @@ impl Brain {
+ 
+     /// A lab: the units it turns metal into, and what it plans to draw once it stands
+     pub(crate) fn job_lab(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
++        if matches!(d.name.as_str(), "armap" | "corap" | "legap") && !self.lab_done() { return Then::NextOption; }
+         let JobCtx { bid, o, b, h, ev, .. } = *cx;
+         let out = &mut cx.out;
+         let (mut planned, mut planned_e, mut lab_rate) = (cx.planned, cx.planned_e, cx.lab_rate);
+diff --git a/core-rs/src/brain/team.rs b/core-rs/src/brain/team.rs
+index d620ea5..680483f 100644
+--- a/core-rs/src/brain/team.rs
++++ b/core-rs/src/brain/team.rs
+@@ -1259,7 +1259,7 @@ impl Brain {
+     }
+ 
+     /// Whether a lab of ours is finished
+-    fn lab_done(&self) -> bool {
++    pub(crate) fn lab_done(&self) -> bool {
+         self.world.own.values().any(|o| o.done && self.def(o.def).is_some_and(|d| d.factory && !d.mobile))
+     }
+ 

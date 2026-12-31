@@ -1,0 +1,12 @@
+diff --git a/core-rs/src/brain/jobs/lab.rs b/core-rs/src/brain/jobs/lab.rs
+index d6d8f1c..a6a7089 100644
+--- a/core-rs/src/brain/jobs/lab.rs
++++ b/core-rs/src/brain/jobs/lab.rs
+@@ -93,6 +93,7 @@ impl Brain {
+ 
+     /// A lab: the units it turns metal into, and what it plans to draw once it stands
+     pub(crate) fn job_lab(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
++        if d.factory && !d.mobile && d.cost_m > 1500.0 && g.frame < 17280 { return Then::NextOption; }
+         let JobCtx { bid, o, b, h, ev, .. } = *cx;
+         let out = &mut cx.out;
+         let (mut planned, mut planned_e, mut lab_rate) = (cx.planned, cx.planned_e, cx.lab_rate);

@@ -121,6 +121,24 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- WHERE OUR METAL GOES, AT EQUAL METAL (scripts in `runs/kept/plants_2026-12-31/`; no game code changed yet). Owner: "tactics and unit
+  composition".
+  - Disproved: our Aircraft Plant as a first plant costs games. Practice 4v4s on v1a252's map, +0 %, none allowed while a player has no
+    plant (`no_aircraft_first_experiment.patch`): score 51.0 against 50.3 at 11:00 (6 and 5 games, can't tell); 600 more metal of
+    fighters at 5:00, none at 8:00. Not to be tried again alone.
+  - A correction: the winners' plants and fighters in v1a252's entry are at equal minutes, where they had several times our metal. At equal
+    metal finished by the side (`split_at.py`, 20 winning 4v4 sides): plants 9 % of the first 27,000, ours 24, 18, 18 and 21 %
+    (v1a252, 250, 247, 244), BARb's 7-9 %; the other shares are close to theirs.
+  - It is the advanced plant: winners begin the first at 9:36 (quartiles 6:36, 10:36) when the side has finished 41,500 metal
+    (22,000, 50,000) and it stands 1:18 later (`adv_plants.py`); ours at 4:18 to 8:12 in five games, in v1a252 at 4:36 on some 9,000,
+    standing 4 minutes later.
+  - What it brings (`upgrades_close.py`): advanced extractors standing at 12:00 and 15:00, winners 0 and 3 from 1 and 2 advanced
+    constructors; ours 0-3 and 0-9 from 0-8 and 3-13.
+  - Job times are forecast well (`took_close.py`: upgrades 1.1 times the forecast, advanced plants 1.1). What is not: the wish that
+    pays for the plant. v1a252 4:10: 17,739 of its 22,743 metal was the allies' wishes, whose purse (`crew_takes`) is a player's whole
+    store and income, so the first upgrade was priced at some 90 s; ordered at 9:25 it was forecast at 550 s. Player 3 then had
+    9 metal a second for seven things under way that could take 68.
+  - Running: practice 4v4s to 20:00 with no advanced plant before 9:36, to see whether the early one costs anything.
 - v1a252 (4a0091a; 4v4 Pinewood Derby, Cortex v BARb hard_aggressive Legion, +0 %) LOST at 18:45. Our metal income was equal to 14:00
   (23/30/29/29/39/40/45 at 2:00-14:00 against 22/26/30/27/32/36/36), our army a fraction (215 metal against 3,240 at 10:00). Where the
   metal went (`runs/kept/plants_2026-12-31/where_metal.py`): plants 3,099 of 10,407 by 5:00 and 5,658 of 16,022 by 8:00, theirs 1,940
