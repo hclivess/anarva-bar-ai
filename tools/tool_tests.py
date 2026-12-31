@@ -2700,6 +2700,9 @@ class ClearClose(unittest.TestCase):
         go = "[ANV-GO] f=%d u=%d %s@%s v=9 t=1.0"
         clear = "[ANV-CLEAR] f=100 u=7 1 old generators for armadvsol at (384,-80) v=595"
         self.assertEqual(clear_close.close([clear, go % (900, 7, "armadvsol", "384,-80")])[0][4], 900)
+        gone = "[ANV-CLEAR] f=800 u=7 ground clear at (384,-80)"
+        self.assertEqual([c[5] for c in clear_close.close([clear, gone])], [True])
+        self.assertEqual([c[5] for c in clear_close.close([clear, gone.replace('u=7', 'u=8')])], [False])
         for other in (go % (900, 8, "armadvsol", "384,-80"), go % (900, 7, "armrl", "384,-80"), go % (900, 7, "armadvsol", "400,-80")):
             self.assertIsNone(clear_close.close([clear, other])[0][4])
 

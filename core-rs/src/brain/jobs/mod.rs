@@ -5,7 +5,7 @@
 pub(crate) mod antinuke;
 pub(crate) mod cannon;
 mod converter;
-mod energy;
+pub(crate) mod energy;
 mod jammer;
 mod lab;
 mod mex;

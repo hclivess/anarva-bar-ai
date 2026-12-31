@@ -44,7 +44,7 @@ working rules it runs one game at a time: `--games 1 --par 1`.
 ### `clear_close.py`: old generators reclaimed for a larger one, and whether it was built
 
 `python -I -X utf8 tools/clear_close.py runs/<run> [n]`: each `[ANV-CLEAR]` closed with the order of the larger generator on that ground by the same builder; how many a kind, and
-the first `n` that never were. Practice games' other players (`infolog_t1..3.txt`) are read too.
+the first `n` that never were. `reclaimed for nothing` counts those whose ground was clear (exit code 1); the others were called away or died first. Practice games' other players (`infolog_t1..3.txt`) are read too.
 
 ### `score.py`: one score a version, and better, worse or can't tell
 

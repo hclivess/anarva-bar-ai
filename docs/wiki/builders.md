@@ -360,6 +360,10 @@ finished generators of ours is weighed (`over_old`, site.rs: where the least ene
 in the new kind and what it would bring until the new one stands. If that ground wins, `clears` (econ.rs) sends the reclaims, and `weigh_builder`
 orders the kept job (`clearing`) as soon as the ground is clear, its energy forecast from then (`begins_in`). Closed by `tools/clear_close.py`.
 
+**Inefficient generators** (owner, 2026-12-31: "learn to scale, learn to reclaim inefficient buildings"; `outdated`, econ.rs): a builder with no job that brings more a second reclaims
+a generator whose metal is worth more than its energy costs to make again in a larger kind we have standing (`made_again`, `given_up`). Players do it 1.2 minutes after their
+first Fusion Reactor, 9 of 10 Solar Collectors (`runs/kept/scale_2026-12-31`). Not built: converters, factories (only labs are eaten, `eat`), Construction Turrets, and turrets that reclaim.
+
 ### Nano turret (jobs/nano.rs:14-127)
 
 **Options:** each immobile builder, at a site in its build distance of one of our labs (rs106).

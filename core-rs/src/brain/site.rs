@@ -1628,7 +1628,7 @@ impl Brain {
     }
 
     /// Our finished buildings that only make energy: id, what they make, their ground
-    fn old_energy<'a>(&'a self, g: &'a Game) -> impl Iterator<Item = (i32, f32, Rect2)> + 'a {
+    pub(crate) fn old_energy<'a>(&'a self, g: &'a Game) -> impl Iterator<Item = (i32, f32, Rect2)> + 'a {
         self.world.own.values().filter(|o| o.done).filter_map(move |o| {
             let d = self.def(o.def).filter(|d| !d.mobile && !d.factory && !d.need_geo && d.weapons.is_empty())?;
             let e = super::econ::energy_rate(d, g);

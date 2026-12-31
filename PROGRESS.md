@@ -121,6 +121,21 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- INEFFICIENT GENERATORS ARE RECLAIMED FOR THEIR METAL. Owner's goal, 2026-12-31: "learn to scale, learn to reclaim inefficient buildings".
+  - **What players do** (437 recorded games, `runs/kept/scale_2026-12-31/reclaims.py`, `why.py`; of 48 of them the result is known, so winners are not told apart): finished
+    buildings of their own reclaimed: 1,386 Solar Collectors by 164 players (middle half at 18-24 min), 390 factories (12-28), 295 Wind Turbines (20-25), 278 Advanced Solars (38-42),
+    234 Construction Turrets, 143 tier 1 converters (22-33). For the Solars: 1.2 min after the first Fusion Reactor (median), 9 of 10 they had, when Solars made a tenth of
+    their energy; by the Commander 536, Construction Turrets 330. On 292 of the 1,386 places something stood within 3 minutes: mostly for the metal, not the ground.
+  - **Built:** `outdated` prices each generator of ours: its metal, less what its energy costs to make again in a larger kind standing, less that energy until then. A builder takes
+    it when that is worth more a second than its best job. v1a256 replayed to 45:00 (orders are not carried out there, so one is counted again): 98 times in team 0, 14 in team 2, all
+    Solars; from 7:06 on, with an Advanced Solar standing. Whether that early is too early is not known yet.
+  - **Clearing for a larger one, repaired twice more:** the energy given when the clearing began was asked for again on the clear ground and refused (an Advanced Fusion for `13 short at
+    26 s`); and a builder looked at before its reclaim order had landed counted as called away. `clear_close.py` counts those `reclaimed for nothing`, now in overview.py.
+  - 724 tests; five practice games against ad94c08's are being played. NOT checked: the full gate, perf_check, a real game.
+- v1a257 (88c17e7; 1v1 Hooked, Cortex against BARb hard_aggressive as Armada, +0 %): WON at 16:49 (docs/spectator/v1a257.md). Not a strong game: up to 16:00 we had lost 7,718 metal to their
+  2,443 and stood behind the map's winners in income, army and extractors; then their Commander walked alone into seven Thugs.
+  - "Called off for a larger one" fired twice, both times the SAME units sent on to a farther goal after 10 s; all died for one Pawn. A party alone is no larger attack now (`goals_cost`).
+  - Open, the largest: a foe is weighed at full health. Their Commander at 13 % and at 4 % read `no win` (`force_of`); 29 refusals. No clearing came up in the game.
 - OLD GENERATORS MAKE ROOM FOR LARGER ONES, AND THE ADVANCED FUSION REACTOR FINDS ITS GROUND. Owner, 2026-12-31: "you dodnt build advanced fusion either i bet",
   "why dont you reclaim old solars??? why do you not know how to scale????", "do it now idiot".
   - **Cause of the missing Advanced Fusion:** its site was sought only as far as a builder could walk in the time left after building it ALONE (313,000 work,

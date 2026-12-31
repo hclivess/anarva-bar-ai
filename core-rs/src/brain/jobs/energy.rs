@@ -162,7 +162,7 @@ impl Brain {
 
 /// What reclaiming old generators changes in a new one's price: the metal they give back (`back`, priced) less what their energy costs to
 /// make `again` in the new kind, and the energy they no longer make (`lost` a second, priced) for the `secs` until the new one stands
-fn given_up(back: f32, again: f32, lost: f32, secs: f32) -> f32 {
+pub(crate) fn given_up(back: f32, again: f32, lost: f32, secs: f32) -> f32 {
     back - again - lost * secs
 }
 
