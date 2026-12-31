@@ -53,6 +53,7 @@ the first `n` that never were. `reclaimed for nothing` counts those whose ground
   - `push_main.py --aside core-rs -F <message>`: commits and pushes the rest while an unfinished change waits, and puts that back.
   - `next_game.py`: chooses the next real game from `real-games.md` (format, map, factions by turns), says what stands in the way, installs, plays, enters the result's row, and sets our base and habits beside the winners'. `--dry` only tells.
   - `habits.py runs/<run>`: wind generators in a row by one builder, advanced constructors and what each upgrades, beside the winners of recorded team games. In `overview.py`.
+- `hunt_close.py <run> [from s] [to s]`: each hunt sent, closed: the foes it was told of beside those whose guns truly reached its raider when it was sent and on arrival, by the way there, and what the hunters lost.
 - `bases.py runs/<run>`: what a player of ours has standing at 10, 15 and 20 minutes beside the winners of recorded team games, by group, the largest gap in metal first (4v4 only; medians, mixed maps). Run after every game by `overview.py`; the largest gap is the next work (owner, 2026-12-31).
 - `scale_close.py <run>`: how each player of ours scales its energy, against 201 recorded players: first Advanced Solar and Fusion Reactor, small generators before it, generators reclaimed while
   others went up, minutes with a Fusion Reactor's metal lying. Exit code 1 with any fault.

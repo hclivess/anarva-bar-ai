@@ -126,6 +126,12 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
+- WHERE v1a260 WAS LOST, two causes DISPROVED. (`tools/hunt_close.py`, `kept/hunts_2026-12-31/`)
+  - Not the hunts' forecast. 43 of 134 fighters lost at 9:00-15:00 were last named by a hunt, and everyone within 900 of the raider counted, hunts were told 1.3 times the foe and stood at 0.9 when sent. That yardstick was wrong: of the foes
+    whose guns reach the raider, what a hunt counts, it was told 1.1-1.7 times the truth (v1a254, 256, 258, 260), under half of it in 2-7 %.
+  - Not the income. "109 v 261 at 15:00" was one reading; over 10:00-15:00 it was 112 v 143, and in v1a256 and v1a258 ours was the larger to 20:00 and 25:00. Reclaim is no difference then (4-11 a second, theirs 4-8).
+  - What is the same in all five (v1a254-260, both factions): at even odds (0.8-1.25) we kill 0.38-0.66 of what we lose. Our mean range by metal is 448-718, theirs 801-1,168; 14-21 % of ours there have a foe in range, 21-25 % of theirs. A cause
+    is not shown by that: "keeping longer guns out of reach" and "our mix to 14:00" were tested before and were not it. NEXT, after 14:00.
 - THE ROUND IS TOOLS. Owner: "rework all remaining manual tasks to tools". By hand or by a script copied each time until now: starting the next real game, a version's practice series, comparing versions on a recorded game, proving a
   test, pushing beside an unfinished change, the owner's remarks into issue 156, the result's row, the habits beside the winners'. Now `next_game.py`, `practice.py`, `replay_orders.py`, `prove_test.py`, `push_main.py --aside`,
   `remark.py`, `habits.py` (docs/wiki/tools.md), 12 tests. `next_game.py --enter` gave the rows of v1a258 and v1a259 as they stood. Not used in anger yet: `next_game.py`'s install and play, `practice.py`'s series.

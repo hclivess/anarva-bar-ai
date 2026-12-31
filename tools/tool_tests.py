@@ -2817,6 +2817,18 @@ class PushAside(unittest.TestCase):
             self.assertEqual(open(f, "rb").read(), b"two\r\n")
 
 
+class HuntClose(unittest.TestCase):
+    """A foe counts at a hunt's raider only when its gun reaches there (v1a260: all within 900 counted made a true forecast look false)"""
+
+    def test_only_guns_that_reach(self):
+        import hunt_close as h
+        at = lambda x: [0, 4, "armpw", [(100, x, 0, 50, 0, "")]]
+        near, far, seen_long_ago = at(200), at(600), [0, 4, "armpw", [(0, 0, 0, 100, 0, "")]]
+        self.assertEqual(h.standing([near, far], False, 0, 0, 160, {"armpw": 54}, {"armpw": 180}), 27)
+        self.assertEqual(h.standing([near, far], False, 0, 0, 160, {"armpw": 54}, {"armpw": 700}), 54)
+        self.assertEqual(h.standing([seen_long_ago], False, 0, 0, 160, {"armpw": 54}, {"armpw": 700}), 0)
+
+
 class Habits(unittest.TestCase):
     """Wind raised in a row by one builder is told from wind by turns with other jobs (v1a258: 1.2 in a row, the winners 8)"""
 
