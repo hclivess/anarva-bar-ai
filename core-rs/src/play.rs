@@ -318,6 +318,8 @@ pub struct Wpn {
     pub dropped: bool,
     /// a torpedo launcher: takes no target out of the water (`aims_at`)
     pub torpedo: bool,
+    /// its shot rolls along the ground (a D-gun)
+    rolls: bool,
     /// the arc it may fire in: its middle off the hull's front (`UnitDef_WeaponMount_getMainDir`, radians) and the cosine
     /// of its half (`getMaxAngleDif`; -1: all round). Recoil `CWeapon::CheckTargetAngleConstraint`: a target outside is
     /// never taken. `armmart`, `armart` and `corwolv` hold 90 degrees either side: in 49 real games the
@@ -534,6 +536,7 @@ fn load_def(f: &Facts, d: i32) -> Def {
                 spares_self: f.n(&format!("WeaponDef_isNoExplode {w}")) != 0.0 || f.n(&format!("WeaponDef_isNoSelfDamage {w}")) != 0.0,
                 dropped,
                 torpedo: kind == "TorpedoLauncher",
+                rolls: kind == "DGun",
                 mid: {
                     let m = f.arr_prefix(&format!("UnitDef_WeaponMount_getMainDir {d} {i}"));
                     if m.len() >= 3 && (m[0] != 0.0 || m[2] != 0.0) { m[0].atan2(m[2]) as f32 } else { 0.0 }
@@ -1573,11 +1576,12 @@ pub fn barb_teams(script: &str, teams: usize) -> Vec<usize> {
 }
 
 /// Whether mount `w` takes a target of this `category`, flying or not, over ground `up` high (under 0: water): a bomb takes
-/// nothing in the air, a torpedo launcher nothing out of the water (Recoil `CTorpedoLauncher::TestTarget`, `TargetInWater`).
+/// nothing in the air, a torpedo launcher nothing out of the water (Recoil `CTorpedoLauncher::TestTarget`, `TargetInWater`), a D-gun's ball
+/// nothing in the air (`defs::hits_where`).
 /// Without the last, a coastal launcher beside our base killed the commander on dry land at 4:21 and 4:37 of two memory games
 /// on Hooked (hk_slow_2, _4)
 fn aims_at(w: &Wpn, category: i32, flies: bool, up: f32) -> bool {
-    w.only & category != 0 && !(w.dropped && flies) && !(w.torpedo && (flies || up >= 0.0))
+    w.only & category != 0 && !(w.dropped && flies) && !(w.torpedo && (flies || up >= 0.0)) && !(w.rolls && flies)
 }
 
 #[cfg(test)]

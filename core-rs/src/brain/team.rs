@@ -1143,9 +1143,14 @@ pub fn gift(spare: f32, ours: f32, allies: &[(i32, f32, f32)]) -> Option<(i32, f
 /// (`AllyLab::lab`, 0 while it is only coming): till one stands. Its holder weighs the lab again all the way there, on
 /// these wishes: silenced as soon as it was ordered, they took their own part out of its price, and the lab was dropped
 /// for it (v1a115, Angel Crossing, T1's Advanced Vehicle Plant, ordered at 4,820 at 7:40 and -2,282 at 7:44; all three
-/// allies' wishes at 0 by 7:55, and the side had no advanced lab all game)
-fn still_wished(above: impl IntoIterator<Item = i32>) -> bool {
-    above.into_iter().all(|lab| lab == 0)
+/// allies' wishes at 0 by 7:55, and the side had no advanced lab all game).
+/// Only a team with a finished lab (`lab_done`) wishes: to one without, every lab is of a tier above, and its own first one comes
+/// before any order. v1a252 0:00 (4v4, Pinewood): T0 told of a Graverobber worth 13,758 it would order, began its own Bot Lab at
+/// 0:46, and the other three each counted the whole of it for an Aircraft Plant, which can't make one (`made=15511 asked=13601`,
+/// 1,909 without): two were begun as first plants at 2:05 and 2:07, a ground plant had to follow each, and the side had 10 plants
+/// of 5,658 metal at 8:00 against 4 of 1,940
+fn still_wished(lab_done: bool, above: impl IntoIterator<Item = i32>) -> bool {
+    lab_done && above.into_iter().all(|lab| lab == 0)
 }
 
 impl Brain {
@@ -1250,8 +1255,12 @@ impl Brain {
     /// first Vehicle Plant threw T0's and T1's opening plans away at 0:38 and 0:40, and T0's first lab went behind a Solar
     /// Collector (v1a122 replayed)
     pub(crate) fn ally_outdoes(&self) -> bool {
-        let lab = |o: &crate::world::Own| o.done && self.def(o.def).is_some_and(|d| d.factory && !d.mobile);
-        self.world.own.values().any(lab) && self.ally_above()
+        self.lab_done() && self.ally_above()
+    }
+
+    /// Whether a lab of ours is finished
+    fn lab_done(&self) -> bool {
+        self.world.own.values().any(|o| o.done && self.def(o.def).is_some_and(|d| d.factory && !d.mobile))
     }
 
     /// Our allies' labs of the tier above ours, those only coming too (`AllyLab::lab` 0)
@@ -1266,7 +1275,7 @@ impl Brain {
     fn tell_wish(&self, g: &Game, eco: &econ::Eco) {
         let h = self.horizon(g);
         // (one of ours standing already: no lab is a tier above it, `tier_above`)
-        let labs: std::collections::BTreeSet<i32> = if !still_wished(self.labs_above().map(|l| l.lab)) {
+        let labs: std::collections::BTreeSet<i32> = if !still_wished(self.lab_done(), self.labs_above().map(|l| l.lab)) {
             Default::default()
         } else {
             let of = |o: &crate::world::Own| self.def(o.def).filter(|d| o.done && d.builder && d.mobile);
@@ -2415,9 +2424,15 @@ mod team_tests {
     /// on the way. A lab only coming leaves them told; one that stands ends them, as orders go to it
     #[test]
     fn a_coming_lab_is_still_wished_for() {
-        assert!(still_wished([]));
-        assert!(still_wished([0]) && still_wished([0, 0]));
-        assert!(!still_wished([31330]) && !still_wished([0, 31330]));
+        assert!(still_wished(true, []));
+        assert!(still_wished(true, [0]) && still_wished(true, [0, 0]));
+        assert!(!still_wished(true, [31330]) && !still_wished(true, [0, 31330]));
+    }
+
+    /// v1a252 0:00: a team with no lab yet asks its allies for nothing, its own first plant comes first
+    #[test]
+    fn a_team_without_a_lab_wishes_for_nothing() {
+        assert!(!still_wished(false, []) && !still_wished(false, [0]));
     }
 
     /// v1a114, 7:35: four teams had lost builders one after another on the way to the same three spots, each priced as if

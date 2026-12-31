@@ -121,6 +121,25 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- v1a252 (4a0091a; 4v4 Pinewood Derby, Cortex v BARb hard_aggressive Legion, +0 %) LOST at 18:45. Our metal income was equal to 14:00
+  (23/30/29/29/39/40/45 at 2:00-14:00 against 22/26/30/27/32/36/36), our army a fraction (215 metal against 3,240 at 10:00). Where the
+  metal went (`runs/kept/plants_2026-12-31/where_metal.py`): plants 3,099 of 10,407 by 5:00 and 5,658 of 16,022 by 8:00, theirs 1,940
+  at both. Fighters fell 7,366 for about 1,840; seven of our dead that they raised killed 11,486; they took 6,912 from the field,
+  we 1,007 (docs/spectator/v1a252.md). Owner: "tactics and unit composition".
+  - The D-gun, now fired on the way to safety: 12 orders, the 5 at ground units each killed its target; 7 went to planes overhead
+    and killed none. Over every recorded game: 2,685 orders at ground units, 74 % dead within 3 s; 1,079 at aircraft, 7 %. The ball
+    rolls along the ground. `defs::hits_where` says so now, for the shot, for what it saves the Commander, and for the fight
+    forecasts, which counted the D-gun against planes; the memory world too (`play::aims_at`). Test `a_dgun_hits_nothing_that_flies`,
+    seen failing without. Replayed, v1a252's 7 shots at planes are gone and the 5 at ground units stay.
+  - A wish that was never one: at 0:00 player 0 told the side it would order a Graverobber worth 13,758 of an ally's lab, having no
+    lab of its own; each of the three others counted the whole of it for an Aircraft Plant, which can't make one (15,511, of it
+    13,601 the wish). A team without a finished lab wishes for nothing now (`still_wished`; test seen failing without). Four
+    practice 4v4s on the map, +0 %, to 15:00: score 49.1 before, 49.0 after (can't tell); plants built by 15:00 38 before, 28 after.
+    It is kept as a false number removed, not as a gain shown.
+  - Not solved by it: player 1 still puts an Aircraft Plant up first at 0:27. The winning sides of the 20 fully recorded 4v4s
+    (`winners_plants.py`) have one plant a player at 3:00, in 19 of 20 none of them for aircraft, still 4-5 at 8:00 (2,650 metal),
+    and fighters of 3,626 metal at 5:00 and 10,765 at 8:00; ours 913 and 2,798 here, 2,610 and 7,962 in v1a250.
+  - Not looked into: `safe` still holds the D-gun back at 18:05-18:10 (4-6 s from death under 600-760 damage a second).
 - THE COMMANDER'S D-GUN WAITED FOR ITS OWN WALK TO SAFETY. Found by v1a251's spectator (docs/spectator/v1a251.md): a Thug 249 off, 975 energy in store, and it walked on. A walk to safety was worth the Commander and its task for good, so a shot of under two seconds never beat it: 129 refusals (`safe ... kept against dgun`, job and rescue few among them) in ten real games. v1a245 5:38: five shots worth 7,400 in a row refused at 714 to 820 health, dead five seconds later.
   - Now a walk loses only the fire its foes deal while it waits for the shot (`fire_waits`: the share of its health of the Commander's worth, the game where that kills it), its own fight nothing, and safety leaves a shot on its way alone. 5 decision lines in dgun, 3 in safety, one function; none removed.
   - Replayed: v1a251 fired 3 for 1, v1a245 4 for 1, v1a248 4 for 2, v1a250's first player 5 for 3 (that one with the first version, without the fight's part). Tests `fire_waits_tests`: the walk's seen failing without the fix, and the opposite, a shot under heavy fire waits. 717 library tests pass.

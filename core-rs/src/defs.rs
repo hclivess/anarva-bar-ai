@@ -1313,9 +1313,15 @@ pub fn hurts(w: &Weapon, t: &Def) -> bool {
         && w.damages.get(t.armor).copied().unwrap_or(0.0) > 0.0
 }
 
-/// Whether `w` reaches the element `t` is in: a torpedo hits only what is in water
+/// Whether `w` reaches the element `t` is in: a torpedo hits only what is in water, and a D-gun's ball rolls along the ground,
+/// under whatever flies, though the game lets the commander aim at it. Of 2,685 D-gun orders of ours at ground units in the
+/// recorded games to v1a252, 74 % killed their target within 3 s; of 1,079 at aircraft 7 %, each for 500 energy
 pub fn hits_where(w: &Weapon, t: &Def) -> bool {
-    w.kind != "TorpedoLauncher" || t.in_water
+    match w.kind.as_str() {
+        "TorpedoLauncher" => t.in_water,
+        "DGun" => !t.flies,
+        _ => true,
+    }
 }
 
 /// Targets one shot of `w` damages, in whole-hit equivalents, among `n` of `t` packed footprint to footprint (a group
@@ -1468,6 +1474,15 @@ mod tests {
     fn a_submarine_hurts_a_ship_and_nothing_on_land() {
         assert!(hurts(&torpedo(), &target(1, true)));
         assert!(!hurts(&torpedo(), &target(1, false)));
+    }
+    /// v1a252: seven of twelve D-gun orders went to Noctuas and Mosquitos overhead and killed none. The opposite: it still takes
+    /// what stands on the ground, and a gun that isn't a D-gun still takes what flies
+    #[test]
+    fn a_dgun_hits_nothing_that_flies() {
+        let (dgun, laser) = (Weapon { kind: "DGun".into(), ..Default::default() }, Weapon { kind: "BeamLaser".into(), ..Default::default() });
+        let (plane, bot) = (Def { flies: true, ..Default::default() }, Def::default());
+        assert!(!hits_where(&dgun, &plane));
+        assert!(hits_where(&dgun, &bot) && hits_where(&laser, &plane));
     }
     /// The kept fire of a pair (`volley`) is `dps_n` to the last bit, for any number of them. The opposite: a commander's manual
     /// gun, paid from the energy, is not kept

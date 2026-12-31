@@ -6550,7 +6550,7 @@ impl Brain {
     /// A foe in sight within our commander's D-gun reach of `at`: the fight the shot is part of goes on
     fn dgun_foe_near(&self, at: Vec3) -> bool {
         let Some(w) = self.def(self.our_com).and_then(|d| d.dgun.as_ref()) else { return false };
-        self.world.enemies.values().any(|e| e.los && e.pos.d2(&at) <= w.range)
+        self.world.enemies.values().any(|e| e.los && e.pos.d2(&at) <= w.range && self.def(e.def).is_some_and(|d| crate::defs::hits_where(w, d)))
     }
 
     /// Our commander's D-gun, fired as a player fires it: at the enemy whose blast kills the most value, our own units
@@ -6592,8 +6592,10 @@ impl Brain {
             return;
         }
         // the part of each unit's value one shot takes: its health or less, over its health
+        // (nothing of what flies over it: `hits_where`)
+        let hits = |def: i32| self.def(def).is_some_and(|d| crate::defs::hits_where(&w, d));
         let took = |def: i32, hp: f32| -> f32 {
-            self.def(def).map_or(0.0, |d| {
+            self.def(def).filter(|_| hits(def)).map_or(0.0, |d| {
                 let hp = if hp > 0.0 { hp } else { d.health };
                 let hit = w.damages.get(d.armor).copied().unwrap_or(0.0);
                 (hit / hp.max(f32::EPSILON)).min(1.0) * d.value(self.defs.e_per_m)
@@ -6656,7 +6658,7 @@ impl Brain {
         // commander, and in the shot's flight (range over its speed) a unit walks at most its speed times that. Read of
         // every unit we had at every reloaded look, the velocities grew with the base (rs275 replayed: `Unit_getVel` 15.7k
         // a game minute at 12:00, 24.5k at 23:00)
-        if waiting.is_none() && !self.world.enemies.values().any(|e| e.los && e.pos.d2(&com.pos) <= w.range) {
+        if waiting.is_none() && !self.dgun_foe_near(com.pos) {
             return;
         }
         // ...and what the shot saves of the commander (`dgun_saves`): every foe seen now that reaches it fires on it until
@@ -6726,7 +6728,7 @@ impl Brain {
             .world
             .enemies
             .values()
-            .filter(|e| e.los && waiting.is_none_or(|id| id == e.id))
+            .filter(|e| e.los && hits(e.def) && waiting.is_none_or(|id| id == e.id))
         {
             // the shot leaves between this look and the next: its line now and its line then, both in reach
             let Some(lines) = shot_lines((com.pos, com_next), (e.pos, moved_on(e.pos, e.vel, SLOW as f32)), w.range) else { continue };
@@ -6742,7 +6744,7 @@ impl Brain {
             let foes: Vec<ComFoe> = on_com
                 .iter()
                 .map(|(id, q)| ComFoe {
-                    hit: self.world.enemies.get(id).is_some_and(|x| x.los && path(x.pos, e.pos) <= r + body(x.def)),
+                    hit: self.world.enemies.get(id).is_some_and(|x| x.los && hits(x.def) && path(x.pos, e.pos) <= r + body(x.def)),
                     ..*q
                 })
                 .collect();
