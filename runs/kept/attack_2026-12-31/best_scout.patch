@@ -1,0 +1,71 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index a833ef2..82b25d0 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -1428,6 +1428,13 @@ impl Look {
+     }
+ }
+ 
++/// The better scout of two a lab makes (what its look nets, its kind, its own worth): the more net per metal of it. By the
++/// net alone a Phobos worth 178 was the scout at 1:12 (`scout=legcen:1729 look=1987`, v1a262) beside a Goblin of 30 metal
++/// with the longer sight; of the 18 scouts that ended by 10:00 there 14 died and none saw a factory of theirs
++pub(crate) fn best_scout(a: (f32, i32, f32), b: (f32, i32, f32)) -> (f32, i32, f32) {
++    if b.0 / b.2 > a.0 / a.2 { b } else { a }
++}
++
+ /// The metal of the buildings `new` (place, metal), first known while a scout was out, that lay within its sight `los` of a
+ /// way: what it found itself, not what the army or an ally's scout saw elsewhere meanwhile. Its way is the lines between
+ /// the places it was known at: those are an army tick apart, 2,700 for a Rascal, and seen only from the places themselves
+@@ -1476,7 +1483,7 @@ mod holds_tests {
+ 
+ #[cfg(test)]
+ mod look_tests {
+-    use super::{Look, best_start, look_open, road_fell, saw_first};
++    use super::{Look, best_scout, best_start, look_open, road_fell, saw_first};
+     use crate::game::Vec3;
+ 
+     /// A start worth less than nothing is not the first looked at, however near; with only such ones the one that loses
+@@ -1608,6 +1615,19 @@ mod look_tests {
+         let l = Look { unplaced: 60.0, ..look(60.0) };
+         assert!(l.net(213.0, 144.0, 144.0) < 0.0);
+     }
++
++    /// v1a262 at 1:12: a lab that makes a Phobos (178) and a Goblin (38), the Phobos there sooner, sends the
++    /// Goblin. A look that finds nothing doesn't win for being cheap, and a dear one that finds far more is made
++    #[test]
++    fn a_lab_makes_the_scout_that_nets_most_for_its_metal() {
++        let l = Look { unplaced: 1987.0, army: 1987.0, ..look(792.0) };
++        let (phobos, goblin) = ((l.net(178.0, 70.0, 60.0), 1, 178.0), (l.net(38.0, 100.0, 95.0), 2, 38.0));
++        assert!(phobos.0 > goblin.0, "the Phobos nets more in all: {phobos:?} {goblin:?}");
++        assert_eq!(best_scout(phobos, goblin).1, 2);
++        assert_eq!(best_scout(goblin, phobos).1, 2);
++        assert_eq!(best_scout((-5.0, 2, 38.0), phobos).1, 1);
++        assert_eq!(best_scout(goblin, (goblin.0 * 10.0, 3, 178.0)).1, 3);
++    }
+ }
+ 
+ impl Brain {
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index abae8c6..e718d18 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -17542,8 +17542,8 @@ impl Brain {
+         let metal = |t: f32| (lab.build_speed * t * rate).min(eco.m_cur + eco.m_inc * t);
+         let (m_first, m_last) = (metal(meet), metal(self.h.max(meet)));
+         // a scout, as a player makes one: a look at their base is due and this lab makes a unit that gets there for
+-        // more net than any member (`Look::net`: what it shows by when, less its metal by the chance it dies) - the best
+-        // look, not the cheapest unit. Worth that net per metal of it (#133: 1v1 winners make a Rover or a Tick by ~2.8 min,
++        // more net than any member (`Look::net`: what it shows by when, less its metal by the chance it dies). Of those it
++        // makes, the one with the most net per metal (`best_scout`), as it is then weighed against the lab's other units (#133: 1v1 winners make a Rover or a Tick by ~2.8 min,
+         // 312 Rovers and 180 Ticks before 6:00 in 107 games, runs/replays.db `built`; rs100 sent Pawns, the one that
+         // reached their base dead at (6983,1287) having seen 50 metal)
+         // (an eye in the air takes its share of what a look finds, `eyes_leave`, and with one out only another eye is made)
+@@ -17569,7 +17569,7 @@ impl Brain {
+                 let t = self.walk_own(d, lpos, self.enemy_home, 0.0);
+                 (looks.net(c, d.build_time / lab.build_speed.max(f32::EPSILON) + t, t), d.id, c)
+             })
+-            .max_by(|a, b| a.0.total_cmp(&b.0))
++            .reduce(super::army::best_scout)
+         {
+             scout_note = format!(
+                 " scout={}:{sv:.0}/{member_look:.0} look={look:.0}",
