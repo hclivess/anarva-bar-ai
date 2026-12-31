@@ -1226,9 +1226,6 @@ pub struct Brain {
     /// lab -> (how many units it has made, their metal, energy and build seconds summed), from its own units' events
     /// (`on_finished`): what it draws past the units it is known to make, in the forecast (`sim_state_ix`)
     pub lab_made: BTreeMap<i32, (f32, f32, f32, f32)>,
-    /// what each metal in the fighter a lab of ours makes now gains past its cost (`lab_picks`), by lab: the use of metal the
-    /// other labs' fighters are set against (`metal_better`)
-    pub lab_earns: BTreeMap<i32, f32>,
     /// per lab left idle, the best pick it was logged with (none of its picks worth its cost)
     pub fac_idle: BTreeMap<i32, i32>,
     /// labs being eaten (reclaimed) -> the frame it began: a lab none of whose units is worth its cost is metal standing
@@ -2363,7 +2360,6 @@ impl Brain {
             counted_on: BTreeMap::new(),
             held_walk: BTreeMap::new(),
             lab_made: BTreeMap::new(),
-            lab_earns: BTreeMap::new(),
             fac_idle: BTreeMap::new(),
             eating: BTreeMap::new(),
             eaters: Default::default(),

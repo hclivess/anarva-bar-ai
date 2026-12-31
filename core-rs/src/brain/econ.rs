@@ -274,30 +274,28 @@ impl Till {
     }
 }
 
-/// The share of all that is drawn that the metal coming in and held over `span` seconds pays
-fn paid_share(eco: &Eco, span: f32) -> f32 {
-    ((eco.m_inc + eco.m_cur / span) / eco.dem_m.max(f32::EPSILON)).min(1.0)
-}
-
-/// What a metal gains past its cost in the best of our other labs (`earns`) while they are short of it: metal pays the share `paid`
-/// of what is drawn. Nothing while it pays all: each lab has what it can use, and one more unit elsewhere takes from none
-fn metal_better(earns: &std::collections::BTreeMap<i32, f32>, paid: f32) -> f32 {
-    if paid < 1.0 { earns.values().copied().fold(0.0, f32::max) } else { 0.0 }
+/// Whether the lab kind `kd` the plan holds stands in the way: another lab may be built now (`only`) and no job of `kd` pays
+/// (`jobs`: kind, worth). v1a263 (Angel Crossing, lost 34:38), player 3: the plan of 0:00 held a Shipyard, worth -417 at
+/// 0:10 and -411 at 1:55, an ally building one by then. Every other plant was left out for it (`plankind[armsy]`), the metal
+/// store stood full, and with only stores and a tower to choose from two stores were built (570 metal): first plant 4:22, no
+/// fighter at 5:00
+fn plan_kind_fails(kd: i32, only: &[i32], factory: impl Fn(i32) -> bool, mut jobs: impl Iterator<Item = (i32, f32)>) -> bool {
+    only.iter().any(|&k| k != kd && factory(k)) && !jobs.any(|(k, v)| k == kd && v > 0.0)
 }
 
 #[cfg(test)]
-mod metal_tests {
-    use super::*;
+mod plan_kind_tests {
+    use super::plan_kind_fails;
 
-    /// A Thug at 1.9 a metal waits while a gantry at 4.7 is short of metal. The opposites: it is made once all that is drawn is
-    /// paid, where it is the better use itself, and where no other lab makes a fighter
+    /// Kinds: 1 the Shipyard the plan holds, 2 a Bot Lab, 3 a metal store
     #[test]
-    fn metal_goes_to_the_lab_that_makes_most_of_it() {
-        let earns = std::collections::BTreeMap::from([(1, 4.7), (2, 0.5)]);
-        assert!(1.9 < metal_better(&earns, 0.7));
-        assert!(1.9 >= metal_better(&earns, 1.0));
-        assert!(5.0 >= metal_better(&earns, 0.7));
-        assert!(1.9 >= metal_better(&Default::default(), 0.7));
+    fn a_planned_lab_worth_nothing_leaves_room_for_another() {
+        let lab = |k: i32| k < 3;
+        assert!(plan_kind_fails(1, &[1, 2, 3], lab, [(1, -411.0), (3, 2544.0)].into_iter()));
+        assert!(plan_kind_fails(1, &[1, 2, 3], lab, [(3, 2544.0)].into_iter()), "no place for it");
+        // the opposite cases: it pays and is carried out, whatever else would; and a look at other things leaves the plan
+        assert!(!plan_kind_fails(1, &[1, 2, 3], lab, [(1, 40.0), (3, 2544.0)].into_iter()));
+        assert!(!plan_kind_fails(1, &[1, 3], lab, [(3, 2544.0)].into_iter()));
     }
 }
 
@@ -7554,13 +7552,24 @@ impl Brain {
             // the opening's one site refused left every pick empty and the decision never passed to the next (v2a01, the
             // 2v1: u=19733's Solar at 1368,1256 dropped at f=1156 `can_build=true`, then 0 jobs at every pick for the
             // rest of the game, 1 extractor and 4.3 metal at 16:00)
-            out.retain(|j| {
+            let allowed = |j: &Pick| {
                 let refused = super::place_refused(&self.refused.borrow(), j.def, &j.pos);
                 if refused {
                     self.kind_why.borrow_mut().insert(j.def, format!("refused[{:.0},{:.0}]", j.pos.x, j.pos.z));
                 }
                 !refused
-            });
+            };
+            out.retain(allowed);
+            // the plan's lab kind binds only while it is a job itself (`plan_kind_fails`): else every kind is weighed now
+            if let Some(kd) = self.bound_kind(b) {
+                let factory = |k: i32| self.def(k).is_some_and(|d| d.factory);
+                if plan_kind_fails(kd, &only, factory, out.iter().map(|j| (j.def, j.value.max(j.face)))) {
+                    self.lab_kind.set(None);
+                    g.log(&format!("[ANV-ORDER] f={} u={bid} lab kind {} dropped: no job of it pays here", g.frame, self.def(kd).map_or("?", |d| d.name.as_str())));
+                    out = self.jobs_of(g, eco, bid, Some(&only));
+                    out.retain(allowed);
+                }
+            }
             // and a site that doesn't pay for itself even at face, the builder's risk counted (`face`), is no job of it:
             // the shortage's price is what the decision answered, the risk is not. With every near spot taken, the
             // nearest left stood in their half, and the decided extractor sent a Construction Vehicle there over and
@@ -17864,7 +17873,7 @@ impl Brain {
         // Blitzes by 6:00 while the store stood empty 145 s of 1:00-5:00; the extractors 7.5 at 6:00 against the 3
         // same-map winners' 15, who made Rovers and Construction Vehicles to 3:00 (57d1df6a, 18a2046b, ea25036b). The
         // 10 real games v1a59-v1a68 alike: the store under 50 for 105-170 s of 1:00-5:00, energy full
-        let paid = paid_share(eco, span);
+        let paid = ((eco.m_inc + eco.m_cur / span) / eco.dem_m.max(f32::EPSILON)).min(1.0);
         let own_m = own_m * paid;
         let (m_rate, e_rate) = (own_m + eco.left_m.max(0.0) / span, own_e + e_free(span).max(0.0) / span);
         let yard = super::team::Yard { power, has: [m_rate, e_rate] };
@@ -18012,8 +18021,7 @@ impl Brain {
         let mut idle_now: Vec<(i32, Option<i32>)> = Vec::new();
         // an idle lab with the unit that loses least: what it loses, its kind, what for
         type Least = Option<(f32, i32, &'static str)>;
-        // (and what its metal is worth in a better lab of ours, 0 where none is short of it: `metal_better`)
-        let mut eat: Vec<(i32, Vec3, i32, Least, f32)> = Vec::new();
+        let mut eat: Vec<(i32, Vec3, i32, Least)> = Vec::new();
         self.eating.retain(|l, _| self.world.own.contains_key(l));
         // and a lab nobody eats any more is decided again: its eaters lost, or sent elsewhere
         let wait = self.order_delay;
@@ -18057,8 +18065,6 @@ impl Brain {
             if (g.unit_order_count(lid) > 0 && !ahead) || g.build_on_way(lid) {
                 continue;
             }
-            // what this lab made last, and what the gone ones did, counts no more (`metal_better`)
-            self.lab_earns.retain(|l, _| *l != lid && self.world.own.contains_key(l) && !self.eating.contains_key(l));
             let eco = self.eco(g);
             let Some(lab) = self.def(ldef) else { continue };
             // the news read as the builders' pick reads it: the streams it values are kept on it (`read_news`)
@@ -18070,18 +18076,6 @@ impl Brain {
             let yard_def = self.lab_gap.get(&lid).filter(|e| e.1 < 0).and_then(|e| self.world.own.get(&e.0)).filter(|o| !o.done).map(|o| o.def);
             let given = self.for_ally.get(&lid).map_or(&[][..], |x| x);
             let (making, open) = super::team::behind(&self.ally_orders, given, yard_def);
-            // a fighter only where its metal does no more in another lab of ours that is short of it (`metal_better`). Each lab
-            // made whatever was worth its cost, and after 20:00 of v1a254-260 69-88 % of the metal in tier 1 fighters was
-            // chosen while a tier 2 or 3 lab of the same player was paid under 90 % of its draw (`starved.py`; owner, 2026-12-31:
-            // "why are you not priorizing t3 in lategame? you still need scouts and fodder, but that completely depends on the
-            // army setups"). Scouts and constructors are weighed as before, and the cheap lines run on once the better lab
-            // has all it can draw. A lab left with nothing is no idle lab: its best fighter or its eating, whichever loses less
-            let better = metal_better(&self.lab_earns, paid_share(&eco, self.horizon(g).max(f32::EPSILON)));
-            let put_off = picks.iter().find(|p| p.2 == "fighter").copied().filter(|p| p.0 < better);
-            picks.retain(|p| p.2 != "fighter" || p.0 >= better);
-            if let Some(p) = put_off {
-                scout_note += &format!(" put_off={}:{:.2}<{better:.2}", self.def(p.1).map_or("?", |d| d.name.as_str()), p.0);
-            }
             let own = picks.first().map_or(0.0, |p| self.yard_pace(&yard, p.1, p.0, None));
             let asked = |o: &super::team::Order| self.yard_pace(&yard, o.def, o.worth, Some((o.left, o.pays)));
             for o in self.ally_orders.iter().filter(|o| o.lab == lid || o.lab == 0) {
@@ -18198,19 +18192,11 @@ impl Brain {
                             .filter_map(|&(o, s)| self.def(o).map(|d| (d.value(ev) + s * stop + eco.upkeep(d, life(d)), o, "unpaid")))
                             .min_by(|a, b| a.0.total_cmp(&b.0))
                     });
-                // put off for a better lab, it loses what its metal would gain there past what it gains here
-                let least = match put_off {
-                    Some(p) => self.def(p.1).map(|d| ((better - p.0) * d.value(ev), p.1, p.2)),
-                    None => least,
-                };
-                eat.push((lid, lpos, ldef, least, if put_off.is_some() { 1.0 + better } else { 0.0 }));
+                eat.push((lid, lpos, ldef, least));
             } else {
                 idle_now.push((lid, None));
             }
             if let Some(&(v, def, what)) = picks.first().filter(|p| p.0 > 0.0) {
-                if what == "fighter" {
-                    self.lab_earns.insert(lid, v);
-                }
                 // proposed, not ordered: command gives a plant its unit (`next_phase`)
                 self.proposed.push((lid, lpos, def));
                 // whose it is, behind whose is in the yard: an ally's, or ours
@@ -18255,7 +18241,7 @@ impl Brain {
         // builders in its reach, the next turrets first (self105: 157 turrets idle 56-84% of 17-30 min once their labs
         // were eaten)
         let eco = self.eco(g);
-        let idle_nanos: Vec<(i32, Vec3, i32, Least, f32)> = self
+        let idle_nanos: Vec<(i32, Vec3, i32, Least)> = self
             .world
             .own
             .values()
@@ -18267,7 +18253,7 @@ impl Brain {
             // 14 and 2 in self116)
             .filter(|o| g.frame - o.job_frame > self.order_delay)
             .filter(|o| g.unit_order_count(o.id) == 0)
-            .map(|o| (o.id, o.pos, o.def, None, 0.0))
+            .map(|o| (o.id, o.pos, o.def, None))
             .collect();
         // - eaten only for a use of its metal: metal back into a store the forecast already throws metal away from, or
         // has no room for it, is thrown away too, and the lab or turret is lost for nothing (self106: 78 eaten 20-30
@@ -18283,7 +18269,7 @@ impl Brain {
         // ours can make (an advanced lab with no advanced constructor) is never eaten
         let h = self.horizon(g);
         let ev = self.defs.e_per_m;
-        for (lid, lpos, ldef, least, price) in eat.into_iter().chain(idle_nanos) {
+        for (lid, lpos, ldef, least) in eat.into_iter().chain(idle_nanos) {
             let Some(d) = self.def(ldef).cloned() else { continue };
             // - a turret only while metal binds: eaten, it becomes its metal, worth pM each. At pM 1 that metal buys no
             // more than it is, so the trade gives away the building (sim self120: 80 turrets built, 54 eaten). An idle
@@ -18318,9 +18304,7 @@ impl Brain {
                 let (dm, _) = self.lab_draw(&d);
                 let e_free = eco.e_left(h);
                 let (fed, _, bought) = self.fed_output(g, &eco, &d, lpos, dm, e_free, 0.0, h);
-                // (and the metal it would be fed, at what a better lab of ours makes of it: left out, a Vehicle Plant read
-                // `eaten lost=62112` beside a unit at 124, v1a258 f=68896)
-                lost = (d.cost_m - room).max(0.0) + (fed - bought - d.value(ev) - dm * h * price).max(0.0);
+                lost = (d.cost_m - room).max(0.0) + (fed - bought - d.value(ev)).max(0.0);
             }
             let bp: f32 = self
                 .world

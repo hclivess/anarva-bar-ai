@@ -1,0 +1,97 @@
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index 8902384..702759a 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -285,6 +285,31 @@ fn metal_better(earns: &std::collections::BTreeMap<i32, f32>, paid: f32) -> f32
+     if paid < 1.0 { earns.values().copied().fold(0.0, f32::max) } else { 0.0 }
+ }
+ 
++/// Whether the lab kind `kd` the plan holds stands in the way: another lab may be built now (`only`) and no job of `kd` pays
++/// (`jobs`: kind, worth). v1a263 (Angel Crossing, lost 34:38), player 3: the plan of 0:00 held a Shipyard, worth -417 at
++/// 0:10 and -411 at 1:55, an ally building one by then. Every other plant was left out for it (`plankind[armsy]`), the metal
++/// store stood full, and with only stores and a tower to choose from two stores were built (570 metal): first plant 4:22, no
++/// fighter at 5:00
++fn plan_kind_fails(kd: i32, only: &[i32], factory: impl Fn(i32) -> bool, mut jobs: impl Iterator<Item = (i32, f32)>) -> bool {
++    only.iter().any(|&k| k != kd && factory(k)) && !jobs.any(|(k, v)| k == kd && v > 0.0)
++}
++
++#[cfg(test)]
++mod plan_kind_tests {
++    use super::plan_kind_fails;
++
++    /// Kinds: 1 the Shipyard the plan holds, 2 a Bot Lab, 3 a metal store
++    #[test]
++    fn a_planned_lab_worth_nothing_leaves_room_for_another() {
++        let lab = |k: i32| k < 3;
++        assert!(plan_kind_fails(1, &[1, 2, 3], lab, [(1, -411.0), (3, 2544.0)].into_iter()));
++        assert!(plan_kind_fails(1, &[1, 2, 3], lab, [(3, 2544.0)].into_iter()), "no place for it");
++        // the opposite cases: it pays and is carried out, whatever else would; and a look at other things leaves the plan
++        assert!(!plan_kind_fails(1, &[1, 2, 3], lab, [(1, 40.0), (3, 2544.0)].into_iter()));
++        assert!(!plan_kind_fails(1, &[1, 3], lab, [(3, 2544.0)].into_iter()));
++    }
++}
++
+ #[cfg(test)]
+ mod metal_tests {
+     use super::*;
+@@ -7554,13 +7579,24 @@ impl Brain {
+             // the opening's one site refused left every pick empty and the decision never passed to the next (v2a01, the
+             // 2v1: u=19733's Solar at 1368,1256 dropped at f=1156 `can_build=true`, then 0 jobs at every pick for the
+             // rest of the game, 1 extractor and 4.3 metal at 16:00)
+-            out.retain(|j| {
++            let allowed = |j: &Pick| {
+                 let refused = super::place_refused(&self.refused.borrow(), j.def, &j.pos);
+                 if refused {
+                     self.kind_why.borrow_mut().insert(j.def, format!("refused[{:.0},{:.0}]", j.pos.x, j.pos.z));
+                 }
+                 !refused
+-            });
++            };
++            out.retain(allowed);
++            // the plan's lab kind binds only while it is a job itself (`plan_kind_fails`): else every kind is weighed now
++            if let Some(kd) = self.bound_kind(b) {
++                let factory = |k: i32| self.def(k).is_some_and(|d| d.factory);
++                if plan_kind_fails(kd, &only, factory, out.iter().map(|j| (j.def, j.value.max(j.face)))) {
++                    self.lab_kind.set(None);
++                    g.log(&format!("[ANV-ORDER] f={} u={bid} lab kind {} dropped: no job of it pays here", g.frame, self.def(kd).map_or("?", |d| d.name.as_str())));
++                    out = self.jobs_of(g, eco, bid, Some(&only));
++                    out.retain(allowed);
++                }
++            }
+             // and a site that doesn't pay for itself even at face, the builder's risk counted (`face`), is no job of it:
+             // the shortage's price is what the decision answered, the risk is not. With every near spot taken, the
+             // nearest left stood in their half, and the decided extractor sent a Construction Vehicle there over and
+diff --git a/core-rs/src/brain/jobs/lab.rs b/core-rs/src/brain/jobs/lab.rs
+index d6d8f1c..36e5109 100644
+--- a/core-rs/src/brain/jobs/lab.rs
++++ b/core-rs/src/brain/jobs/lab.rs
+@@ -91,6 +91,13 @@ impl Brain {
+             .fold(now, f32::max)
+     }
+ 
++    /// The lab kind the plan holds builder `b` to: until one stands (a second lab of another kind is a decision of its own),
++    /// while their kinds are the ones it was decided against, and until no job of it pays (`plan_kind_fails`)
++    pub(crate) fn bound_kind(&self, b: &Def) -> Option<i32> {
++        let (kd, ks) = self.lab_kind.get()?;
++        (b.options.contains(&kd) && !self.world.own.values().any(|q| q.def == kd && q.done) && ks == self.their_kinds_sig()).then_some(kd)
++    }
++
+     /// A lab: the units it turns metal into, and what it plans to draw once it stands
+     pub(crate) fn job_lab(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
+         let JobCtx { bid, o, b, h, ev, .. } = *cx;
+@@ -101,13 +108,8 @@ impl Brain {
+         // (owner, 2026-12-11: "I GAVE YOU CLEAR RULES ON HOW TO PICK THE MOTHERFUCKING LAB"; the plan and this job chose
+         // the lab apart, the plan's choice undone at the next pick)
+         if d.factory {
+-            if let Some((kd, ks)) = self.lab_kind.get() {
+-                // ...until it stands: a second lab of another kind is a decision of its own
+-                if kd != opt
+-                    && b.options.contains(&kd)
+-                    && !self.world.own.values().any(|q| q.def == kd && q.done)
+-                    && ks == self.their_kinds_sig()
+-                {
++            if let Some(kd) = self.bound_kind(b) {
++                if kd != opt {
+                     // not this kind: the plan's kind is the lab, its value says where and when (said in the builder's
+                     // `no job of` line, with the kind the plan holds)
+                     self.kind_why.borrow_mut().insert(opt, format!("plankind[{}]", self.def(kd).map_or("?", |x| x.name.as_str())));

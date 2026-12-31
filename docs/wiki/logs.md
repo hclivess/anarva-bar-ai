@@ -70,7 +70,7 @@ flowchart LR
 | `[ANV-NANO]` | mod.rs:3006 | `#turret guards lab #lab d=` | [builders.md](builders.md) |
 | `[ANV-NANO] builds lab frame` | mod.rs:2709, 2604 | `#turret builds lab frame #frame <name> d=, then lab #lab`; `#turret builds lab frame #frame, then the lab it guards`: a turret in reach of a new lab frame builds it first | [builders.md](builders.md) |
 | `[ANV-FAC] execute` | econ.rs:8013 | `<name> <kind> v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> \| top 4 ... scout= ... allyN:<value a second>(pays=m/e)` (each ally's order of this lab beside `pace=`) | [labs.md](labs.md) |
-| `[ANV-FAC] put_off=` | econ.rs (`lab_picks`, `metal_better`) | `<fighter>:<v><<better>`: this lab's fighter waits, a better lab of the player earns `better` a metal and the income doesn't cover the wish | [labs.md](labs.md) |
+| `[ANV-ORDER] lab kind .. dropped` | econ.rs (`plan_kind_fails`) | the plant kind the plan held, let go because no job of it pays here; every kind is weighed again at once | [labs.md](labs.md) |
 | `[ANV-FAC] idle` | econ.rs:7986 | `<lab> #lid pM= m=cur+inc/s e=cur+inc/s build_e= \| <its picks>`: once when it stops, again when its best pick changes | [labs.md](labs.md) |
 | `[ANV] built` | mod.rs:2914 | `<name> t=<s>`, each finished unit | |
 | `[ANV] lost` | mod.rs (`on_destroyed`) | `<name> t=<s> by=<killer> at=(x,z) f= u= kid=<killer id> since=<frame first known, -1 never>`, each finished unit of ours killed (`lost frame`: unfinished); a plane that crashed names whoever hit it last (`killer_of`) | `fight_close.py`, `stop_gates.py` |

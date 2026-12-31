@@ -91,6 +91,13 @@ impl Brain {
             .fold(now, f32::max)
     }
 
+    /// The lab kind the plan holds builder `b` to: until one stands (a second lab of another kind is a decision of its own),
+    /// while their kinds are the ones it was decided against, and until no job of it pays (`plan_kind_fails`)
+    pub(crate) fn bound_kind(&self, b: &Def) -> Option<i32> {
+        let (kd, ks) = self.lab_kind.get()?;
+        (b.options.contains(&kd) && !self.world.own.values().any(|q| q.def == kd && q.done) && ks == self.their_kinds_sig()).then_some(kd)
+    }
+
     /// A lab: the units it turns metal into, and what it plans to draw once it stands
     pub(crate) fn job_lab(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
         let JobCtx { bid, o, b, h, ev, .. } = *cx;
@@ -101,13 +108,8 @@ impl Brain {
         // (owner, 2026-12-11: "I GAVE YOU CLEAR RULES ON HOW TO PICK THE MOTHERFUCKING LAB"; the plan and this job chose
         // the lab apart, the plan's choice undone at the next pick)
         if d.factory {
-            if let Some((kd, ks)) = self.lab_kind.get() {
-                // ...until it stands: a second lab of another kind is a decision of its own
-                if kd != opt
-                    && b.options.contains(&kd)
-                    && !self.world.own.values().any(|q| q.def == kd && q.done)
-                    && ks == self.their_kinds_sig()
-                {
+            if let Some(kd) = self.bound_kind(b) {
+                if kd != opt {
                     // not this kind: the plan's kind is the lab, its value says where and when (said in the builder's
                     // `no job of` line, with the kind the plan holds)
                     self.kind_why.borrow_mut().insert(opt, format!("plankind[{}]", self.def(kd).map_or("?", |x| x.name.as_str())));
