@@ -126,6 +126,15 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
+- TIER 1 MADE TOO LONG, and what foretells how a kind trades (v1a254-260, five 4v4s; scripts in `kept/v1a260_2026-12-31/`). Owner: "tbh you build kinda too many t1 and not enough t2 units". NOTHING CHANGED YET.
+  - Tier 1's share of the fighters' metal made at 25:00-30:00: ours 41-64 %, BARb's 8-19 %; winners of team games 18 % at 15:00-20:00, 28 % at 25:00-30:00 (3 replays) (`tier_made.py`). From 14:00 our tier 1 killed 0.22-0.27 for each metal lost, our tier 2 0.45-0.77 (`tiers_trade.py`).
+  - Out of its own gun's range of its killer died 33-41 % of our fighters' metal, 7-33 % of theirs (`even_fights.py`).
+  - What a price is made of (`price_parts.py`): what one more fighter keeps from their raid on us is worth 1.5-5 times its part in the armies' fight for most kinds. The raid's size itself is told about right, 15:00-35:00 mostly within twice of what fell (`raid_told.py`).
+  - What at 20, 25, 30 and 35 minutes ranks our kinds as they trade in the ten minutes after (`what_foretells.py`, 19 checks, windows overlap): the lab's price 0.41, its fight part 0.34, the kind's record so far over all four of our players 0.39, the price times that record 0.56 (higher in 14 of 19, lower in 2).
+    `did` as it stands reads 0.92-1.0 for nearly every kind: it is kept per player and per pairing, a few units each.
+  - DISPROVED on the way: "the price has no connection to how a unit fights" (rank agreement about 0, `priced_v_did.py`): it read prices only where the kind had just been picked. Over every line the price agrees.
+    Caveat: killed per metal lost goes to who fires last and from afar; one that takes the fire for others gets nothing for it.
+  - NEXT: one record a kind for the whole side in place of the pairings of each player, in practice games first.
 - WHERE v1a260 WAS LOST, two causes DISPROVED. (`tools/hunt_close.py`, `kept/hunts_2026-12-31/`)
   - Not the hunts' forecast. 43 of 134 fighters lost at 9:00-15:00 were last named by a hunt, and everyone within 900 of the raider counted, hunts were told 1.3 times the foe and stood at 0.9 when sent. That yardstick was wrong: of the foes
     whose guns reach the raider, what a hunt counts, it was told 1.1-1.7 times the truth (v1a254, 256, 258, 260), under half of it in 2-7 %.
