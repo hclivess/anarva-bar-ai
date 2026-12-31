@@ -913,6 +913,23 @@ pub(crate) fn later_by(to: (f32, f32), v: (f32, f32), speed: f32) -> f32 {
     (speed / closing).max(1.0)
 }
 
+/// The seconds one that fires `ours` far walks at `speed` until one of theirs `off` away is in its reach: none for one in it already
+pub(crate) fn up_to(off: f32, ours: f32, speed: f32) -> f32 {
+    (off - ours).max(0.0) / speed.max(f32::EPSILON)
+}
+
+#[cfg(test)]
+mod up_to_tests {
+    use super::up_to;
+
+    /// v1a264 98:00: a Vanguard 1,400 off is half a minute's walk for a Commander; a Brute at the building is fought at once
+    #[test]
+    fn a_foe_that_outranges_us_is_walked_up_to() {
+        assert!((up_to(1400.0, 300.0, 37.5) - 29.3).abs() < 0.1);
+        assert_eq!(up_to(235.0, 300.0, 37.5), 0.0);
+    }
+}
+
 /// When one that walks `walk` seconds to where it can fire at a place is there, `later` times that by the pace it is closing at
 /// (`later_by`): at once with the place in its reach already, however it moves. Multiplied out, no walk times never was no number, and who
 /// stood with the place in reach was left out of the fight: at 98:20 of v1a264 36,810 metal of theirs could fire where our

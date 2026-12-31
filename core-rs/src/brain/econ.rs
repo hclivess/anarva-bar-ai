@@ -11498,10 +11498,19 @@ impl Brain {
                     super::est::walk::later_by((b.pos.x - e.pos.x, b.pos.z - e.pos.z), v, ed.speed)
                 })
                 .collect();
+            // and one that fires from further than we do is walked up to first, from the building and under all their fire: two
+            // Vanguards (reach 1,450) were to fall in 2.3 s to a Commander that fires some 300 far, `taken=944/3700`, with 50,000
+            // metal and more of theirs within 1,700; three Commanders sent so died in a minute (v1a264 98:00). Once for all of
+            // them: beside the furthest the rest are near
+            // along: straight, the least the walk can be
+            let up = foes
+                .iter()
+                .map(|(e, ed)| super::est::walk::up_to(e.pos.d2(&b.pos).min(ed.range_ground), d.range_ground, d.speed))
+                .fold(0.0, f32::max);
             let come = super::est::walk::who_joins(
                 others.len(),
                 t_go,
-                line.iter().map(|x| x.1).sum::<f32>(),
+                up + line.iter().map(|x| x.1).sum::<f32>(),
                 |i| super::est::walk::fires_from(self.line_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground), later[i]),
                 |i| super::est::walk::fires_from(self.walk_own(others[i].1, others[i].0.pos, b.pos, others[i].1.range_ground), later[i]),
                 |i| fight_line(others[i].0, others[i].1).1,
@@ -11526,7 +11535,7 @@ impl Brain {
                 continue;
             }
             line.sort_by(|a, b| (b.0 * a.1).total_cmp(&(a.0 * b.1)));
-            let (mut t, mut taken) = (0.0f32, 0.0f32);
+            let (mut t, mut taken) = (up, 0.0f32);
             for &(h, k, _, from) in &line {
                 t = t.max(from) + k;
                 taken += h * (t - from).max(0.0);
