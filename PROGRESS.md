@@ -121,6 +121,20 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- MOST OF WHAT WE LOSE FALLS WHILE LENT TO A CALL FOR HELP (v1a254; only tracing changed). Owner: "tactics and unit composition", "there should not be
+  that many functions taht send the army home".
+  - Who has our fighters, by the log's `held=` (told only where a constructor got no escort): the army's own body 10 % to 20:00, 16 to 20 % later;
+    `raid` 32 to 54 %, hunts 46 % falling to 10. So one place chosen for the four bodies together, the plan until now, would move a tenth of them.
+  - `raid` is mostly not attack parties: 2,524 of some 3,000 of its walks in a replay come from `lent_step`, fighters lent to an ally's goal or to a
+    base that called. The trace named the helper `raid_walk` for all of them; it names the caller now (`#[track_caller]`).
+  - Fighters' metal lost and killed by the part whose order they carried last (`trade_by_part.py`), 5:00-15:00 and 15:00-25:00: lent 3,081 for 1,186 and
+    30,709 for 13,834 (0.38, 0.45); the army 1,799 for 0 and 11,058 for 6,016; attack parties 3,360 for 2,952 and 2,101 for 2,038 (0.88, 0.97); hunts
+    966 for 864 and 4,530 for 1,732.
+  - Attack parties by the game's own record (`parties_took.py`; to 25:00, v1a250 to 12:00): cheap but nearly useless. Of 225, 85 found the spot
+    empty, 72 were beaten where they stood, 37 were called back, for 27 the target was gone, 4 died; 4,190 and 1,803 metal lost.
+  - Not both sides alike in one thing: how much of its fighters' metal a side has within 900 of a fighter is the same for BARb (12 against 16 % at 8:00-12:00,
+    16 against 11 at 20:00-24:00). That we stand more scattered is not the difference.
+  - Next: what a call for help promises against what it brings, first the one of 18:25 that drew some 42 fighters.
 - THE ARMY HARDLY EVER ARRIVES WHERE IT IS SENT (v1a254, v1a250; no game code changed). Owner: "there should not be that many functions taht
   send the army home", "did you fix the incessant group walkbacks?"
   - Who sends fighters back in v1a254 to 25:00 (orders replayed with the installed code, metal x ground given up, `walked_back.py`): the army's

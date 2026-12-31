@@ -5592,6 +5592,7 @@ impl Brain {
     /// speed of the one it guards (Recoil `CMobileCAI::StartSlowGuard`), so the party comes as one. Each walked at its own speed,
     /// from 46 to 168 in one party, and where v1a228's attacks of 20 and more died they had 0.2 of the metal that stood against
     /// them, told 1.7 to 1 (`tools/odds_close.py`)
+    #[track_caller]
     fn raid_walk(&mut self, g: &mut Game, u: i32, p: Vec3, pace: Option<i32>) -> bool {
         let Some(slow) = pace.filter(|&s| s != u) else { return self.army_move(g, u, p, "raid") };
         if !self.chain(g, u, "raid") {
