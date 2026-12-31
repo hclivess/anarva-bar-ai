@@ -121,6 +121,20 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- A BASE CALLS FOR HELP WHEN A BUILDING IS HIT, AT THE PRICE OF THOSE WHO HIT, AND ONLY WHO REACHES THEM IS AT HAND. To be judged by v1a256 on the same
+  setup as v1a250, v1a254 and v1a255.
+  - 467 of the 699 calls of v1a247, v1a250, v1a252 and v1a254 were made with no building within 900 hit in the 10 s before: 61 % of all their cost, 25 %
+    of what fell there in the next 60 s. Priced by what those who hit us took so far (backtest on v1a247, v1a250, v1a254): 141 of 684 calls, 21 % of the
+    cost, 57 % of what fell in 60 s, 46 % of what fell in the 120 s from their arrival (`runs/kept/calls_2026-12-31/hurt_now.py`).
+  - "Those at hand win" counted fighters due by the time of the slowest: at 19:23 of v1a255 20 due within 81 s, and the base was gone in 40, 6 to 12 of
+    ours within 900 and guns worth 930 at most reaching the attackers, 10,000 metal within 2,500 (`at_hand.py`). Now only who reaches them or was called.
+  - Buildings that fell 15:00-25:00 beside our own stronger fighters: 57 to 90 % of those fighters by metal had no foe in range, in v1a250, v1a254 and v1a255;
+    for BARb the same (71 to 92 %, few cases: 3, 5 and 11). So it is no difference between us, only a place to gain (`stood_beside.py`).
+  - Replayed to 25:00: v1a255 27 calls of 1 to 17 fighters, at 19:23 the two nearest, 11 s away.
+  - Practice 4v4s on Salt Reef to 20:00, +0 %, five seeds against the code before: score 47.9 against 47.8, can't tell. Summed: army 151,100 against 106,944,
+    lost 175,964 against 235,769, killed 134,404 against 156,654, income 1,382 against 1,221.
+  - Tests seen failing without each part. gate.py and perf_check not run. A first reading of the damage events took hits on theirs for hits on ours (event 17
+    for 9) and was thrown away.
 - v1a255 (60912c5; 4v4 Salt Reef, Armada against BARb hard_aggressive as Cortex, +0 %): LOST at 37:57. NO CALLS TO BASES IS NO ANSWER EITHER, taken out
   again. Same setup as v1a250 and v1a254, one game each. The condition set before it: it comes out if bases fall because of it.
   - 6 calls in the whole game. Buildings lost to 25:00: 27,507 metal (v1a254 11,408, v1a250 19,469). Fighters lost 15:00-25:00: 28,827 (55,431 with the walk

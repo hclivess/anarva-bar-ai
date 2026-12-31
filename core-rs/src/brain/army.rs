@@ -203,6 +203,8 @@ pub struct Army {
     pub razed: f32,
     /// ...and their fighters seen on our own ground so far: who is counted already, and the worth of them all
     came_on_us: std::cell::RefCell<(BTreeSet<i32>, f32)>,
+    /// Those of theirs on the ground that hit a building of ours (`hit_ours`)
+    pub hitters: Hitters,
     pub order_frame: i32,
     /// members detached to run down one raider (unit -> enemy id); the rest of the army takes the main decision
     pub hunt: BTreeMap<i32, i32>,
@@ -7071,8 +7073,7 @@ impl Brain {
     /// our side holds: those at hand without the party lose to it, with the party they win, and what it razes between the
     /// party's coming now and its coming after the goal is worth more than the goal (`home_first`). v1a205 11:30-13:28:
     /// a base, a hill and two Commanders fell, 13,767 lost for 3,097, while 25 fighters went on to a goal they never reached.
-    /// At hand: the guns that reach it, and by the time the party would come our free fighters, and ours and the allies' whose own
-    /// orders bring them there (`comes_by`); our free fighters who can be there as soon are called with the party's, the nearest
+    /// At hand: the guns that reach it now, and those called there already; our free fighters who can be there as soon are called with the party's, the nearest
     /// first. With no party (`party` empty, no goal worth going to) the free ones alone are asked about. Counted by who could walk there, T3's last base fell at v1a206 24:53 with no call:
     /// T1's army of 18,863 metal stood 2,500 off, bound for an extractor across the map. `Err`: why nobody is called, of
     /// the largest group. With the line, who is called: the fewest that win there
@@ -7084,9 +7085,12 @@ impl Brain {
         raze_s: f32,
         to_take: f32,
         them: impl Fn(Vec3, &[(Vec3, Vec3)]) -> Vec<(i32, f32)>,
-        allies: impl Fn() -> (Vec<(i32, Vec3, Vec3)>, Vec<(i32, Vec3, i32)>),
+        allies: impl Fn() -> Vec<(i32, Vec3, i32)>,
     ) -> Result<HomeCall, Option<(&'static str, String)>> {
-        let foes = self.foes_on_our_ground(true);
+        let mut foes = self.foes_on_our_ground(true);
+        // only those who hit a building within the last decision: in 467 of the 699 calls of v1a247 to v1a254 none had been hit in the 10 s
+        // before; they were 61 % of all the calls' cost and held 25 % of what fell there in the next 60 s (`hurt_now.py`)
+        foes.retain(|x| self.army.hitters.last.get(&x.0).is_some_and(|l| f - l <= REDECIDE_FRAMES));
         if foes.is_empty() {
             return Err(None);
         }
@@ -7098,8 +7102,7 @@ impl Brain {
         // - and our allies' that are bound to nothing: the base is the side's. Each asking its own alone, a call was refused as
         //   lost at 7:28, 9:49 and 11:08 of v1a225 with 1,019, 1,770 and 1,870 metal of the four's fighters within 2,500 of
         //   518, 829 and 951 of theirs
-        let (coming, mates) = allies();
-        let mates: Vec<(i32, Vec3, i32)> = mates
+        let mates: Vec<(i32, Vec3, i32)> = allies()
             .into_iter()
             .filter(|m| !party.iter().any(|p| p.0 == m.0) && !self.army.home.iter().any(|h| h.us.contains(&m.0)))
             .filter(|m| self.def(m.2).is_some_and(|d| d.is_armed() && !d.commander && !d.flies))
@@ -7109,18 +7112,10 @@ impl Brain {
         let lead = lead.iter().filter_map(|m| self.def(m.2).map(|d| (m.1, d))).min_by(|a, b| a.1.speed.total_cmp(&b.1.speed)).ok_or(None)?;
         let mut stays: Option<(f32, &'static str, String)> = None;
         // the allies in the party: gone from the base with it, so none of them is counted at hand
-        // (nor one free to be called: it comes by the call, or it is not counted on)
-        let lent: Vec<(i32, Vec3)> = party.iter().filter(|m| !self.world.own.contains_key(&m.0)).chain(&mates).map(|m| (m.2, m.1)).collect();
-        // every other fighter of the side with an order: where it stands, where it was sent, whether it is an ally's
-        let mine = self.army.members.iter().filter(|u| !party.iter().any(|m| m.0 == **u));
-        let sent: Vec<(Vec3, Option<Vec3>, &Def, bool)> = mine
-            .filter_map(|u| self.world.own.get(u).map(|o| (o.pos, self.bound_for(*u), o.def, false)))
-            .chain(not_lent(coming, &lent).into_iter().map(|(k, p, to)| (p, Some(to), k, true)))
-            .filter_map(|(p, to, k, ally)| self.def(k).filter(|d| d.is_armed() && !d.commander).map(|d| (p, to, d, ally)))
-            .collect();
+        let lent: Vec<(i32, Vec3)> = party.iter().filter(|m| !self.world.own.contains_key(&m.0)).map(|m| (m.2, m.1)).collect();
         let record = self.fought_record(f);
         self.count_comers();
-        let rate = self.raze_rate();
+        let rate = self.army.hitters.takes();
         let ev = self.defs.e_per_m;
         let ours: Vec<(Vec3, &Def)> = self
             .world
@@ -7139,24 +7134,27 @@ impl Brain {
             }
             told.push((at, d.range_ground));
             let now = self.walk_secs(lead.1, lead.0, at, lead.1.range_ground, lead.1.speed);
-            // (those in reach now: counting all who could be there by `now` told over twice who came in 62-94% of the asks of
-            // v1a220-222, and 29 calls were left of 185)
             let foe = them(at, &[]);
+            // at hand: a gun that reaches them now, and who is called there already. One whose order would end there is not: in v1a255 at 19:23
+            // 20 counted as there within 81 s, so nobody was called; the base was gone in 40, with 6 to 12 of ours near it and
+            // 10,000 metal within 2,500. It can be called itself
+            let reaches = |p: Vec3, k: i32| self.def(k).is_some_and(|d| d.is_armed() && !d.commander && p.d2(&at) <= d.range_ground);
+            let is_called = |u: i32| self.army.home.iter().any(|h| h.at.d2(&at) <= d.range_ground && h.us.contains(&u));
+            let mine = self.army.members.iter().filter(|u| !party.iter().any(|m| m.0 == **u)).filter_map(|u| self.world.own.get(u));
+            let allies = beyond(&self.allies_by(at, 0.0), lent.iter().filter(|x| reaches(x.1, x.0)).map(|x| x.0));
+            // (where one ally stands isn't known, only how many of a kind reach it: the called beyond those are still on their way)
+            let called: Vec<(i32, f32)> = self.world.ally_mob.iter().filter(|m| is_called(*m.0)).map(|m| (*m.1, 1.0)).collect();
+            let on_way = beyond(&called, allies.iter().flat_map(|a| std::iter::repeat_n(a.0, a.1 as usize)));
+            let near: Vec<(i32, f32)> = mine
+                .filter(|o| self.def(o.def).is_some_and(|d| at_hand(o.pos, at, d.range_ground, is_called(o.id))))
+                .map(|o| (o.def, 1.0))
+                .chain(allies)
+                .chain(on_way)
+                .chain(ours.iter().filter(|(p, d)| reaches(*p, d.id)).map(|(_, d)| (d.id, 1.0)))
+                .collect();
             let walk = |d: &Def, a: Vec3, b: Vec3, t: f32| {
                 if self.line_own(d, a, b, d.range_ground) > t { f32::INFINITY } else { self.walk_own(d, a, b, d.range_ground) }
             };
-            // (an ally's fighter in reach is in both lists when it has an order: counted in both, a base read as
-            // held by twice the allies it had, v1a207)
-            let told = sent.iter().filter(|(p, _, d, ally)| *ally && p.d2(&at) <= d.range_ground).map(|x| x.2.id);
-            let lent = lent.iter().filter(|x| self.def(x.0).is_some_and(|d| x.1.d2(&at) <= d.range_ground)).map(|x| x.0);
-            let untold = beyond(&self.allies_by(at, 0.0), told.chain(lent));
-            let near: Vec<(i32, f32)> = sent
-                .iter()
-                .filter(|(p, to, d, _)| comes_by(*p, *to, at, d.range_ground, now, |a, b, t| walk(d, a, b, t)))
-                .map(|x| (x.2.id, 1.0))
-                .chain(untold)
-                .chain(ours.iter().filter(|(p, d)| d.is_armed() && p.d2(&at) <= d.range_ground).map(|(_, d)| (d.id, 1.0)))
-                .collect();
             let wins = |us: &[(i32, f32)], foe: &[(i32, f32)]| {
                 let us = super::econ::merge_kinds(us);
                 self.force_of(&us, foe).strength() > self.force_of(foe, &us).strength()
@@ -7187,7 +7185,7 @@ impl Brain {
             let count = count(&foe);
             let said = format!(
                 "n={} at=({:.0},{:.0}) foes={count:.0} near={:.0} of {} now={now:.0}s",
-                party.len(), at.x, at.z, near.iter().map(|x| x.1).sum::<f32>().abs(), sent.len()
+                party.len(), at.x, at.z, near.iter().map(|x| x.1).sum::<f32>().abs(), may.len()
             );
             let mut stay = |why: &'static str| {
                 if stays.as_ref().is_none_or(|s| count > s.0) {
@@ -7211,10 +7209,6 @@ impl Brain {
             let mut out = 0.0;
             // no base of ours: nothing there that it reaches before ours are there. 132 of v1a222's 347 calls had no building
             // within 900, a call to open ground our side counts as held
-            if !hit_before(by.first().map(|x| x.0), d.range_ground, speed, now) {
-                stay("no building of ours it reaches");
-                continue;
-            }
             let falls: Vec<(f32, f32)> = by
                 .iter()
                 .filter_map(|&(r, b)| {
@@ -7233,8 +7227,8 @@ impl Brain {
             let (after, to_take) = if ours_go { (after, to_take) } else { (f32::INFINITY, 0.0) };
             let theirs: f32 = foe.iter().filter_map(|x| self.def(x.0).map(|d| d.value(ev) * x.1)).sum();
             let costs = cost(&may.iter().filter(|m| called.contains(&m.0)).copied().collect::<Vec<_>>());
-            if let Some(saved) = home_first(&falls, now, after, rate * theirs, theirs - costs - to_take) {
-                let said = format!("{said} after={after:.0}s saved={saved:.0} kills={theirs:.0} cost={costs:.0} left={to_take:.0} called={} met={:.0}", called.len(), count_on(&called));
+            if let Some(saved) = home_first(&falls, now, after, rate * theirs, costs + to_take) {
+                let said = format!("{said} after={after:.0}s saved={saved:.0} kills={theirs:.0} cost={costs:.0} left={to_take:.0} called={} met={:.0} rate={rate:.2}", called.len(), count_on(&called));
                 let until = f.saturating_add((now * FPS) as i32);
                 return Ok(HomeCall { said, called, foe: foe_id, at, reach: d.range_ground, until });
             }
@@ -12175,12 +12169,40 @@ fn without(them: &[(i32, f32)], md: i32) -> Vec<(i32, f32)> {
 }
 
 /// What a call saves by being at the base `now` rather than `after` its goal, when it pays: the worth that falls (when, worth)
-/// between the two, never above `most`, what such a group really takes (`raze_rate`); and with `rest`, the group's own worth less
-/// what the call costs and what the goal still has to take, it is a gain. What falls before it can be there is lost either way.
-/// Held against the goal alone, 3 foes called 66 fighters over a 99 s walk (v1a226, 28:05)
-fn home_first(falls: &[(f32, f32)], now: f32, after: f32, most: f32, rest: f32) -> Option<f32> {
+/// between the two, never above `most`, what those who hit us really take (`Hitters::takes`), is more than the call and the goal
+/// left `cost`. What falls before it can be there is lost either way. The group itself is no gain: counted as dead with each call, 621
+/// calls of v1a247 to v1a254 were told to kill 2,106,000 worth for 1,138,000 and killed 287,000 for 535,000
+fn home_first(falls: &[(f32, f32)], now: f32, after: f32, most: f32, cost: f32) -> Option<f32> {
     let saved = falls.iter().filter(|x| x.0 > now && x.0 <= after).map(|x| x.1).sum::<f32>().min(most);
-    (saved + rest > 0.0).then_some(saved)
+    (saved > cost).then_some(saved)
+}
+
+/// Those of theirs on the ground that hit a building of ours: when each did last, what they are worth together, and the worth they
+/// shot off our buildings so far (a building's worth times the share of its health)
+#[derive(Default)]
+pub struct Hitters {
+    last: BTreeMap<i32, i32>,
+    worth: f32,
+    took: f32,
+}
+
+impl Hitters {
+    /// The one with id `e`, worth `worth`, shot `took` off a building of ours in frame `f`; `lives` says who is still known, so the list
+    /// holds nobody longer than their list does
+    pub fn hit(&mut self, e: i32, worth: f32, took: f32, f: i32, lives: impl Fn(i32) -> bool) {
+        if self.last.insert(e, f).is_none() {
+            self.worth += worth;
+            self.last.retain(|&k, _| lives(k));
+        }
+        self.took += took;
+    }
+
+    /// What a worth of those who hit us takes of ours, over this game. By all who ever came (`raze_rate`) it is an average no attack is
+    /// like: most take nothing, and a tenth of the calls held 72 to 86 % of what fell; held against it alone nobody was called, and
+    /// attackers worth 1,000 to 1,700 metal took 5,900 with 8,800 of ours near (v1a255, 19:10). Nothing before the first hit
+    pub fn takes(&self) -> f32 {
+        if self.worth > 0.0 { self.took / self.worth } else { 0.0 }
+    }
 }
 
 /// The wave that starts a fight, of those `coming` (seconds, kind, how many; soonest first): the first to arrive until together
@@ -12239,13 +12261,6 @@ fn beyond(stand: &[(i32, f32)], told: impl Iterator<Item = i32>) -> Vec<(i32, f3
         left.entry(k).and_modify(|n| *n -= 1.0);
     }
     left.into_iter().filter(|x| x.1 > 0.0).collect()
-}
-
-/// Whether a group razes something of ours before our fighters are there: its `nearest` building of ours is in its `reach`, or
-/// walked to at `speed` within `now` seconds. No building at all is no base
-fn hit_before(nearest: Option<f32>, reach: f32, speed: f32, now: f32) -> bool {
-    // along: a bound - the straight way, so a base is called for soon, never late
-    nearest.is_some_and(|gap| (gap - reach).max(0.0) / speed <= now)
 }
 
 /// The share of its metal a side of strength `a` loses in a fight it wins against `b`; all of it where it doesn't
@@ -12335,18 +12350,24 @@ fn follows(foe: i32, at: Vec3, reach: f32, seen: &[(i32, Vec3)], hides: bool) ->
     }
 }
 
-/// Whether a fighter at `from` has its guns (`reach`) on `at` within `t` seconds, `walk` being the seconds from one place to
-/// another or INFINITY past the time given: it reaches it already, or its order (to `to`) ends with its guns on it. One on a task
-/// elsewhere is no help, however near it stands: counted too, "those bound there win" kept help away 32 times in v1a218 and we lost
-/// more there than we killed in 31 of them. Nor is a free one until it is ordered there: counted as if it came, "those at hand
-/// win" was told 32 times in v1a220 with 569 metal of ours at the place, and 972 a minute on. It is called instead (`home_calls`)
-fn comes_by(from: Vec3, to: Option<Vec3>, at: Vec3, reach: f32, t: f32, walk: impl Fn(Vec3, Vec3, f32) -> f32) -> bool {
-    from.d2(&at) <= reach || to.is_some_and(|to| to.d2(&at) <= reach) && walk(from, at, t) <= t
+/// Whether a fighter of ours at `from` with guns of `reach` is at hand against a group at `at`: it reaches it now, or is `called` there.
+/// Counted by the seconds its own order needs, help that came after the raze kept help away (v1a255, 19:23)
+fn at_hand(from: Vec3, at: Vec3, reach: f32, called: bool) -> bool {
+    called || from.d2(&at) <= reach
 }
 
 #[cfg(test)]
 mod home_first_tests {
     use super::*;
+
+    /// v1a255 19:23: fighters 1,500 off whose order ends at the base, 81 s away, are not at hand, so they can be called to it; the
+    /// opposite: one whose guns reach the group is, and one called already is, so nobody calls a second force
+    #[test]
+    fn only_who_reaches_them_or_was_called_is_at_hand() {
+        let (base, off) = (Vec3::new(577.0, 0.0, 5099.0), Vec3::new(2077.0, 0.0, 5099.0));
+        assert!(!at_hand(off, base, 300.0, false));
+        assert!(at_hand(off, base, 300.0, true) && at_hand(Vec3::new(800.0, 0.0, 5099.0), base, 300.0, false));
+    }
 
     /// v1a228 51:46: an army worth 60,000 whose like took a tenth of its worth so far doesn't flatten 323,050 behind a line; one that
     /// razes in earnest is still met for all it takes, a small base is lost whole, and before any came all of it is at stake
@@ -12382,26 +12403,29 @@ mod home_first_tests {
     }
 
     /// v1a226 28:05: three foes worth 400 would raze a base of 150,000 by the raze alone, and called 66 fighters over 99 s. What such
-    /// foes took so far bounds it (half their worth), and a call that costs more than that and their own worth isn't made. A few
-    /// near ones still go, and a group that razes in earnest still calls many, also before anything of ours has fallen
+    /// foes took so far bounds it (half their worth), and a call that costs more than that isn't made, their own worth is no gain. A few
+    /// near ones still go, and a group that razes in earnest still calls many
     #[test]
     fn a_call_that_costs_more_than_it_saves_is_not_made() {
         let base = [(60.0, 50_000.0), (300.0, 100_000.0)];
         let foes = 400.0;
-        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 0.5 * foes, foes - 3000.0), None);
-        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 0.5 * foes, foes - 100.0), Some(200.0));
-        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 4.0 * 8000.0, 8000.0 - 20_000.0), Some(32_000.0));
-        assert!(home_first(&base, 40.0, f32::INFINITY, f32::INFINITY, foes - 3000.0).is_some());
+        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 0.5 * foes, 3000.0), None);
+        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 0.5 * foes, 300.0), None);
+        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 0.5 * foes, 100.0), Some(200.0));
+        assert_eq!(home_first(&base, 40.0, f32::INFINITY, 4.0 * 8000.0, 20_000.0), Some(32_000.0));
     }
 
-    /// v1a222: 132 of 347 calls went to places with no building of ours within 900. Open ground and a base they reach only
-    /// long after ours are called for nobody; a base under their guns, or reached before ours are, still calls
+    /// v1a255 19:10: attackers worth 1,500 raze a base while others that hit nothing walk about: what a call saves is told by those who
+    /// hit. Nobody has hit us: nothing to save. One hitting twice is counted once, and one dead leaves the list, its record stays
     #[test]
-    fn open_ground_calls_nobody() {
-        assert!(!hit_before(None, 400.0, 60.0, 30.0));
-        assert!(!hit_before(Some(4000.0), 400.0, 60.0, 30.0));
-        assert!(hit_before(Some(300.0), 400.0, 60.0, 0.0));
-        assert!(hit_before(Some(1500.0), 400.0, 60.0, 30.0));
+    fn those_who_hit_tell_what_a_call_saves() {
+        let mut h = Hitters::default();
+        assert_eq!(h.takes(), 0.0);
+        h.hit(7, 1000.0, 1500.0, 30, |_| true);
+        h.hit(7, 1000.0, 1500.0, 60, |_| true);
+        assert_eq!((h.takes(), h.last[&7]), (3.0, 60));
+        h.hit(8, 500.0, 0.0, 90, |e| e != 7);
+        assert_eq!((h.takes(), h.last.len()), (2.0, 1));
     }
 
     /// v1a222: a base called its nearest fighters past towers. The near one behind a tower is asked after the far one with a clear
@@ -12455,11 +12479,6 @@ mod home_first_tests {
         assert_eq!(follows(1, p(0.0), 400.0, &[], true), Some((1, p(0.0))));
     }
 
-    /// The seconds of a straight walk at 50 a second to within 300: open ground
-    fn open(a: Vec3, b: Vec3, _: f32) -> f32 {
-        (a.d2(&b) - 300.0).max(0.0) / 50.0
-    }
-
     /// Sixteen of ours that lose alone start with the allies who win it with them, when those arrive (v1a207 25:13), and
     /// where we win alone nobody waits for an ally farther off
     #[test]
@@ -12503,16 +12522,6 @@ mod home_first_tests {
         assert_eq!(begins(&push), None);
     }
 
-    /// An army beside the falling base but bound across the map is no help to it (v1a206 24:10: T1's 103 units at 2,500
-    /// from T3's base, bound for (1168,4880), kept the goal's party from being called)
-    #[test]
-    fn an_army_bound_elsewhere_is_not_coming() {
-        let p = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
-        let (stands, base) = (p(6700.0, 3000.0), p(6700.0, 600.0));
-        assert!(!comes_by(stands, Some(p(1168.0, 4880.0)), base, 300.0, 60.0, open));
-        assert!(!comes_by(stands, None, base, 300.0, 60.0, open));
-    }
-
     /// An ally's five Pawns in reach, all told, are five and not ten (v1a207: `near` held them twice), and the opposite:
     /// those who told no order still count
     #[test]
@@ -12522,31 +12531,19 @@ mod home_first_tests {
         assert_eq!(beyond(&[(2, 4.0)], [1].into_iter()), vec![(2, 4.0)]);
     }
 
-    /// The opposite case: one ordered there comes, and one whose guns reach it is there whatever its order
-    #[test]
-    fn an_army_ordered_to_the_base_is_coming() {
-        let p = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
-        let (stands, base) = (p(6700.0, 3000.0), p(6700.0, 600.0));
-        assert!(comes_by(stands, Some(p(6700.0, 700.0)), base, 300.0, 60.0, open));
-        assert!(!comes_by(stands, Some(p(6700.0, 700.0)), base, 300.0, 20.0, open));
-        assert!(comes_by(p(6700.0, 850.0), Some(p(1168.0, 4880.0)), base, 300.0, 5.0, open));
-        // ordered to a place it could go on from in time, but nobody orders it on (v1a218)
-        assert!(!comes_by(stands, Some(p(6700.0, 1500.0)), base, 300.0, 60.0, open));
-    }
-
     /// A base falling while the goal is far away calls the party home (v1a205 11:30: two bases fell, the goal went on)
     #[test]
     fn a_falling_base_calls_the_party_home() {
         let falls = [(20.0, 300.0), (60.0, 800.0), (120.0, 900.0), (400.0, 5000.0)];
-        assert_eq!(home_first(&falls, 40.0, 200.0, f32::INFINITY, -600.0), Some(1700.0));
+        assert_eq!(home_first(&falls, 40.0, 200.0, f32::INFINITY, 600.0), Some(1700.0));
     }
 
     /// The opposite case: a raider that razes little before the goal is done, or a base that is lost before the party can
     /// be there, doesn't end a goal about to pay
     #[test]
     fn a_slow_raider_or_a_lost_base_ends_no_goal() {
-        assert_eq!(home_first(&[(50.0, 100.0), (300.0, 2000.0)], 40.0, 90.0, f32::INFINITY, -600.0), None);
-        assert_eq!(home_first(&[(10.0, 4000.0)], 40.0, 200.0, f32::INFINITY, -600.0), None);
+        assert_eq!(home_first(&[(50.0, 100.0), (300.0, 2000.0)], 40.0, 90.0, f32::INFINITY, 600.0), None);
+        assert_eq!(home_first(&[(10.0, 4000.0)], 40.0, 200.0, f32::INFINITY, 600.0), None);
     }
 
     /// The labs build for the target the attack can't take: a unit that turns its fight is worth most of it, one that changes
@@ -12636,17 +12633,6 @@ mod home_first_tests {
         let pays = |ids: &[i32]| goal_pays(true, 22949.0, 9677.0, fronts_lost(&fronts, ids, lost), 256.0) > 0.0;
         assert!(pays(&(10..141).collect::<Vec<_>>()) && pays(&[2]) && pays(&[4]));
         assert!(!pays(&[2, 4]));
-    }
-
-    /// The allies a goal would take don't hold the base they leave: counted there, their base read as held by the very
-    /// units the goal sent away. The others of the same kind still do
-    #[test]
-    fn a_lent_ally_holds_no_base() {
-        let p = |x: f32| Vec3::new(x, 0.0, 0.0);
-        let told = vec![(1, p(10.0), p(10.0)), (1, p(20.0), p(20.0)), (2, p(10.0), p(10.0))];
-        let left = not_lent(told.clone(), &[(1, p(10.0))]);
-        assert!(left.len() == 2 && !left.iter().any(|t| t.0 == 1 && t.1.x == 10.0));
-        assert_eq!(not_lent(told, &[(1, p(30.0))]).len(), 3);
     }
 
     /// The Commander a goal is for isn't counted again among what falls on the way
@@ -12773,16 +12759,6 @@ fn falls_first(at: Vec3, health: f32, secs: f32, guns: &[(Vec3, f32, i32)], dps:
 fn fronts_lost(fronts: &[super::team::Front], ids: &[i32], lost: impl Fn(usize, &[i32]) -> f32) -> f32 {
     let taken = fronts.iter().map(|f| taken_from(f, ids)).enumerate();
     taken.filter(|(_, gone)| !gone.is_empty()).map(|(i, gone)| lost(i, &gone)).sum()
-}
-
-/// Our allies' fighters under orders (kind, place, aim) without those a goal's party would lend (kind, place)
-fn not_lent(mut told: Vec<(i32, Vec3, Vec3)>, lent: &[(i32, Vec3)]) -> Vec<(i32, Vec3, Vec3)> {
-    for l in lent {
-        if let Some(i) = told.iter().position(|t| t.0 == l.0 && t.1.d2(&l.1) <= f32::EPSILON) {
-            told.swap_remove(i);
-        }
-    }
-    told
 }
 
 /// The goal a search found best: its value a second, the first building and its id, who goes (id, def, place, worth), the

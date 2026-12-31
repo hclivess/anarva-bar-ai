@@ -7101,6 +7101,14 @@ impl Brain {
         // site (`follow_plan`). Let go at every hit on a building, every builder's plan went at once, wherever the hit
         // (rs275 replayed to 25:00: 298 of 330 plans let go for a loss or a hit, 17 jobs followed)
         self.landed_hit(g, u, vd, attacker, dmg, weapon);
+        // a building hit by their ground units: who hits us and what they take, which calls fighters to a base (`home_calls`)
+        let ev = self.defs.e_per_m;
+        let took = self.world.own.get(&u).filter(|o| o.done).and_then(|o| self.def(o.def)).filter(|d| !d.mobile).map(|d| d.value(ev) * (dmg / d.health).min(1.0));
+        let by = self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).filter(|k| k.mobile && !k.flies).map(|k| k.value(ev));
+        if let (Some(took), Some(by)) = (took, by) {
+            let theirs = &self.world.enemies;
+            self.army.hitters.hit(attacker, by, took, g.frame, |e| theirs.contains_key(&e));
+        }
         // a nuke landed on ours: their launcher is known by it, seen or not (v1a66: the Apocalypse that hit at 33:07 was
         // never seen; `jobs::antinuke` weighs the Citadel against it)
         let theirs = !self.world.own.contains_key(&attacker);
