@@ -7179,9 +7179,16 @@ impl Brain {
             let walk = |d: &Def, a: Vec3, b: Vec3, t: f32| {
                 if self.line_own(d, a, b, d.range_ground) > t { f32::INFINITY } else { self.walk_own(d, a, b, d.range_ground) }
             };
+            // a gun of ours they can't get to before help is there fires, but takes none of their fire (`meets`): its health is no part of ours
+            let reach = foe.iter().filter_map(|x| self.def(x.0)).map(|d| (d.range_ground, d.speed)).fold((0.0f32, 0.0f32), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+            let far: f32 = ours.iter().filter(|(p, d)| reaches(*p, d.id) && !meets(p.d2(&at), reach, now)).map(|x| x.1.health).sum();
+            let ours_there = |us: &[(i32, f32)], foe: &[(i32, f32)]| {
+                let f = self.force_of(us, foe);
+                Force { hp: (f.hp - far).max(0.0), ..f }.strength()
+            };
             let wins = |us: &[(i32, f32)], foe: &[(i32, f32)]| {
                 let us = super::econ::merge_kinds(us);
-                self.force_of(&us, foe).strength() > self.force_of(foe, &us).strength()
+                ours_there(&us, foe) > self.force_of(foe, &us).strength()
             };
             // whom it can call: the party, and our free ones there as soon as it (those with their guns on it already are at hand)
             let may = idle.iter().chain(&mates).filter(|m| {
@@ -7198,7 +7205,7 @@ impl Brain {
             // what a call of these costs: their share of the fight, all at hand and called in it, and their time away
             let cost = |some: &[(i32, Vec3, i32)]| {
                 let (us, foe) = (super::econ::merge_kinds(&with(some)), met(some));
-                let (a, b) = (self.force_of(&us, &foe).strength(), self.force_of(&foe, &us).strength());
+                let (a, b) = (ours_there(&us, &foe), self.force_of(&foe, &us).strength());
                 let m: f32 = us.iter().filter_map(|x| self.def(x.0).map(|d| d.value(ev) * x.1)).sum();
                 let gone: Vec<(f32, f32, f32)> = some.iter().filter_map(|m| self.def(m.2)).map(|d| (self.fighter_value(d).max(0.0), d.value(ev), now)).collect();
                 m * even_loss(a, b) + time_away(&gone, self.h, record)
@@ -12380,9 +12387,26 @@ fn at_hand(from: Vec3, at: Vec3, reach: f32, called: bool) -> bool {
     called || from.d2(&at) <= reach
 }
 
+/// Whether a group with guns of `reach.0` walking `reach.1` a second gets to one of our buildings `off` away within `now` seconds, so that the
+/// building takes part of its fire. A Basilica doesn't: five of them held 39,260 metal of theirs "with those at hand" at 50:14 of v1a256, and
+/// at 16 of 45 such answers of v1a258 no moving unit of ours had the attackers in range
+fn meets(off: f32, reach: (f32, f32), now: f32) -> bool {
+    // along: the straight way, a bound: what they get to at the soonest
+    off <= reach.0 + reach.1 * now.max(0.0)
+}
+
 #[cfg(test)]
 mod home_first_tests {
     use super::*;
+
+    /// v1a256 50:14: a Basilica 4,000 off takes no hit for the base while help walks 30 s, so with it alone nobody holds it. The opposite: a
+    /// Bulwark 700 off is walked up to and does
+    #[test]
+    fn a_gun_out_of_their_way_takes_none_of_their_fire() {
+        assert!(!meets(4000.0, (450.0, 40.0), 30.0));
+        assert!(meets(700.0, (450.0, 40.0), 30.0));
+        assert_eq!(Force { dps: 300.0, hp: 0.0 }.strength(), 0.0);
+    }
 
     /// v1a255 19:23: fighters 1,500 off whose order ends at the base, 81 s away, are not at hand, so they can be called to it; the
     /// opposite: one whose guns reach the group is, and one called already is, so nobody calls a second force
@@ -13247,10 +13271,12 @@ fn stands_for(hp: f32, health: f32) -> f32 {
 /// for as long as the new one takes. So a new one pays only when it brings more a second than those, and one about to arrive is
 /// left alone (it can go after). Bound to their goals for good, 41 of 115 fighters were on small ones and 13 free (median) at 775 looks
 /// from 30:00 to 42:00 of v1a256: every large target "lost", with twice their army
-/// A party alone is no larger attack: sent on to a farther goal 10 s after it set out, an Aggravator and two hurt Thugs died there for one Pawn
-/// (v1a257 2:52 and 6:35). It ends its own goal first
+/// One made up for the most part of a party already out is that party on its way to another goal, no larger attack: it ends its own first.
+/// Stopped only where all of them were one party (v1a257 2:52, 6:35), one unit more let it pass: 145 parties were called off in v1a258, 120 of
+/// the 143 matched by a new one with half or more of its units from the one party, 10 s (median) after that set out. T3's 80 became 82 and
+/// turned after 1 s at 29:10; none of the 16 largest arrived, with 65,851 of army against 31,688
 fn goals_cost(ids: &[i32], out: &[Party], t: f32, f: i32) -> f32 {
-    if out.iter().any(|p| ids.iter().all(|&u| p.has(u))) {
+    if out.iter().any(|p| 2 * ids.iter().filter(|&&u| p.has(u)).count() > ids.len()) {
         return f32::INFINITY;
     }
     let off = out.iter().filter(|p| ids.iter().any(|&u| p.has(u)));
@@ -14354,12 +14380,13 @@ mod hunt_tests {
         army.out.push(p);
         assert!(army.may_go(&1));
         let cost = |ids: &[i32], f| super::goals_cost(ids, &army.out, 400.0, f).round();
-        assert_eq!((cost(&[1, 2, 5, 9], 0), cost(&[5, 9], 0), cost(&[9], 0)), (300.0, 300.0, 0.0));
+        assert_eq!((cost(&[1, 2, 5, 9, 10, 11, 12], 0), cost(&[5, 9], 0), cost(&[9], 0)), (300.0, 300.0, 0.0));
         assert_eq!(cost(&[1, 9], 11_880), 30_000.0);
         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 9], 0), 400.0) > 0.0);
         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 9], 11_880), 400.0) < 0.0);
-        // v1a257: the same units with a farther goal are no larger attack
+        // v1a257: the same units with a farther goal are no larger attack, nor are they with one more (v1a258 29:10, 80 and 2)
         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 2, 5], 0), 400.0) < 0.0);
+        assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 2, 3, 4, 5, 9], 0), 400.0) < 0.0);
     }
 
     /// Forge, 2026-12-30: an army with nothing to walk to stays where it is, and one outgunned steps back out of their reach, not

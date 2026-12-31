@@ -104,6 +104,8 @@ def steps(run):
          ROOT, None),
         ("hold_check", "each spot's survival price against what happened to the building: the first raid on it, or none came",
          PY + [t("hold_check.py"), run], ROOT, None),
+        ("scale_close", "how each player of ours scales its energy: first Fusion Reactor, small generators, churn, metal lying",
+         PY + [t("scale_close.py"), run], ROOT, None),
         ("clear_close", "old generators reclaimed for a larger one, and whether it was built (CLAUDE.md: close every forecast)",
          PY + [t("clear_close.py"), run], ROOT, None),
         ("army_close", "the fighters our labs were forecast to make in the next 60 and 120 s, which hold each new spot, against "

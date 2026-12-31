@@ -900,8 +900,13 @@ Not covered yet: a raider's price at our buildings, foes met on the way, and the
 In a hunt each foe, and each hunter, counts as the root of its share of health (`stands_for`): it deals the same until it dies and dies that much sooner, and strength is the root of
 damage times health. Goals, calls to a base and the hunt's price still count whole units.
 
+## A gun out of their way doesn't hold a base
+
+Whether those at hand hold a base (`home_calls`) counts every gun of ours that reaches the attackers with its damage, but its health only if they get to it before help would be there (`meets`).
+
 ## A larger goal takes the fighters of smaller ones
 
 A search for a goal counts our fighters on the body, on hunts and on goals of our own (`may_go`), and the allies' on our goals. Taking them calls those hunts and goals off, and the
 new one pays for them: `hunts_cost`, and `goals_cost` (what each would still bring a second, `raid_pays`, for as long as the new one takes). A goal about to arrive costs
-too much and is finished first. Those on their way to be mended, on escort or lent to an ally's goal are not counted.
+too much and is finished first. A party made up for the most part of one already out is no larger goal and never goes: it is the same fighters turning round (v1a258: 120 of 143
+called off so). Those on their way to be mended, on escort or lent to an ally's goal are not counted.

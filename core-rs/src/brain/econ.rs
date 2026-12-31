@@ -5944,7 +5944,7 @@ impl Brain {
             let walk = self.walk_own(b, at, j.pos, b.build_distance);
             let secs = self.frame_secs(b, d, j.pos);
             // asked of the side's one energy decision (`e_decide`), from the second its builder gets there
-            self.e_frame(g, bid, b, d, (walk, secs), false).err()
+            self.e_frame(g, bid, b, d, (walk, secs), self.per_metal(d, j.face), false).err()
         });
         let class = self.eco_class(g, &eco);
         // the state its forecast had for now: the same test on the stores it foresaw at this second
@@ -7226,7 +7226,7 @@ impl Brain {
                 .iter()
                 .filter_map(|&i| self.def(i))
                 .filter(|d| tier(d) == next && d.cost_m == our_lab)
-                .find_map(|d| self.e_frame(g, bid, b, d, (0.0, d.build_time / b.build_speed.max(f32::EPSILON)), false).err());
+                .find_map(|d| self.e_frame(g, bid, b, d, (0.0, d.build_time / b.build_speed.max(f32::EPSILON)), 0.0, false).err());
             // - but a lab the energy alone holds back, while its metal is paid and the tier is due, is decided
             // with the energy producers that pay it: the builders' job list keeps it behind one (`e_late`), and the order
             // search puts the producer first, as a player puts up energy for the lab. Held out of the decision, every
@@ -7798,6 +7798,7 @@ impl Brain {
         // forecast is short already up to it, what the answers make by then, and the draws of the round set with it. A Flea
         // (300 energy) held 82 short at 4 s with 1,217 in store, and the lab stood to the idle stop (sim ze4 f=12345-12420)
         if let Some((t, s)) = out {
+            self.e_short_at.set(Some(g.frame));
             let owed: f32 = eco.gap_e.iter().take(t + 1).sum();
             g.log(&format!(
                 "[ANV-EHOLD] f={} who={who} what={what} t={t} short={s:.0} store={:.0} owed={owed:.0} booked={} window={window:.1} answer={answer:.1} kind={}",
@@ -7879,8 +7880,14 @@ impl Brain {
 
     /// Whether kind `p` is an energy producer a builder puts up to answer a shortage: one that makes energy and does nothing
     /// else, no weapon, no lab, no extractor (`e_answers`, the producer's pass in `e_decide`)
-    fn is_e_answer(&self, p: &Def, g: &Game) -> bool {
+    pub(crate) fn is_e_answer(&self, p: &Def, g: &Game) -> bool {
         energy_rate(p, g) > 0.0 && p.weapons.is_empty() && !p.factory && !p.is_mex() && !p.mobile
+    }
+
+    /// What a job of `d` brings for each metal it costs, at its `face` value: its place among the work under way (`Own::vpm`, `gives_way`)
+    pub(crate) fn per_metal(&self, d: &Def, face: f32) -> f32 {
+        let worth = d.value(self.defs.e_per_m).max(f32::EPSILON);
+        (face.max(0.0) + worth) / worth
     }
 
     /// Whether kind `def` is a lab or an energy producer the energy could not pay for when `bid`'s jobs were last listed (`e_late`)
@@ -7976,7 +7983,7 @@ impl Brain {
             .into_iter()
             .filter(|&o| match self.def(o).filter(|_| !news).and_then(|d| {
                 let secs = d.build_time / b.build_speed.max(f32::EPSILON);
-                let paid = self.e_frame(g, bid, b, d, (0.0, secs), false);
+                let paid = self.e_frame(g, bid, b, d, (0.0, secs), 0.0, false);
                 // (a lab the energy pays only slower still lacks it at full pace, and stays in the demand the price reads:
                 // left out, the mean of the rest rose, energy was priced at 11.9 for 2.8, and v1a119's T1, replayed, put a
                 // Bot Lab up at 1:42 beside the Vehicle Plant done at 1:36)
@@ -7984,7 +7991,8 @@ impl Brain {
                     let per = b.build_speed / d.build_time.max(f32::EPSILON);
                     refused.push((d.cost_m * per, d.cost_e * per));
                 }
-                paid.err().map(|w| (d, w))
+                // (an energy producer is asked at its price, with what gives way to it: `job_energy`)
+                paid.err().filter(|_| !self.is_e_answer(d, g)).map(|w| (d, w))
             }) {
                 Some((d, (t, short))) => {
                     if d.is_mex() {
@@ -7999,12 +8007,12 @@ impl Brain {
                     // Solar worth 37 for a turret worth 2,811 that every new constructor's replan dropped again; 7
                     // extractors and 19 metal a second at 4:00 against 12 and 29 without it, 2 wins of 8 against 7 (memory
                     // ww1-8 against wv1-8, f=3272-4847)
-                    // - but an energy producer is kept so, as a lab is: what it makes is the answer to the shortage that
+                    // - but an energy producer is kept so, as a lab is (`job_energy`): what it makes is the answer to the shortage that
                     // holds it, and a cheaper producer before it in the order pays its draw. Held out, the Advanced Solar
                     // was no job from 5:30 (`armadvsol:ewait[8s:93]`, 182 picks), the Solars alone were worth less than
                     // helping the plant, every plant and turret waited on energy, and 19,671 metal was thrown away by
                     // 26:00; lost at 30:07 (the gate's game at b8c47c8; sim ry1 the same, 63 picks)
-                    let keep = d.factory || (energy_rate(d, g) > 0.0 && d.weapons.is_empty() && !d.is_mex());
+                    let keep = d.factory;
                     if keep {
                         self.e_late.borrow_mut().push((bid, d.id));
                     }
@@ -14829,7 +14837,7 @@ impl Brain {
                 };
                 let walk = self.begins_in(g, b, self.walk_own(b, at, j.pos, b.build_distance), j.def, j.pos);
                 let secs = self.frame_secs(b, d, j.pos);
-                self.e_frame(g, bid, b, d, (walk, secs), false).is_err()
+                self.e_frame(g, bid, b, d, (walk, secs), self.per_metal(d, j.face), false).is_err()
             };
             if jobs.get(lead).is_some_and(|j| unpaid(j)) {
                 if let Some(i) = jobs.iter().position(|j| j.value > 0.0 && !self.is_late(bid, j.def) && !unpaid(j)) {
@@ -15393,48 +15401,47 @@ impl Brain {
         );
     }
 
-    /// The working generator of ours it pays `bid` best a second to reclaim, from `at`: one whose metal is worth more than its energy costs
-    /// to make again in a larger kind we have standing (`jobs::energy::given_up`), so it is gone once we have outgrown it. Owner,
-    /// 2026-12-31: "learn to scale, learn to reclaim inefficient buildings". 164 of the recorded players reclaimed 1,386 Solar Collectors, half
-    /// of them at 18-24 minutes, 1.2 minutes after their first Fusion Reactor, 9 of 10 they had; on 292 of the places something stood within
-    /// 3 minutes, so it was mostly for the metal (runs/kept/scale_2026-12-31/why.py). Advanced Solars went at 38-42 minutes: 350 metal against
-    /// 357 in a Fusion and 259 in an Advanced Fusion. Returns it, its place, the value and the seconds busy
+    /// The working generator of ours it pays `bid` best a second to reclaim, from `at`: one we have outgrown, a larger kind standing, whose
+    /// energy we can do without to the end of the forecast. Owner, 2026-12-31: "learn to scale, learn to reclaim inefficient buildings". 164 of
+    /// the recorded players reclaimed 1,386 Solar Collectors, half of them at 18-24 minutes, 1.2 minutes after their first Fusion Reactor with
+    /// the energy store 78 % full; on 292 of the places something stood within 3 minutes, so it was mostly for the metal
+    /// (runs/kept/scale_2026-12-31/why.py). Giving one up is a draw like a lab's (`e_decide`, `outgrown`). Priced as made again in the largest
+    /// kind standing, 92 were ordered away in v1a258: T3 gave up 51 Solars from 25:00 to 35:00 while it built 65 Solars and Wind Turbines, for a
+    /// surplus its forecast saw only later. Returns it, its place, the value and the seconds busy
+    /// None while something of ours waits for energy (`waited`)
     fn outdated(&self, g: &Game, eco: &Eco, bid: i32, at: Vec3) -> Option<(i32, Vec3, f32, f32)> {
+        if waited(self.e_short_at.get(), g.frame) {
+            return None;
+        }
         let b = self.world.own.get(&bid).and_then(|o| self.def(o.def)).filter(|b| b.can_reclaim && b.reclaim_speed > 0.0 && b.speed > 0.0)?;
-        // each kind of generator we have standing: what one makes, and what it costs
-        let mut kinds: BTreeMap<i32, (f32, f32)> = BTreeMap::new();
-        let olds: Vec<(i32, i32, Vec3)> = self
+        let olds: Vec<(i32, f32, &Def, Vec3)> = self
             .old_energy(g)
-            .filter_map(|(id, e, _)| {
-                let o = self.world.own.get(&id)?;
-                kinds.entry(o.def).or_insert_with(|| (e, self.def(o.def).map_or(f32::INFINITY, |d| eco.cost(d))));
-                Some((id, o.def, o.pos))
-            })
+            .filter_map(|(id, e, _)| self.world.own.get(&id).and_then(|o| Some((id, e, self.def(o.def)?, o.pos))))
             .collect();
-        // what giving up one of each kind brings: the larger kind it is made again in, and the seconds one of those takes
-        let all: Vec<(i32, f32, f32)> = kinds.iter().map(|(&k, x)| (k, x.0, x.1)).collect();
-        let gain: BTreeMap<i32, f32> = all
-            .iter()
-            .filter_map(|&(k, e, _)| {
-                let (big, share) = made_again(&all, e)?;
-                let secs = self.crew_secs(g, eco, bid, self.home, self.def(big)?, 0.0).0;
-                let v = super::jobs::energy::given_up(self.def(k)?.cost_m * eco.p_m, share, e * eco.p_e.max(eco.e_floor), secs);
-                (v > 0.0).then_some((k, v))
-            })
-            .collect();
-        let h = self.horizon(g);
-        let rate = |k: i32, walk: f32| {
-            let busy = walk + self.def(k).map_or(f32::INFINITY, |d| d.build_time) / b.reclaim_speed;
-            (gain[&k] / busy.max(f32::EPSILON), busy)
-        };
+        let largest = olds.iter().map(|x| x.1).fold(0.0, f32::max);
         let taken = |p: Vec3| self.world.own.values().any(|q| q.id != bid && matches!(q.job, Job::Reclaim(x) if x == p));
+        // what others reclaim already is gone as well, and what overflows here goes to an ally who lacks it
+        let (gone, olds): (Vec<_>, Vec<_>) = olds.into_iter().filter(|x| x.1 < largest).partition(|x| taken(x.3));
+        let others = gone.iter().map(|x| x.1).sum::<f32>() + self.allies_lack_e;
+        let h = self.horizon(g);
+        let busy = |x: &(i32, f32, &Def, Vec3), walk: f32| walk + x.2.build_time / b.reclaim_speed;
+        let rate = |x: &(i32, f32, &Def, Vec3)| x.2.cost_m / busy(x, x.3.d2(&at) / b.speed).max(f32::EPSILON);
+        // the best of each kind, the best kind first
+        let mut best: BTreeMap<i32, (i32, f32, &Def, Vec3)> = BTreeMap::new();
         // along: the nearest of a kind by the line, all of them about home; the one chosen is timed over the ground
-        let (id, k, p) = olds
-            .into_iter()
-            .filter(|x| gain.contains_key(&x.1) && !taken(x.2))
-            .max_by(|x, y| rate(x.1, x.2.d2(&at) / b.speed).0.total_cmp(&rate(y.1, y.2.d2(&at) / b.speed).0))?;
-        let busy = rate(k, self.walk_own(b, at, p, b.build_distance)).1;
-        (busy <= h && self.foe_reach(g, p) > busy).then(|| (id, p, gain[&k], busy))
+        for x in olds {
+            if best.get(&x.2.id).is_none_or(|y| rate(&x) > rate(y)) {
+                best.insert(x.2.id, x);
+            }
+        }
+        let mut best: Vec<_> = best.into_values().collect();
+        best.sort_by(|x, y| rate(y).total_cmp(&rate(x)));
+        best.into_iter().find_map(|x| {
+            let busy = busy(&x, self.walk_own(b, at, x.3, b.build_distance));
+            let (secs, total, make) = outgrown(x.1 + others, busy, h)?;
+            let safe = self.e_decide(g, bid, x.2.id, busy, 0.0, secs, total, make, false).is_none() && self.foe_reach(g, x.3) > busy;
+            safe.then(|| (x.0, x.3, x.2.cost_m * eco.p_m, busy))
+        })
     }
 
     /// The builder sent to reclaim `first` and the wrecks after it, each the best from where the last leaves the builder
@@ -15643,7 +15650,7 @@ impl Brain {
             let Some(d) = self.def(n.def).filter(|_| n.value > 0.0) else { continue };
             let walk = self.walk_own(b, at, n.pos, b.build_distance);
             let secs = self.frame_secs(b, d, n.pos);
-            if self.e_frame(g, bid, b, d, (walk, secs), false).is_err() {
+            if self.e_frame(g, bid, b, d, (walk, secs), self.per_metal(d, n.face), false).is_err() {
                 continue;
             }
             g.log(&format!("[ANV-PLAN] f={} u={bid} first held on energy: its job {} of the plan {}@{:.0},{:.0} v={:.0} in its place", g.frame, i + 1, d.name, n.pos.x, n.pos.z, n.value));
@@ -15688,7 +15695,7 @@ impl Brain {
         if let Some((d, b, at)) = self.def(j.def).zip(self.world.own.get(&bid).and_then(|o| self.def(o.def).map(|b| (b, o.pos)))).map(|(d, (b, at))| (d, b, at)) {
             let walk = self.begins_in(g, b, self.walk_own(b, at, j.pos, b.build_distance), j.def, j.pos);
             let secs = self.frame_secs(b, d, j.pos);
-            match if cleared { Ok((0.0, None)) } else { self.e_frame(g, bid, b, d, (walk, secs), true) } {
+            match if cleared { Ok((0.0, None)) } else { self.e_frame(g, bid, b, d, (walk, secs), self.per_metal(d, j.face), true) } {
                 Err((t, short)) => {
                     g.log(&format!("[ANV-EWAIT] f={} u={bid} {}@{:.0},{:.0} held by the energy decision: {short:.0} short at {t} s", g.frame, d.name, j.pos.x, j.pos.z));
                     return Some(false);
@@ -15760,6 +15767,7 @@ impl Brain {
             .map(|d| d.value(self.defs.e_per_m))
             .unwrap_or(0.0)
             .max(f32::EPSILON);
+        let vpm = self.def(j.def).map_or(1.0, |d| self.per_metal(d, j.face));
         if let Some(o) = self.world.own.get_mut(&bid) {
             o.job = Job::Build {
                 def: j.def,
@@ -15770,7 +15778,7 @@ impl Brain {
             // a decision carried out at a place worth nothing (`carried_now`) was decided worth its cost at least
             o.worth = (if j.value <= f32::MIN_POSITIVE { worth } else { j.value }, j.risk);
             // at face value: a job priced by pM or pE (which come from these records) would feed its own price
-            o.vpm = (j.face.max(0.0) + worth) / worth;
+            o.vpm = vpm;
         }
         // and whoever guards this builder was weighed for the building it had, at its site and its risk (`mate`): the
         // guard goes on to the new one, wherever it is, which nobody weighed. So they are due to be weighed again, as a
@@ -19558,32 +19566,49 @@ mod cleared_tests {
     }
 }
 
-/// Of our kinds of generator standing (`all`: def, energy, cost), the larger one a generator of `e` is made again in for the least, and that
-/// cost; none: it is our largest. Only a larger one: two of a smaller kind would need the ground of two
-fn made_again(all: &[(i32, f32, f32)], e: f32) -> Option<(i32, f32)> {
-    all.iter().filter(|x| x.1 > e).map(|x| (x.0, x.2 * e / x.1)).min_by(|a, b| a.1.total_cmp(&b.1))
+/// Whether the energy decision (`e_decide`) turned something of ours down within the last round of decisions (`at`: when it last did): then no
+/// energy is spare, whatever the forecast says. 42 of the 50 generators given up in a practice game on the forecast alone (es_gv_1, no
+/// Fusion Reactor by 20:00) went within 10 s of a building or a lab's unit that waited for energy
+fn waited(at: Option<i32>, frame: i32) -> bool {
+    at.is_some_and(|f| frame - f < super::army::REDECIDE_FRAMES)
+}
+
+/// Giving up `e` energy a second `busy` seconds from now, as a draw for `e_decide`: over the seconds left of the forecast's `h`, its energy
+/// in them, and what it makes from then on; none where the forecast ends first
+fn outgrown(e: f32, busy: f32, h: f32) -> Option<(f32, f32, f32)> {
+    let secs = h - busy;
+    (secs > 0.0).then_some((secs, e * secs, -e))
 }
 
 #[cfg(test)]
 mod outdated_tests {
-    use super::made_again;
-    use crate::brain::jobs::energy::given_up;
+    use super::{EDraw, e_short, outgrown, waited};
 
-    /// What giving up a generator of `e` energy and `metal` brings, energy at the 60th part of metal and in no need of it, the next up in 90 s
-    fn gain(all: &[(i32, f32, f32)], e: f32, metal: f32) -> Option<f32> {
-        made_again(all, e).map(|(_, again)| given_up(metal, again, e / 60.0, 90.0))
+    /// es_gv_1: while a unit waits for energy no generator goes. The opposite: once nothing did for a round, or nothing ever has
+    #[test]
+    fn no_generator_goes_while_something_waits_for_energy() {
+        assert!(waited(Some(900), 900 + 299));
+        assert!(!waited(Some(900), 900 + 300) && !waited(None, 900));
     }
 
-    /// As the players do: with a Fusion Reactor standing a Solar Collector goes and an Advanced Solar stays, which goes with an Advanced
-    /// Fusion. The opposites: with nothing larger the Solar stays, and Wind Turbines are no reason to give it up
+    /// Whether 20 energy a second (a Solar Collector) can be given up, with `others` beside it: a store of 2,000 over `h` seconds, `thrown`
+    /// of it a second lost
+    fn goes(path: &[f32], thrown: &[f32], others: f32) -> bool {
+        let h = path.len() as f32;
+        let (secs, total, make) = outgrown(20.0 + others, 13.0, h).unwrap();
+        e_short(path, thrown, &[], 2000.0, h, &[&EDraw { from: 13.0, freed: 0.0, secs, total, make }], |_| 0.0).is_none()
+    }
+
+    /// v1a258 T3 25:00: a store half empty that fills only once the Fusion Reactor stands keeps its Solars until then. The opposites: with a full
+    /// store thrown over to the end one goes, not where an ally lacks that energy, and none when the forecast ends before it is gone
     #[test]
-    fn a_generator_goes_once_a_larger_kind_makes_its_energy_for_less() {
-        let of = |m: f32, e: f32| m + e / 60.0;
-        let (win, solar) = ((1, 10.7, of(40.0, 175.0)), (2, 20.0, of(155.0, 0.0)));
-        let (adv, fus, afus) = ((3, 80.0, of(350.0, 5000.0)), (4, 750.0, of(3350.0, 18000.0)), (5, 3000.0, of(9700.0, 69000.0)));
-        assert_eq!(gain(&[win, solar], 20.0, 155.0), None);
-        assert!(gain(&[win, solar, adv, fus], 20.0, 155.0).unwrap() > 0.0);
-        assert!(gain(&[win, solar, adv, fus], 80.0, 350.0).unwrap() < 0.0);
-        assert_eq!(made_again(&[adv, fus, afus], 80.0).unwrap().0, 5);
+    fn a_generator_goes_when_its_energy_is_never_missed() {
+        let full = [2000.0; 300];
+        assert!(goes(&full, &[60.0; 300], 0.0));
+        assert!(!goes(&full, &[60.0; 300], 100.0));
+        let later: Vec<f32> = (0..300).map(|s| if s < 200 { 1000.0 - 4.9 * s as f32 } else { 2000.0 }).collect();
+        let thrown: Vec<f32> = (0..300).map(|s| if s < 200 { 0.0 } else { 700.0 }).collect();
+        assert!(!goes(&later, &thrown, 0.0));
+        assert_eq!(outgrown(20.0, 500.0, 480.0), None);
     }
 }

@@ -361,8 +361,14 @@ in the new kind and what it would bring until the new one stands. If that ground
 orders the kept job (`clearing`) as soon as the ground is clear, its energy forecast from then (`begins_in`). Closed by `tools/clear_close.py`.
 
 **Inefficient generators** (owner, 2026-12-31: "learn to scale, learn to reclaim inefficient buildings"; `outdated`, econ.rs): a builder with no job that brings more a second reclaims
-a generator whose metal is worth more than its energy costs to make again in a larger kind we have standing (`made_again`, `given_up`). Players do it 1.2 minutes after their
+a generator of a smaller kind than our largest whose energy is not missed to the end of the forecast: giving it up is a draw put to the one energy decision (`outgrown`,
+`e_decide`), and none goes while that decision turned anything down in the last round (`waited`), with what others reclaim and what allies lack beside it. Until v1a258 its energy was priced as made again in a larger kind: 93 of 96 went while small ones were
+going up. Players do it 1.2 minutes after their
 first Fusion Reactor, 9 of 10 Solar Collectors (`runs/kept/scale_2026-12-31`). Not built: converters, factories (only labs are eaten, `eat`), Construction Turrets, and turrets that reclaim.
+
+**A larger generator a little short of energy** is built as slowly as the energy pays, its builder on low (`slowed`, `frame_pace`), and running work worth less per metal gives
+way to it (`gives_way`). It waits behind another job (`e_late`) only where even that doesn't pay. `tools/scale_close.py` closes it per player: first Fusion Reactor, small ones
+before it, churn, metal lying.
 
 ### Nano turret (jobs/nano.rs:14-127)
 

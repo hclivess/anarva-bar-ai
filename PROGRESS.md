@@ -121,6 +121,37 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     Now / razes / both: our army 15,995 / 13,670 / 13,538, theirs 20,595 / 17,400 / 19,532, lost 17,315 / 20,498 / 19,914, killed 9,906 / 10,618 / 9,997, extractors lost 92 / 83 / 75, constructors lost 49 / 73 / 61. A truer forecast of raids alone does not play better. Not known why; posts and towers read the razing share too, and allies' losses on joint hunts are not learned.
   - WHO IS MISSING AT A JOINT HUNT (`absent.py`, `last_one.py`, five games, walks up to 50 s, metal of the units called from allies): 47 % within 900 at the time told, 10 % fell on the way, 24 % no nearer than when called. Of those 24: 41 % wait for the last hunter, 19 % had joined another raider, 12 % never joined, 26 % joined and still were no nearer.
     In 33 % of 2,920 waits the last hunter itself came no nearer in 15 s, and in some 40 % of those it was guarding someone too. Open: the next thing to fix here.
+- SPACE. Owner, 2026-12-31: "that's why you win 1v1s but not 4v4s - space". Measured (`runs/kept/space_2026-12-31/`), 8:00 to 25:00, v1a254-256 and v1a258 on Salt Reef:
+  - When a building of ours fell to them, 5-7 % of our fighters stood within 900 of it, and in 8-23 % of the cases none; in the won 1v1 v1a257 it was 91 % and never. The space is that much larger.
+  - BARb is spread as thinly (4-6 %) and lost 50-100 buildings in that time where we lost 181-311. It has 76-92 towers for 14,950-19,310 metal at 20:00, we 29-46 for 3,220-5,910.
+  - The winners of recorded team games (19 games, 8 still going at 20:00; scaled to four players) have 28 towers for 5,400 metal then, and 27,532 metal of fighters (ours 23,250-33,813). So neither more towers nor a larger army is
+    what players have over us: what is left is where the fighters stand (likely, not tested). The front line stays the next large step.
+- A FAR GUN DOESN'T HOLD A BASE. Help was not called where "those at hand win", a Basilica 4,000 off counted with its health as if it stood in the fight (v1a256 50:14: five of them against 39,260
+  metal; v1a258: at 16 of 45 such answers no moving unit of ours had the attackers in range). Its damage still counts, its health only if they get to it before help is there (`meets`, army.rs).
+- v1a258 (a91144b; 4v4 Salt Reef, Armada against BARb hard_aggressive as Cortex, +0 %): LOST at 65:33. Killed 421,778 metal, lost 839,497. Its first two Advanced Fusion Reactors ever
+  stood at 37:25 and 37:46, but it scaled WORSE than v1a256 (`tools/scale_close.py`: 14 faults against 5), partly by the step below:
+  - **Churn: 93 of 96 generators were reclaimed while new Solars and Wind Turbines went up.** T3 gave up 51 Solars from 25:00 to 35:00 and built 65 small ones. The price took the energy as made
+    again in the largest kind; the builders put up small ones. Energy at 15:00: 1,887 a second against 2,936 (14 Solars reclaimed, 280; 22 generators shot against 2, about 360; three fewer
+    Advanced Solars, 240). DISPROVED on the way: that it was thrown away for nothing early on: from 7:00 to 10:00 the stores were full and 9 % was really lost.
+  - Wounded foes under half health, 8:00 to 30:00: 53 hunted (22 in v1a256), 58 % dead within 60 s (31 %); 299 still `no win`.
+  - Open: at 16 of 45 answers `those at hand win` no moving unit of ours had the attackers in range (long-range guns count).
+  - **Metal lay unspent:** 9,664 over the four at 25:00 (4,161 in v1a256) with under half the build power at work, everything `ewait` for 85-190 energy.
+- A LARGER GENERATOR IS BUILT WHERE THE ENERGY IS A LITTLE SHORT, AND SMALL ONES GO ONLY WHEN NEVER MISSED. Owner, 2026-12-31: "why do you not know how to scale????"
+  - **Players** (`runs/kept/scale_2026-12-31/steps.py`, 201 with a Fusion Reactor): the first at 20.5 min (middle half 18-24) after 11 Solars, none in the ten minutes after. Ours in
+    v1a254-256: 31 min, 26 Solars, 18 Wind Turbines.
+  - **Cause:** the Advanced Solar and the Fusion Reactor were put behind a small generator that was to pay for them (`e_late`). In v1a255 and v1a256 the larger one was the builder's next order in
+    12 of 115 such cases, and in 78 it never came. v1a258 T0 at 12:07: a Fusion Reactor worth 10,598 for 4,321 refused for 34 energy at 58 s; its first stood at 33:48.
+  - **Now:** an energy producer is built as slowly as the energy pays (`slowed`, as a player's first lab), and running work worth less per metal gives way to it (`gives_way`, as for a lab's
+    unit). Replayed: first Fusion Reactor ordered at 16:00 (T0; at 33:48 one stood) and 15:55 (T2; 19:07).
+  - **Reclaiming** is a draw like a lab's now, asked of the one energy decision to the end of the forecast, what allies lack counted (`outgrown`, `allies_lack_e`); `made_again` is gone.
+  - And not while anything of ours waits for energy (`waited`): on the forecast alone 50 went in a practice game (es_gv_1, no Fusion Reactor in it), 42 within 10 s of a refusal; its energy
+    at 19:00 was 2,393 against 2,849. v1a256 T0 replayed with it: 35 of 40 go after 20:00, its first Fusion Reactor stood at 19:04.
+  - 729 tests with the two steps above and below; the new ones seen failing without their fix. One practice game of 20 minutes carried through (es_sw_1 against es_hit_1, Salt Reef, seed 1, without the far-gun
+    fix): at 19:00 energy 3,422 against 2,849, metal 226 a second against 166, army 25,180 against 27,377; 17 reclaims ordered, 13 of 69 parties called off. No verdict: four more are being played. NOT
+    checked: the full gate, perf_check, a real game.
+- ATTACKS CHANGED THEIR GOAL ALL THE TIME, a fault of this morning's step (found by v1a258's spectator). 145 parties "called off for a larger one", of the 143 matched 120 by a new one that was for
+  half or more the same party, 10 s (median) after it set out (`runs/kept/swap_2026-12-31/swaps.py`). None of the 16 largest arrived; buildings destroyed by parties to 48:00: 6,103 metal (v1a256: 32,109),
+  with 65,851 of army against 31,688 at 30:00. Whether left alone they would have won is not tested. **Now** a party made up for the most part of one already out is no larger attack (`goals_cost`).
 - INEFFICIENT GENERATORS ARE RECLAIMED FOR THEIR METAL. Owner's goal, 2026-12-31: "learn to scale, learn to reclaim inefficient buildings".
   - **What players do** (437 recorded games, `runs/kept/scale_2026-12-31/reclaims.py`, `why.py`; of 48 of them the result is known, so winners are not told apart): finished
     buildings of their own reclaimed: 1,386 Solar Collectors by 164 players (middle half at 18-24 min), 390 factories (12-28), 295 Wind Turbines (20-25), 278 Advanced Solars (38-42),

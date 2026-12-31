@@ -306,20 +306,7 @@ impl Brain {
         if self.e_decide(g, lab, d.id, from, freed, secs, d.cost_e, rate, book).is_none() {
             return Ok((secs, None));
         }
-        // one row a frame: its builders' draws together against what it still takes
-        let mut work: BTreeMap<(i32, u32), (f32, f32, f32)> = BTreeMap::new();
-        for o in self.world.own.values().filter(|o| o.done && o.id != lab && !matches!(o.job, Job::Assist(t) if t == lab)) {
-            if !matches!(self.commander(o.id), "job" | "lab") {
-                continue;
-            }
-            let Some(b) = self.def(o.def).filter(|b| b.build_speed > 0.0) else { continue };
-            let Some((def, Some(done), vpm)) = self.work_target(o) else { continue };
-            let Some(w) = self.def(def) else { continue };
-            let left = (1.0 - done.clamp(0.0, 1.0)).max(f32::EPSILON);
-            let row = work.entry((def, (vpm / left).to_bits())).or_insert((vpm / left, 0.0, w.cost_e * left));
-            row.1 += w.cost_e * b.build_speed / w.build_time.max(f32::EPSILON);
-        }
-        let work: Vec<_> = work.into_values().collect();
+        let work = self.energy_work(lab);
         // the unit over `secs`, with what the work worth less gives up in that time
         let ask = |secs: f32, book: bool| {
             let given = gives_way(&work, worth, from, secs);
@@ -338,16 +325,41 @@ impl Brain {
         Ok((s, (pace < (power - helped).max(own).min(power)).then_some(pace)))
     }
 
+    /// The work of our builders and labs that has begun, but for `who`'s own and that of those helping it, for `gives_way`: of each frame its
+    /// worth per metal, its draw on energy a second and the energy it still takes
+    fn energy_work(&self, who: i32) -> Vec<(f32, f32, f32)> {
+        // one row a frame: its builders' draws together against what it still takes
+        let mut work: BTreeMap<(i32, u32), (f32, f32, f32)> = BTreeMap::new();
+        for o in self.world.own.values().filter(|o| o.done && o.id != who && !matches!(o.job, Job::Assist(t) if t == who)) {
+            if !matches!(self.commander(o.id), "job" | "lab") {
+                continue;
+            }
+            let Some(b) = self.def(o.def).filter(|b| b.build_speed > 0.0) else { continue };
+            let Some((def, Some(done), vpm)) = self.work_target(o) else { continue };
+            let Some(w) = self.def(def) else { continue };
+            let left = (1.0 - done.clamp(0.0, 1.0)).max(f32::EPSILON);
+            let row = work.entry((def, (vpm / left).to_bits())).or_insert((vpm / left, 0.0, w.cost_e * left));
+            row.1 += w.cost_e * b.build_speed / w.build_time.max(f32::EPSILON);
+        }
+        work.into_values().collect()
+    }
+
     /// The side's one energy decision (`e_decide`) for builder `u` of `b` putting up `d`, `from` seconds from now and in
     /// `secs` at full pace: its seconds, and the builder's power if it has to be on low for it (`frame_pace`), or what it is
     /// short of. Asked at full pace only, a team without a lab was refused every one for a few energy, for minutes: v1a119
     /// T3 had none from 16:43 to the end at 41:49, 78 of its 97 looks held by energy alone, a Vehicle Plant typically 23
     /// short, with 547 of 550 metal in store; v1a118 T3 38 of 78 looks, v1a120 T1 10 of 12.
     /// Only while it has no lab (`labless`): asked so for every lab, v1a118's T3 put an Advanced Vehicle Plant up at 5:14
-    /// beside the ally's of 3:31 (replayed)
-    pub(crate) fn e_frame(&self, g: &Game, u: i32, b: &crate::defs::Def, d: &crate::defs::Def, (from, secs): (f32, f32), book: bool) -> Result<(f32, Option<f32>), (usize, f32)> {
-        let ask = |s: f32, book: bool| self.e_decide(g, u, d.id, from, 0.0, s, d.cost_e, self.e_stands(g, d), book);
-        let (s, slower) = frame_pace(d.factory && self.labless(), d.build_time, secs, b.build_speed, self.h, book, |s| ask(s, false))?;
+    /// beside the ally's of 3:31 (replayed). And an energy producer always (`slowed`): it answers the shortage it waits for. Put behind a
+    /// small one that was to pay for it, the Advanced Solar was its builder's next order in 12 of 115 cases, and in 78 it never came
+    /// (v1a255, v1a256 6:00-31:00): 26 Solars a player before the first Fusion Reactor, where players have 11. And running work worth less per
+    /// metal than its `worth` gives way to it, as to a lab's unit (`e_unit`): a Fusion Reactor worth 10,598 for 4,321 was refused for 34 energy
+    /// at 58 s at 12:07 of v1a258 (T0 replayed), 213 times by 27:00, beside 115 Solars and Wind Turbines; the first stood at 33:48
+    pub(crate) fn e_frame(&self, g: &Game, u: i32, b: &crate::defs::Def, d: &crate::defs::Def, (from, secs): (f32, f32), worth: f32, book: bool) -> Result<(f32, Option<f32>), (usize, f32)> {
+        let answer = self.is_e_answer(d, g);
+        let work = if answer && d.cost_e > 0.0 { self.energy_work(u) } else { Vec::new() };
+        let ask = |s: f32, book: bool| self.e_decide(g, u, d.id, from, gives_way(&work, worth, from, s), s, d.cost_e, self.e_stands(g, d), book);
+        let (s, slower) = frame_pace(slowed(d.factory && self.labless(), answer), d.build_time, secs, b.build_speed, self.h, book, |s| ask(s, false))?;
         // (booked at the pace it was found payable at, so every later draw of the round counts that one)
         match book.then(|| ask(s, true)).flatten() {
             Some(short) => Err(short),
@@ -399,7 +411,8 @@ impl Brain {
         // (a builder's pace is its lab frame's: with other work it is at its full power again, `e_frame`)
         let mut paced = std::mem::take(&mut self.paced);
         let lab = |def: i32| self.def(def).is_some_and(|d| d.factory);
-        paced.retain(|u, _| self.world.own.get(u).is_some_and(|o| lab(o.def) || matches!(o.job, Job::Build { def, .. } if lab(def))));
+        let slow = |def: i32| self.def(def).is_some_and(|d| slowed(d.factory, self.is_e_answer(d, g)));
+        paced.retain(|u, _| self.world.own.get(u).is_some_and(|o| lab(o.def) || matches!(o.job, Job::Build { def, .. } if slow(def))));
         self.paced = paced;
         let h = self.h.max(1.0 / FPS);
         let budget = [
@@ -789,7 +802,7 @@ impl Brain {
                     self.def(j.def).is_some_and(|d| {
                         let walk = self.walk_own(b, at, j.pos, b.build_distance);
                         let secs = self.frame_secs(b, d, j.pos);
-                        self.e_frame(g, u, b, d, (walk, secs), false).is_ok()
+                        self.e_frame(g, u, b, d, (walk, secs), self.per_metal(d, j.face), false).is_ok()
                     })
                 });
             }
@@ -984,11 +997,16 @@ fn paid_secs(fast: f32, slow: f32, best: bool, mut short: impl FnMut(f32) -> Opt
     Ok(yes)
 }
 
+/// What is built slower rather than not at all where the energy is short: the lab of a team without one, which makes nothing at all (waiting
+/// for the last few energy cost v1a119's T3 25 minutes), and an energy producer, which ends the shortage (`Brain::e_frame`)
+fn slowed(first_lab: bool, makes_energy: bool) -> bool {
+    first_lab || makes_energy
+}
+
 /// The seconds a builder's frame of `build` build time takes that the energy pays (`Brain::e_frame`), and the builder's power
 /// where that is less than its `own`, for which it goes on low (`Brain::paced`). `fast` is its full pace, the turrets that
 /// join it unasked in it: they are never switched, so they set the slowest pace (`slowest`).
-/// Only the lab of a team without one (`lab`) is built slower: such a team makes nothing at all, and waiting for the last few energy cost
-/// v1a119's T3 25 minutes. Anything else short of energy waits as before, for a producer first
+/// Only what `slowed` names (`lab`) is built slower. Anything else short of energy waits, for a producer first
 fn frame_pace(lab: bool, build: f32, fast: f32, own: f32, h: f32, best: bool, mut short: impl FnMut(f32) -> Option<(usize, f32)>) -> Result<(f32, Option<f32>), (usize, f32)> {
     if !lab {
         return short(fast).map_or(Ok((fast, None)), Err);
@@ -1177,7 +1195,34 @@ mod high_low_tests {
 
 #[cfg(test)]
 mod frame_pace_tests {
-    use super::frame_pace;
+    use super::{frame_pace, gives_way, slowed};
+
+    /// v1a258 12:07: a Fusion Reactor (3.4 per metal) is paid at full pace with the Wind Turbines and units under way giving way. The opposite:
+    /// for work worth more nothing does, and it is refused as it was, 34 energy short
+    #[test]
+    fn a_fusion_reactor_takes_the_energy_of_what_is_worth_less() {
+        let fast = 175.0;
+        let lacks = |worth: f32| move |s: f32| {
+            let short = 34.0 - gives_way(&[(1.1, 20.0, 900.0), (4.0, 50.0, 9000.0)], worth, 11.0, s) * s;
+            (short > 0.0).then_some((58, short))
+        };
+        assert_eq!(frame_pace(slowed(false, true), 54000.0, fast, 80.0, 480.0, true, lacks(3.4)), Ok((fast, None)));
+        assert!(frame_pace(slowed(false, true), 54000.0, fast, 80.0, 480.0, true, lacks(1.0)).is_err());
+    }
+
+    /// v1a256: an Advanced Solar (7,950 build time, 5,000 energy) of a constructor (80 power) 124 energy short is put up slower, not left for
+    /// a Solar. The opposites: on nothing to spare it waits, and a building that makes no energy is never slowed
+    #[test]
+    fn a_generator_a_little_short_is_built_slower() {
+        let fast = 7950.0 / 80.0;
+        let lacks = |secs: f32, inc: f32| (5000.0 - inc * secs > 0.0).then_some((13, 5000.0 - inc * secs));
+        let inc = (5000.0 - 124.0) / fast;
+        let (s, pace) = frame_pace(slowed(false, true), 7950.0, fast, 80.0, 480.0, true, |s| lacks(s, inc)).unwrap();
+        assert!(s > fast && s < fast + 5.0, "{s}");
+        assert!(pace.is_some_and(|p| p < 80.0), "{pace:?}");
+        assert!(frame_pace(slowed(false, true), 7950.0, fast, 80.0, 480.0, true, |s| lacks(s, 0.0)).is_err());
+        assert!(frame_pace(slowed(false, false), 7950.0, fast, 80.0, 480.0, true, |s| lacks(s, inc)).is_err());
+    }
 
     /// What a Vehicle Plant (1,550 energy) lacks built over `secs` on `inc` spare a second and `sto` in store
     fn lacks(secs: f32, inc: f32, sto: f32) -> Option<(usize, f32)> {

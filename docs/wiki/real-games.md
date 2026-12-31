@@ -1,4 +1,4 @@
-# Real games against BARb hard_aggressive, v1a199 to v1a257
+# Real games against BARb hard_aggressive, v1a199 to v1a258
 
 Read from each run's own record (`runs/<run>/g00/infolog.txt`, its last `[HARNESS] RESULT`, `script.txt` and `code.json`) on 2026-12-31. The bonus is BARb's;
 games at different bonuses are not compared. No result: the game was stopped or ended without one. Reports: `docs/spectator/<run>.md`; what was
@@ -64,3 +64,4 @@ found and changed after each: PROGRESS.md.
 | v1a255 | 60912c5 | Salt Reef 1.1 | 4v4 | Armada | Cortex | +0 % | lost | 37:57 |
 | v1a256 | ad94c08 | Salt Reef 1.1 | 4v4 | Armada | Cortex | +0 % | lost | 87:22 |
 | v1a257 | 88c17e7 | Hooked 1.1.1 | 1v1 | Cortex | Armada | +0 % | won | 16:49 |
+| v1a258 | a91144b | Salt Reef 1.1 | 4v4 | Armada | Cortex | +0 % | lost | 65:33 |

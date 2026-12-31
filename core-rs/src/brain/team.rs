@@ -1860,12 +1860,6 @@ impl Brain {
         }
         self.shared_at = Some(g.frame);
         self.read_labs(g);
-        self.tell_wish(g, &eco);
-        self.buy(g, &eco);
-        // what pays an ally's lab this round is not given away as well
-        if self.pay(g, [eco.m_cur, eco.e_cur]) || eco.spare.iter().all(|&x| x < 1.0) {
-            return;
-        }
         let (ally, team, frame) = (g.ally, g.team, g.frame);
         // read as the allies' starts are, inside a world read: outside one, the replay told it as a question asked out of
         // turn and parted from the game (the check game of 77475d4)
@@ -1873,6 +1867,14 @@ impl Brain {
             let _reader = crate::cause::Reader::new();
             crate::tape::shared(g.id, &format!("Anv_allyNeeds {ally}"), || needs(ally, team, frame))
         };
+        // the energy a second they miss, over the time we plan for: what overflows here goes to them (`outdated`)
+        self.allies_lack_e = seen.as_chunks::<5>().0.iter().map(|c| c[4] as f32).sum::<f32>() / eco.run_plan.max(1.0);
+        self.tell_wish(g, &eco);
+        self.buy(g, &eco);
+        // what pays an ally's lab this round is not given away as well
+        if self.pay(g, [eco.m_cur, eco.e_cur]) || eco.spare.iter().all(|&x| x < 1.0) {
+            return;
+        }
         for (r, (res, ours)) in [(g.res_m, eco.p_m), (g.res_e, eco.p_e)].into_iter().enumerate() {
             let allies: Vec<(i32, f32, f32)> = seen
                 .as_chunks::<5>()

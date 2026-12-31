@@ -111,7 +111,8 @@ impl Brain {
             });
             let (tb, crew, waits) = self.crew_secs(g, eco, bid, pos, d, er * floor);
             let clear = work / b.reclaim_speed.max(f32::EPSILON);
-            let (again, tb) = (lost / er, tb + clear);
+            let again = lost / er;
+            let price = |tb: f32| {
             // energy lets our spending run only for the part of the shortage still open (the demand less the income,
             // what is being built and the stock spread over the time left); beyond it, it is worth what a converter
             // makes of it
@@ -135,9 +136,16 @@ impl Brain {
             };
             let face = (useful * ratio.max(floor) + (er - useful) * floor) * left
                 - d.value(ev) - waits + given_up(back, again * d.value(ev), lost * ratio.max(floor), tb);
+            (v, face, short, left)
+            };
+            // as slow as the energy pays it, with the running work worth less giving way; not paid even so, it waits for a job before it
+            // that pays for it, and leads no order (`e_late`)
+            let paid = self.e_frame(g, bid, b, d, (tt + clear, tb), self.per_metal(d, price(tb + clear).1), false);
+            let tb = paid.map_or(tb, |x| x.0) + clear;
+            let (v, face, short, left) = price(tb);
             // when it has to stand: when the energy runs short
             let from = due(&eco.gap_e, er, tt + tb, self.plans.len());
-            (v / (tt + tb * (1.0 + again)).max(f32::EPSILON), Pick {
+            (v / (tt + tb * (1.0 + again)).max(f32::EPSILON), paid.err(), Pick {
                 def: opt,
                 pos,
                 value: v,
@@ -152,7 +160,13 @@ impl Brain {
             // the free ground or the old generators', whichever is worth more a second of the builder's time, the time to make the old
             // ones' energy again counted: without it a Solar Collector took a Wind Turbine's ground at 1:59 to save a few steps
             // (v1a256 replayed, team 2)
-            out.extend(picks.max_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1));
+            if let Some((_, late, pick)) = picks.max_by(|a, b| a.0.total_cmp(&b.0)) {
+                if let Some((t, short)) = late {
+                    self.e_late.borrow_mut().push((bid, opt));
+                    self.kind_why.borrow_mut().insert(opt, format!("ewait[{t}s:{short:.0}]"));
+                }
+                out.push(pick);
+            }
             // an energy building is weighed by this kind alone: priced (whatever its sign), the option is done with
             return Then::NextOption;
         }

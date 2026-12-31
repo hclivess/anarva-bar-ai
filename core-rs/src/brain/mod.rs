@@ -1183,6 +1183,10 @@ pub struct Brain {
     pub prio_due: Option<crate::cause::Cause>,
     /// When we last looked whether an ally can use what our jobs leave over (`Brain::share`)
     pub shared_at: Option<i32>,
+    /// the energy a second our allies' plans miss, as they last told (`team::needs`)
+    pub allies_lack_e: f32,
+    /// when the side's energy decision last turned something down (`e_decide`)
+    pub(crate) e_short_at: std::cell::Cell<Option<i32>>,
     /// Our allies' labs and what they ask of ours, as last read (`Brain::read_labs`)
     pub ally_labs: Vec<team::AllyLab>,
     /// The kinds of our own labs under way as last told to our allies, to log each change once (`Brain::tell_labs`)
@@ -2349,6 +2353,8 @@ impl Brain {
             prio_due: None,
             high: Vec::new(),
             shared_at: None,
+            allies_lack_e: 0.0,
+            e_short_at: Default::default(),
             ally_labs: Vec::new(),
             told_coming: Vec::new(),
             ally_orders: Vec::new(),

@@ -2707,5 +2707,22 @@ class ClearClose(unittest.TestCase):
             self.assertIsNone(clear_close.close([clear, other])[0][4])
 
 
+
+class ScaleClose(unittest.TestCase):
+    """A Solar Collector given up while others go up, a late Fusion Reactor and metal left lying are told (v1a258); a player who scales is not"""
+
+    def test_churn_late_fusion_and_metal_lying(self):
+        import scale_close
+        stat = "[HARNESS] stats f=%d dead=false team=0 units=9 m=%d/9000 e=9/9 bp=1000 bp_used=%d"
+        fus = "[ANV] built armfus t=%ds @t0"
+        old, go = "[ANV-OLD] f=45000 u=3 reclaims armsolar #5 at (1,1) v=9", "[ANV-GO] f=%d u=4 armsolar@9,9 v=1"
+        with contextlib.redirect_stdout(io.StringIO()):
+            good = [fus % 1200, old, go % 30000, stat % (36000, 500, 300), stat % (37800, 5000, 900)]
+            self.assertEqual(scale_close.close("", good), 0)
+            self.assertEqual(scale_close.close("", [fus % 2028] + good[1:]), 1)
+            self.assertEqual(scale_close.close("", good + [go % 44000]), 1)
+            self.assertEqual(scale_close.close("", good + [stat % (39600, 4666, 440), stat % (41400, 4666, 440)]), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -45,6 +45,8 @@ working rules it runs one game at a time: `--games 1 --par 1`.
 
 `python -I -X utf8 tools/clear_close.py runs/<run> [n]`: each `[ANV-CLEAR]` closed with the order of the larger generator on that ground by the same builder; how many a kind, and
 the first `n` that never were. `reclaimed for nothing` counts those whose ground was clear (exit code 1); the others were called away or died first. Practice games' other players (`infolog_t1..3.txt`) are read too.
+- `scale_close.py <run>`: how each player of ours scales its energy, against 201 recorded players: first Advanced Solar and Fusion Reactor, small generators before it, generators reclaimed while
+  others went up, minutes with a Fusion Reactor's metal lying. Exit code 1 with any fault.
 
 ### `score.py`: one score a version, and better, worse or can't tell
 
