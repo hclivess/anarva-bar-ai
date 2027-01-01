@@ -35,6 +35,7 @@ import os
 import pickle
 import re
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -1018,6 +1019,7 @@ def version(run):
 _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and the API answers from
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
+WARM = 10            # the newest real games worked out ahead of the page (`warm`)
 FORM = "v17"          # the form of the kept copies: an older one is worked out again
 
 
@@ -3015,7 +3017,12 @@ def overview(run):
     on a replay should be in that page as an overview, every subsystem logged, every tool used")."""
     base = os.path.join(RUNS, *(run or "-").split("/"))
     tags = {}
-    if run and os.path.exists(os.path.join(base, "g00", "infolog.txt")):
+    # the counts of a log that hasn't grown since are kept: counted again after each start of the server, v1a268's took 60 s
+    at = _mark(os.path.join(base, "g00", "infolog.txt"))
+    was = kept(run, "live_tags.pkl") if at else None
+    if was and was["at"] == at:
+        tags = was["tags"]
+    elif at:
         G = game(run)
         with G.lock:   # the counts were made while the log was read; what it gained since is read now
             if G.log.feed():
@@ -3023,6 +3030,7 @@ def overview(run):
                 G.snap.clear()
             tags = {t: {"n": e["n"], "per_min": dict(e["per_min"])} for t, e in G.log.tags.items()}
             G.log.settle()
+        keep(run, "live_tags.pkl", {"at": at, "tags": tags})
     src = sources()
     for t in src:  # a subsystem that wrote nothing this game is shown too: silence is a finding
         tags.setdefault(t, {"n": 0, "per_min": {}})
@@ -3589,6 +3597,37 @@ def a_run(name):
 _SENT = Kept(12)   # (route, run) -> (mark, body, gzipped body): an answer nothing changed is not made again
 
 
+class _Six(http.server.ThreadingHTTPServer):
+    """The same server at this machine's IPv6 address."""
+    address_family = socket.AF_INET6
+
+
+def serve(port):
+    """Serve this machine alone, at both its addresses: Windows asks `localhost` at ::1 first, and every new connection waited 0.2 s for
+    the refusal (owner, 2027-01-01: "the page is so slow"; 0.214 s at localhost against 0.002 at 127.0.0.1)."""
+    try:
+        threading.Thread(target=_Six(("::1", port), H).serve_forever, daemon=True).start()
+    except OSError:   # a machine without IPv6 has no such wait
+        pass
+    http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+
+
+def cold(names, has):
+    """Of the runs `names` (newest first) the `WARM` newest real games whose kept copy is missing or of an older form (`has` says)."""
+    real = [r for r in names if re.fullmatch(r"v\d+a\d+", r)][:WARM]
+    return [r for r in real if not has(r)]
+
+
+def warm():
+    """Work the newest real games out before anyone opens them, one after another, each in a process of its own: worked out inside the
+    server, one of them held every other answer up for its 20 to 46 s. Each change of `FORM` makes all kept copies old at once."""
+    for r in cold(runs(), lambda r: all(kept(r, n) is not None for n in ("live_gates.pkl", "live_tags.pkl"))):
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import live; live.data(sys.argv[2], wait=True); live.gate_view(sys.argv[2]); live.overview(sys.argv[2])"
+        flags = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+        subprocess.run([sys.executable, "-P", "-X", "utf8", "-c", code, os.path.join(ROOT, "tools"), r], creationflags=flags,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"   # one connection for the page's polls
 
@@ -3686,7 +3725,8 @@ def main():
         sys.stdout.reconfigure(encoding="utf-8")
         print("\nFAULTS " + out)
         return
-    http.server.ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
+    threading.Thread(target=warm, daemon=True).start()
+    serve(a.port)
 
 
 if __name__ == "__main__":

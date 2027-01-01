@@ -41,6 +41,9 @@ A read-only web page of the game being played, or of any finished run: who is ah
 time, and behind that every decision, gate, note and log. See [Watching a game live](#watching-a-game-live).
 `python tools/live.py`, then <http://localhost:8790>. The page is `tools/live.html`; it loads nothing from outside.
 
+A game worked out once is kept in its `overview/` folder. The ten newest real games are worked out ahead by a process of its own when the server starts (`warm`): the first look at one took 20 to 46 s,
+and held every other answer up. Sqlite is not what takes the time: 0.5 s of 19.7 (`runs/kept/fire_2026-12-31/page_cost.py`, v1a261); the gates reading the whole log are.
+
 - **Address**: `?run=<run>`, `?t=m:ss` opens at a moment, `?replay` plays from the start, `?theme=dark|light`,
   `?film` leaves only the battlefield, its legend, the figures and the time bar (`make_live_gif.py --film`).
 - **Keys**: space plays and stops, left and right go 10 s, N and P the next and previous moment, G the list of games.

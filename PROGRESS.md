@@ -126,6 +126,161 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
+- WE NEVER SAW THEIR REACTORS. Owner: "all this is about vision again". v1a268 (`kept/fire_2026-12-31/energy_seen.py`, every look at the map, 5 s apart, sight taken flat, so an upper bound): of their energy standing we had ever
+  seen 30 % at 20:00, 8 % at 30:00, 4 % at 35:00, 2 % at 50:00; of their reactors 0 of 6, 0 of 12, 0 of 22. 60 Noctuas (the scout plane, 40 metal) died. So no doctrine could send us there.
+  - `ranked` (working tree): energy and build power come first only where the buildings pay by themselves, without the army beside them. Replay of v1a268, T3: none of its 11 goals has its place any more, and the 11 are
+    the same as before, for nothing better is known. Test proven by mutation.
+- LIDURIC'S SIDE KEEPS ONE ARMY IN ONE PLACE, IN FRONT; OURS WANDERS IN PIECES (`army_where.py`; 0 = the grower's base, 1 = theirs; medians by metal, every two minutes 6:00-26:00).
+  - His side: at 0.39-0.46 of the way at every look, from 10:00 on 67-100 % of it in one body (chained 700). `ours-bar`, 3,673 between the bases.
+  - Ours, v1a268, 6,973 between the bases: at 0.25, 0.49, 0.33, 0.43, 0.36, 0.18, 0.18, 0.24, 0.10, 0.35, 0.35; 30-56 % in one body to 16:00.
+  - Why calls can't make up for it: those called are a median of 64-66 s' walk away (`ha_1` and `nd_1`), a raid is seen 20 s ahead. One game each and a map twice as long: the idea, not the distance.
+  - `nd` seed 1: twice the units called (528 for 256), buildings lost 7,007 for 12,176, army 21,749 for 31,193: the same game as `na`, as no gun out of reach stood at its bases.
+- WHY THE STANDING FRONT IS MISSING, THOUGH THE LINE EXISTS. Owner: "you already were supposed to have a standing front so idk ehy it's missing".
+  - `line.rs` draws the line; only what `defend` has left stands on it. v1a268, 8:00-24:00: groups sent to defend hold a median of 3 to 5.5 fighters (T1-T3), and the place they are sent to is another one (700 and more off) every 30-38 s (different groups may be told in turn).
+    31 % of our ground fighters stood on any stretch; the stretches worth most had nobody 34 % of the time (`line_manned.py 8 24 v1a268`).
+  - Known and written down on 2026-12-29 ("NEXT: man the stretches worth most first, before a fighter is lent or sent to hunt"), and never done. Hunts, calls home and goals take their fighters first; the line gets the rest.
+- THE LINE IS DRAWN IN THE RIGHT PLACES (`one_front.py`, v1a268, 6:00-26:00, 13 raids of 400 metal and more): 12 passed within 568 of a stretch, 9 of them within 400, in their last 3 minutes. The stretch worth most moved 700 and more 36 times.
+  - Why nobody stands there (`army.rs`, the choice of a front): a stretch is worth no more than what the foes we know of could shoot down there (`killable`), nothing with none in sight; and one that is held draws no second player (`line::part`), so four armies spread over seven.
+  - `nd` after seeds 1, 3, 4: army at 20:00 16,436 for 26,502, lost 40,172 for 35,376, buildings lost 5,917 for 8,504 a game: calls sooner without a front are not worth their fighters. OUT, kept as the worktree's commits.
+- THREE GUARDS EACH AT A PLACE OF ITS OWN: WORSE (version `oa`, 2 practice games, stopped; not installed). Each claims a stretch and keeps it (`team::post`, `[ANV-FRONT]`).
+  - At 20:00 against `ha` on the same starts: army 12,216 for 31,193 and 13,643 for 18,903; lost 46,891 for 36,833 and 69,141 for 38,509. The army was smaller by 10:00 already (8,735 for 10,355; 5,730 for 8,335).
+  - 0 to 74 % of a guard's fighters stood at its place (`held.py`); T1's was so far from its base that half its fighters' time went into walking there (`off_post.py`, es_oa_1); two places lay 1,080 apart.
+  - Counted again (`one_front.py`): the raids behind 100, 74 and 100 % of the buildings lost passed within 1,800 of one of TWO places that stay; within as much of a single one 14, 59 and 8 %.
+  - Next, version `ob`: two places for three guards, two reaches apart, the third joins; the body steps out as far as two reaches, a lone hunter one.
+  - An early Aircraft Plant is not what keeps the grower small (`air_first.py`, 41 games: 52 metal/s at 14:00 with one by 8:00, 56 without).
+- TWO PLACES FOR THREE GUARDS, HUNTERS HELD TO THEM: ALSO WORSE (version `ob`, 1 practice game stopped at 16:00; not installed). Army at 16:00 11,080 for 16,726 (`ha`, same start).
+  - Why the economy fell behind by 8:00 in `oa` and `ob` (`early_eco.py`): extractors fallen by 6:00 9, 10 and 6 for 4 and 5; standing 25, 17, 30 for 36, 28; constructors 23, 16, 20 for 29, 27.
+    Hunters held to one reach of their place left the early raiders at our other extractors alone.
+  - The places were still not manned (mostly 0-20 % of a guard's fighters, `held.py`): es_ob_1 T1 had 11.6 on hunts and 10.3 lent at the mean look.
+  - Next, version `oc`: hunts free again, only the body keeps to its place.
+- TWO PLACES, HUNTERS FREE (version `oc`, 1 practice game stopped at 18:00; not installed): level with `ha` to 12:00 (army 11,766 for 11,826, lost 5,791 for 8,834), then beaten: 10,569 for 22,547 at 18:00, lost 48,170 for 31,867.
+  - 12:01-13:02 at (4945,5699) 16 Blitzes and 7 Maces fell for 7 Thugs: 3,760 metal for 1,276. 1 to 6 units stood at the places meanwhile.
+  - From 10:00 on 444 of 921 hunters went out against raiders within two reaches of a held place (`hunt_near.py`), told a third stronger than what they met at the median.
+  - Next, version `od`: what comes to the place a body holds is the body's alone; hunters go after the rest.
+- THE BODY ALONE ANSWERS AT ITS PLACE (version `od`, 1 practice game; not installed): army at 20:00 11,385 for 31,193 (`ha`, same start), lost 75,315 for 36,833.
+  - The places stayed under 30 % manned at most looks: 7 to 14 fighters a guard were on hunts elsewhere (`held.py`).
+  - Next, version `oe`: a held place first keeps enough to beat their strongest group known (`place_keeps`), only the rest may hunt. If that doesn't man it either, all of it comes out.
+- FRONT FIRST WITH A COMPUTED NUMBER KEPT (version `oe`, 1 practice game, out): larger army to 14:00 (16,524 for 15,007 in `ha`, lost 8,887 for 14,235), 6,364 for 31,193 at 20:00; 9 extractors fallen by 6:00 for 4.
+- ROLES: ONE GROWS, TWO HOLD A PLACE EACH, ONE HUNTS (version `of`, owner: "yes"; 1 practice game so far, not installed). 3 extractors fallen by 6:00 for 4, 11 by 10:00 for 18; army at 14:00 15,904 for 15,007,
+  at 18:00 11,760 for 22,547. One holder had 62-100 % of its fighters at its place to 14:00, the other 0-11 % mostly (calls home and goals took them). At 14:49 65 fighters were called from the front for 7 foes, 86 s away.
+- `of` after two games: army at 20:00 19,025 for 31,193 and 12,274 for 18,903, lost 67,650 for 36,833 and 50,549 for 38,509: out as it is. Next, version `og`: who holds a place answers no call from elsewhere.
+- OPEN: the grower's Bot Lab stood still from 4:38 to 7:52 in es_of_1 with 290 to 1,600 metal in store: a Construction Bot was priced at -0.98. A gap of 120 s and more between its units from 4:00 to 8:00 in 6 of
+  37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
+- THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
+  `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- `pa` OVERDID IT, FIXED IN `pd` (practice running, not installed): pa_1 made 41 Butlers and 2 advanced constructors by 18:00, 7 upgrades for 17 (`ha_1`), army at 18:00 19,246 for 22,547. Standing Butlers were not counted as
+  helpers, so each new one found all the work left; and a helper needs one of ours that begins the job. `crew_takes` now pairs a helper with a beginner at the power of both. Test `a_helper_needs_one_that_begins`, proven by
+  mutation; 763 tests pass. Legion, v1a268 replayed: no helper (310 metal for 125 power against the Butler's 210 for 140). `pe` = `pd` with the turbines of `pb` and the rows of `pc`.
+- BUTLERS CREDITED WITH THE HELP THEY GIVE (version `pa`, practice running, not installed): `helped` adds to a new builder's own work what a builder of ours can begin. v1a268 T0 replayed to 20:00: 3 Advanced Construction Bots
+  and 5 helpers (legaceb) for 16 and 0. Test `a_helper_works_on_what_one_of_ours_can_begin`.
+- ENERGY ON THE LIST WITH METAL SHORT, PAID AS AN EXTRACTOR'S METAL (version `pb` = `pa` with the two old patches' price and list, practice queued). v1a268 T0 replayed to 24:00: set out for 52 turbines, 44 converters for 47, 28.
+  Alone, in two games (`lj`), it was worse.
+- TURBINES STAND TWO WIDE (version `pc` = `pb` with `Def::chains`, not practised yet, not installed): no site where one more of a kind, gone with all that touch it, would take another of its kind along. Own and claimed ones
+  counted, allies' not. Left alone: kinds whose one blast kills the neighbour (Energy Converter, 660 damage). Test `turbines_stand_two_wide` proven by mutation; 762 tests pass. Replays ask for as many places (42).
+- WHY TURBINES AND BUTLERS, CALCULATED (owner, 2027-01-01: "yeah make more butlers and wind turbines like liduric - but based on math, just calculate why it is better" / "correctly"; `grow_math.py`, 900 s to run).
+  - One energy a second on Salt Reef (wind 10.6), metal with its energy and work priced in: turbine 4.0, Fusion Reactor 4.7, Advanced Solar 4.8, Solar 7.9; at wind 15 a turbine 2.9. Through a converter one metal a second costs
+    292, an extractor upgrade's 116, a new extractor's 27: extractors first, then upgrades, then turbines with converters.
+  - 100 build power: Butler 164, Advanced Construction Bot 226, Construction Turret 125 (stands still), Lazarus 70 (builds nothing).
+  - Why ours doesn't: `decided` leaves energy off the list when only metal is short (es_og_1 8:00-15:00: turbines on 23 of 197 lists); advanced constructors can't build turbines; `constructor_value_now` credits a new builder with
+    jobs it can begin itself only, so a Butler gets -0.9 to 2.7 against 11 to 47. DISPROVED: that it counts upgrades metal can't pay for (`crew_takes` waits for the purse).
+- HOW TURBINES STAND (owner: "also you should understand his placement of them ... (hint: chaining explosion)"; `wind_chain.py`). `windboom`: 89 damage, radius 90 to the hull, health 196. A neighbour beside takes 78, a diagonal one
+  67. Of 24 in a block, one cross row destroyed: three wide and wider all 24 go, two wide only those 2. Liduric's later blocks (26, 15, 8 turbines) are two wide with one turbine's width to the next; his first two (31, 15) are not.
+- LIDURIC'S BUILDERS (`ours-bar` team 0, by 20:00): 17 Butlers (210 metal, 3,000 energy, 6,000 work, speed 75, power 140), the first at 9:20 and 9:26, 6 Construction Turrets, 6 Lazarus, 5 Construction Bots, 1 Construction
+  Aircraft, 4 Advanced Construction Bots, none of the last lost. Our growers finish 13 to 20 advanced constructors (430 metal, 6,900 energy, 12,500 work, speed 33, power 210). Metal in builders is much the same (11,240 v 7,270-10,190 at 20:00).
+  Turbines 59 v 12-13 at 12:00.
+- WHERE UNFINISHED UPGRADES GO (`upgrade_fate.py`, 7 practice games, 150 set out for before 16:00): 108 stood by 20:00, 29 never begun (an advanced constructor fell within 2,500 in 18 of them), 8 still open, 5 begun and gone.
+  Seven open at once without metal is es_og_1's own case, not the rule.
+- WHO HOLDS A PLACE ANSWERS NO CALL (version `og`, seed 1, not installed): our buildings lost by 20:00 1,018 (grower) and 5,330 (guards) for 3,664 and 8,512 in `ha`; killed 29,988 for 24,823 with 36,840 lost for 36,833;
+  army 18,210 for 31,193, for the grower made 33 metal/s for 170.
+- UPGRADES OPEN AND NOT FINISHED (es_og_1, `grower_mex.py`): its advanced constructors stood on upgrades 73 % of 11:00-18:00 and set out 18 times, one was finished by 18:00. Seven of them and a Fusion Reactor were open at once on
+  25-30 metal/s, after an Advanced Aircraft Plant (2,900) and seven turrets; finished 8:00-18:00 in upgrades 640 metal, 10,880 in `ha_1`. 18 of its extractors fell meanwhile, 2,300 and more from its base.
+  - The reactor's price at 13:11: 446,051 against an upgrade's 35,744 (`pM=6.74 pE=0.533`), in `ha_1` at 9:04 23,784 against 6,332. DISPROVED at once: that its shortage counts jobs at full pace; `e_gap_mean` reads a forecast that
+    plays the pace metal allows.
+  - `open_frames.py`, 40 games: third with the least metal left open (47 s of income) 152 metal/s at 20:00, the most (130 s) 85; partly the income itself (-0.43 at 12:00 already), and the growth from 12:00 to 20:00 shows nothing (-0.05).
+- WHAT GOES WITH THE GROWER'S INCOME (owner: "uh so your eco build is broken"; `eco_goes_with.py`, 38 practice games, rank correlation with metal/s at 20:00): constructors by 8:00 +0.45, energy by 8:00 +0.44, advanced
+  extractors by 12:00 +0.47, its losses by 20:00 -0.57. Towers, reactors and the guards' army nothing. Together, not cause.
+  - DISPROVED: that the advanced lab's time or idle metal decides it (`lab_time.py`, 46 games): -0.27 and -0.07 at 14:00, -0.04 and +0.04 at 20:00. In es_of_1 the lab did lose most of a minute (its builder sent to a tower 1-2 s
+    before it began, then one of our own constructors on the site).
+- SEEN, AND NOT MET: THE DEFENCE WAITS FOR THE FIRST BUILDING TO BE HIT. `seen_before.py`, v1a268, 6:00-26:00: 16 raids took 25,049 metal of buildings (400 and more each, killer within 1,000).
+  - Half the raiders' metal was on radar or in sight a median of 20 s before the first building fell; 30 s and more at 7 raids. Within 2,500 stood the heavier force of ours at 14 of the 16; at 6 of those 7, which cost 12,776.
+    20:03: seen 55 s before, 13,310 metal of ours within 2,500 of 5,830 of theirs, 8,693 lost.
+  - `home_calls` keeps only groups that hit a building in the last 10 s (`foes.retain`), since 467 of 699 calls of v1a247-254 were to groups that hit nothing (61 % of the cost). So what radar shows buys no time.
+  - Who of them attacks (`who_hits.py`, v1a264, 266, 268, 198 groups on first sight near our buildings): 77 % of those within 600 of a building hit one in the next 60 s, 40 % at 600-1,200, 19-26 % further off;
+    closing in 39 %, not closing 24 %. So (version `na`) a group counts once it can have a building in reach by the next decision (`soon`), not only once it hit one.
+  - And why nobody was called at 20:09 with 22 in the base: `those at hand win`, 2 at hand, for guns out of the raiders' reach (two Eviscerators). `shot_down` (taken from `attack_setoff_wip.patch`) then said those guns end the raid
+    in under 61 s, so the call was refused again: 8,346 fell. Now (version `nd`, being played) their health is no part of the fight (`out_of_reach`) and no time is foretold: what they do to a raid is in `rate`, measured. Replayed: 11 called at 20:09, 10 at 20:16, for 9 at 20:36.
+  - One `na` game (seed 1), 20 minutes: 114 and more calls for 58, buildings lost 7,007 for 12,176, army 21,749 for 31,193, income 241 for 333. No verdict.
+  - Refusals were thrown away at the second place that asks `home_calls` (no goal yet): told now, with what they weighed, and again when the group grew.
+  - A radar dot of a kind never seen (`Enemy::def` -1) is no foe for `foes_on_our_ground`: not fixed yet.
+- RADARS STOOD ONLY FOR THE STRAIGHT LINE BETWEEN THE BASES (versions `mb`, `mc`, `md` and `mf`, all out; not installed). Owner: "i see you need to fix underlaying issues such as LACK OF VISION".
+  - `job_radar` paid a radar for the stretch of that line it covers, and put it at the front-most building. Our side's radars lit 52 % of the ground at 10:00 of v1a268, 33-41 % at 12:00-26:00, 50 % at 34:00; practice `ha` seeds 1, 3: 44 % and 23 % at 20:00 (`ground_lit.py`).
+  - First tried (`mb`): paid by the share of the whole map: one game, 2 radars up at 6:00 for `ha`'s 6, 38 % of the map lit at 20:00 for 44 %: most of a map is ground no raid on us crosses, so each was worth too little.
+  - Then (`mc`): the share of the ways into the ground of all four. One game: 4 radars light 81 % of the ways in at 20:00 for `ha`'s 82 % with 8, but 30 % for 66 % at 4:00, as `unseen_m` is one player's share of their army: each radar was worth a quarter.
+    (Grower 237 metal/s at 20:00 for 170: one game, no verdict.) Real games, the ways in lit: v1a268 67-82 %, v1a266 51-80 %.
+  - Then (`md`): the grower put up no radar in 20 minutes, the others their first at 4:19-5:37: each was worth more (716 for 568) and stood half its reach out, 26-71 s from the builder for 4.
+  - Now (`mf`, with the radar planes of `radar_plane.patch`; both in `runs/kept/vision_mf.patch`): the place that lights the most for the builder's time, by an outpost or half the reach out (`post`; test `the_first_radar_stands_by_the_builder`).
+  - `mf` beside the installed `ha`, 20 minutes, seeds 1, 3, 4: first radars 1:41-3:59; score -0.8 +- 3.5, can't tell; army 23,142 for 26,502, income 342 for 322, lost 42,051 for 35,376; with seed 5 too: army 20,367 for 25,885, lost 46,559 for 36,181, income 294 for 315; ways in lit at 20:00 76 % for 73 %, at 4:00 72 % for 56 %, between them the same with fewer radars. OUT: kept as `runs/kept/vision_mf.patch`; the grower's buildings lost 9,145 / 546 / 928 for 3,664 / 1,482 / 643.
+    Counted in full, frames of 1 % too (a memory game's death rows say 100 % of all), the same read 30,431 for 8,115: false. No radar plane flew before 17:54.
+  - FOUND on the way, in the installed version too: the "tower" weighed for the front line in the middle of the map is a Basilica (4,500 metal, 462-534 s of work for its builder; `ha_1` f at 12:00 on, mf_1 (3456,2688) and (3712,2944), shot at 1 %). Liduric's side held its line with Sentries, Beamers, Nettles and a few Rattlesnakes.
+  - What `md` and `mf` pay for: the share of the ways into the player's own ground (`ways_in`, every side alike, a bit of ground counting as one over its distance to our nearest extractor) it lights that no radar of our side, allies' too, does (`dark_ground`), at the spot near our outposts that lights the most of it (`post`). Gone: the line's stretches, `span_union`. Test `a_radar_goes_where_the_ground_is_dark`.
+    `[ANV-COVER]` has `ground=`, the share of the map lit; its 95 % was of our own buildings.
+  - With the home fix (`shot_down`), the 20:03 raid replayed: T2 calls ten home at 20:16, not 20:36. A refusal to call is told with its numbers, and again when the group grew.
+  - Disproved on the way: that `saved=` of a call counts no buildings. In all 99 calls of v1a268 it is the cap, what hitters really took for their worth (0.74-0.97); that raid took 8,693 for 10,070, so the cap is about right.
+- THE WORST RAID ON THE GROWER (v1a268 20:03, 10,070 metal, 53 units): unseen, then left alone. Owner: "did you learn from liduric yet or you dont know how to do it,".
+  - Four of the five raids looked at (15:16, 18:45, 20:03, 22:47) came by the top edge, about (3300,900); that of 13:35 by the middle. On that stretch 0 metal of our fighters stood within 900 of three of the four (`raid_way.py`).
+  - At 180, 120 and 90 s before it struck, its middle was in the sight and radar of none of ours; 60 s before, of one radar. `[ANV-COVER]` said 16,457 of 17,402 lit: not the ground they came over, so the number misleads.
+  - At 20:09 T1 said `stay n=11 foes=17 near=3 of 21: those at hand win`; the next call home was at 20:36. The home fix (`shot_down`) is taken back out of `attack_setoff_wip.patch` for this, alone (version `ma`).
+- NOTHING REACHES LIDURIC'S BASE; OURS IS WHERE THE FIGHTS ARE. Replay `ours-bar` (Liduric team 0, allies 1 and 2, against our three) beside v1a268 (T0 grows; against BARb, a longer map: 7,816 between the sides v 3,674).
+  - His buildings lost to the enemy, whole game: 230 metal. Our grower's: 60,227 (corrected: 86,683 counted 33 buildings under construction in full, `base_lost.py` takes each by how far it was built); the worst raid 20:03-20:53 at (1428,1612): 8,346 in 32 buildings.
+  - Where attackers died, the share of the way from the grower's base to theirs (median): his 0.49 at 6-10 min, 0.48, 0.56, 0.61, none in the nearest quarter ever; ours 0.89, 0.75, 0.26 at 14-18 min, 0.09 at 18-22 min.
+  - Towers (metal, place as share of the way): his side to 14:00 4,816 metal, his own at 0.22-0.35, an ally's at 0.67; 14:00-20:00 13,164 at 0.27-0.87, 7,040 of it his own at 0.31. Our side to 14:00 3,220 at 0.00-0.32;
+    14:00-20:00 5,570, nearly all of it the grower's at -0.02, beside its own buildings.
+  - The guards were not away: at 20:03 some 22,200 metal of our fighters stood within 2,500 of that base, 4,110 within 1,200, against 17,700 of theirs. Scripts `who_broke.py`, `guard_where.py` (runs/kept/fire_2026-12-31).
+- RAID RISK TELLS SAFE FROM UNSAFE BY NOTHING; the turret fix failed. `up_close.py` closes `[ANV-PICK] up=` (the chance a building of ours stands through its horizon) against what stood 10 minutes later, grower's buildings from 8:00:
+  - Practice el_ha_1, told 0-25 / 25-50 / 50-75 / 75-100 %: stood 77 / 86 / 90 / 82 % (145 buildings). Real v1a268: stood 23 / 41 / 14 / 30 % (132). No order in either; in practice too fearful, in the real game too hopeful.
+    Limits: only what was built is closed; the horizon is longer than 10 minutes; what we reclaimed ourselves counts as gone.
+  - It weighs heavily: a turret worth 6,565 to its yard is left 1,147 (`up_risk=5127 up=0.15`, el_ll_1 f=28370).
+  - Version `ll` (turrets together, the store counted), seed 1: 6 turrets by 28:00 v 27, the grower 134 metal a second v 230. Out (`runs/kept/turrets_together_and_store.patch`). The cause given below was wrong: a turret was joined in 22
+    of 169 looks of el_ha_1, so one at a time was not what held them back.
+- AFTER 20:00 THE GROWER STOPS SPENDING (versions `lk`, `ll`: tried, out). Practice el_ha_1 T0: metal in store 4,268 at 20:00, 12,534 at 22:00, 26,197 at 24:00, 14,326 at 26:00 at 138-208 a second, `nothing short, nothing thrown
+  away` all the while and metal stores built. Built 20:00-28:00, Liduric / ours: Construction Turrets 51 / 21, converters 208 / 38, Advanced Fusion Reactors 5 / 1; metal a second 107 -> 471 / 170 -> 230.
+  - Turrets went up one at a time all game: any one begun or planned was joined and no other weighed (`job_nano`). Now only while that has both up sooner (`one_by_one`); each further one is worth what those going up leave (`yard_worth`, `open`).
+  - More build power was worth nothing once spending met the income, whatever lay in store: `Eco::m_flow` adds the store over the time the builders' plans run, read by the turret's worth and the crew's call.
+  - Test `turrets_go_up_one_by_one_only_while_few_stand`, proven by mutation. Not measured: how much of the unspent metal each of the two explains. v1a268 T0 used 24 % of its build power at 20:00 (1,085 of 4,530), its base being raided.
+  - Energy with metal short (version `lj`): `grows_on_energy` lets `decided` weigh generators for metal short while converters can be had and no energy is thrown away. Grower's metal a second v installed: seed 1 90 v 170 at 20:00, seed 3 52 v 90 at 18:00, no more turbines. Taken out with the energy price of `li` (`runs/kept/energy_list_and_store.patch`, `energy_metal_price.patch`): two games only, both worse. Version `ll` is the turrets and the store alone.
+- CONVERTED ENERGY WAS PAID A FIFTH OF AN EXTRACTOR'S METAL (version `li`, in practice, not installed). Owner: "why did you learn properly from liduric yet? set it as your only current task". Radar planes, attack rule and practice `hf` stopped for it.
+  - Side by side (Liduric `ours-bar` team 0, our grower v1a268 T0): wind turbines up by 14:00 72 v 24 (by 16:00), converters by 20:00 74 v 12, reactors by 20:00 3 v 0; metal/energy a second at 20:00 107/4,819 v 56/1,315, at
+    28:00 471/17,432 v 46/1,555. From 12:00 to 16:00 ours made ten advanced constructors, some 4,300 metal.
+  - Cause found in the price: `job_mex` and `job_conv` pay the metal they bring at `Eco::p_m`, a generator's cost is charged at it too, but its spare energy was paid at the bare converter rate (`e_floor`). At f=15047
+    `pM=4.72`: wind `cost=228`, `v=-36`, an extractor 409. Mended in `spare_price` (energy.rs); thrown-away energy still pays nothing. Test `converted_energy_is_paid_as_an_extractors_metal`, proven by mutation.
+  - Not the whole of it: energy is left out of the list altogether when only metal is short (`decided`), 17 of the grower's looks 8:00-12:00 and 75 from 16:00 to 20:00.
+  - The attack rule `sets_off` is taken out of the tree (`runs/kept/attack_setoff_wip.patch`): 14 set-offs in two practice games, several with a few of many (3 of 13, 3 of 15, 4 of 18), two beaten within 30 s.
+- A RADAR PLANE IS PRICED AS A SCOUT THAT DIES. Owner: "thats why radar planes are amazing". Oracle, Whisper, Condor: 175-210 metal, 8,300-9,000 energy, radar 2,400-2,500, sight 1,250-1,275; Noctua 40 metal, radar 400, sight 700.
+  - We made 1 Condor and 2 Watchers in v1a262 to 268 (all v1a264). Of 44 recorded games past 20:00, 8 have an advanced one: 10 players, 57 planes, the first at 26:24 in the median.
+  - Shown (v1a268 T0 f=67472, f=69466): `scout=legwhisper:-20 look=9638`. `Look::net` has it fly to their base (`walk_own` to `enemy_home`) by the life of the scouts that died, and by what those found; its radar is in
+    no term, and no order keeps it back (`eye_send` sends it over their ground). NEXT: priced and placed as a radar that flies: the ground it lights from where nothing of theirs reaches it.
+- TOWERS WALKED INTO. Owner: "you dont go against the defenses during your raids, you walk straight to them and the commanders"; "in the early game the defenses are sparse and it should not be difficult walking around them -
+  all this is about vision again". Away from our buildings to 30:00 of v1a268 (`kept/fire_2026-12-31/raid_deaths.py`): 13,384 metal of fighters fell to towers, 23,954 to units, 303 to Commanders; v1a265 12,470 / 37,203 / 300.
+  - He is right for the early game: of the fighters lost so to 20:00 in v1a265 to 268 (39; `tower_seen.py`), 19 met a tower nobody of ours had in sight 10 s before, 16 one known for over a minute. In metal it is
+    the other way, 1,281 against 2,123: late, known towers are walked into too. Sight is taken flat there, so what was really seen is less. OPEN: what radar showed of them, and why known ones are not walked round.
+- THE PAGE'S WAITS. Owner: "should we keep using sqlite? the page is so slow". Not sqlite: 0.5 s of the 19.7 s a first look at v1a261 took (`kept/fire_2026-12-31/page_cost.py`); the gates and the overview reading
+  the whole log are it. Every new connection to `localhost` waited 0.2 s (Windows asks ::1, we answered only 127.0.0.1): now 0.01. The overview's counts are kept on disk (60 s -> 0.4 after a restart), and the ten
+  newest real games are worked out ahead by their own process. Left: the newest game's data takes 8 s on the first look after a restart of the server, with a practice game running beside it.
+- ENERGY TARGETS WORTH NOTHING. Owner: "those dont really produce a high share of the income the enemy has at that given moment"; "if theres a clumped army next to 4 turbines at 28 minutes, it may not be ideal to attack
+  those turbines"; "awareness of energy sources, concentration on the map". Shown in v1a268 (`kept/fire_2026-12-31/energy_share.py`): none of the 13 attacks of 16:39-36:46 had more than 1 % of their energy within 700 of its
+  target, while 26-35 % stood in one such place each time. The goals of 32:26 and 36:46 were told 38,398 and 91,426, of which 37,108 and 79,084 for beating the army beside the turbines. `doctrine` ranks any energy
+  building before everything else. NEXT: by the share of their energy it takes, together where it stands, and worth its losses without the army beside it.
+- THE TOP BREAKS AGAIN. Owner: "and again you let the enemy defeat you by letting him break through your side (top)". Fighters' metal there (x < 5,000, z < 2,600), ours / theirs: 37:00 15,153 / 5,863, 38:00 4,535 / 21,842,
+  39:00 2,180 / 25,910, with 93,891 and 98,801 in our whole army. OPEN: who stands there before they come.
+- AN ATTACK GOES ON ONCE THOSE THERE ARE ENOUGH; A GUN THEY DON'T REACH HOLDS NO BASE (2027-01-01, in the working tree, NOT installed; from v1a268)
+  - `sets_off`: at each look the members at the stop are set against all that meets them from there on, by the sum that turns an attack back; where they win, `raid_until` is now and `raid_gather` sends them on.
+  - `shot_down`: `home_calls` counted a gun's health in the fight for a base where the group could walk to it before help came. With the army 60-175 s off, one Olympus (5,200 metal, 600 damage in 18 s) "at hand"
+    beat 8 to 11 attackers, each read by what it does to the Olympus. Now a gun out of their reach only ends the raid, after their health over its damage a second. `meets` is gone.
+  - Replay of v1a268 to 40:00, without / with the second: calls home T3 39 / 45, T1 20 / 20; of a goal's party 13 / 16, 2 / 2. A replay's foes don't answer.
+  - The `stay` line names both sides (`by=`, `of=`): it was a sight gap of the spectator's report. Both tests proven by mutation; 759 pass.
+- WHY SOLARS ON SALT REEF. Owner: "why dont you build any wind turbines on that salt reef map? not worth it?" To 20:00 of v1a268: 96 Wind Turbines, 47 Solars finished (`kept/fire_2026-12-31/solar_why.py`).
+  - 101 looks took a Solar: in 43 wind was weighed and lost (a second of the builder's: 148 v 65 at 15:06, 246 short; the value a second counts the builder's time, and metal hardly binds);
+    in 58 wind was not in the list at all, not traced yet. Some were taken at a loss with next to no shortage (v=-279, short 0.8 at 12:12). OPEN.
 - v1a268 (ec8f98f; real 4v4 Salt Reef, Legion against BARb hard_aggressive as Armada, +0 %): LOST at 54:49 with twice their army at 30:00 (docs/spectator/v1a268.md)
   - Army 12,994 v 27,967 at 15:00, 70,794 v 35,217 at 30:00, 89,635 v 102,679 at 40:00. Our metal a second 204 v 125, 366 v 338, 467 v 580.
   - 33:15-39:08 the army, 31,000 to 51,000 metal, stood at (5850,3300). `raid_gather` waits at each point of the way for the last member, up to the time the slowest was told to need.

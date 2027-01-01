@@ -3056,5 +3056,16 @@ class WhoseFault(unittest.TestCase):
         self.assertEqual(practice.whose_fault(0, err), "")
 
 
+class PageWarm(unittest.TestCase):
+    """The page's first look at a game (owner, 2027-01-01: "the page is so slow")."""
+
+    def test_the_newest_real_games_without_a_copy_are_worked_out_ahead(self):
+        import live
+        names = ["v1a268", "e2e_v1a268", "owner_2027-01-01b"] + [f"v1a{n}" for n in range(267, 240, -1)]
+        got = live.cold(names, lambda r: r == "v1a268")
+        self.assertEqual(got, [f"v1a{n}" for n in range(267, 258, -1)])   # the ten newest, less the one kept
+        self.assertEqual(live.cold(names, lambda r: True), [])
+
+
 if __name__ == "__main__":
     unittest.main()

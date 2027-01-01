@@ -1,0 +1,519 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 7712c63..9450924 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -374,8 +374,8 @@ pub struct Army {
+     pub lent: BTreeMap<i32, (i32, Vec3)>,
+     /// the groups of theirs at bases of our side that fighters were ordered to, and who (`home_send`)
+     pub home: Vec<Home>,
+-    /// why nobody of the goal was called home at the last asking, told when it changes (`Brain::home_asked`)
+-    pub home_why: std::cell::Cell<&'static str>,
++    /// why nobody of the goal was called home at the last asking and of how many foes, told when it changes or they are more (`Brain::home_asked`)
++    pub home_why: std::cell::Cell<(f32, &'static str)>,
+     /// The fight the body waits for allies to start, and the frame it was told to start by (`form_up`): past it, only the
+     /// allies already there are counted
+     pub joint_by: std::cell::Cell<Option<(Vec3, i32)>>,
+@@ -6333,10 +6333,7 @@ impl Brain {
+                         c.z,
+                         spot.x,
+                         spot.z,
+-                        here.iter()
+-                            .map(|&(k, w)| format!("{}:{w:.2}", self.def(k).map_or("?", |d| d.name.as_str())))
+-                            .collect::<Vec<_>>()
+-                            .join(","),
++                        self.kinds_said(&here),
+                         (f - self.army.raid_sent) as f32 / FPS
+                     ));
+                     // by the building itself, not by the reason: a killed one is gone from what we know of theirs, so its
+@@ -7175,7 +7172,7 @@ impl Brain {
+         to_take: f32,
+         them: impl Fn(Vec3, &[(Vec3, Vec3)]) -> Vec<(i32, f32)>,
+         allies: impl Fn() -> Vec<(i32, Vec3, i32)>,
+-    ) -> Result<HomeCall, Option<(&'static str, String)>> {
++    ) -> Result<HomeCall, Option<(f32, &'static str, String)>> {
+         let mut foes = self.foes_on_our_ground(true);
+         // only those who hit a building within the last decision: in 467 of the 699 calls of v1a247 to v1a254 none had been hit in the 10 s
+         // before; they were 61 % of all the calls' cost and held 25 % of what fell there in the next 60 s (`hurt_now.py`)
+@@ -7247,9 +7244,12 @@ impl Brain {
+             let walk = |d: &Def, a: Vec3, b: Vec3, t: f32| {
+                 if self.line_own(d, a, b, d.range_ground) > t { f32::INFINITY } else { self.walk_own(d, a, b, d.range_ground) }
+             };
+-            // a gun of ours they can't get to before help is there fires, but takes none of their fire (`meets`): its health is no part of ours
+-            let reach = foe.iter().filter_map(|x| self.def(x.0)).map(|d| (d.range_ground, d.speed)).fold((0.0f32, 0.0f32), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+-            let far: f32 = ours.iter().filter(|(p, d)| reaches(*p, d.id) && !meets(p.d2(&at), reach, now)).map(|x| x.1.health).sum();
++            // a gun of ours they don't reach fires, but takes none of their fire: its health is no part of ours. It wins no fight, it only
++            // ends what they do after a while (`shot_down`)
++            let reach = foe.iter().filter_map(|x| self.def(x.0)).map(|d| d.range_ground).fold(0.0, f32::max);
++            let far = || ours.iter().filter(|(p, d)| reaches(*p, d.id) && p.d2(&at) > reach).map(|x| x.1);
++            let ends = shot_down(foe.iter().filter_map(|x| self.def(x.0).map(|d| d.health * x.1)).sum(), far().map(|d| self.dps_vs(d, &foe)).sum());
++            let far: f32 = far().map(|d| d.health).sum();
+             let ours_there = |us: &[(i32, f32)], foe: &[(i32, f32)]| {
+                 let f = self.force_of(us, foe);
+                 Force { hp: (f.hp - far).max(0.0), ..f }.strength()
+@@ -7283,20 +7283,21 @@ impl Brain {
+             let count_on = |us: &[i32]| count(&met(&may.iter().filter(|m| us.contains(&m.0)).copied().collect::<Vec<_>>())) - count(&foe);
+             let count = count(&foe);
+             let said = format!(
+-                "n={} at=({:.0},{:.0}) foes={count:.0} near={:.0} of {} now={now:.0}s",
+-                party.len(), at.x, at.z, near.iter().map(|x| x.1).sum::<f32>().abs(), may.len()
++                "n={} at=({:.0},{:.0}) foes={count:.0} near={:.0} of {} now={now:.0}s by=[{}] of=[{}]",
++                party.len(), at.x, at.z, near.iter().map(|x| x.1).sum::<f32>().abs(), may.len(),
++                self.kinds_said(&super::econ::merge_kinds(&near)), self.kinds_said(&foe)
+             );
+-            let mut stay = |why: &'static str| {
++            let mut stay = |why: &'static str, sums: String| {
+                 if stays.as_ref().is_none_or(|s| count > s.0) {
+-                    stays = Some((count, why, said.clone()));
++                    stays = Some((count, why, said.clone() + &sums));
+                 }
+             };
+             if wins(&near, &foe) {
+-                stay("those at hand win");
++                stay("those at hand win", String::new());
+                 continue;
+             }
+             if called.is_empty() {
+-                stay("lost with the party too");
++                stay("lost with the party too", String::new());
+                 continue;
+             }
+             // what the group razes and when, nearest first: the way to each and its health against their guns
+@@ -7326,25 +7327,36 @@ impl Brain {
+             let (after, to_take) = if ours_go { (after, to_take) } else { (f32::INFINITY, 0.0) };
+             let theirs: f32 = foe.iter().filter_map(|x| self.def(x.0).map(|d| d.value(ev) * x.1)).sum();
+             let costs = cost(&may.iter().filter(|m| called.contains(&m.0)).copied().collect::<Vec<_>>());
+-            if let Some(saved) = home_first(&falls, now, after, rate * theirs, costs + to_take) {
++            if let Some(saved) = home_first(&falls, now, after.min(ends), rate * theirs, costs + to_take) {
+                 let said = format!("{said} after={after:.0}s saved={saved:.0} kills={theirs:.0} cost={costs:.0} left={to_take:.0} called={} met={:.0} rate={rate:.2}", called.len(), count_on(&called));
+                 let until = f.saturating_add((now * FPS) as i32);
+                 return Ok(HomeCall { said, called, foe: foe_id, at, reach: d.range_ground, until });
+             }
+-            stay(if ours_go { "the goal takes more" } else { "costs more than it saves" });
++            // (with what it weighed: v1a268 20:09 said "costs more than it saves" of 17 foes in the base, and not what either came to)
++            let fall = |t: f32| falls.iter().filter(|x| x.0 <= t).map(|x| x.1).sum::<f32>();
++            let sums = format!(
++                " falls={:.0} by_now={:.0} ends={ends:.0} kills={theirs:.0} cost={costs:.0} left={to_take:.0} called={} met={:.0} rate={rate:.2}",
++                fall(ends), fall(now), called.len(), count_on(&called)
++            );
++            stay(if ours_go { "the goal takes more" } else { "costs more than it saves" }, sums);
+         }
+-        Err(stays.map(|s| (s.1, s.2)))
++        Err(stays)
+     }
+ 
+     /// `home_calls` as the log tells it: who is called home, or once per reason why nobody is. A call that was not made
+     /// left no line, so the base that fell at v1a206 24:53 beside an idle army had to be traced in the code
+-    fn home_asked(&self, f: i32, g: &Game, asked: Result<HomeCall, Option<(&'static str, String)>>) -> Option<HomeCall> {
+-        let why = asked.as_ref().err().and_then(|e| e.as_ref()).map_or("", |e| e.0);
+-        let new = self.army.home_why.replace(why) != why;
++    fn home_asked(&self, f: i32, g: &Game, asked: Result<HomeCall, Option<(f32, &'static str, String)>>) -> Option<HomeCall> {
++        let (foes, why) = asked.as_ref().err().and_then(|e| e.as_ref()).map_or((0.0, ""), |e| (e.0, e.1));
++        // (and again where the group grew: 17 foes in the base at 20:09 of v1a268 were the same reason as 2 a minute before, and told no more)
++        let old = self.army.home_why.get();
++        let new = old.1 != why || foes > old.0;
++        if new {
++            self.army.home_why.set((foes, why));
++        }
+         match asked {
+             Ok(h) => Some(h),
+             Err(e) => {
+-                if let Some((why, said)) = e.filter(|_| new) {
++                if let Some((_, why, said)) = e.filter(|_| new) {
+                     g.log(&format!("[ANV-RAIDP] f={f} stay {said}: {why}"));
+                 }
+                 None
+@@ -11822,12 +11834,19 @@ impl Brain {
+             // their buildings by their def: `Enemy::building` is "being built" (v1a38: `theirs=0 look=-1` at 10:00 with
+             // 2,400 metal of their buildings seen by the scouts)
+             let theirs = self.world.enemies.values().filter(|e| self.def(e.def).is_some_and(|d| !d.mobile));
++            // and how much of the ways in to our ground our side's radars light: 95 % of our buildings stood on radar in v1a268 while 53 units
++            // of theirs came over dark ground (20:03)
++            let reach = radars.iter().map(|r| r.1).fold(0.0, f32::max).max(self.defs.radar_cell);
++            let ground = self.ways_ground(g, reach / 4.0);
++            let allies = self.world.ally_bld.values().filter_map(|b| self.def(b.0).filter(|d| d.radar > 0.0).map(|d| (b.1, d.radar)));
++            let seen: Vec<(Vec3, f32)> = radars.iter().copied().chain(allies).collect();
+             let look = theirs.clone().map(|e| e.seen).max().map_or(-1, |f| (g.frame - f) / FPS as i32);
+             g.log(&format!(
+-                "[ANV-COVER] f={} radar={lit:.0}/{all:.0} radars={} dark={dark} look={look} theirs={}",
++                "[ANV-COVER] f={} radar={lit:.0}/{all:.0} radars={} dark={dark} look={look} theirs={} ground={:.2}",
+                 g.frame,
+                 radars.len(),
+-                theirs.count()
++                theirs.count(),
++                1.0 - crate::brain::jobs::radar::dark_ground(&ground, &seen).iter().map(|x| x.1).sum::<f32>()
+             ));
+         }
+         // and what we own and leave untended, for the gates that name no subsystem (`decision_gate.py` extractors,
+@@ -12453,24 +12472,27 @@ fn at_hand(from: Vec3, at: Vec3, reach: f32, called: bool) -> bool {
+     called || from.d2(&at) <= reach
+ }
+ 
+-/// Whether a group with guns of `reach.0` walking `reach.1` a second gets to one of our buildings `off` away within `now` seconds, so that the
+-/// building takes part of its fire. A Basilica doesn't: five of them held 39,260 metal of theirs "with those at hand" at 50:14 of v1a256, and
+-/// at 16 of 45 such answers of v1a258 no moving unit of ours had the attackers in range
+-fn meets(off: f32, reach: (f32, f32), now: f32) -> bool {
+-    // along: the straight way, a bound: what they get to at the soonest
+-    off <= reach.0 + reach.1 * now.max(0.0)
++/// When our guns they don't reach, `dps` a second together, have shot a group of `health` down: what it razes ends there. Held to win the
++/// fight for the base where the group could have walked to them before help was there, one Olympus 2,000 and more off stood for "those at
++/// hand win" against 11 with the army 60 s and more away: the farther our army, the safer the base read, and 78,143 metal fell (v1a268,
++/// 38:00-40:00). Five Basilicas had held 39,260 metal of theirs so at 50:14 of v1a256
++fn shot_down(health: f32, dps: f32) -> f32 {
++    if dps > 0.0 { health / dps } else { f32::INFINITY }
+ }
+ 
+ #[cfg(test)]
+ mod home_first_tests {
+     use super::*;
+ 
+-    /// v1a256 50:14: a Basilica 4,000 off takes no hit for the base while help walks 30 s, so with it alone nobody holds it. The opposite: a
+-    /// Bulwark 700 off is walked up to and does
++    /// v1a268 37:44: an Olympus, 33 damage a second, needs a quarter of an hour for a group of 30,000 health, so help is called for what
++    /// falls meanwhile. The opposite: two Sentries just out of a Grunt's reach end it before help is there, and nobody walks home
+     #[test]
+-    fn a_gun_out_of_their_way_takes_none_of_their_fire() {
+-        assert!(!meets(4000.0, (450.0, 40.0), 30.0));
+-        assert!(meets(700.0, (450.0, 40.0), 30.0));
++    fn a_gun_they_dont_reach_ends_a_raid_only_after_a_while() {
++        let base = [(20.0, 5_000.0), (90.0, 20_000.0)];
++        let saved = |ends: f32| home_first(&base, 60.0, f32::INFINITY.min(ends), 78_000.0, 3_000.0);
++        assert_eq!(saved(shot_down(30_000.0, 33.0)), Some(20_000.0));
++        assert_eq!(saved(shot_down(1_000.0, 100.0)), None);
++        assert_eq!(saved(shot_down(1_000.0, 0.0)), Some(20_000.0));
+         assert_eq!(Force { dps: 300.0, hp: 0.0 }.strength(), 0.0);
+     }
+ 
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index 314c07e..b4fa8a5 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -2172,24 +2172,6 @@ mod way_tests {
+     }
+ }
+ 
+-/// The length of the union of stretches on a line.
+-pub(crate) fn span_union(mut s: Vec<(f32, f32)>) -> f32 {
+-    s.sort_by(|x, y| x.0.total_cmp(&y.0));
+-    let mut total = 0.0;
+-    let mut cur: Option<(f32, f32)> = None;
+-    for (lo, hi) in s {
+-        cur = match cur {
+-            Some((a, b)) if lo <= b => Some((a, b.max(hi))),
+-            Some((a, b)) => {
+-                total += b - a;
+-                Some((lo, hi))
+-            }
+-            None => Some((lo, hi)),
+-        };
+-    }
+-    total + cur.map_or(0.0, |(a, b)| b - a)
+-}
+-
+ /// The energy a second the forecast store `e_path` (a value a second, from now) can spare for cloaks, where those `worn`
+ /// draw their part of it already. A store that runs empty spares nothing: the path ends at 0 and doesn't say how much was
+ /// lacking, so with the draw given back on top a Commander's cloak that had emptied it read as paid for (v1a213, T3 from
+diff --git a/core-rs/src/brain/eyes.rs b/core-rs/src/brain/eyes.rs
+index 8f97b29..5418eaa 100644
+--- a/core-rs/src/brain/eyes.rs
++++ b/core-rs/src/brain/eyes.rs
+@@ -62,7 +62,7 @@ fn unswept(eyes: &[(f32, f32)], secs: f32, area: f32) -> f32 {
+ 
+ /// The points an eye of sight `los` flies over to see a whole map of `size`: the middles of squares that fit in its circle, so
+ /// that no corner between four looks stays dark
+-fn sweep_points((w, h): (f32, f32), los: f32) -> Vec<Vec3> {
++pub(crate) fn sweep_points((w, h): (f32, f32), los: f32) -> Vec<Vec3> {
+     let side = (los * std::f32::consts::SQRT_2).max(f32::EPSILON);
+     let (nx, nz) = ((w / side).ceil().max(1.0), (h / side).ceil().max(1.0));
+     (0..nx as i32 * nz as i32)
+diff --git a/core-rs/src/brain/jobs/mod.rs b/core-rs/src/brain/jobs/mod.rs
+index a518a24..afaf57f 100644
+--- a/core-rs/src/brain/jobs/mod.rs
++++ b/core-rs/src/brain/jobs/mod.rs
+@@ -11,7 +11,7 @@ mod lab;
+ mod mex;
+ pub(crate) mod nano;
+ mod pulse;
+-mod radar;
++pub(crate) mod radar;
+ mod storage;
+ mod tower;
+ 
+diff --git a/core-rs/src/brain/jobs/radar.rs b/core-rs/src/brain/jobs/radar.rs
+index 80b054b..8b24524 100644
+--- a/core-rs/src/brain/jobs/radar.rs
++++ b/core-rs/src/brain/jobs/radar.rs
+@@ -1,7 +1,8 @@
+ //! The builder's radar jobs: kind `radar` of `JOB_KINDS`, weighed for each option in `Brain::jobs`.
+ 
+ use crate::brain::{Brain, FPS};
+-use crate::brain::econ::{Eco, Pick, chord_span, energy_rate, span_union};
++use crate::brain::econ::{Eco, Pick, energy_rate};
++use crate::brain::eyes::sweep_points;
+ use crate::brain::jobs::{JobCtx, Then};
+ use crate::defs::Def;
+ use crate::game::{Game, Vec3};
+@@ -13,6 +14,78 @@ fn shows_from(unseen_m: f32, first: f32, now: f32) -> f32 {
+     if unseen_m > 0.0 || !first.is_finite() { 0.0 } else { (first - now).max(0.0) }
+ }
+ 
++/// The ground with the share of the ways into our `places` that goes over each bit of it, every side they may come from alike: a way
++/// crosses each ring round the place once, and a ring is as long as it is far, so a bit of ground counts as one over how far it is
++/// from the nearest place (`cell`, how far apart the bits are, at the least). All of it comes to 1
++pub(crate) fn ways_in(ground: &[Vec3], places: &[Vec3], cell: f32) -> Vec<(Vec3, f32)> {
++    let far = |p: &Vec3| places.iter().map(|q| q.d2(p)).fold(f32::INFINITY, f32::min).max(cell);
++    let w: Vec<(Vec3, f32)> = ground.iter().map(|p| (*p, 1.0 / far(p))).collect();
++    let all = w.iter().map(|x| x.1).sum::<f32>().max(f32::EPSILON);
++    w.into_iter().map(|(p, x)| (p, x / all)).collect()
++}
++
++/// What of the `ground` is on none of `radars` (place, reach)
++pub(crate) fn dark_ground(ground: &[(Vec3, f32)], radars: &[(Vec3, f32)]) -> Vec<(Vec3, f32)> {
++    ground.iter().filter(|p| !radars.iter().any(|(q, r)| q.d2(&p.0) <= *r)).copied().collect()
++}
++
++/// How much of the `dark` ways a radar of `reach` at `at` lights
++fn lights(dark: &[(Vec3, f32)], at: Vec3, reach: f32) -> f32 {
++    dark.iter().filter(|q| q.0.d2(&at) <= reach).map(|q| q.1).sum()
++}
++
++/// Where a radar of `reach` lights the most of `dark`: half its reach out from the nearest of our `outposts` towards a dark point, as
++/// far as a builder puts one (`job_radar`'s site); of equals the least way out. None with nothing dark to light from there
++fn post(dark: &[(Vec3, f32)], outposts: &[Vec3], reach: f32) -> Option<Vec3> {
++    dark.iter()
++        .filter_map(|(p, _)| {
++            let o = outposts.iter().min_by(|x, y| x.d2(p).total_cmp(&y.d2(p)))?;
++            // along: straight out from the outpost, the builder's walk there is priced with the job
++            let gap = o.d2(p);
++            let out = gap.min(reach / 2.0);
++            let k = out / gap.max(f32::EPSILON);
++            let at = Vec3::new(o.x + (p.x - o.x) * k, 0.0, o.z + (p.z - o.z) * k);
++            let lit = lights(dark, at, reach);
++            (lit > 0.0).then_some((lit, out, at))
++        })
++        .max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)))
++        .map(|x| x.2)
++}
++
++#[cfg(test)]
++mod ground_tests {
++    use super::{dark_ground, lights, post, ways_in};
++    use crate::brain::eyes::sweep_points;
++    use crate::game::Vec3;
++
++    /// Salt Reef, v1a268 20:03: with the way between the bases lit the next radar lights the top edge, 3,300 out, where the
++    /// raids came. The opposite: with all of the ground lit there is none to put up
++    #[test]
++    fn a_radar_goes_where_the_ground_is_dark() {
++        let v = |x: f32, z: f32| Vec3::new(x, 0.0, z);
++        let ours = [v(1460.0, 1513.0), v(2400.0, 1900.0)];
++        let ground = ways_in(&sweep_points((8192.0, 8192.0), 525.0), &ours, 525.0);
++        // (the middle and the lower half are lit, as by our radars of the time)
++        let mut lit = vec![(v(1460.0, 3600.0), 2100.0), (v(4000.0, 4200.0), 2100.0), (v(6500.0, 5000.0), 2500.0), (v(3000.0, 6800.0), 2500.0), (v(6500.0, 8000.0), 2100.0), (v(1000.0, 7500.0), 2100.0)];
++        let at = post(&dark_ground(&ground, &lit), &ours, 2100.0).unwrap();
++        assert!(at.d2(&v(3300.0, 900.0)) < 2100.0, "{at:?}");
++        lit.push((v(4096.0, 4096.0), 9000.0));
++        assert!(post(&dark_ground(&ground, &lit), &ours, 2100.0).is_none());
++    }
++
++    /// A radar by our buildings shows more of the ways in than one of the same reach far off: counted by the map's ground alone the first
++    /// radars were worth too little, 2 up at 6:00 for 6 (practice mb_1 beside ha_1). The opposite: all of the ground is all of the ways
++    #[test]
++    fn ground_by_our_buildings_is_most_of_the_ways_in() {
++        let v = |x: f32, z: f32| Vec3::new(x, 0.0, z);
++        let ground = ways_in(&sweep_points((8192.0, 8192.0), 525.0), &[v(2400.0, 2400.0)], 525.0);
++        let (near, far) = (lights(&ground, v(2400.0, 2400.0), 2100.0), lights(&ground, v(5800.0, 5800.0), 2100.0));
++        // (a fifth of the map's ground each)
++        assert!(near > 2.0 * far && near > 0.3, "{near} {far}");
++        assert!((lights(&ground, v(4096.0, 4096.0), 9000.0) - 1.0).abs() < 0.001);
++    }
++}
++
+ #[cfg(test)]
+ mod shows_from_tests {
+     use super::shows_from;
+@@ -56,9 +129,20 @@ impl Brain {
+                 },
+             ),
+         )
++        // (and our allies': what theirs show, we see)
++        .chain(self.world.ally_bld.values().filter_map(|b| self.def(b.0).filter(|rd| rd.radar > 0.0).map(|rd| (b.1, rd.radar))))
+         .collect()
+     }
+ 
++    /// The map's ground in bits of `cell`, each with its share of the ways in to our own extractors and start (`ways_in`). Not to our
++    /// allies': the army that comes unseen is our share of theirs (`unseen_m`), and over all four's ground each radar was worth a quarter,
++    /// the first ones up at 5:08, 5:17 and 9:32 for 3:23, 2:43 and 4:23 (practice mc_1 beside ha_1)
++    pub(crate) fn ways_ground(&self, g: &Game, cell: f32) -> Vec<(Vec3, f32)> {
++        let mexes = self.world.own.values().filter(|o| o.done && self.def(o.def).is_some_and(|d| d.is_mex()));
++        let places: Vec<Vec3> = mexes.map(|o| o.pos).chain([self.home]).collect();
++        ways_in(&sweep_points(g.map_size(), cell), &places, cell)
++    }
++
+     /// A radar where it shows what our sight misses
+     pub(crate) fn job_radar(&self, g: &Game, eco: &Eco, cx: &mut JobCtx, opt: i32, d: &Def) -> Then {
+         let JobCtx { o, b, h, raider, ready, .. } = *cx;
+@@ -86,24 +170,10 @@ impl Brain {
+                 .collect();
+             let answered =
+                 crate::brain::army::share(self.our_force().strength(), self.enemy_force().strength());
+-            let best = self
+-                .world
+-                .own
+-                .values()
+-                .filter(|a| a.done && self.def(a.def).is_some_and(|ad| !ad.mobile))
+-                .map(|a| {
+-                    (
+-                        hits.iter()
+-                            .filter(|h| h.0.d2(&a.pos) <= d.radar)
+-                            .map(|h| h.1)
+-                            .sum::<f32>(),
+-                        a.pos,
+-                    )
+-                })
+-                .max_by(|x, y| x.0.total_cmp(&y.0));
+-            // and what it tells: their army comes to ours along the way between the bases, and a radar on our front
+-            // edge of that way sees it pass - the metal of their army we only estimate is then counted, not assumed,
+-            // for the share of that way its reach covers. A player puts one up by 3:20 (99 of 107 1v1 winners,
++            // and what it tells: their army comes over the ground between, and a radar that lights some of it sees it pass - the metal of their army we only estimate is then counted, not assumed,
++            // for the share of the ways into our ground it lights that no radar of our side does (`ways_in`). It was the share of the one straight line between
++            // the bases until v1a268: four of its five raids on our grower came by the top edge, (3300,900), 53 units of them
++            // at 20:03 on no radar of ours until 60 s before (owner: "LACK OF VISION"). A player puts one up by 3:20 (99 of 107 1v1 winners,
+             // runs/replays.db `built`, quartiles 2.6-3.8 min, 4 by 10:00) and needs no unseen hit to do it (rs100: no
+             // radar all game, `radar ... v=-71 [lost=33]`, while the army stood on defend against `budget=7115`, BARb's
+             // real army 2890; #133)
+@@ -113,29 +183,17 @@ impl Brain {
+             // and never built - owner, 2026-11-30: "WHY NO RADAR")
+             // - the army we reckon, not every metal we can't place (`unseen_m`)
+             let unseen_m = self.unseen_m();
+-            let way = self.home.d2(&self.enemy_home).max(f32::EPSILON);
+-            let front = self
+-                .world
+-                .own
+-                .values()
+-                .filter(|a| a.done && self.def(a.def).is_some_and(|ad| !ad.mobile))
+-                .map(|a| a.pos)
+-                .min_by(|x, y| x.d2(&self.enemy_home).total_cmp(&y.d2(&self.enemy_home)));
+-            // the share of the way between the bases a radar reaches, less what our standing radars reach of it
+-            // already: one that died leaves its part uncovered again
+-            let spans: Vec<(f32, f32)> = radars
+-                .iter()
+-                .filter_map(|r| chord_span(self.home, self.enemy_home, r.0, r.1))
+-                .collect();
+-            let covered = span_union(spans.clone());
+-            let (_, at) = match best.filter(|b| b.0 > 0.0) {
+-                Some(b) => b,
+-                // no building with an unseen hit in reach: the building of ours nearest their base, the front edge of
+-                // the way between the bases; with no building of ours standing, nothing to put it by
+-                None => match front {
+-                    Some(f) => (0.0, f),
+-                    None => return Then::NextOption,
+-                },
++            let dark = dark_ground(&self.ways_ground(g, d.radar / 4.0), &radars);
++            // from the unseen hits it shows, or the spot by our outposts that lights the most dark ground (`post`)
++            let hit = hits.iter().map(|x| x.0).max_by_key(|p| hits.iter().filter(|h| h.0.d2(p) <= d.radar).count());
++            let outposts = || -> Vec<Vec3> {
++                let stands = |a: &&crate::world::Own| a.done && self.def(a.def).is_some_and(|ad| ad.is_mex() || ad.radar > 0.0);
++                self.world.own.values().filter(stands).map(|a| a.pos).chain([self.home]).collect()
++            };
++            let near = |p: Vec3| outposts().into_iter().min_by(|x, y| x.d2(&p).total_cmp(&y.d2(&p)));
++            let Some(at) = hit.and_then(near).or_else(|| post(&dark, &outposts(), d.radar)) else {
++                // every bit of ground is on a radar of our side: nothing to show
++                return Then::NextOption;
+             };
+             let Some(pos) = asked.or_else(|| self.site(g, opt, at, d.radar / 2.0)) else {
+                 // no buildable site within half its reach of that building: no job
+@@ -150,14 +208,9 @@ impl Brain {
+                 .filter(|h| h.0.d2(&pos) <= d.radar)
+                 .map(|h| h.1)
+                 .sum::<f32>();
+-            // what this one adds: the stretch of the way it reaches that no other radar reaches. Taken as its chord
+-            // less the total covered, one beside a standing radar still added its whole chord
+-            let cover =
+-                chord_span(self.home, self.enemy_home, pos, d.radar).map_or(0.0, |sp| {
+-                    let mut with = spans.clone();
+-                    with.push(sp);
+-                    ((span_union(with) - covered).max(0.0) / way).min(1.0)
+-                });
++            // what this one adds: the share of the ways in that it lights and that are dark
++            let unlit: f32 = dark.iter().map(|x| x.1).sum();
++            let cover = lights(&dark, pos, d.radar);
+             let tt = self.travel_secs(g, b, o.pos, pos);
+             let tb = self.build_secs(eco, b.build_speed, d);
+             let left = (h - tt - tb).max(0.0);
+@@ -193,7 +246,7 @@ impl Brain {
+             // (the commander's own list adds it once this round's risks are in, `Brain::jobs`)
+             let trips = if b.commander { 0.0 } else { self.eye_trips(g, eco, pos, d.radar, left, &radars) };
+             let (v, face) = eco.valued(|e| (lost / secs * left * answered + info + warns) * e.p_m - e.cost(d));
+-            out.push(Pick { def: opt, pos, value: v + trips, face: face + trips, busy: tt + tb, what: "radar", note: format!("[warns={warns:.0} trips={trips:.0} lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} covered={covered:.0}/{way:.0} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from, pair: None, risk: 0.0, fight: None });
++            out.push(Pick { def: opt, pos, value: v + trips, face: face + trips, busy: tt + tb, what: "radar", note: format!("[warns={warns:.0} trips={trips:.0} lost={lost:.0} secs={secs:.0} answered={answered:.2} unknown_m={unseen_m:.0} dark={unlit:.2} cover={cover:.2} info={info:.0} grown={grown:.0}]"), from, pair: None, risk: 0.0, fight: None });
+             return Then::NextOption;
+         }
+         Then::NextKind
+diff --git a/docs/wiki/army.md b/docs/wiki/army.md
+index 4ed2a71..4fba9ac 100644
+--- a/docs/wiki/army.md
++++ b/docs/wiki/army.md
+@@ -909,7 +909,7 @@ damage times health. Goals, calls to a base and the hunt's price still count who
+ 
+ ## A gun out of their way doesn't hold a base
+ 
+-Whether those at hand hold a base (`home_calls`) counts every gun of ours that reaches the attackers with its damage, but its health only if they get to it before help would be there (`meets`).
++Whether those at hand hold a base (`home_calls`) counts every gun of ours that reaches the attackers with its damage, but its health only if their guns reach it too. One they don't reach wins no fight: it ends what they raze after their health over its damage a second (`shot_down`; one Olympus had held a base against 11, v1a268 38:00).
+ 
+ ## A larger goal takes the fighters of smaller ones
+ 
+diff --git a/docs/wiki/builders.md b/docs/wiki/builders.md
+index 572c22d..58105ca 100644
+--- a/docs/wiki/builders.md
++++ b/docs/wiki/builders.md
+@@ -301,12 +301,12 @@ See [towers.md](towers.md).
+ ### Radar (jobs/radar.rs:15-134)
+ 
+ **Options:** each radar building. The site is near the building of ours that was hit most by unseen shooters (not under
+-radar), else our front-most building (nearest `enemy_home`); searched within radar range / 2. Radars standing and the
++radar), else the spot up to half its reach out from an extractor or radar of ours that lights the most ground no radar of our side does (`post`); searched within radar range / 2. Radars standing and the
+ radars other builders are walking to build both count (owner, 2026-12-02, Comet Catcher: two radars ordered at once).
+ **Value:** `lost / secs x left x answered + info - cost`: `lost` the value of hits by unseen shooters around the site,
+ `secs` the game time so far, `answered` our share against their force, and `info = unknown_m x cover x left / H`
+-(`cover` = the new share of the line home-enemy_home under radar, the union of the radars' spans; rs055, rs056, rs259).
+-**Note:** `[lost= secs= answered= unknown_m= covered=/way cover= info=]`.
++(`cover` = the share of the ways into our own ground it lights that no radar of our side, allies' too, does: each bit of ground counts as one over its distance to our own nearest extractor or start, as a way from any side crosses each ring once; `ways_in`, `dark_ground`. Until v1a268 it was the share of the line between the bases, and a raid of 53 came by the top edge unseen).
++**Note:** `[lost= secs= answered= unknown_m= dark= cover= info=]`.
+ 
+ ### Converter (jobs/converter.rs)
+ 
+diff --git a/docs/wiki/how-it-decides.md b/docs/wiki/how-it-decides.md
+index b605dc2..888e2ac 100644
+--- a/docs/wiki/how-it-decides.md
++++ b/docs/wiki/how-it-decides.md
+@@ -37,7 +37,7 @@ Examples of what that means in practice:
+ | What a factory builds | each unit it can make, in the best number: what that many would take from them and save of ours, less their cost, weighed by what the kind has really destroyed for its losses in this game against our other kinds; constructors and scouts stand in the same ranking at what they bring (`[ANV-FAC]`). Known weakness: kinds are weighed against each other only, so an army that trades badly as a whole is not told so |
+ | Waiting for energy | a job or a unit is put off while the forecast says its energy draw would run the store dry (`[ANV-EHOLD]`, `[ANV-EWAIT]`) |
+ | The attack | one for the whole side: each building of theirs we know and their Commander, by what its loss takes from them, what the walk and the fight there cost us and how long it takes; the forecast is cut to what our earlier attacks on such goals really did (`party_does`); free fighters join when they can be there (`raid_party`, `[ANV-RAIDP]`) |
+-| Coming home | the attack, or a part of it, turns back only for a base of any of our four players that falls without it, holds with it, and is worth more than the goal; the fewest that win there are called (`home_calls`) |
++| Coming home | the attack, or a part of it, turns back only for a base of any of our four players that falls without it, holds with it, and is worth more than the goal; the fewest that win there are called (`home_calls`). A gun of ours the attackers don't reach doesn't hold it, it only ends the raid after a while (`shot_down`) |
+ | Their Commander out of sight | stays the goal until one of the party looks at where the Commander was last seen (`still_there`) |
+ | What a unit shoots at | of the enemies in its reach, the one whose death takes away the most fire for the shots it needs, then the dearest; added is what its misses do to the next one walking behind, so the first of a column is shot at (`lands_behind`) |
+ | Repair | a builder goes to the hurt unit that gets the most worth back for its walk and work, where that beats its other jobs (`repair_pick`, `[ANV-REPAIR]`) |
+diff --git a/docs/wiki/logs.md b/docs/wiki/logs.md
+index 014fc09..97ade65 100644
+--- a/docs/wiki/logs.md
++++ b/docs/wiki/logs.md
+@@ -182,7 +182,7 @@ flowchart LR
+ | `[ANV-HOME] f=… N ordered to (x,z) units=[…]`, `… over at (x,z), N still on it` | army.rs `home_send`, `home_follow` | fighters ordered to a threatened base, and the end of that call: its group gone from our ground, or out of sight past the time they were due there | [army.md](army.md) |
+ | `[ANV-LENT] f=… N of M allied hands left the goal` | army.rs `goal_told` | allies' units a goal lost since the last read: how many their armies tell free no more (dead, or other work), how many are bound to a raider, with up to four of those as `#unit:raider` | [army.md](army.md) |
+ | `[ANV-RAIDP] f=… claimed n= to (x,z)` | army.rs (`team::claim`) | a goal was not sent, as another of our AIs took some of its units in the same moment; weighed again at the next look | [army.md](army.md) |
+-| `[ANV-RAIDP] f=… home` / `kept` / `stay` | army.rs `home_calls`, `home_asked` | the goal is ended / not begun, as a base of ours needs its party; `stay`: it goes on, with the reason at the end, once per change of reason, for the largest group (`those at hand win`; `those bound there win` until v1a219; `lost with the party too`, `the goal takes more`): `n= at=(x,z)` where the group stands, `foes=` its units, `near=` our and our allies' guns that reach it, or whose own order brings them there in time, and our own free ones that can be (an ally's in reach counts once), `of` all fighters asked, `now=` seconds until the party is there `after=` until it would be back from its goal `saved=` worth that falls between the two `left=` worth the goal still has to take `called=` how many of the party are called, the fewest that win there: the others go on where they still beat what is known at the spot | [army.md](army.md) |
++| `[ANV-RAIDP] f=… home` / `kept` / `stay` | army.rs `home_calls`, `home_asked` | the goal is ended / not begun, as a base of ours needs its party; `stay`: it goes on, with the reason at the end, once per change of reason and again when the group grew, for the largest group (`those at hand win`; `those bound there win` until v1a219; `lost with the party too`, `the goal takes more`): `n= at=(x,z)` where the group stands, `foes=` its units, `by=`/`of=` the kinds counted on our and on their side, `near=` our and our allies' guns that reach it, or whose own order brings them there in time, and our own free ones that can be (an ally's in reach counts once), `of` all fighters asked, `now=` seconds until the party is there `after=` until it would be back from its goal `saved=` worth that falls between the two `left=` worth the goal still has to take `called=` how many of the party are called, the fewest that win there: the others go on where they still beat what is known at the spot | [army.md](army.md) |
+ | `[ANV-RAIDP] home/kept … met= rate=` | army.rs `home_calls` | how many more of theirs the call counted on the straight way of those called; `rate=`: what a worth of those who hit our buildings took of them so far, which bounds `saved=` (`Hitters`) |
+ | `[ANV-RAIDP] end` | army.rs:1764, 1652 | `n= at (x,z) spot (x,z): beaten where it stands\|the target is gone`, `odds=` the chance it is beaten there, `party=` what it is worth; `the party is dead` | [army.md](army.md) |
+ | `[ANV-RAIDP] joined` | army.rs (`party_joined`) | `n= allies= to the party of N at (x,z) for (x,z) wait= units=`: free fighters who join a party that alone would turn back; it gathers there and goes on | [army.md](army.md) |
+@@ -216,7 +216,7 @@ flowchart LR
+ | `[ANV-SCOUT] end` | `Brain::scout`, `scout_fell` | `#id at (x,z) d= los= seen= labs=[...]`; `#id dead at (x,z) on the way to (x,z) seen= trail=` | [scouting.md](scouting.md) |
+ | `[ANV-SCOUT] booked` | `scout_close` | `told= found= died=`: a look ended; `found` is what this scout saw first itself | [scouting.md](scouting.md) |
+ | `[ANV-SCOUT] held` | `Brain::scout` | `#id every road held, to (x,z) first, by N dead`: why this member is not sent, once until its place or the dead change | [scouting.md](scouting.md) |
+-| `[ANV-COVER]` | army.rs (`check`) | each minute: `radar=lit/all radars= dark= look= theirs=`: the metal of our buildings inside a radar of ours over all of it, the radars standing, the buildings outside every radar, the seconds since a building of theirs was last in sight (-1: never) and how many of theirs we know. Read by `tools/decision_gate.py` (`scouting`, `radar`) |
++| `[ANV-COVER]` | army.rs (`check`) | each minute: `radar=lit/all radars= dark= look= theirs=`: the metal of our buildings inside a radar of ours over all of it (`ground=` is the share of the ways into our ground our side's radars light, `ways_in`: 95 % of the buildings stood on radar in v1a268, and 33-41 % of the map at 12:00-26:00), the radars standing, the buildings outside every radar, the seconds since a building of theirs was last in sight (-1: never) and how many of theirs we know. Read by `tools/decision_gate.py` (`scouting`, `radar`) |
+ | `[ANV-CARE]` | army.rs (`check`) | each minute: `mex= hurt= hurt_n= builders= repairing= reclaiming= idle= rez= turned= stance=`: (`turned`: their units of kinds we lost over what we lost of those kinds, by metal) our extractors standing, the metal of hit points missing on finished things not hit for a minute and their count, our builders outside the army and how many repair, reclaim (or raise) or have no job, our resurrectors, the army's stance. Read by the `extractors`, `repair`, `idle` and `wrecks` gates |
+ | `[ANV-GO]` | econ.rs (`issue_job_as`) | every job given: `u= <kind>@x,z v= [held]`. Read by `tools/decision_gate.py` (`decide`: a decision carried out and no job given for it) |
+ | `[ANV-UNFINISHED]` | game.rs (`count_open`) | a 4th build order to one unit inside a game minute with none of its buildings finished meanwhile: `u= 4 builds ordered in N frames, none finished: <def>@x,z:f<frame> > ...`. A hard gate: it ends the game (`tools/stop_gates.py` unfinished) |

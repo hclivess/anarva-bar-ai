@@ -1,0 +1,216 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 7712c63..8e98a3d 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -374,8 +374,8 @@ pub struct Army {
+     pub lent: BTreeMap<i32, (i32, Vec3)>,
+     /// the groups of theirs at bases of our side that fighters were ordered to, and who (`home_send`)
+     pub home: Vec<Home>,
+-    /// why nobody of the goal was called home at the last asking, told when it changes (`Brain::home_asked`)
+-    pub home_why: std::cell::Cell<&'static str>,
++    /// why nobody of the goal was called home at the last asking and of how many foes, told when it changes or they are more (`Brain::home_asked`)
++    pub home_why: std::cell::Cell<(f32, &'static str)>,
+     /// The fight the body waits for allies to start, and the frame it was told to start by (`form_up`): past it, only the
+     /// allies already there are counted
+     pub joint_by: std::cell::Cell<Option<(Vec3, i32)>>,
+@@ -6901,7 +6901,9 @@ impl Brain {
+         let (to, takes_m) = best.as_ref().map_or((Vec3::default(), 0.0), |b| (b.at, b.weighed.0));
+         let md = best.as_ref().and_then(|b| self.world.enemies.get(&b.id)).map_or(mex_id, |e| e.def);
+         let raze_s = raze.get(&md).copied().unwrap_or(0.0);
+-        let call = self.home_calls(g, f, &all, to, raze_s, takes_m, |p, legs| them_in(&[(p, tick)], legs), || super::team::side_of_base(g)).ok();
++        // (why nobody is called is told here too: unsaid, nothing showed why the 53 in our base at v1a268 20:03 drew nobody for 33 s)
++        let asked = self.home_calls(g, f, &all, to, raze_s, takes_m, |p, legs| them_in(&[(p, tick)], legs), || super::team::side_of_base(g));
++        let call = self.home_asked(f, g, asked);
+         let held_home = call.as_ref().filter(|h| h.called.iter().any(|u| all.iter().any(|m| m.0 == *u)));
+         if let Some(h) = &call {
+             g.log(&format!("[ANV-RAIDP] f={f} {} {}", if held_home.is_some() { "kept" } else { "home" }, h.said));
+@@ -7175,7 +7177,7 @@ impl Brain {
+         to_take: f32,
+         them: impl Fn(Vec3, &[(Vec3, Vec3)]) -> Vec<(i32, f32)>,
+         allies: impl Fn() -> Vec<(i32, Vec3, i32)>,
+-    ) -> Result<HomeCall, Option<(&'static str, String)>> {
++    ) -> Result<HomeCall, Option<(f32, &'static str, String)>> {
+         let mut foes = self.foes_on_our_ground(true);
+         // only those who hit a building within the last decision: in 467 of the 699 calls of v1a247 to v1a254 none had been hit in the 10 s
+         // before; they were 61 % of all the calls' cost and held 25 % of what fell there in the next 60 s (`hurt_now.py`)
+@@ -7183,7 +7185,22 @@ impl Brain {
+         //   metal of them gather for two minutes with no enemy near, while 14,000 to 18,000 of theirs razed the other three's
+         //   bases (v1a265, 24:30-26:30; lost at 29:04, the larger army ours until 26:00)
+         let (rate, hit) = super::team::hitters_of(g);
+-        foes.retain(|x| hit.get(&x.0).is_some_and(|l| f - l <= REDECIDE_FRAMES));
++        let ours: Vec<(Vec3, &Def)> = self
++            .world
++            .own
++            .values()
++            .filter(|o| o.done)
++            .map(|o| (o.def, o.pos))
++            .chain(self.world.ally_bld.values().copied())
++            .filter_map(|(k, p)| self.def(k).filter(|d| !d.mobile).map(|d| (p, d)))
++            .collect();
++        // - or those who can hit one by the next decision (`soon`): waiting for the first hit, what radar showed bought no time. Of v1a268's 16
++        //   raids of 6:00-26:00 seven were seen 30 s and more before, with the heavier force of ours within 2,500 of six, and took
++        //   12,776 metal there. Of 198 groups near our buildings in v1a264, 266 and 268, 77 % of those within 600 hit one in the next 60 s, 40 % of those within
++        //   1,200, a quarter of those further off; whether they closed in told little (`who_hits.py`)
++        foes.retain(|x| {
++            hit.get(&x.0).is_some_and(|l| f - l <= REDECIDE_FRAMES) || ours.iter().any(|b| soon(x.1.d2(&b.0), x.2.range_ground, x.2.speed))
++        });
+         if foes.is_empty() {
+             return Err(None);
+         }
+@@ -7209,15 +7226,6 @@ impl Brain {
+         let record = self.fought_record(f);
+         self.count_comers();
+         let ev = self.defs.e_per_m;
+-        let ours: Vec<(Vec3, &Def)> = self
+-            .world
+-            .own
+-            .values()
+-            .filter(|o| o.done)
+-            .map(|o| (o.def, o.pos))
+-            .chain(self.world.ally_bld.values().copied())
+-            .filter_map(|(k, p)| self.def(k).filter(|d| !d.mobile).map(|d| (p, d)))
+-            .collect();
+         let mut told: Vec<(Vec3, f32)> = Vec::new();
+         for &(foe_id, at, d) in &foes {
+             // (one group is asked about once: those within its guns' reach stand with it)
+@@ -7247,9 +7255,12 @@ impl Brain {
+             let walk = |d: &Def, a: Vec3, b: Vec3, t: f32| {
+                 if self.line_own(d, a, b, d.range_ground) > t { f32::INFINITY } else { self.walk_own(d, a, b, d.range_ground) }
+             };
+-            // a gun of ours they can't get to before help is there fires, but takes none of their fire (`meets`): its health is no part of ours
+-            let reach = foe.iter().filter_map(|x| self.def(x.0)).map(|d| (d.range_ground, d.speed)).fold((0.0f32, 0.0f32), |a, b| (a.0.max(b.0), a.1.max(b.1)));
+-            let far: f32 = ours.iter().filter(|(p, d)| reaches(*p, d.id) && !meets(p.d2(&at), reach, now)).map(|x| x.1.health).sum();
++            // a gun of ours they don't reach fires, but takes none of their fire: its health is no part of ours, so it wins no fight (`out_of_reach`).
++            // What it does to them meanwhile is in what a worth of them really takes (`rate`). As the time in which it ends the raid it was
++            // told too soon: v1a268 20:09 replayed, 11 who would win for 1,849 stayed away from 22, as the guns were to end them first; 8,346 fell
++            let reach = foe.iter().filter_map(|x| self.def(x.0)).map(|d| d.range_ground).fold(0.0, f32::max);
++            let guns: Vec<(f32, f32)> = ours.iter().map(|(p, d)| (p.d2(&at), *d)).filter(|x| x.1.is_armed() && x.0 <= x.1.range_ground).map(|x| (x.0, x.1.health)).collect();
++            let far = out_of_reach(&guns, reach);
+             let ours_there = |us: &[(i32, f32)], foe: &[(i32, f32)]| {
+                 let f = self.force_of(us, foe);
+                 Force { hp: (f.hp - far).max(0.0), ..f }.strength()
+@@ -7286,17 +7297,17 @@ impl Brain {
+                 "n={} at=({:.0},{:.0}) foes={count:.0} near={:.0} of {} now={now:.0}s",
+                 party.len(), at.x, at.z, near.iter().map(|x| x.1).sum::<f32>().abs(), may.len()
+             );
+-            let mut stay = |why: &'static str| {
++            let mut stay = |why: &'static str, sums: String| {
+                 if stays.as_ref().is_none_or(|s| count > s.0) {
+-                    stays = Some((count, why, said.clone()));
++                    stays = Some((count, why, said.clone() + &sums));
+                 }
+             };
+             if wins(&near, &foe) {
+-                stay("those at hand win");
++                stay("those at hand win", String::new());
+                 continue;
+             }
+             if called.is_empty() {
+-                stay("lost with the party too");
++                stay("lost with the party too", String::new());
+                 continue;
+             }
+             // what the group razes and when, nearest first: the way to each and its health against their guns
+@@ -7331,20 +7342,30 @@ impl Brain {
+                 let until = f.saturating_add((now * FPS) as i32);
+                 return Ok(HomeCall { said, called, foe: foe_id, at, reach: d.range_ground, until });
+             }
+-            stay(if ours_go { "the goal takes more" } else { "costs more than it saves" });
++            // (with what it weighed: v1a268 20:09 said "costs more than it saves" of 17 foes in the base, and not what either came to)
++            let sums = format!(
++                " falls={:.0} kills={theirs:.0} cost={costs:.0} left={to_take:.0} called={} met={:.0} rate={rate:.2}",
++                falls.iter().map(|x| x.1).sum::<f32>(), called.len(), count_on(&called)
++            );
++            stay(if ours_go { "the goal takes more" } else { "costs more than it saves" }, sums);
+         }
+-        Err(stays.map(|s| (s.1, s.2)))
++        Err(stays)
+     }
+ 
+     /// `home_calls` as the log tells it: who is called home, or once per reason why nobody is. A call that was not made
+     /// left no line, so the base that fell at v1a206 24:53 beside an idle army had to be traced in the code
+-    fn home_asked(&self, f: i32, g: &Game, asked: Result<HomeCall, Option<(&'static str, String)>>) -> Option<HomeCall> {
+-        let why = asked.as_ref().err().and_then(|e| e.as_ref()).map_or("", |e| e.0);
+-        let new = self.army.home_why.replace(why) != why;
++    fn home_asked(&self, f: i32, g: &Game, asked: Result<HomeCall, Option<(f32, &'static str, String)>>) -> Option<HomeCall> {
++        let (foes, why) = asked.as_ref().err().and_then(|e| e.as_ref()).map_or((0.0, ""), |e| (e.0, e.1));
++        // (and again where the group grew: 17 foes in the base at 20:09 of v1a268 were the same reason as 2 a minute before, and told no more)
++        let old = self.army.home_why.get();
++        let new = old.1 != why || foes > old.0;
++        if new {
++            self.army.home_why.set((foes, why));
++        }
+         match asked {
+             Ok(h) => Some(h),
+             Err(e) => {
+-                if let Some((why, said)) = e.filter(|_| new) {
++                if let Some((_, why, said)) = e.filter(|_| new) {
+                     g.log(&format!("[ANV-RAIDP] f={f} stay {said}: {why}"));
+                 }
+                 None
+@@ -12265,6 +12286,27 @@ fn without(them: &[(i32, f32)], md: i32) -> Vec<(i32, f32)> {
+     them.iter().map(|&(k, n)| (k, if k == md { (n - 1.0).max(0.0) } else { n })).collect()
+ }
+ 
++/// Whether one of theirs `far` from a building of ours, with guns of this `range` and this `speed`, can have it in reach by our next decision
++// along: straight over the ground, so a call comes early and never late where the way bends
++fn soon(far: f32, range: f32, speed: f32) -> bool {
++    far <= range + speed * REDECIDE_FRAMES as f32 / FPS
++}
++
++#[cfg(test)]
++mod soon_tests {
++    use super::soon;
++
++    /// v1a268 20:03: a Blitz (speed 100, reach 180) 1,100 from our Fusion Reactor is there before our next decision. The opposites: one 2,000
++    /// off is not, nor a slow Tzar (speed 40, reach 650) at 1,100, though at 1,000 its gun is
++    #[test]
++    fn a_raid_is_met_before_its_first_hit() {
++        assert!(soon(1100.0, 180.0, 100.0));
++        assert!(!soon(2000.0, 180.0, 100.0));
++        assert!(!soon(1100.0, 650.0, 40.0));
++        assert!(soon(1000.0, 650.0, 40.0));
++    }
++}
++
+ /// What a call saves by being at the base `now` rather than `after` its goal, when it pays: the worth that falls (when, worth)
+ /// between the two, never above `most`, what those who hit us really take (`Hitters::takes`), is more than the call and the goal
+ /// left `cost`. What falls before it can be there is lost either way. The group itself is no gain: counted as dead with each call, 621
+@@ -12453,25 +12495,25 @@ fn at_hand(from: Vec3, at: Vec3, reach: f32, called: bool) -> bool {
+     called || from.d2(&at) <= reach
+ }
+ 
+-/// Whether a group with guns of `reach.0` walking `reach.1` a second gets to one of our buildings `off` away within `now` seconds, so that the
+-/// building takes part of its fire. A Basilica doesn't: five of them held 39,260 metal of theirs "with those at hand" at 50:14 of v1a256, and
+-/// at 16 of 45 such answers of v1a258 no moving unit of ours had the attackers in range
+-fn meets(off: f32, reach: (f32, f32), now: f32) -> bool {
+-    // along: the straight way, a bound: what they get to at the soonest
+-    off <= reach.0 + reach.1 * now.max(0.0)
++/// The health of those of our `guns` (how far from the group, health) that a group with guns of this `reach` can't hit: no part of ours in the
++/// fight for a base. Counted in it, one Olympus 2,000 and more off stood for "those at hand win" against 11 with the army 60 s and more
++/// away, and 78,143 metal fell (v1a268, 38:00-40:00)
++fn out_of_reach(guns: &[(f32, f32)], reach: f32) -> f32 {
++    guns.iter().filter(|x| x.0 > reach).map(|x| x.1).sum()
+ }
+ 
+ #[cfg(test)]
+ mod home_first_tests {
+     use super::*;
+ 
+-    /// v1a256 50:14: a Basilica 4,000 off takes no hit for the base while help walks 30 s, so with it alone nobody holds it. The opposite: a
+-    /// Bulwark 700 off is walked up to and does
++    /// v1a268 37:44: an Olympus 2,000 off a group that reaches 500 holds no base however much it can take, and 20:09 the same with two
++    /// Eviscerators. The opposite: a Sentry among them stands in the fight with all it has
+     #[test]
+-    fn a_gun_out_of_their_way_takes_none_of_their_fire() {
+-        assert!(!meets(4000.0, (450.0, 40.0), 30.0));
+-        assert!(meets(700.0, (450.0, 40.0), 30.0));
+-        assert_eq!(Force { dps: 300.0, hp: 0.0 }.strength(), 0.0);
++    fn a_gun_they_dont_reach_holds_no_base() {
++        let far = out_of_reach(&[(2_000.0, 4_000.0), (300.0, 600.0)], 500.0);
++        assert_eq!(far, 4_000.0);
++        assert_eq!(Force { dps: 300.0, hp: 4_000.0 - far }.strength(), 0.0);
++        assert!(Force { dps: 300.0, hp: 4_600.0 - far }.strength() > 0.0);
+     }
+ 
+     /// v1a255 19:23: fighters 1,500 off whose order ends at the base, 81 s away, are not at hand, so they can be called to it; the
