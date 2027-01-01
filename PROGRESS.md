@@ -126,6 +126,16 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
+- REACTORS REFUSED FOR THE ENERGY THEY COST, TOWERS INSTEAD (2027-01-01; 38-minute games el_gy_1, el_ng_1, Salt Reef in memory, seed 1, +0 %; one seed)
+  - The grower does not pay by 38:00: score 46.4 with the role, 50.3 without. At 32:00 our army is 50,064 v 57,367 with it, 75,690 v 48,079 without.
+  - It keeps up with Liduric to 20:00 (104/2,106 v 107/4,819), then stands still: 74/2,903 at 24:00 (139/8,233), 103/2,783 at 28:00 (471/17,432).
+  - The energy brake (`e_decide`) refused it an Advanced Fusion 127 times and a Fusion 77 times from 16:00 to 20:00, once for 146 energy short 97 s ahead with
+    2,629 in store. A producer was judged by the lowest point of the store, which a big one always lowers; by its balance once repaid only with a full metal store.
+  - Of the building places it was ordered to, towers are 50 % of the metal at 16:00-24:00, 66 % to 32:00, 64 % to 38:00 (47 Chainsaws, 50 Ferrets,
+    14 Rattlesnakes, 6 Basilicas; orders, not what was finished). Liduric's finished buildings: 31 %, 5 %, 0 % to 40:00; 24:00-32:00 he finished 7 Advanced Fusions,
+    62 Construction Turrets, 158 Energy Converters.
+  - Trial `gz` (coded, NOT in main): every producer by its balance once repaid, `brake_edit.py`, 17 lines out, 7 in. To look for: the store emptied by two Advanced
+    Solars at once (sim zk0, 4:45), what the old rule was for. No test holds it yet.
 - THE GUARDS ARM FOR THE BASE THEY GUARD (2027-01-01, version `gy`, coded, NOT in main nor installed; same order of the owner as below)
   - `gx` on all four seeds (the entry below had one): the grower makes 79, 80, 62, 90 metal a second at 16:00 (Liduric 66), 1,148 to 1,773 energy (1,877).
     The side is no stronger: score 48.3 v 50.4 for `ng`, +-3.4, can't tell. At 16:00, means of four: the grower's buildings 17,173 metal (6,438 without the
