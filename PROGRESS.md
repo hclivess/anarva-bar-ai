@@ -126,6 +126,18 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
+- HIS ALLIES UPGRADED FIRST WHILE HE HELD, THEN THEY FOUGHT (2027-01-01; Fallendell 3v3 `ours-bar` beside our practice games)
+  - Liduric never became the army: his fighters are 0 to 20 % of his metal in every four minutes to 40:00. His two allies fought, on incomes that grew: together 77 metal
+    a second at 16:00, 109 at 20:00, 150 at 24:00, 195 at 28:00, 616 at 40:00. Our guards in el_gy_1: 91, 162, 141, 154; in el_gz_1: 73, 132, 132, 90 to 28:00.
+  - At 9:49 and 10:04 he gave each ally one Advanced Construction Bot (`d_given`), then a Stork; the first had no advanced lab or constructor of its own all game and had 7 extractors
+    upgraded from 12:12. From 12:00 to 16:00 the two allies finished no fighter, he 2,746 metal of them (20 % of his income).
+  - Ours hand over too (`got armack` 8:18, 9:28, 11:41 in el_gy_1) and the bots upgrade, one about every two minutes: one upgraded extractor each at 16:00. That the fighters made
+    beside them take the metal is the likely reason, not tested.
+  - TRIAL `gz` (every energy producer weighed by its balance once repaid) TAKEN OUT: score to 20:00 45.7 (seeds 1, 3, 4) v 50.4 `ng` and 49.5 `gy`. Upgrades came later: 3 advanced
+    extractors of the grower at 16:00 in seeds 1 and 3, where `gy` had 9 and 7, its metal store empty. In seed 3 raiders (Grunts, Incisors) took its Advanced Fusion,
+    Fusion and Cloakable Fusion at 17:11-17:17. Empty energy stores were no more frequent. The long game: 12,096 energy and 199 metal a second at 28:00 (`gy` 2,783 and 103), but the side's
+    army 21,310 v 58,636. So the brake does hold reactors back late, and growth that reaches no army loses. Script kept: `brake_edit.py`.
+  - Next: a guard's metal to its upgrades before its fighters, by their worth, while the grower's spare metal makes the fighters.
 - REACTORS REFUSED FOR THE ENERGY THEY COST, TOWERS INSTEAD (2027-01-01; 38-minute games el_gy_1, el_ng_1, Salt Reef in memory, seed 1, +0 %; one seed)
   - The grower does not pay by 38:00: score 46.4 with the role, 50.3 without. At 32:00 our army is 50,064 v 57,367 with it, 75,690 v 48,079 without.
   - It keeps up with Liduric to 20:00 (104/2,106 v 107/4,819), then stands still: 74/2,903 at 24:00 (139/8,233), 103/2,783 at 28:00 (471/17,432).
