@@ -855,6 +855,10 @@ range, over the deep capture: what the AI's `[ANV-LAND] share=` should read. `py
 `python tools/shots.py --sim runs/sim/<name> ...` sets the world model's landing against the capture's, gun by gun (every shot
 fired against all it landed; a rapid-fire gun, counted fewer shots than it fires, is marked `-`).
 
+### `indicators.py`: what a game is judged by, and how everything is decided
+No command of its own: `live.py` calls it for the page's *Indicators* and *How Anarva decides* and for `/api/view/ind` and `/api/logic`
+([live-page.md](live-page.md)). A new indicator is a row in `DEFS` with its value in `values()`.
+
 ### `ballistics.py`: shells in flight, hit rates and whom to aim at, per game
 `python -P -X utf8 tools/ballistics.py <run> [...] [--side ours|theirs]` (also in `overview.py`). Owner, 2027-01-01: "add the ballistics / hit
 rate / optimal trajectory to your tools". (1) Flight of each shell gun on the low and the high arc: seconds, angle down, how far a walker gets

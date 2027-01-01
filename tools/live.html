@@ -849,9 +849,36 @@ function logsView(){if(!OV||OV.run!==run){loadLogs();return '<p class=mut>Readin
 async function openLog(tag){if(LOG&&LOG.tag===tag){LOG=null;return renderFolds()}const r=run;LOG={tag,text:'Reading.'};renderFolds();
  try{const l=await (await fetch(`log.json?run=${encodeURIComponent(r)}&tag=${encodeURIComponent(tag)}`)).json();if(r===run&&LOG&&LOG.tag===tag){LOG.text=named((l.lines||[]).join('\n'))||'No lines in this game.';renderFolds()}}catch(e){LOG.text='Could not be read: '+e.message;renderFolds()}}
 
+// what a game is judged by, and how everything is decided (owner, 2027-01-01: "can you please add all your logic and
+// indicators you are using to the page?"). Each indicator's sentence comes with it from tools/indicators.py; the logic from the wiki
+const cell=(v,u='')=>v==null?'-':(u==='x'?v.toFixed(2):fmt(v))+u;
+function indView(){const I=D.ind;if(!I)return '<p class=mut>Not worked out for this game.</p>';const W=I.winners||{},R=W.rows||{},ms=Object.keys(R).map(Number).sort((a,b)=>a-b),t=at(),
+ near=ms.filter(m=>m*60<=t+15).pop(),now=(s,k)=>{const p=last(I[s][k]||[],t);return p?p[1]:null},went=s=>{const p=last(I.went[s],t);return p?p[1]:{}},sum=o=>Object.values(o).reduce((a,b)=>a+b,0)||1,wu=went('us'),wt=went('them'),win=near==null?null:R[near];
+ const wh=near==null?'Winners':`Winners at ${near}:00`;
+ let h=`<p class=nrec>Winners: the median of ${esc(W.which||'')}${win?`, ${plural(win.n,'game')} at ${near}:00`:''}. Their lost units count as standing, since our library keeps only what was finished.</p>
+ <h3>Each indicator at ${mm(t)}</h3><div class=scroll><table class=grid><tr><th>Indicator</th><th>${esc(NM.us)}</th><th>${esc(NM.them)}</th><th>${wh}</th><th>How it is counted</th></tr>${I.defs.map(([k,n,how,u])=>`<tr><td>${esc(n)}</td><td>${cell(now('us',k),u)}</td><td>${cell(now('them',k),u)}</td><td>${win?cell(win.v[k],u):'-'}</td><td class=mut>${esc(how)}</td></tr>`).join('')}</table></div>
+ <h3 style="margin-top:20px">Where the metal went, up to ${mm(t)}</h3><div class=scroll><table class=grid><tr><th>Finished</th><th>${esc(NM.us)}</th><th></th><th>${esc(NM.them)}</th><th></th><th>${wh}</th></tr>${I.classes.map(c=>`<tr><td>${esc(c)}</td><td>${fmt(wu[c]||0)}</td><td>${Math.round(100*(wu[c]||0)/sum(wu))}%</td><td>${fmt(wt[c]||0)}</td><td>${Math.round(100*(wt[c]||0)/sum(wt))}%</td><td>${win?Math.round(win.share[c])+'%':'-'}</td></tr>`).join('')}</table></div>`;
+ const T=I.told.filter(r=>r[0]*60<=t),cs=I.classes.filter(c=>T.some(r=>r[1][c]));
+ if(T.length)h+=`<h3 style="margin-top:20px">What Anarva believes each work is worth</h3><p class=mut>The worth told for each metal still to be put in, in the middle of all its work of that kind; then that kind's share of the metal asked for, and how much of it was held back for better work. A belief, before anything has happened: the table above and "Killed for each metal of fighters" show what came of it.</p><div class=scroll><table class=grid><tr><th>From</th>${cs.map(c=>`<th>${esc(c)}</th>`).join('')}</tr>${T.map(r=>`<tr><td>${r[0]}:00</td>${cs.map(c=>{const v=r[1][c];return v?`<td>${v[0]}<small>${v[1]}% asked, ${v[2]}% held back</small></td>`:'<td>-</td>'}).join('')}</tr>`).join('')}</table></div>`;
+ const pts=k=>ms.filter(m=>R[m].v[k]!=null).map(m=>[m*60,R[m].v[k]]);
+ h+=`<div class=charts>${I.defs.map(([k,n,how,u])=>line(n,esc(how),[{n:NM.us,c:'var(--us)',side:'us',pts:I.us[k]},{n:NM.them,c:'var(--them)',side:'them',pts:I.them[k]},{n:'winners of players\' games',c:'var(--fg)',dash:1,pts:pts(k)}],u==='%'?'%':'',{key:'ind '+k})).join('')}${
+ line('Jobs put off for want of energy','Times a minute a job or a unit waited because the forecast saw the energy store run out (ANV-EHOLD).',[{n:NM.us,c:'var(--us)',side:'us',pts:I.held.map(r=>[r[0]*60,r[1]])}],'',{key:'ind held'})}${
+ line('What a metal turns into','The worth of what our work makes of one metal, in the middle of each five minutes (useM in ANV-FAC). Metal earned later is priced at this only while metal is what holds us back, else at 1.',[{n:NM.us,c:'var(--us)',side:'us',pts:I.price.map(r=>[r[0]*60,r[2]])}],'',{key:'ind price'})}${
+ line('Factory choices with later metal priced at 1','Share of them in each five minutes (pM in ANV-FAC).',[{n:NM.us,c:'var(--us)',side:'us',pts:I.price.map(r=>[r[0]*60,r[1]])}],'%',{key:'ind at one'})}</div>`;return h}
+let LOGIC=null;
+function logicView(){if(!LOGIC){LOGIC={wait:1};fetch('logic.json').then(r=>r.json()).then(j=>{LOGIC=j.error?{err:j.error}:j}).catch(e=>{LOGIC={err:e.message}}).finally(()=>renderFolds())}
+ if(LOGIC.wait)return '<p class=mut>Reading.</p>';if(LOGIC.err){const e=LOGIC.err;return `<p class=bad>The logic could not be read: ${esc(e)}</p>`}
+ const s=x=>md(x).replace(/^<p>|<\/p>\s*$/g,''),res={};for(const r of (D.gates||{}).rows||[])res[r.gate]=r.result==='fail'||!res[r.gate]?r.result:res[r.gate];
+ const secs=[...new Set(LOGIC.logs.map(r=>r[3]))];
+ return `<p class=nrec>Every decision compares what a thing brings with what it costs and risks, worked out from the game as it stands. These texts are read from the project's own wiki.</p>`+
+ part('lg-dec',`<h3>How each thing is decided</h3><span class=mut>${plural(LOGIC.decisions.length,'decision')}</span>`,()=>`<div class=scroll><table class=grid>${LOGIC.decisions.map(r=>`<tr><td><b>${esc(r[0])}</b></td><td>${s(r[1])}</td></tr>`).join('')}</table></div>`,1,'sg')+
+ part('lg-gate',`<h3>What each gate fails on</h3><span class=mut>${plural(LOGIC.gates.length,'gate')}</span>`,()=>`<div class=scroll><table class=grid><tr><th>Gate</th><th>This game</th><th>Fails on</th><th>What a failure does</th></tr>${LOGIC.gates.map(r=>`<tr><td>${s(r[0])}</td><td class="st ${esc(res[r[0]]||'')}">${esc(res[r[0]]||'-')}</td><td>${s(r[2])}</td><td>${s(r[3])}</td></tr>`).join('')}</table></div>`,0,'sg')+
+ part('lg-log',`<h3>What each log line means</h3><span class=mut>${plural(LOGIC.logs.length,'line')}; press one to read this game's under "Logs and tools"</span>`,()=>secs.map(q=>`<h3 style="margin-top:12px">${esc(q)}</h3><div class=scroll><table class=grid>${LOGIC.logs.filter(r=>r[3]===q).map(r=>{const g=(r[0].match(/ANV-[A-Z0-9-]+|HARNESS/)||[])[0];return `<tr><td>${g?`<button data-tag="${g}">${esc(r[0].replace(/`/g,''))}</button>`:s(r[0])}</td><td>${s(r[2])}</td></tr>`}).join('')}</table></div>`).join(''),0,'sg')}
 const failed=()=>((D.gates||{}).rows||[]).filter(r=>r.result==='fail').length;
 // [id, name, what it says while closed, its view, whether the view depends on the time shown]
 const FOLDS=[['wrong','What is wrong',()=>(D.flags||[]).length?plural(D.flags.length,'thing')+' flagged against the truth or the winners on this map':'nothing flagged',wrongView],
+ ['ind','Indicators',()=>'what we judge a game by: ours, theirs, the winners of players\' games, and how each is counted',indView,1],
+ ['logic','How Anarva decides',()=>'how each decision is worked out, what each gate fails on, what each log line means',logicView],
  ['gates','Gates and version',()=>[(D.version||{}).version?`version ${D.version.version}, ${vgames(D.version)}`:'',((D.gates||{}).rows||[]).length?plural(failed(),'gate')+' failed':(D.gates||{}).judging?'judging now':''].filter(Boolean).join('; '),gatesView],
  ['stats','More figures',()=>'stores, build power, damage by weapon, area covered, sight, totals',statsView],
  ['dec','What Anarva decided',()=>'stances, every decision, tech, damage by unit type, the decision tree',()=>teamPick("The army's metal, the damage by unit type and the decision tree are the whole side's.")+asTeam(decisionsView)(),1],
@@ -864,7 +891,7 @@ const FOLDS=[['wrong','What is wrong',()=>(D.flags||[]).length?plural(D.flags.le
 $('#folds').innerHTML=FOLDS.map(([id,n])=>`<details class=fold id="f-${id}" data-d="f-${id}" ${isOpen('f-'+id)?'open':''}><summary><h2>${n}</h2><p></p></summary><div class=body></div></details>`).join('');
 function renderFolds(timeOnly){if(!D)return;for(const [id,,sum,view,timed] of FOLDS){const d=$('#f-'+id),b=d.querySelector('.body');if(!timeOnly)put(d.querySelector('p'),esc(sum()));if(!d.open){put(b,'');continue}if(timeOnly&&!timed)continue;
   try{put(b,view())}catch(e){console.error(e);put(b,`<p class=bad>This part could not be drawn: ${esc(e.message)}</p>`)}}cursor()}
-$('#folds').addEventListener('click',e=>{const g=e.target.closest('[data-tag]'),a=e.target.closest('[data-act]'),w=e.target.closest('[data-team]');if(w){store.set('team',w.dataset.team);renderFolds()}else if(g)openLog(g.dataset.tag);else if(a){ALLF=!ALLF;renderFolds()}});
+$('#folds').addEventListener('click',e=>{const g=e.target.closest('[data-tag]'),a=e.target.closest('[data-act]'),w=e.target.closest('[data-team]');if(w){store.set('team',w.dataset.team);renderFolds()}else if(g){const l=$('#f-logs');if(!l.contains(g)){l.open=true;l.scrollIntoView()}openLog(g.dataset.tag)}else if(a){ALLF=!ALLF;renderFolds()}});
 
 // ---------- the player ----------
 // The tide of the game is its time line: our share of both sides' metal income and army, so the whole game's lead is seen

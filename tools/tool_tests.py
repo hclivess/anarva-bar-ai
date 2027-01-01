@@ -2928,6 +2928,54 @@ class Bases(unittest.TestCase):
         self.assertEqual((us[10][0]["Solars"], teams), (1.0, 8))
 
 
+class Indicators(unittest.TestCase):
+    """The page's indicators and logic (owner, 2027-01-01: "can you please add all your logic and indicators you are using
+    to the page?")"""
+    D = dict(fac=False, static=False, builder=False, armed=False, cost=100)
+    FACTS = {"armpw": dict(D, armed=True), "armbull": dict(D, armed=True, cost=900), "armmex": dict(D, static=True, cost=50),
+             "armcom": dict(D, armed=True, builder=True, cost=2700), "armwin": dict(D, static=True, cost=40),
+             "armlab": dict(D, fac=True, cost=500)}
+
+    def run_(self, dead=()):
+        import indicators as I
+        hist = {"kinds": [(0, "armpw"), (0, "armmex"), (1, "armbull"), (0, "armcom"), (0, "armlab")], "frames": [0, 900],
+                "snaps": [[(3, 0, 0, 100, 100)], [(0, 0, 0, 100, 100), (1, 0, 0, 100, 100), (1, 9, 0, 100, 60),
+                                                  (2, 0, 0, 100, 100), (4, 0, 0, 100, 100), (3, 0, 0, 100, 100)]]}
+        snap = lambda fn, want: {f: fn(i) for i, f in enumerate(hist["frames"]) if f in want}  # noqa: E731
+        sd = {"us": {"teams": [0]}, "them": {"teams": [1]}}
+        return I.indicators(hist, snap, sd, list(dead), self.FACTS, lambda n: 2 if n == "armbull" else 1, "no such file", "m",
+                            [("900", "armpw#3=6.0:4.0/10 armmex#4=2.0:1.0/5-")], [("100", "1.00", "4.0"), ("200", "3.00", "6.0")], ["1900"])
+
+    def test_counts(self):
+        """finished things only, the Commander left out; the lost stay in what was put in, the killed count for the other side"""
+        g = self.run_()
+        self.assertEqual(g["went"]["us"][-1][1], {"fighters": 100, "extractors": 50, "factories": 500})
+        self.assertEqual(g["us"]["mex"][-1], [30, 1])
+        self.assertEqual(g["them"]["t2"][-1], [30, 100.0])
+        h = self.run_([(20, "us", "armpw", 100), (40, "us", "armpw", 100)])   # the second died after the last look
+        self.assertEqual(h["went"]["us"][-1][1]["fighters"], 200)
+        self.assertEqual(h["them"]["trade"][-1], [30, 0.11])
+        self.assertEqual(h["us"]["trade"][-1], [30, 0.0])
+        self.assertEqual(g["told"], [[0, {"fighters": [6.0, 80, 0], "extractors": [2.0, 20, 100]}]])
+        self.assertEqual((g["price"], g["held"]), ([[0, 50, 5.0]], [[0, 0], [1, 1]]))
+
+    def test_logic_is_the_wikis(self):
+        """every table row of the three pages is read, whatever its section, and a pipe inside a cell does not split it"""
+        import indicators as I
+        L = I.logic()
+        for name, page in (("decisions", "how-it-decides.md"), ("gates", "gates.md"), ("logs", "logs.md")):
+            with open(os.path.join(I.WIKI, page), encoding="utf-8") as fh:
+                rows = [x for x in fh if x.startswith("|") and not re.match(r"\| *:?-", x)]
+            self.assertGreater(len(L[name]), 0.9 * (len(rows) - 6), name)
+        self.assertIn("stop", " ".join(r[1] for r in L["gates"]))
+
+    def test_on_the_page(self):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "live.html"), encoding="utf-8") as fh:
+            page = fh.read()
+        self.assertIn("['ind','Indicators'", page)
+        self.assertIn("['logic','How Anarva decides'", page)
+
+
 class Ballistics(unittest.TestCase):
     """The shells' arcs against the closed form, and the front-over-rear ratio of each gun against itself (v1a258-265)."""
 

@@ -1018,7 +1018,7 @@ def version(run):
 _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and the API answers from
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
-FORM = "v12"          # the form of the kept copies: an older one is worked out again
+FORM = "v13"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):
@@ -1117,7 +1117,7 @@ def captured(run):
 
 # the code this process runs, marked as it starts. Marked anew at each look, a server started before an edit kept its old
 # answer as the new code's: v1a113 stayed "Lost at 16:23" after the fix (2026-12-25)
-CODE = tuple(_mark(os.path.join(os.path.dirname(os.path.abspath(__file__)), f)) for f in ("live.py", "game_files.py"))
+CODE = tuple(_mark(os.path.join(os.path.dirname(os.path.abspath(__file__)), f)) for f in ("live.py", "game_files.py", "indicators.py"))
 
 
 def stamp(run):
@@ -1377,6 +1377,7 @@ def _data(run):
     D["reach"] = reach_of(run, sensors(run)[0])
     D["deaths"] = deaths(run, sd, rows)
     D["story"] = story(run, D, D["deaths"])
+    D["ind"] = judged_by(run, text, sd, rows[-1]["t"] if rows else None)
     text.settle()
     return D
 
@@ -2287,6 +2288,23 @@ def topics(run, sd):
             "us": ser["us"], "them": ser["them"], "winners": W, "which": which, "spots": spots, "src": H["src"]}
 
 
+def judged_by(run, text, sd, end=None):
+    """The indicators we judge a game by (tools/indicators.py, where each says how it is counted), for the page's
+    *Indicators* and `/api/view/ind`. The dead are the recorder's own rows; an older game without them has none. Nothing
+    after `end` (seconds) counts: the blast that follows the last Commander is no fight."""
+    H, F = history(run), deffacts()
+    lib = os.path.join(RUNS, "replays.db")
+    side = {t: k for k, v in sd.items() for t in v["teams"]}
+    dead = [(f / 30, side[t], d, F.get(d, F[""])["cost"]) for f, t, d, _x, _z, built, kt, kind in track_deaths(run) or ()
+            if built >= 100 and t in side and (side.get(kt, side[t]) != side[t] or kt is None and kind[0] == "~")]
+    return indicators.indicators(
+        dict(H, frames=[f for f in H["frames"] if end is None or f <= end * 30]), lambda fn, want: per_snap(run, ("ind", tuple(sd["us"]["teams"])), H, fn, want), sd, dead, F,
+        indicators.levels(lib, techdefs()), lib, mapname(run),
+        text.all(r"\[ANV-PRIO\] f=(\d+)[^\n|]*\| ([^\n]*)", "ANV-PRIO"),
+        text.all(r"\[ANV-FAC\] f=(\d+) [^\n]*? pM=([\d.]+) useM=([\d.]+)", "ANV-FAC"),
+        [f for f, in text.all(r"\[ANV-EHOLD\] f=(\d+)()"[:-2], "ANV-EHOLD")])
+
+
 _CMD = {}   # command topic -> its name
 # the engine's AI event topics (Recoil's AISEvents.h, core-rs/src/ffi/events.rs)
 EV_NAMES = {1: "init", 2: "release", 3: "update", 4: "message", 5: "created", 6: "finished", 7: "idle", 8: "move failed",
@@ -2989,6 +3007,7 @@ def loglines(run, tag):
 # +20% (the owner, 2026-12-14), then to 35,000 (owner, 2026-12-15: "move it form 18000 to 35000"). Read from there, so
 # the page and the gate can't differ; so too which counts are questions (`calls_gate.is_question`)
 import game_files  # noqa: E402
+import indicators  # noqa: E402
 import question_counts  # noqa: E402
 from calls_gate import is_question  # noqa: E402
 from perf_check import ALL_MAX, PART_MAX  # noqa: E402
@@ -3444,6 +3463,7 @@ def api(path, q):
                 "view": "/api/view/<key>?run=%s[&at=m:ss]" % r,
                 "text": {s[0]: s[1] for s in ov.steps(r)}, "text_url": "/api/text/<tool>?run=%s[&fresh=1]" % r,
                 "walks": "/api/walks?run=%s&at=m:ss (where both sides' units were going)" % r,
+                "logic": "/api/logic (how each thing is decided, what each gate fails on, what each log line means)",
                 "log": "/api/log/<TAG>?run=%s (TAG e.g. ARMY or ANV-ARMY)" % r,
                 "tags": sorted(e["tag"] for e in overview(r)["subsystems"])}
     if parts[0] == "flags":
@@ -3480,6 +3500,8 @@ def api(path, q):
             return {"run": r, "tool": parts[1], "text": p.stdout + p.stderr, "fresh": True}
         with open(text, encoding="utf-8", errors="replace") as fh:
             return {"run": r, "tool": parts[1], "text": fh.read(), "fresh": False}
+    if parts[0] == "logic":   # every decision, gate and log line as the wiki has them
+        return indicators.logic()
     if parts[0] == "walks":   # where both sides' units were going at `?at=m:ss`
         mi, _, se = ((q.get("at") or ["0"])[0]).partition(":")
         return dict(walks(run or (runs() or [None])[0], int(mi) * 60 + int(se or 0)), run=run)
@@ -3527,6 +3549,8 @@ class H(http.server.BaseHTTPRequestHandler):
             return _mark(mapfile(run) or ""), lambda: js(ground(run)), "application/json"
         if path.endswith("overview.json"):
             return None, lambda: js(overview(run)), "application/json"
+        if path.endswith("logic.json"):
+            return None, lambda: js(indicators.logic()), "application/json"
         if path.endswith("log.json"):
             return None, lambda: js(loglines(run, (q.get("tag") or [""])[0])), "application/json"
         if path.endswith("history.json"):

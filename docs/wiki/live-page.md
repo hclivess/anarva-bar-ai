@@ -190,6 +190,22 @@ last frame held (`/history.json?since=<frame>`). Every cache holds a fixed numbe
 kept in `runs/<run>/overview/live_data.pkl`. v1a83 (20 MB of log, 48 MB of tape): first view 20.7 s before 2026-12-23, 6.4 s
 after; each refresh while it is played 3.6 s before, about 0.1 s after; the answer 1.69 MB before, 242 KB after.
 
+### Indicators and the logic
+
+Owner, 2027-01-01: "can you please add all your logic and indicators you are using to the page?". Both come from `tools/indicators.py`.
+
+- **Indicators** (`/api/view/ind`, `judged_by()` in live.py): for us, for them and for the winners of players' games of the same size
+  (same map where the library has one, else all maps; the median at 3, 5, 8, 10, 15, 20, 25 and 30 min): where the metal went by class,
+  tier 2 and 3 fighters, killed for each metal of fighters, extractors, upgrades, wind, construction turrets, advanced factories. Each stands
+  with the sentence that says how it is counted (`DEFS`). Then what the AI believes (`told`, from `[ANV-PRIO]`), jobs put off for energy
+  (`held`, `[ANV-EHOLD]`), and what a metal is priced at (`price`, `[ANV-FAC]`).
+  Known limits: "went into" is what stands plus what a foe killed, so what we reclaimed is missed; the winners' losses count as standing.
+- **How Anarva decides** (`/api/logic`, the page's `logic.json`): read from the tables of [how-it-decides.md](how-it-decides.md),
+  [gates.md](gates.md) and [logs.md](logs.md) each time it is asked, so a changed wiki row is a changed page. A new decision, gate or log
+  line is on the page once it has its row there.
+- **A new indicator** we judge by goes into `DEFS` in the same step. Not there yet: fights by odds, hit rates (`ballistics.py`, under
+  *Logs and tools*) and metal in reach.
+
 ### The live page's API: everything on the page, readable
 
 `tools/live.py` serves, next to the page, `/api?run=<run>` (the index: every view, tool and log tag), `/api/flags`
