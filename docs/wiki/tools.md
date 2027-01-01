@@ -859,6 +859,11 @@ fired against all it landed; a rapid-fire gun, counted fewer shots than it fires
 No command of its own: `live.py` calls it for the page's *Indicators* and *How Anarva decides* and for `/api/view/ind` and `/api/logic`
 ([live-page.md](live-page.md)). A new indicator is a row in `DEFS` with its value in `values()`.
 
+### `guard_rings.py`: units that follow each other in a ring, per game
+`python -P -X utf8 tools/guard_rings.py <run> [...]` (also in `overview.py`; exit 1 when a ring lasted over 10 s). From the recorder's
+orders, a look every 10 s: each ring of guards among our units, from when to when, who is in it and how many follow. Written after
+v1a266, whose attack stood 210 s behind two Fatboys guarding each other and no tool showed it.
+
 ### `ballistics.py`: shells in flight, hit rates and whom to aim at, per game
 `python -P -X utf8 tools/ballistics.py <run> [...] [--side ours|theirs]` (also in `overview.py`). Owner, 2027-01-01: "add the ballistics / hit
 rate / optimal trajectory to your tools". (1) Flight of each shell gun on the low and the high arc: seconds, angle down, how far a walker gets

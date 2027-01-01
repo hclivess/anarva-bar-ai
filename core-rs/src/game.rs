@@ -515,6 +515,11 @@ struct MapFacts {
     extractor_radius: f32,
 }
 
+/// Whether the last of a unit's orders (frame sent, kind) is a guard
+fn led(sent: &[(i32, c_int)]) -> bool {
+    sent.last().is_some_and(|o| o.1 == COMMAND_UNIT_GUARD)
+}
+
 impl Game {
     pub fn new(id: c_int, cb: &'static SSkirmishAICallback) -> Game {
         let mut g = Game {
@@ -1492,6 +1497,10 @@ impl Game {
                 let from = self.oldest_queued(k);
                 k.last().is_some_and(|o| o.1 == done) && k.iter().filter(|o| o.0 >= from && o.1 == done).count() == 1
             })
+    }
+    /// Whether the last order we sent the unit was to guard another: it goes where that one goes, to no place of its own
+    pub fn guard_sent_last(&self, u: c_int) -> bool {
+        self.sent_kind.borrow().get(&u).is_some_and(|k| led(k))
     }
     /// The last order sent to the unit is a walk: where it stands can tell that order done, as no other kind's can
     /// (the kinds sent are kept by their topic, not by the engine's command id)
@@ -3111,6 +3120,25 @@ mod wreck_order_tests {
             assert_eq!(g.left_later.borrow().contains(&1), asked, "{ago} frames");
             assert!(!cut.get(), "{ago} frames");
         }
+    }
+}
+
+#[cfg(test)]
+mod guard_tests {
+    use super::*;
+
+    /// v1a266 T2 26:50: a walk, then a guard: the unit goes to no place of its own, so the next walk there is a new order
+    #[test]
+    fn a_guard_is_no_walk_to_a_place() {
+        assert!(led(&[(44527, COMMAND_UNIT_MOVE), (47115, COMMAND_UNIT_GUARD)]));
+    }
+
+    /// The opposite: walking there, or shooting on the way, it still has its place, and is not sent there again
+    #[test]
+    fn a_walk_or_an_aim_after_a_guard_ends_it() {
+        assert!(!led(&[(47115, COMMAND_UNIT_GUARD), (48315, COMMAND_UNIT_MOVE)]));
+        assert!(!led(&[(47115, COMMAND_UNIT_GUARD), (48315, COMMAND_UNIT_ATTACK)]));
+        assert!(!led(&[]));
     }
 }
 

@@ -1739,6 +1739,12 @@ pub struct TowerSite {
     pub kind_dps: crate::det::HashMap<i32, f32>,
 }
 
+/// Whether a unit is still bound for the place it was last sent to: `near` it, or with an order under way (`busy`), and not `led` by one
+/// it guards, which takes it wherever that one goes (v1a266 T2 26:50, `army_go`)
+fn still_goes(near: bool, busy: impl FnOnce() -> bool, led: bool) -> bool {
+    !led && (near || busy())
+}
+
 /// Whether a place `apart` from the one a unit was last sent is that same place, so that no new order is sent: within
 /// `reach` of it, and not one that takes it off a place a tower of theirs reaches (`into_fire`). Told by our own gun's
 /// reach alone, the commander's fight moved from (1123,804), under a Sentry's 430, to (1064,740), 476 from it, was "the
@@ -1800,6 +1806,17 @@ mod walk_sent_tests {
         assert!(same_place(80.0, same_within(300.0, 37.5, false, false), false));
         assert!(same_place(20.0, same_within(300.0, 37.5, false, true), false));
         assert!(!same_place(98.0, same_within(300.0, 37.5, true, false), false));
+    }
+
+    /// v1a266 T2 26:50: the Fatboy #508, on a guard, is told to walk on though it stands near its next stop. Opposite: one walking there,
+    /// or standing there with no order, is not told again, and one far off with none is
+    #[test]
+    fn one_that_guards_is_bound_for_no_place() {
+        assert!(!still_goes(false, || true, true));
+        assert!(!still_goes(true, || true, true));
+        assert!(still_goes(false, || true, false));
+        assert!(still_goes(true, || false, false));
+        assert!(!still_goes(false, || false, false));
     }
 
     /// v1a185 f=26145-26400: the minute full, nothing under way: the fight goes. Opposite: rc4b's fight and job by turns,
@@ -5780,7 +5797,10 @@ impl Brain {
                     self.tower_covers(last, &d) && !self.tower_covers(to, &d)
                 };
                 // (one chasing a foe walks to the foe, one guarding the last of the wave walks with it: not to that place)
-                if same_place(last.d2(&to), same_within(reach, step, life, from == "safe" && near), into_fire) && (near || g.unit_order_count(u) > 0) && !self.army.chasing.contains_key(&u) && !self.army.waits_on.contains_key(&u) {
+                // - a guard: asked of the last order itself. Kept in a list nothing wrote to any more, it never held: v1a266 T2
+                // 26:50, the Fatboy #508 was to lead 21 on, its guard of #15044 passed for a walk there, #15044 was told to
+                // guard it, and the side's attack stood 210 s in that ring
+                if same_place(last.d2(&to), same_within(reach, step, life, from == "safe" && near), into_fire) && still_goes(near, || g.unit_order_count(u) > 0, g.guard_sent_last(u)) && !self.army.chasing.contains_key(&u) {
                     self.army.want.remove(&u);
                     return true;
                 }
@@ -5845,7 +5865,6 @@ impl Brain {
         self.army.moved_at.insert(u, (g.frame, to));
         self.army.patrol.remove(&u);
         self.army.want.remove(&u);
-        self.army.waits_on.remove(&u);
         self.army.goals_mut().for_each(|p| {
             p.raid_wait.remove(&u);
         });
@@ -5883,7 +5902,6 @@ impl Brain {
         // the army's place for it is let go: it is sent there again once the chase is over
         self.army.slot.remove(&u);
         self.army.patrol.remove(&u);
-        self.army.waits_on.remove(&u);
         self.army.moved_at.insert(u, (g.frame, at));
         self.army.hunt_guard.remove(&u);
         self.army.chasing.insert(u, e);
@@ -5977,9 +5995,7 @@ impl Brain {
             }
             if self.chain(g, u, from) {
                 g.attack(u, e, 0);
-                // it waits beside nobody and patrols no more: kept in `waits_on`, its last wait read as still on and the
-                // attack was counted as that guard (sim vl12 f=26550-26767)
-                self.army.waits_on.remove(&u);
+                // it patrols no more
                 self.army.patrol.remove(&u);
                 // and it stands the 10 s of any order the army gives a member: not marked, the round sent the Jethro #1903
                 // to wait beside another 7 frames after its attack order (sim vm3 f=27900-27907, the churn stop at 15:58)
@@ -6145,12 +6161,7 @@ impl Brain {
                     })
                 })
         });
-        // - and so is one told with the mate its last order guards dead: a guard ends with the one it guards. The Pawn
-        // #5081, sent at f=33007 to wait beside the Crasher #2169, was idle at 33047, the frame after that one died; read as
-        // the idle of the order before, it was passed over at f=33067 and given work at 33097 (sim wf2, the idle stop at
-        // 18:24)
-        let alone = self.army.waits_on.get(&u).is_some_and(|m| !self.world.own.contains_key(m));
-        if (twice || before || there || alone || g.own_order_done(u)) && g.unit_order_count(u) == 0 {
+        if (twice || before || there || g.own_order_done(u)) && g.unit_order_count(u) == 0 {
             g.order_over(u);
         }
         if !g.order_on_way(u) && g.unit_order_count(u) == 0 {
@@ -6360,7 +6371,6 @@ impl Brain {
         self.idle_at.remove(&u);
         self.army.chasing.remove(&u);
         self.army.patrol.remove(&u);
-        self.army.waits_on.remove(&u);
         // a dead rescuer leaves the rescue lists: they are bounded by the units in use
         self.rescue.remove(&u);
         self.rescue_at.remove(&u);

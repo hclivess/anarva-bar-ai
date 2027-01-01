@@ -184,8 +184,6 @@ pub struct Army {
     pub asked: BTreeMap<i32, i32>,
     /// the building of ours a member was sent to patrol to, until it is moved or lost (no longer given at rest: `army_rest`)
     pub patrol: BTreeMap<i32, i32>,
-    /// the unit each member guards while it waits, where a guard was given (`hunt`); none is given at rest since 2026-12-20
-    pub waits_on: BTreeMap<i32, i32>,
     /// each member's place in the formation at the last tick and the target it was for (a held member is sent where it
     /// stands, not there): the line keeps its members' places while its target holds (`form_up`), and a new order says
     /// its cause (`[ANV-FORM] why=`)
@@ -5814,8 +5812,11 @@ impl Brain {
         let party: Vec<i32> = self.army.raid.keys().copied().filter(|u| self.world.own.contains_key(u)).collect();
         let idle = |u: i32| !g.order_on_way(u) && g.unit_order_count(u) == 0;
         // the members with no order, and those still on their way: not idle and not guarding one that is. One whose guard
-        // ended (the guarded one died) guards no longer
-        let (free, busy): (Vec<i32>, Vec<i32>) = party.iter().copied().partition(|&u| idle(u));
+        // ended (the guarded one died) guards no longer. One on a guard that is none of the party's (a hunter's, of a building) comes
+        // to no leg by it: it is told its leg as an idle one is. Waited for as the last one walking, the Fatboy #15044, set to
+        // guard a Tidal Generator, held the party of 21 for a minute and was guarded by it (v1a266 T2 26:09)
+        let (free, busy): (Vec<i32>, Vec<i32>) =
+            party.iter().copied().partition(|&u| idle(u) || g.guard_sent_last(u) && !self.army.raid_wait.contains(&u));
         for u in &free {
             self.army.raid_wait.remove(u);
         }
@@ -8127,7 +8128,6 @@ impl Brain {
         self.army.moved_at.insert(u, (g.frame, at));
         self.army.slot.remove(&u);
         self.army.patrol.remove(&u);
-        self.army.waits_on.remove(&u);
         self.army.chasing.remove(&u);
         self.army.hunt_guard.insert(u, b);
         true
@@ -11505,7 +11505,6 @@ impl Brain {
                 self.army.slot.retain(|u, _| members.contains(u));
                 self.army.slot_t.retain(|u, _| members.contains(u));
                 self.army.slot_d.retain(|u, _| members.contains(u));
-                self.army.waits_on.retain(|u, _| members.contains(u));
                 notes.push(format!(
                     "[ANV-FORM] f={f} {mode} n={} sent={sent} why=new{why_new}/tgt{why_tgt}/form{why_form}/go{why_go} waiting={waiting} slowest={slowest:.0}s {who}{}",
                     alive.len(),

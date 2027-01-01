@@ -2976,6 +2976,22 @@ class Indicators(unittest.TestCase):
         self.assertIn("['logic','How Anarva decides'", page)
 
 
+class GuardRings(unittest.TestCase):
+    """v1a266 27:00: two Fatboys guarded each other and the side's attack stood behind them for 210 s"""
+
+    def test_ring_and_followers(self):
+        import guard_rings as G
+        self.assertEqual(G.rings({1: 2, 2: 1, 3: 1, 4: 3, 8: 9}), [((1, 2), [3, 4])])
+        self.assertEqual(G.rings({1: 2, 2: 7, 3: 1}), [])   # a row behind one that walks is no ring
+
+    def test_span_ends_with_the_order(self):
+        import guard_rings as G
+        look = lambda f, o, t: (f, 0, 0, 100, o, t)  # noqa: E731
+        units = {1: [1, 0, "a", [look(0, 25, "#2"), look(1500, 10, "5,5")]], 2: [1, 0, "a", [look(290, 25, "#1")]],
+                 3: [0, 4, "b", [look(0, 25, "#4")]], 4: [0, 4, "b", [look(0, 25, "#3")]]}   # theirs is not ours to mend
+        self.assertEqual(G.spans(units, {}, 3000), [[(1, 2), 300, 1200, 0]])
+
+
 class Ballistics(unittest.TestCase):
     """The shells' arcs against the closed form, and the front-over-rear ratio of each gun against itself (v1a258-265)."""
 
