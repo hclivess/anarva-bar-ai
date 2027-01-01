@@ -210,6 +210,21 @@ impl Def {
     pub fn kill_secs(&self, hp: f32, dps: f32) -> f32 {
         self.shut.map_or(hp / dps, |s| s.kill_secs(hp, dps))
     }
+    /// Which of their things is destroyed first, 0 before 1 before 2: what makes their energy, then what they build with (Construction
+    /// Turrets, constructors, their Commander among them), then all else, factories too. Where a choice of a target has
+    /// one of a lower number that can be won, no other is taken; within one number the worth decides. The owner's doctrine,
+    /// 2027-01-01: "i need you to set priority 1 to destroyng energy production and priority 2 destruction of build power (turrets,
+    /// cons)" / "that will be our doctrine". By worth alone 597 of the 768 goals of v1a258 to v1a267 were extractors, about 50 made
+    /// energy and 5 were Construction Turrets
+    pub fn doctrine(&self) -> u8 {
+        let makes_e = self.make_e > self.upkeep_e || self.wind_gen > 0.0 || self.tidal_gen > 0.0;
+        match (self.mobile, self.factory) {
+            (false, false) if makes_e => 0,
+            (_, false) if self.build_speed > 0.0 => 1,
+            _ => 2,
+        }
+    }
+
     pub fn is_mex(&self) -> bool {
         self.extracts > 0.0
     }
@@ -1802,6 +1817,18 @@ mod shut_tests {
         assert!((b.kill_secs(340.0, 34.0) - (0.75 + 9.25 * 2.0)).abs() < 1e-3);
         assert_eq!(Def::default().kill_secs(340.0, 34.0), 10.0);
         assert_eq!(b.kill_secs(340.0, 680.0), 0.5);
+    }
+
+    /// A Solar, a Wind Turbine and a reactor that eats some of its own go before a Construction Turret and a Construction Bot, and
+    /// those before the rest. The opposites: a factory that makes a little energy and a Converter, which eats it, are no energy, and a
+    /// walking unit that makes some isn't either
+    #[test]
+    fn their_energy_falls_first_then_what_builds() {
+        let d = |make_e: f32, upkeep_e: f32, build_speed: f32, mobile: bool, factory: bool| Def { make_e, upkeep_e, build_speed, mobile, factory, ..Default::default() };
+        let wind = Def { wind_gen: 25.0, ..Default::default() };
+        assert_eq!([d(20.0, 0.0, 0.0, false, false).doctrine(), d(1000.0, 50.0, 0.0, false, false).doctrine(), wind.doctrine()], [0, 0, 0]);
+        assert_eq!([d(0.0, 0.0, 200.0, false, false).doctrine(), d(0.0, 0.0, 80.0, true, false).doctrine(), d(25.0, 0.0, 300.0, true, false).doctrine()], [1, 1, 1]);
+        assert_eq!([d(5.0, 0.0, 100.0, false, true).doctrine(), d(0.0, 70.0, 0.0, false, false).doctrine(), d(1.0, 0.0, 0.0, true, false).doctrine()], [2, 2, 2]);
     }
 
     /// Dark from the first hit, armoured from its fold, each further hit starting the wait again, then as before

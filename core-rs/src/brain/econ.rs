@@ -1648,6 +1648,21 @@ fn only_its_walk(offered: &[(i32, Vec3)], walk: (i32, Vec3), foot: f32) -> bool 
     matches!(offered, [(def, pos)] if *def == walk.0 && pos.d2(&walk.1) <= foot)
 }
 
+/// What losing a Commander costs: its own worth `v`, or the game's (`all`) shared by the `coms` our side still has, whichever is more
+fn com_stake(v: f32, all: f32, coms: usize) -> f32 {
+    v.max(all / coms.max(1) as f32)
+}
+
+/// The Fallendell 3v3 of 2027-01-01: two Commanders walked to extractors in the enemy's ground, priced at their metal
+#[cfg(test)]
+#[test]
+fn a_commander_is_its_part_of_the_game() {
+    assert_eq!(com_stake(2700.0, 40000.0, 4), 10000.0, "one of four");
+    assert_eq!(com_stake(2700.0, 40000.0, 1), 40000.0, "the last is the game");
+    // the opposite: early, with little to lose, it still goes out and builds
+    assert_eq!(com_stake(2700.0, 4000.0, 4), 2700.0);
+}
+
 /// What a chosen fight is worth to a builder: what it `brings` (foes killed, ours saved), and its own `stake` by the share
 /// of its health it would lose if it kept on with its task under foes it can't reach from there
 fn fight_worth(brings: f32, stake: f32, share: f32) -> f32 {
@@ -5105,10 +5120,14 @@ impl Brain {
     /// 1700 out for an extractor on `risk=0` priced at its 2500 metal, and its death lost the game at 17:21)
     pub(crate) fn at_stake(&self, g: &Game, eco: &Eco, b: &Def) -> f32 {
         let v = self.priced(b, eco);
-        // (the game only with our side's last Commander: `com_last`)
-        if !b.commander || !self.com_last() {
+        if !b.commander {
             return v;
         }
+        // (each of our side's Commanders that falls brings the lost game one nearer: its part of it, the whole with the last one.
+        // Priced at its metal alone while an ally's stood, ours were sent 444 times in 11 real 4v4s (v1a254 to v1a267) to an extractor
+        // over 2,000 from their start, up to 7,687; in the Fallendell 3v3 two of three died on such walks, at 8:43 ordered on to the
+        // next one with 15 % of its health. Owner, 2027-01-01: "also you suicided 2 commanders in that liduric game")
+        let coms = self.coms_standing();
         // the game: all we own and all we make over the horizon, at the prices the jobs it is set against are valued
         // at. Its energy left out, the stake read 7800 at 1:43 while the middle's Tidal read `v=32465` for its energy
         // over the same horizon, and the commander walked to it on `com_risk=2888 way=0.37` (rs244 f=3090, offline)
@@ -5120,7 +5139,7 @@ impl Brain {
             .filter_map(|o| self.def(o.def))
             .map(|d| self.priced(d, eco))
             .sum();
-        v.max(owned + (eco.m_inc * eco.p_m + eco.e_inc * eco.p_e) * self.horizon(g))
+        com_stake(v, owned + (eco.m_inc * eco.p_m + eco.e_inc * eco.p_e) * self.horizon(g), coms)
     }
 
     /// The commander's cover holds at our share of the fight against what of theirs we can't rule out.
@@ -8521,10 +8540,13 @@ impl Brain {
                 // and the foes nobody saw: as often as our side's builders died this game on the ground this walk crosses,
                 // by its seconds (`WayDeaths`). Over v1a110 to v1a114, 147 builders sent to extractors with no danger told
                 // died, 105 of them on the walk. Not when a job under way is asked what the foes in sight add to it
-                let unseen = if b.commander || self.foe_asked.get() {
+                // - the Commander's walk as any other's: its own price (`com_risk_rel`) knows the foes we know of and what staying
+                // costs, and read 0 for extractors 5,000 and more out (v1a266, T2 from 17:30: `com_risk=0 stay=9358`, 50 such orders to
+                // 20:00). In the Fallendell 3v3 of 2027-01-01 two walked to theirs that way and died, at 8:43 and 12:34
+                let unseen = if self.foe_asked.get() {
                     0.0
                 } else {
-                    self.way_deaths[b.flies as usize].dies(set_out, self.out_of(&p.pos), tt)
+                    super::team::unseen(&self.way_deaths, b, set_out, self.out_of(&p.pos), tt)
                 };
                 if unseen > 0.0 {
                     let risk = p.way_off(unseen, stake);
@@ -9086,7 +9108,10 @@ impl Brain {
             self.fight_of_cache.put(key, v);
             v
         };
-        let (fight0, _) = fight_of(metal, energy);
+        // (who grows for the side makes no fighters (`team::grows`): its lab is worth what its constructors' jobs bring, nothing
+        // for fighters. Priced for them, the plant it ate came back: practice game es_gt_1, T0, Bot Labs eaten at 4:29, 5:15 and 7:59
+        // and a Vehicle Plant at 7:53, 28 metal a second at 10:00 against 53 in es_gr_1)
+        let (fight0, _) = if self.grower { (0.0, -1) } else { fight_of(metal, energy) };
         // a lab makes constructors and fighters of the rest of the metal, not one or the other: as many constructors as
         // add more by their jobs (`constructor_stream`, each later one's gain) than the fighters their metal would have
         // made (rs228: the advanced lab's Advanced Construction Bot never counted beside its fighters; gate21: one counted,
@@ -9116,6 +9141,15 @@ impl Brain {
                     break;
                 }
                 js.push(js[i] + gain - e_cost);
+            }
+            if self.grower {
+                let (jobs, n) = (js.last().copied().unwrap_or(0.0), js.len() - 1);
+                tried += &format!(" {}:{jobs:.0}={n}", c.name);
+                if jobs > best {
+                    best = jobs;
+                    split = format!("{} {n}x{}", lab.name, c.name);
+                }
+                continue;
             }
             // the split against their best reply (`split_value`), for the lab's fighter by that same measure: chosen once
             // until the news, every fighter weighed at the metal of the first look, and the one kept for the other metal
@@ -16288,7 +16322,7 @@ impl Brain {
                         let fire = ((dmg + over * (busy - tt)) / b.health.max(f32::EPSILON)).min(1.0);
                         // it dies once, of whichever of them
                         // - the foes nobody saw among them, as on the way to a building job (`WayDeaths`)
-                        let unseen = if b.commander { 0.0 } else { self.way_deaths[b.flies as usize].dies(set_out, self.out_of(&p), tt) };
+                        let unseen = super::team::unseen(&self.way_deaths, b, set_out, self.out_of(&p), tt);
                         parts = [site, 0.0, fire, unseen];
                         let dies = |way: f32| stake * (1.0 - (1.0 - site.max(way)) * (1.0 - fire) * (1.0 - unseen));
                         // a wreck that the place alone makes worth less than the best found is out, whatever meets it on the
@@ -17860,6 +17894,11 @@ impl Brain {
                 picks.push((r, *o, "fighter"));
             }
         }
+        // who grows for the side leaves the army to its guards, but for metal it would throw away (`team::grows`)
+        if self.grower {
+            let cost = |u: i32| self.def(u).map_or(0.0, |d| d.cost_m);
+            picks.retain(|p| super::team::grower_makes(p.2 == "fighter", cost(p.1), eco.spill_m));
+        }
         // which first: the most gained a second of what holds the unit back, the plant's time, the metal or the energy,
         // whichever it waits for longest. A unit holds the plant for its build time at the plant's power, its helpers'
         // counted; the metal it can be paid from is what the plant's last order draws and what the forecast leaves with
@@ -18308,8 +18347,15 @@ impl Brain {
             // the Advanced Lab went 2 frames after it was done and again 26 s after its rebuild, 2,600 metal and its
             // energy each time, no Moho all game (sim self152 f=37425 and f=45900, `[ANV-EAT] armalab`, its constructor
             // read `armack=-0.266` at the moment it was born)
+            // (who grows for the side makes no losing unit: one is a small loss, and it was made again and again. Practice game
+            // es_gr_1, T0 3:40 to 14:00: 30 Construction Bots at `v=-0.3` to `-1.0`, 3,300 metal, the Advanced Bot Lab at 13:00.
+            // Its lab is eaten whole once the store takes it, or waits: `grower_eats`)
+            let grows = self.grower && d.factory;
+            let least = least.filter(|_| !grows);
             let mut lost = 0.0;
-            if d.factory {
+            if grows {
+                lost = super::team::grower_eats(d.cost_m, room);
+            } else if d.factory {
                 let (dm, _) = self.lab_draw(&d);
                 let e_free = eco.e_left(h);
                 let (fed, _, bought) = self.fed_output(g, &eco, &d, lpos, dm, e_free, 0.0, h);

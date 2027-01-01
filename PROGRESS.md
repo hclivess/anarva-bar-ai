@@ -126,7 +126,7 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
-- UPGRADES BEFORE A LAB'S FIGHTERS, WITH ONE WHO GROWS BEHIND (2027-01-01, version `ha` = `gy` + `rank`, coded, NOT in main nor installed; Salt Reef in memory, +0 %)
+- UPGRADES BEFORE A LAB'S FIGHTERS, WITH ONE WHO GROWS BEHIND (2027-01-01, version `ha` = `gy` + `rank`, in main; Salt Reef in memory, +0 %)
   - Tested first: the guards' upgrades do wait for metal (`guard_metal.py`, three games of `gy`, 10:00-17:00): most readings of their metal store are near 0 with energy mostly there,
     while a lab chose fighters at 1.8-1.9 a metal where its own price of metal (`useM`) stood at 3.2-5.8.
   - `rank`: a lab's unit is ranked by its worth a metal alone; what it was nearly done with put every cheap fighter before a 640 metal upgrade. The lab works on, on low priority.
@@ -134,7 +134,15 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Seeds 1, 3, 4 at 20:00, `ng` / `gy` / `ha` (`side_sum.py`): our metal a second 176 / 275 / 322, guards' upgraded extractors 8 / 9 / 15, guards' army 27,282 / 24,234 / 26,487,
     their army 29,461 / 27,628 / 25,020. Score 50.4 / 49.5 / 51.8, +-4.7: can't tell.
   - Long game, seed 1, at 26:00, `ng` / `ha`: our army 39,707 / 50,435, theirs 32,055 / 29,414. One seed. The grower's metal falls from 208 a second at 22:00 to 138.
-  - Being played: short seed 2, long seed 2 for both.
+  - Long game, seed 1, to its end: score 55.7 v 50.3 (`ng`). At 38:00 our army 131,761 v their 102,173; `ng` 98,415 v 85,328. The grower to 472 metal and 26,647 energy a second
+    (at 36:00 403/24,351, Liduric 569/45,283).
+  - Four seeds (1, 3, 4, 5) at 20:00, `ng` / `ha`: our metal a second 193 / 316, our army 33,342 / 25,885, theirs 27,580 / 25,570, upgraded extractors 15 / 32. Score 51.5 v 50.5
+    (five games of `ng`), +-3.1: can't tell. So to 20:00 it costs army and is no stronger; what speaks for it is the one long game.
+  - Goes in with it, from the days before: the doctrine's order of targets, units that can't reach a goal neither sent nor counted, the repair walk. Not scored apart from it.
+  - Seed 2 can't be played with `gy` or `ha`: BARb's library breaks off at the same address each time (`hosted AI +0x313a15`).
+  - Tests, each seen failing without its code: `a_labs_unit_nearly_done_does_not_pass_an_upgrade`, `one_of_a_side_grows_until_it_falls`, `a_growers_useless_lab_is_eaten_when_there_is_room`,
+    `the_growers_base_is_its_guards_to_lose`, `the_unseen_danger_is_a_commanders_too`, `a_commander_is_its_part_of_the_game`. The last round of edits (`test_edit.py`) changes no decision:
+    101 orders of v1a266 T2 to 14:00 alike.
 - HIS ALLIES UPGRADED FIRST WHILE HE HELD, THEN THEY FOUGHT (2027-01-01; Fallendell 3v3 `ours-bar` beside our practice games)
   - Liduric never became the army: his fighters are 0 to 20 % of his metal in every four minutes to 40:00. His two allies fought, on incomes that grew: together 77 metal
     a second at 16:00, 109 at 20:00, 150 at 24:00, 195 at 28:00, 616 at 40:00. Our guards in el_gy_1: 91, 162, 141, 154; in el_gz_1: 73, 132, 132, 90 to 28:00.

@@ -277,6 +277,9 @@ impl Brain {
             .collect();
         let mut runs: BTreeMap<i32, Vec<(f32, f32, f32)>> = BTreeMap::new();
         // the best run the wing has the bombers for, and the best it is short of, for the log
+        // (by our doctrine first, then by what it pays a second: `Def::doctrine`)
+        let class = |p: &BombPlan| self.world.enemies.get(&p.target).and_then(|e| self.def(e.def)).map_or(u8::MAX, |d| d.doctrine());
+        let before = |p: &BombPlan, rate: f32, q: &BombPlan, was: f32| class(p).cmp(&class(q)).then(was.total_cmp(&rate)).is_lt();
         let mut best: Option<(f32, i32, Vec3, BombPlan)> = None;
         let mut short: Option<(f32, BombPlan)> = None;
         for k in self.bomber_kinds() {
@@ -295,10 +298,10 @@ impl Brain {
                     continue;
                 }
                 if p.need > at.len() as f32 {
-                    if short.as_ref().is_none_or(|s| rate > s.0) {
+                    if short.as_ref().is_none_or(|s| before(p, rate, &s.1, s.0)) {
                         short = Some((rate, p.clone()));
                     }
-                } else if best.as_ref().is_none_or(|s| rate > s.0) {
+                } else if best.as_ref().is_none_or(|s| before(p, rate, &s.3, s.0)) {
                     best = Some((rate, k, c, p.clone()));
                 }
             }

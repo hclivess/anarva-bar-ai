@@ -510,6 +510,18 @@ mod commander_tests {
         Def { id, name: name.into(), commander, ..Default::default() }
     }
 
+    /// The Fallendell 3v3: two Commanders sent to extractors in the enemy's ground died, as the danger nobody saw was charged to every builder but them.
+    /// It is charged to a Commander as to a constructor. The opposite: where nobody died it costs neither anything
+    #[test]
+    fn the_unseen_danger_is_a_commanders_too() {
+        let d = team::WayDeaths::once_in;
+        let (com, bot) = (def(1, "armcom", true), def(2, "armck", false));
+        let asked = |ways: &[team::WayDeaths; 2], b: &Def| team::unseen(ways, b, 0.0, 1.0, 121.0);
+        let died = [d(150.0), d(0.0)];
+        assert!(asked(&died, &com) > 0.0 && asked(&died, &com) == asked(&died, &bot));
+        assert_eq!(asked(&[d(0.0), d(0.0)], &com), 0.0);
+    }
+
     /// A faction the lobby left to the draw still has commanders to weigh a start with (without it: (0,0) was sent), and
     /// the stand-in the game publishes meanwhile is not one of them
     #[test]
@@ -1242,6 +1254,12 @@ pub struct Brain {
     pub prio_due: Option<crate::cause::Cause>,
     /// When we last looked whether an ally can use what our jobs leave over (`Brain::share`)
     pub shared_at: Option<i32>,
+    /// whether we are the one of our side that grows while the others guard it (`team::grows`)
+    pub grower: bool,
+    /// the seconds our guards' plans look ahead, while we grow (`horizon`); none for a guard
+    pub guard_h: f32,
+    /// the base of the one of us who grows, and how many guard it, ours among them (`raid_ctx`); none for it
+    pub guarded: Option<(Vec3, f32)>,
     /// the energy a second our allies' plans miss, as they last told (`team::needs`)
     pub allies_lack_e: f32,
     /// when the side's energy decision last turned something down (`e_decide`)
@@ -2418,6 +2436,9 @@ impl Brain {
             prio_due: None,
             high: Vec::new(),
             shared_at: None,
+            grower: false,
+            guard_h: 0.0,
+            guarded: None,
             allies_lack_e: 0.0,
             e_short_at: Default::default(),
             ally_labs: Vec::new(),
@@ -2921,7 +2942,10 @@ impl Brain {
             .max(com.map(|d| d.speed).unwrap_or(0.0))
             .max(f32::EPSILON);
         // along: a span of time, the map's diagonal at their pace, no trip to a place
-        let h = owned / inc + (self.map.0.hypot(self.map.1)) / raid;
+        // - and for who grows behind guards (`team::grows`), theirs first: the enemy has to get through them before it. On its own
+        // alone the better it grew the shorter it looked: more income, and no army among what it owns. Practice game es_gv_1, T0: 817 s
+        // at 1:00, 340 at 9:00, where the same player without the role looked 629, and no Fusion or advanced lab pays back in that
+        let h = owned / inc + (self.map.0.hypot(self.map.1)) / raid + self.guard_h;
         // the wind forecast looks as far as the plans do (`Game::wind_ahead`)
         g.wind_h.set(h);
         h
@@ -7790,8 +7814,10 @@ impl Brain {
                     (w, v, rate, left, e, ed)
                 })
                 .collect();
-            // a stable sort: equals keep the nearest-first order of `near`
-            ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1)));
+            // who shoots at us first; of those that don't, by our doctrine (`Def::doctrine`; one already falling to the others'
+            // fire is last), then by worth. A stable sort: equals keep the nearest-first order of `near`
+            let class = |r: &(f32, f32, f32, f32, &crate::world::Enemy, &crate::defs::Def)| if r.3 > 0.0 { r.5.doctrine() } else { u8::MAX };
+            ranked.sort_by(|a, b| b.0.total_cmp(&a.0).then(class(a).cmp(&class(b))).then(b.1.total_cmp(&a.1)));
             // the target aimed under 10 s ago stays while it lives past the fire given to it and is clear: the fire
             // already given moves between looks, and the pick flipped with it (owner, 2026-12-11: "you are allowed to
             // redecide every 10 seconds max"; sim ch5 f=21450-21585, a Hammer #1777 set on Metal Extractors #2625,

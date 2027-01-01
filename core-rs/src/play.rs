@@ -6410,6 +6410,12 @@ impl Play {
                 let got = crate::brain::team::leads_attack(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, key.ends_with('1'));
                 format!("{}\t{}", n(1.0), n(f64::from(got)))
             }
+            // who of the side grows while the others guard it
+            "shared" if key.starts_with("Anv_grows ") => {
+                let told = |i: usize| key.split(' ').nth(i).and_then(|w| w.parse().ok()).unwrap_or(0.0f32);
+                let got = crate::brain::team::grows(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, told(1), told(2), [told(3), told(4)]);
+                std::iter::once(n(got.len() as f64)).chain(got.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
+            }
             // the fronts our allied AIs hold, and who holds them
             "shared" if key.starts_with("Anv_allyFronts ") => {
                 let v = crate::brain::team::fronts_told(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame);

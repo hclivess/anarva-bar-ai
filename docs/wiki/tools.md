@@ -58,6 +58,11 @@ the first `n` that never were. `reclaimed for nothing` counts those whose ground
 - `scale_close.py <run>`: how each player of ours scales its energy, against 201 recorded players: first Advanced Solar and Fusion Reactor, small generators before it, generators reclaimed while
   others went up, minutes with a Fusion Reactor's metal lying. Exit code 1 with any fault.
 
+### `vs_grower.py`: our players beside a winner who grew
+
+`python -I -X utf8 tools/vs_grower.py runs/sim/es_ha_1 [...]`: metal and energy a second of each of ours at 2:00 to 40:00 beside the player who grew behind two allies in the
+Fallendell 3v3 of 2027-01-01 (7 extractor spots; another map, so it shows the shape, not a target). `*` marks who has the role.
+
 ### `score.py`: one score a version, and better, worse or can't tell
 
 `python -I tools/score.py main=sim/nl_b_ new=sim/nl_x_` (name = the games' prefix under `runs/`; several setups by commas, each compared with its own). 0-100: every minute our mean share of army,

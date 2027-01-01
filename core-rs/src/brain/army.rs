@@ -1023,10 +1023,15 @@ impl MixSum {
 /// (own / theirs) squared; all of it where it is not outranged. It takes the place of a walk under fire worked out from
 /// speed, turn rate, health and how many walk: put to 362 decided fights of 4v4 replays the forecast with that walk called
 /// 71 % right and 51 % of those near even in metal, with this 77 % and 65 %; on 140 of 1v1 replays, looked at only after the
-/// rule was picked, 71 and 59 % against 77 and 76 % (PROGRESS.md, 2026-12-30)
-fn reach_share(own: f32, theirs: f32) -> f32 {
+/// rule was picked, 71 and 59 % against 77 and 76 % (PROGRESS.md, 2026-12-30). Those were armies that walk (`walks`). A tower
+/// never comes closer: one outranged fires nothing at who stands out of its reach. Told to fire half the fight on a Mauser (820)
+/// from 600, towers made artillery worth little more than a Bull's short gun, and v1a266 met 136,000 metal of armed buildings with
+/// none in 47 minutes (owner, 2027-01-01: "you dont build t2 artillery to counter enemy porc")
+fn reach_share(own: f32, theirs: f32, walks: bool) -> f32 {
     if own >= theirs {
         1.0
+    } else if !walks {
+        0.0
     } else {
         (own / theirs).powi(2)
     }
@@ -1041,17 +1046,26 @@ mod reach_tests {
     /// health for the metal set the short cheap guns first, against what they did (rank agreement -0.64, 19 kinds)
     #[test]
     fn an_outranged_gun_fires_for_the_ground_it_covers() {
-        assert!((reach_share(200.0, 400.0) - 0.25).abs() < 1e-6);
-        assert!(reach_share(200.0, 475.0) < reach_share(300.0, 475.0));
+        assert!((reach_share(200.0, 400.0, true) - 0.25).abs() < 1e-6);
+        assert!(reach_share(200.0, 475.0, true) < reach_share(300.0, 475.0, true));
     }
 
     /// The opposite case, so the rule isn't overdone: a gun not outranged fires for all of it and no more, and one outranged
     /// a little loses little, never everything (the walk it replaced read none at all for one no faster than its target)
     #[test]
     fn a_gun_not_outranged_fires_for_all_of_it() {
-        assert_eq!(reach_share(400.0, 400.0), 1.0);
-        assert_eq!(reach_share(650.0, 380.0), 1.0);
-        assert!(reach_share(380.0, 400.0) > 0.9);
+        assert_eq!(reach_share(400.0, 400.0, true), 1.0);
+        assert_eq!(reach_share(650.0, 380.0, true), 1.0);
+        assert!(reach_share(380.0, 400.0, true) > 0.9);
+    }
+
+    /// A tower of 600 fires nothing at a Mauser shooting it from 820. The opposites: at a Bull that must come into its reach it fires
+    /// all the fight, and a walker of the same 600 still closes in on the Mauser
+    #[test]
+    fn a_tower_outranged_fires_nothing() {
+        assert_eq!(reach_share(600.0, 820.0, false), 0.0);
+        assert_eq!(reach_share(600.0, 460.0, false), 1.0);
+        assert!(reach_share(600.0, 820.0, true) > 0.5);
     }
 }
 
@@ -1888,7 +1902,7 @@ impl Brain {
         if self.defs.dps(t, a) <= 0.0 {
             return 1.0;
         }
-        reach_share(self.defs.range_vs(a, t), self.defs.range_vs(t, a))
+        reach_share(self.defs.range_vs(a, t), self.defs.range_vs(t, a), a.mobile)
     }
 
     /// Where a member that holds for the others stands: `from`, or, inside the reach of an armed building of theirs we
@@ -3840,6 +3854,27 @@ impl Brain {
             .filter_map(|o| self.def(o.def).map(|b| (o, b)))
             .filter(|(o, b)| if b.mobile { o.done && b.builder && !b.commander && !b.is_armed() } else { !o.done })
             .map(|(o, b)| (o.pos, b, b.value(ev) * if b.mobile { 1.0 } else { o.progress.clamp(0.0, 1.0) }));
+        let stands = |pos: Vec3, b: &Def| {
+            let spot = if b.extracts > 0.0 {
+                self.spots
+                    .iter()
+                    .map(|s| (s.pos.d2(&pos), s.metal))
+                    .min_by(|x, y| x.0.total_cmp(&y.0))
+                    .map_or(0.0, |x| x.1)
+                    * b.extracts
+            } else {
+                0.0
+            };
+            let makes = b.make_m + spot + ((b.make_e - b.upkeep_e) / ev.max(f32::EPSILON)).max(0.0);
+            b.value(ev) + makes * self.h
+        };
+        // and the base of the one of us who grows, each of its guards its share of it: it makes no army of its own (`team::grows`).
+        // Practice games es_gx_1 to 3: nobody made what it left out, the side's army 14 to 18k against theirs of 22 to 24k at 16:00,
+        // where it led in each without the role. Counted whole by each, every guard would arm against the same raid
+        let guarded = self.world.ally_bld.values().filter_map(|&(k, at)| {
+            let share = super::team::guard_share(self.guarded, home, at);
+            self.def(k).filter(|b| share > 0.0 && !b.mobile).map(|b| (at, b, stands(at, b) * share))
+        });
         let worth: Vec<(Vec3, &Def, f32)> = self
             .world
             .own
@@ -3847,21 +3882,8 @@ impl Brain {
             .filter(|o| o.done)
             .filter_map(|o| self.def(o.def).map(|b| (o, b)))
             .filter(|(_, b)| !b.mobile)
-            .map(|(o, b)| {
-                let spot = if b.extracts > 0.0 {
-                    self.spots
-                        .iter()
-                        .map(|s| (s.pos.d2(&o.pos), s.metal))
-                        .min_by(|x, y| x.0.total_cmp(&y.0))
-                        .map_or(0.0, |x| x.1)
-                        * b.extracts
-                } else {
-                    0.0
-                };
-                let makes =
-                    b.make_m + spot + ((b.make_e - b.upkeep_e) / ev.max(f32::EPSILON)).max(0.0);
-                (o.pos, b, b.value(ev) + makes * self.h)
-            })
+            .map(|(o, b)| (o.pos, b, stands(o.pos, b)))
+            .chain(guarded)
             .chain(field)
             .collect();
         // less than one raider forecast is one that may come: it takes what one takes, that often. As a part of a raider it
@@ -6598,7 +6620,13 @@ impl Brain {
         let mut left: Vec<bool> = spots.iter().map(|s| s.5 >= 0).collect();
         let secs = |i: usize| spots[i].1 / spots[i].3.max(f32::EPSILON) + spots_x[i].2;
         let mut seeds: Vec<usize> = (0..spots.len()).collect();
-        seeds.sort_by(|&a, &b| (spots[b].1 / secs(b)).total_cmp(&(spots[a].1 / secs(a))).then(a.cmp(&b)));
+        // (their energy first, then their build power, whatever else stands there: `doctrine`. So a field with a reactor in it is
+        // one to take the reactor)
+        let class: BTreeMap<i32, u8> = spots.iter().map(|s| (s.4, self.def(s.4).map_or(u8::MAX, |d| d.doctrine()))).collect();
+        seeds.sort_by(|&a, &b| {
+            let pays = |i: usize| spots[i].1 / secs(i);
+            class[&spots[a].4].cmp(&class[&spots[b].4]).then(pays(b).total_cmp(&pays(a))).then(a.cmp(&b))
+        });
         // what killing `them` is worth: each one's value, by the share of it that comes
         // (the target itself is left out: a Commander fights, and is the goal's worth already)
         let felled = |them: &[(i32, f32)], md: i32| felled_worth(&without(them, md), |d| self.def(d).map_or(0.0, |d| d.value(ev)));
@@ -6636,10 +6664,11 @@ impl Brain {
                     || gone.iter().any(|x| free.iter().any(|m| seg_dist(x.1, m.1, s.0) <= x.2))
             });
         }
-        spots.sort_by(|a, b| b.3.total_cmp(&a.3));
+        spots.sort_by(|a, b| class[&a.4].cmp(&class[&b.4]).then(b.3.total_cmp(&a.3)));
         // why no party went: extractors known, those no party of ours wins at, those whose worth is under the loss
         let (known, mut lost, mut dear) = (spots.len(), 0, 0);
         let mut best: Option<Goal> = None;
+        let mut best_class = u8::MAX;
         // the fronts of our side, each with who holds it, and what comes to them: a goal that takes from one is charged what
         // that front loses without them, an ally's as our own (`front_without`)
         let front_mix = self.enemy_mix();
@@ -6655,11 +6684,18 @@ impl Brain {
             let mut tq = std::time::Instant::now();
             let Some(mdef) = self.def(md) else { continue };
             let floor = best.as_ref().map_or(0.0, |b| b.v);
+            // one that comes first in our doctrine is won: no other is looked at
+            if class[&md] > best_class {
+                if verdict.starts_with("nothing") {
+                    verdict = format!("not looked at: a goal of class {best_class} comes before class {}", class[&md]);
+                }
+                break;
+            }
             if bound <= floor {
                 if verdict.starts_with("nothing") {
                     verdict = format!("not looked at: the goal chosen pays more a second ({floor:.1})");
                 }
-                break;
+                continue;
             }
             // the most any party makes of the field a second: its worth as forecast over the quickest trip there and the
             // time all of them take to raze it (`bound`; fewer and slower ones take longer). One at no more than nothing, or than the best found, is passed unweighed: 184 of 512 won with all and
@@ -6833,6 +6869,7 @@ impl Brain {
             }
             if v > floor {
                 let round = path.len() - 1 - usize::from(k > 1);
+                best_class = class[&md];
                 best = Some(Goal {
                     t,
                     v,
@@ -7086,6 +7123,13 @@ impl Brain {
             self.setup.modoption("deathmode"),
             self.world.ally_mob.values().any(|&k| self.def(k).is_some_and(|d| d.commander)),
         )
+    }
+
+    /// How many Commanders keep us in the game, ours among them: our allies' alive too, unless each player falls with their own
+    /// (`com_last`)
+    pub(crate) fn coms_standing(&self) -> usize {
+        let allies = self.world.ally_mob.values().filter(|&&k| self.def(k).is_some_and(|d| d.commander)).count();
+        if self.com_last() { 1 } else { 1 + allies }
     }
 
     /// What falls with the Commander of `team` of theirs: (its side, the game). A player whose Commander we saw die

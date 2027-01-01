@@ -24,6 +24,9 @@ crate::books! {
     static CLAIMS: std::cell::RefCell<Vec<(i32, i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Who of theirs hit a building of each side's, and what they took (`building_hit`)
     static HITTERS: std::cell::RefCell<Vec<(i32, army::Hitters)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Who of each side grows while the others protect it: ally side, team, frame last told, the seconds the enemy needs to its base,
+    /// whether it is the one, how long it plans ahead for itself, where its base is (`grows`)
+    static GROW: std::cell::RefCell<Vec<(i32, i32, i32, f32, bool, f32, [f32; 2])>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Which of our players leads its side's attack: ally side, team, frame it last said so (`leads_attack`)
     static ATTACK: std::cell::RefCell<Vec<(i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The last need of each of our AIs. The engine calls them all from its simulation thread
@@ -796,6 +799,113 @@ mod hitters_tests {
     }
 }
 
+/// How long one who tells nothing still counts (`grows`): it tells only when its economy has news, and the longest a living player had
+/// none was 2,430 frames (practice game es_gr_1, T0 from 0:10; named anew at 1:42). Dropped after two rounds it lost the role meanwhile
+const SILENT: i32 = 10 * army::REDECIDE_FRAMES;
+
+/// Whether `team` is the one of its side that grows, the others its guard: the player the enemy needs longest to reach (`secs`), kept
+/// until it falls silent. Each tells its seconds and is named only a round later, when all have told. Looked up and taken in one hold
+/// of the book, as `claim`. One left alone has nobody to guard it and grows for nobody: it makes its own army.
+/// Owner, 2027-01-01: "make one anarva eco while the others protect it". The Fallendell 3v3 (`ours-bar`): one of the three who won put 5 %
+/// of its metal to 12:00 into fighters behind allies with 34 and 44, and made 471 metal a second at 28:00; our three each put in 51 to 56 %
+/// and made 25 to 33
+///
+/// Told with it: the seconds each plans ahead (`h`, `Brain::horizon`). The one named gets the longest of its guards': the enemy has to get
+/// through them first. A guard gets where the base it guards is, and how many guard it. As numbers, for the tape: `[1, seconds]`,
+/// `[0, x, z, guards]`, or nothing while nobody is named
+pub fn grows(ally: i32, team: i32, frame: i32, secs: f32, h: f32, home: [f32; 2]) -> Vec<f64> {
+    GROW.with(|r| {
+        let mut r = r.borrow_mut();
+        let was = r.iter().find(|a| (a.0, a.1) == (ally, team)).copied();
+        r.retain(|a| (0..=SILENT).contains(&(frame - a.2)) && (a.0, a.1) != (ally, team));
+        let others = || r.iter().filter(|a| a.0 == ally);
+        let farthest = others().all(|a| a.3 < secs || (a.3 == secs && a.1 > team));
+        let it = others().next().is_some() && was.is_some_and(|w| w.4 || (farthest && !others().any(|a| a.4)));
+        let guards = others().map(|a| a.5).fold(0.0, f32::max);
+        let count = others().count();
+        let guarded = others().find(|a| a.4).map(|a| a.6);
+        r.push((ally, team, frame, secs, it, h, home));
+        match guarded {
+            _ if it => vec![1.0, f64::from(guards)],
+            Some(at) => vec![0.0, f64::from(at[0]), f64::from(at[1]), count as f64],
+            None => Vec::new(),
+        }
+    })
+}
+
+/// Whether a unit of this `cost` may be made by who grows: a fighter only of the metal its forecast would throw away (`spill`), as the
+/// grower's army is its allies'; anything else as ever
+pub fn grower_makes(fighter: bool, cost: f32, spill: f32) -> bool {
+    !fighter || spill >= cost
+}
+
+/// What who grows loses by eating a lab of `cost` none of whose units is worth making: nothing where the store has `room` for all of
+/// it, else it is not eaten yet. What the lab would make fed in full isn't lost: that is fighters, and those are its guards' to make
+pub fn grower_eats(cost: f32, room: f32) -> f32 {
+    if room >= cost { 0.0 } else { f32::INFINITY }
+}
+
+/// The part of an ally's building at `at` that one of the `n` guards of the base `grower` counts as its own to lose: an equal share of what stands
+/// nearer that base than its own `home`, nothing of the rest, and nothing where nobody grows
+pub fn guard_share(grower: Option<(Vec3, f32)>, home: Vec3, at: Vec3) -> f32 {
+    grower.filter(|(base, _)| at.d2(base) < at.d2(&home)).map_or(0.0, |(_, n)| 1.0 / n.max(1.0))
+}
+
+/// How often a builder dies to foes nobody saw on its walk from `from` to `to` (seconds of walk past our own ground) over `secs`: as our side's builders
+/// did this game. The same for the Commander as for any other, so it isn't asked which it is: excepted until 2027-01-01, it was sent to extractors
+/// 5,000 and more out for nothing (v1a266), and two died on the way in the Fallendell 3v3
+pub fn unseen(ways: &[WayDeaths; 2], b: &Def, from: f32, to: f32, secs: f32) -> f32 {
+    ways[b.flies as usize].dies(from, to, secs)
+}
+
+#[cfg(test)]
+mod grows_tests {
+    use super::{guard_share, grower_eats, grower_makes, grows, SILENT};
+
+    /// es_gx_1 to 3: nobody made the army the grower left out. Its base is its guards', shared among them. The opposites: an ally's building nearer our
+    /// own base is no more ours than before, and with nobody growing none is
+    #[test]
+    fn the_growers_base_is_its_guards_to_lose() {
+        let at = |x: f32| crate::game::Vec3 { x, y: 0.0, z: 0.0 };
+        let grower = Some((at(0.0), 3.0));
+        let all: f32 = (0..3).map(|i| guard_share(grower, at(5000.0 + 1000.0 * i as f32), at(300.0))).sum();
+        assert!((all - 1.0).abs() < 1e-6, "once among the three, not three times over");
+        assert_eq!(guard_share(grower, at(5000.0), at(4500.0)), 0.0);
+        assert_eq!(guard_share(None, at(5000.0), at(300.0)), 0.0);
+    }
+
+    /// es_gr_1: 30 Construction Bots worth nothing, one by one. The lab goes back into metal; with no room for it, it waits
+    #[test]
+    fn a_growers_useless_lab_is_eaten_when_there_is_room() {
+        assert_eq!(grower_eats(500.0, 1600.0), 0.0);
+        assert!(grower_eats(500.0, 499.0).is_infinite());
+    }
+
+    /// Fallendell 3v3, 2027-01-01: our three made the same army each and nobody grew. One does, the farthest from the enemy
+    #[test]
+    fn one_of_a_side_grows_until_it_falls() {
+        let all = |f: i32, on: &[(i32, f32)]| on.iter().map(|&(t, s)| grows(95, t, f, s, 600.0 + t as f32, [t as f32; 2]).first() == Some(&1.0)).collect::<Vec<_>>();
+        let side = [(1, 60.0), (2, 90.0), (3, 70.0)];
+        assert_eq!(all(300, &side), [false; 3], "nobody before all have told");
+        assert_eq!(all(600, &side), [false, true, false]);
+        assert_eq!(all(900, &[(1, 99.0), (2, 90.0), (3, 70.0)]), [false, true, false], "kept, whatever moves");
+        assert_eq!(all(900 + 2430, &side), [false, true, false], "81 s without news, as es_gr_1's T0: still its own");
+        let guard = grows(95, 1, 900 + 2430, 60.0, 601.0, [1.0; 2]);
+        assert_eq!(guard, [0.0, 2.0, 2.0, 2.0], "a guard: whose base, and that two guard it");
+        assert_eq!(grows(95, 2, 900 + 2430, 90.0, 340.0, [2.0; 2]), [1.0, 603.0], "the longest of its guards' plans, not its own");
+        let after = 900 + 2430 + SILENT + 1;
+        all(after - SILENT, &[(1, 60.0), (3, 70.0)]);
+        assert_eq!(all(after, &[(1, 60.0), (3, 70.0)]), [false, true], "it fell: the next one");
+    }
+
+    /// The opposite: nobody grows without a guard, and the grower still makes builders, and fighters of what it would throw away
+    #[test]
+    fn alone_nobody_grows_and_spare_metal_arms() {
+        assert!(grows(96, 1, 300, 60.0, 600.0, [0.0; 2]).is_empty() && grows(96, 1, 600, 60.0, 600.0, [0.0; 2]).is_empty());
+        assert!(!grower_makes(true, 130.0, 0.0) && grower_makes(true, 130.0, 400.0) && grower_makes(false, 130.0, 0.0));
+    }
+}
+
 /// Whether `team` leads the one attack of its side: it does already, or nobody does. With `lead` false it lets go. Looked up and taken in
 /// one hold of the book, as `claim`. One that said nothing for as long as a plan holds leads no longer: it fell
 pub fn leads_attack(ally: i32, team: i32, frame: i32, lead: bool) -> bool {
@@ -887,6 +997,12 @@ pub struct WayDeaths {
 }
 
 impl WayDeaths {
+    /// A record for a test: one death in `per` seconds walked, none at 0
+    #[cfg(test)]
+    pub fn once_in(per: f32) -> Self {
+        Self { per, pace: if per > 0.0 { 1.0 / per } else { 0.0 }, ..Default::default() }
+    }
+
     /// The deaths a second `out` of the way: the record there (`near`), begun with one death in the side's mean time to one,
     /// so ground nobody walked near reads as the side's mean and not as safe; all of it by how much deadlier the game is
     /// lately
@@ -1043,6 +1159,7 @@ pub fn trips(ally: i32, team: i32, frame: i32) -> Vec<f64> {
 pub fn forget() {
     NEEDS.with(|n| n.borrow_mut().clear());
     ATTACK.with(|a| a.borrow_mut().clear());
+    GROW.with(|a| a.borrow_mut().clear());
     HITTERS.with(|h| h.borrow_mut().clear());
     HUNTS.with(|h| h.borrow_mut().clear());
     TRIPS.with(|t| t.borrow_mut().clear());
@@ -1921,6 +2038,20 @@ impl Brain {
         self.shared_at = Some(g.frame);
         self.read_labs(g);
         let (ally, team, frame) = (g.ally, g.team, g.frame);
+        // who of us grows, and who guards it
+        let secs = self.meet_secs();
+        let h = self.h - self.guard_h;
+        let told = crate::tape::shared(g.id, &format!("Anv_grows {secs} {h} {} {}", self.home.x, self.home.z), || grows(ally, team, frame, secs, h, [self.home.x, self.home.z]));
+        (self.guard_h, self.guarded) = match told[..] {
+            [_, guards] => (guards as f32, None),
+            [_, x, z, n] => (0.0, Some((Vec3 { x: x as f32, y: 0.0, z: z as f32 }, n as f32))),
+            _ => (0.0, None),
+        };
+        let it = told.first() == Some(&1.0);
+        if it != self.grower {
+            self.grower = it;
+            g.log(&format!("[ANV-ROLE] f={frame} {} secs={secs:.0} guards_h={:.0}", if it { "grows" } else { "guards" }, self.guard_h));
+        }
         // read as the allies' starts are, inside a world read: outside one, the replay told it as a question asked out of
         // turn and parted from the game (the check game of 77475d4)
         let seen = {

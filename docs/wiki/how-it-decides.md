@@ -20,7 +20,11 @@ Examples of what that means in practice:
 
 | Decision | How it is computed |
 |---|---|
-| Planning horizon | how long what we own keeps paying before the enemy can take it: the time they need to build a force worth all we own, plus the time to cross the map |
+| Planning horizon | how long what we own keeps paying before the enemy can take it: the time they need to build a force worth all we own, plus the time to cross the map. For who grows behind guards (`team::grows`), the longest of its guards' horizons on top: the enemy has to get through them first |
+| Who grows, who guards | in a team of ours, the player the enemy needs longest to reach grows (`team::grows`), until it falls silent: fighters only of metal it would otherwise throw away (`grower_makes`), its labs priced for constructors alone, a useless one eaten when the store has room (`grower_eats`). Each of the others counts its equal share of that player's base as its own to lose when it prices its fighters (`guard_share`). Logged `[ANV-ROLE]` |
+| Who gets the metal first | when metal or energy is short, work under way is ranked by its worth a metal; a building by that over the share still to pay, a lab's unit by the worth alone, or every cheap fighter nearly done passes an extractor upgrade (`rank` in command.rs). What ranks low works on with what is left over |
+| What an attack goes for | the doctrine: what makes their energy first, then their build power (Construction Turrets, constructors), then the rest (`Def::doctrine`); only units that reach what they are sent at count (`reach_share`) |
+| What a Commander risks | its part of the game among the Commanders we have standing (`com_stake`), by its walk's dangers, those nobody saw among them as for any builder (`unseen`) |
 | Which job a constructor takes | seconds until the job pays back at *shadow prices*: read from one count, the economy model's forecast of what the binding input lacks each second (the engine takes a build step only with both resources held, `CUnit::AddBuildPower`): metal is worth nothing while it overflows, energy is above the converter floor only while it binds, and a job without a yield (lab, turret) is paid from stock and then income |
 | How much energy | the energy needed to spend the metal we earn, at the energy/metal ratio of what our factories build. Converters' draw counts as surplus, not need |
 | How many constructors | enough to claim the unclaimed extractor spots within the horizon (walk + build per spot), and only while we are not weaker than the enemy army we know of |

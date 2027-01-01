@@ -44,31 +44,26 @@ fn mended_there(there: f32, trip: f32, t_die: f32) -> bool {
     there < t_die && there <= trip
 }
 
-/// The seconds a walk straight from `from` to `to` at `speed` is in reach of any of `guns` (place, reach, speed): until it leaves
-/// the last of them, for those come closer on the way too. A gun that has it in reach follows it, and one as fast never loses it.
-/// Taken as standing still, a Tzar with 7 s to live was told 5.3 s of fire on a walk of 59 and sent home from the fight: in v1a238
-/// 204 fighters, 44,098 metal, a quarter of all we lost to 40:00, died on that walk, half of them within 3.3 s of turning round,
-/// at 0.83 of their health (median of those sent off under fire)
-fn in_reach_secs(from: Vec3, to: Vec3, speed: f32, guns: &[(Vec3, f32, f32)]) -> f32 {
+/// The seconds a walk straight from `from` to `to` at `speed` is in reach of any of `guns` (place, reach), until it leaves the last of
+/// them. The guns are taken where they stand: theirs don't come after one that leaves. Of those that had ours in reach as it left, the
+/// ones as fast as it still had it 4, 8 and 12 s on in 41, 21 and 11%, slower ones in 35, 17 and 8% (eight 4v4s, v1a258 to v1a267,
+/// 4:00-20:00). Until 2027-01-01 one as fast was told never to lose it: in 63% of the walks of those that lived, and within half to
+/// twice the true seconds in 17%; standing, in 55%. So hurt fighters stayed and died
+fn in_reach_secs(from: Vec3, to: Vec3, speed: f32, guns: &[(Vec3, f32)]) -> f32 {
     let len = from.d2(&to);
     if len <= 0.0 || speed <= 0.0 {
         return if guns.iter().any(|g| g.0.d2(&from) <= g.1) { f32::INFINITY } else { 0.0 };
     }
     let (ux, uz) = ((to.x - from.x) / len, (to.z - from.z) / len);
-    let out = guns.iter().filter_map(|&(p, r, v)| {
+    let out = guns.iter().filter_map(|&(p, r)| {
         let (dx, dz) = (p.x - from.x, p.z - from.z);
-        let (along, gap) = (dx * ux + dz * uz, dx * dx + dz * dz - r * r);
-        let v = if gap <= 0.0 { v } else { 0.0 };
-        if v >= speed {
-            return Some(f32::INFINITY);
-        }
-        // the last second at which it is `r` from a gun coming after it: (speed t)^2 - 2 speed t along + gap = 2 r v t + (v t)^2
-        let (a, b) = (speed * speed - v * v, speed * along + r * v);
-        let root = b * b - a * gap;
-        (root >= 0.0).then(|| (b + root.sqrt()) / a).filter(|&t| t > 0.0)
+        let along = dx * ux + dz * uz;
+        // along the way, where it is `r` from the gun the last time
+        let root = along * along - (dx * dx + dz * dz - r * r);
+        (root >= 0.0).then(|| along + root.sqrt()).filter(|&x| x > 0.0)
     });
     // along: the straight walk's part under fire, as straight as the shots
-    out.fold(0.0f32, f32::max).min(len / speed)
+    out.fold(0.0f32, f32::max).min(len) / speed
 }
 
 impl Brain {
@@ -173,12 +168,12 @@ impl Brain {
         }
         let record = self.fought_record(g.frame);
         // their guns we know of, and how far they reach
-        let guns: Vec<(Vec3, f32, f32)> = self
+        let guns: Vec<(Vec3, f32)> = self
             .world
             .enemies
             .values()
             .filter(|e| e.los || e.radar || e.building)
-            .filter_map(|e| self.def(e.def).filter(|d| d.is_armed() && d.range_ground > 0.0).map(|d| (e.pos, self.world.reach(e.id, d), if e.building { 0.0 } else { d.speed })))
+            .filter_map(|e| self.def(e.def).filter(|d| d.is_armed() && d.range_ground > 0.0).map(|d| (e.pos, self.world.reach(e.id, d))))
             .collect();
         let mut left: std::collections::BTreeMap<i32, f32> = std::collections::BTreeMap::new();
         for u in hurt {
@@ -309,20 +304,21 @@ mod tests {
     #[test]
     fn a_walk_is_under_fire_until_it_leaves_the_last_gun() {
         let at = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
-        assert_eq!(in_reach_secs(at(0.0, 0.0), at(1000.0, 0.0), 50.0, &[(at(-200.0, 0.0), 300.0, 0.0)]), 2.0);
-        assert_eq!(in_reach_secs(at(0.0, 0.0), at(1000.0, 0.0), 50.0, &[(at(200.0, 0.0), 300.0, 0.0)]), 10.0);
-        assert_eq!(in_reach_secs(at(0.0, 0.0), at(1000.0, 0.0), 50.0, &[(at(500.0, 900.0), 300.0, 0.0)]), 0.0);
+        assert_eq!(in_reach_secs(at(0.0, 0.0), at(1000.0, 0.0), 50.0, &[(at(-200.0, 0.0), 300.0)]), 2.0);
+        assert_eq!(in_reach_secs(at(0.0, 0.0), at(1000.0, 0.0), 50.0, &[(at(200.0, 0.0), 300.0)]), 10.0);
+        assert_eq!(in_reach_secs(at(0.0, 0.0), at(1000.0, 0.0), 50.0, &[(at(500.0, 900.0), 300.0)]), 0.0);
     }
 
-    /// Whoever shoots at it comes after it: one as fast has it under fire all the way, a slower one until it is left behind, and one
-    /// that has it not in reach does not follow. The opposite: a tower, and a slow gun, are soon left, so the hurt still go home
+    /// A Thug (1,100 health, 45 a second) at 40% with two Stouts as fast as it 250 off behind it, 60 damage a second: 100 of their reach left,
+    /// 2.2 s, and it lives through the walk home. The opposite: a walk past their tower is under fire to the far side of it, and there
+    /// it stays and shoots
     #[test]
-    fn a_gun_follows_who_leaves_it() {
+    fn the_hurt_leave_guns_as_fast_as_they_are() {
         let at = |x: f32, z: f32| Vec3 { x, y: 0.0, z };
-        let secs = |g: (Vec3, f32, f32)| in_reach_secs(at(0.0, 0.0), at(1000.0, 0.0), 50.0, &[g]);
-        assert_eq!(secs((at(-200.0, 0.0), 300.0, 50.0)), 20.0);
-        assert!((secs((at(-200.0, 0.0), 300.0, 25.0)) - 4.0).abs() < 0.01);
-        assert_eq!(secs((at(-200.0, 0.0), 300.0, 0.0)), 2.0);
-        assert_eq!(secs((at(-400.0, 0.0), 300.0, 90.0)), 0.0);
+        let secs = |g: &[(Vec3, f32)]| in_reach_secs(at(0.0, 0.0), at(1500.0, 0.0), 45.0, g);
+        let behind = secs(&[(at(-250.0, 0.0), 350.0), (at(-250.0, 60.0), 350.0)]);
+        assert!(behind < 2.3 && !dies_on_way(60.0 * behind, 440.0));
+        let past = secs(&[(at(300.0, 0.0), 430.0)]);
+        assert!(past > 16.0 && dies_on_way(60.0 * past, 440.0));
     }
 }
