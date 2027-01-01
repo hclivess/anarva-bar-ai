@@ -2,7 +2,8 @@ name: Release
 
 # A tag v<VERSION> builds the Rust core on Windows and Linux, packs each with the AI's info and its installer, and
 # publishes a release with the archives and their checksums (notes: installer/NOTES.md). Run by hand with a tag, it
-# builds the branch it is run on and replaces that release's archives.
+# builds the branch it is run on and replaces that release's archives. The tests skipped read the game's own unit files
+# (ref/game), which are not in this repo; they run on the owner's computer with all the others.
 
 on:
   push:
@@ -47,7 +48,7 @@ jobs:
         working-directory: core-rs
         run: |
           cargo build --release --locked
-          cargo test --release --locked
+          cargo test --release --locked -- --skip defs::shut_tests::the_table_is_the_games --skip play::tests::a_hit_solar_shuts_and_opens_again --skip play::tests::a_hosted_barb_counts_its_enemy_teams_as_in_the_engine --skip play::tests::a_juno_fires_by_an_attack_order_and_a_commander_by_the_dguns --skip play::tests::what_an_ally_told_this_frame_is_read
 
       - name: Pack
         shell: bash
