@@ -126,6 +126,15 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
+- v1a268 (ec8f98f; real 4v4 Salt Reef, Legion against BARb hard_aggressive as Armada, +0 %): LOST at 54:49 with twice their army at 30:00 (docs/spectator/v1a268.md)
+  - Army 12,994 v 27,967 at 15:00, 70,794 v 35,217 at 30:00, 89,635 v 102,679 at 40:00. Our metal a second 204 v 125, 366 v 338, 467 v 580.
+  - 33:15-39:08 the army, 31,000 to 51,000 metal, stood at (5850,3300). `raid_gather` waits at each point of the way for the last member, up to the time the slowest was told to need.
+    The party of 32:26 (144 units, strength 86,343 v 28,530) never left its first point; that of 36:46 (151) left it at 39:05. Waited for most: #12889, #15794 (Telchines). NOT fixed yet.
+  - Meanwhile 17 of theirs took the grower's base: 78,143 metal lost for 5,203, 38:00-40:00; the home look said "those at hand win" three times.
+  - Before it, 26:10 to 32:26, one party of 7 was sent: the large goals read below nothing (`loss=33705` to `37679` at `us=26427` to `30809`), and the 78 of 24:48 were called home at 26:10.
+  - The grower made 56 metal a second at 20:00 where practice had 165 (four seeds); its base was raided at 19:00-21:12 (13,327 metal lost for 5,826) with player 3's fighters 600 to 900 from it. Its first
+    reactor came at 26:05. So practice overstated it: there nobody reached its base so early.
+  - The doctrine: 8 of 15 attacks went for energy, none for build power; 13 finished energy buildings fell, no reactor.
 - UPGRADES BEFORE A LAB'S FIGHTERS, WITH ONE WHO GROWS BEHIND (2027-01-01, version `ha` = `gy` + `rank`, in main; Salt Reef in memory, +0 %)
   - Tested first: the guards' upgrades do wait for metal (`guard_metal.py`, three games of `gy`, 10:00-17:00): most readings of their metal store are near 0 with energy mostly there,
     while a lab chose fighters at 1.8-1.9 a metal where its own price of metal (`useM`) stood at 3.2-5.8.
