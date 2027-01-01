@@ -168,13 +168,18 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
-- THE GROUP COMES AT ONCE, NOBODY FOLLOWS (version `qh`, being built, not installed, not played). `qg` had the follow orders out and
+- THE GROUP COMES AT ONCE, NOBODY FOLLOWS (version `qh`, whole and in practice since 23:42, not installed). `qg` had the follow orders out and
   nothing in their place; its practice games were stopped unread (owner: "do not make any fucking interim measurements, you need
   to replace it first"). The engine has no speed order for an AI (`COMMAND_UNIT_SET_WANTED_MAX_SPEED`, "unused", Recoil `AISCommands.h`).
   In its place each member sets off so that it reaches the stop together with the last one (`sets_off`, `raid_goes`); our allies' units
   are told the frame in the call. Those late at the end are waited for while they have come at least half their way
   (`still_comes`), so never over twice the time. Out: `raid_pace`, `raid_wait`, `pace_of`, `sent_on`, the guard orders. Army.rs is
   shorter by it. Not at the last stretch to the building, where the line goes in as it stands.
+  Fighters followed in two more places, both out too: a hunt's hunters guarded its last one and walked back to it
+  (now each near the raider stands till the last is as near, then all go in: `go_in_together`, `hunt_goes`), and a fighter whose
+  minute had no room for another order guarded a mate (`beside_mate`; now it stands and its guns fire by themselves). Guards left:
+  a hunter beside the building a raider is due at, eyes and jammers, builders. 268 lines out, 199 in over `qg`; 761 tests pass,
+  three new or changed ones seen failing without the fix. perf_check, calls_gate and the full gate not run.
 - ALL THREE AT ONCE (version `qg`, practice running, not installed). Owner: "you could do all three at once and then finetune". `qf`'s base defence; both follow orders out; and an attack party, allies' units in it, takes places side by side across
   the way at its last stop before the building (`drag_line`): left ones left so no path crosses, short guns in the first row, a place that can't be walked to drawn in by halves. `[ANV-GATHER]` tells `line=` (how many) and `wide=`.
   Test `a_party_stands_abreast`, proven by mutation; 762 pass. Still one point, no line: the march before that stop, the last walk to the building, hunts and calls home.
