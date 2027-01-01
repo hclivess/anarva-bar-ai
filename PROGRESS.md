@@ -126,6 +126,27 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
+- ONE GROWS WHILE THE OTHERS GUARD IT (2027-01-01, coded, NOT in main nor installed; trials on Salt Reef in memory, seed 1, at +0 %, v `ng`;
+  owner: "make one anarva eco while the others protect it" / "do a few trials after you fix code and compare to liduric, keep improving it")
+  - `team::grows`: the player the enemy needs longest to reach, named once all have told, kept until it falls silent (`SILENT`, 3,000 frames:
+    a living player told nothing for 2,430). It makes fighters only of metal its forecast would throw away (`spill_m`). Logged `[ANV-ROLE]`.
+  - Its metal/energy a second at 8 / 10 / 12 / 14 / 16 min (`tools/vs_grower.py`; Liduric 37/462, 31/716, 39/769, 46/1597, 66/1877):
+    - `ng`, no role: 20/366, 33/376, 30/496, 28/592, 77/595.
+    - `gr`, the role alone: 30/440, 53/649, 36/727, 35/950, 32/1268. 50 Construction Bots by 14:00, the later ones told at -0.3 to -1.0 a metal and made
+      because a lab may not stand idle; the Advanced Bot Lab at 13:00 (his 6:00-10:00).
+    - `gt`, such a lab is eaten: 21/316, 28/327, 47/363, 36/438, 34/491. WORSE: priced for fighters, labs were bought again and eaten three times over.
+    - `gv`, its lab priced for constructors alone: 32/328, 34/352, 29/712, 26/980, 32/992. Up to 1,821 metal unspent and 12,000 energy thrown at 7:00-10:00.
+    - `gx`, its guards' horizon added to its own: 33/624, 45/786, 36/853, 44/1268, 79/1447. `horizon` is what we own over what we earn, so the better
+      it grew the shorter it looked: 817 s at 1:00, 340 at 9:00 (`gv`), 629 for the same player without the role.
+  - One seed each, so this says how the mechanism acts, not that it wins. The side's army falls behind in all: `gx` 15,803 v 24,031 at 16:00
+    (`ng` 28,123 v 21,501). Not done: the guards counting its base as theirs when they price their army; metal or advanced constructors given to them.
+- COMMANDERS WALKED TO THEIR DEATH FOR AN EXTRACTOR (same version, NOT in main; owner: "also you suicided 2 commanders in that liduric game")
+  - Fallendell 3v3 (`com_end.py`): both had an order for an extractor 3,100 and about 4,000 from their start, in the enemy's ground; the first, at 15 % of its
+    health at 8:30, was ordered to the next one. In 11 real 4v4s (v1a254-267) 444 such orders over 2,000 from the start, up to 7,687.
+  - Cause: the risk nobody saw (`WayDeaths`) was charged to every builder but the Commander, and its own price takes off what staying costs: where
+    it stood in danger, going farther was free (`com_risk=0 stay=9358`). The exemption is out. Its stake with allies alive was its metal; now its part of the
+    game (`com_stake`). Far extractor orders, v1a266 T2 to 20:00 replayed: 50, with the stake 44, with both 20; v1a262 T0: 10, 7, 7. A replay keeps the
+    recorded Commander where it stood. No test holds the exemption out yet, only these replays.
 - ONE PLAYER GROWS, TWO HOLD: A 3v3 LOST TO HUMANS (2027-01-01, Fallendell V4, three Anarvas (v0.5.0 or near, hosted elsewhere: no log of ours) v Liduric, biong, Europa_moon, 40:22; capture `ours-bar` in replays_deep.db; `eco_curve.py`)
   - Owner: "watch liduric's eco and compare to yours" / "look at his eco cliff curve". Metal a second at 4 / 8 / 12 / 16 / 20 / 24 / 28 / 40 min: Liduric 15 / 37 / 39 / 66 / 107 / 139 / 471 / 894; ours 10-12 / 11-15 / 13-15 / 12-18 / 13-24 / 18-38 / 25-33 / 0-11. All on 7 extractor spots: his rise is energy into converters (energy 462 at 8:00, 4,819 at 20:00, 17,432 at 28:00, 83,560 at 40:00; ours never over 1,277).
   - His order: Advanced Bot Lab done 6:00-10:00, upgrades from there (5 of 7 by 14:00, 7 by 16:00), 90 Wind Turbines to 18:00, geothermals, Fusion 14:00-18:00, three more 18:00-22:00, Advanced Fusion from 22:00 (2, 3, 6, 17), 88 then 78 Energy Converters of 1 metal each. Build power 2,800 at 10:00, 9,200 at 24:00, 54,160 at 40:00; ours 240-900 at 10:00.

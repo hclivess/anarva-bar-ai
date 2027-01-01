@@ -1018,7 +1018,7 @@ def version(run):
 _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and the API answers from
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
-FORM = "v16"          # the form of the kept copies: an older one is worked out again
+FORM = "v17"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):
@@ -2794,24 +2794,24 @@ def build_why(looks, f, job):
     text = next((x for at, x in reversed(looks) if 0 <= f - at <= 90 and job in x), None)
     if text is None:
         return ["its comparison isn't in the log"]
-    opts = re.findall(r"\| ?\w+:(\w+)@(-?\d+),(-?\d+) v=(-?\d+)([^|]*)", "| " + text.split(" | ", 1)[-1])
+    opts = re.findall(r"\| ?\w+:(\w+)@(-?\d+),(-?\d+) v=(-?\d+) t=(\d+)([^|]*)", "| " + text.split(" | ", 1)[-1])
     own = next((o for o in opts if f"{o[0]}@{o[1]},{o[2]}" == job), None)
     out = []
     if own:
-        note = lambda k: (re.search(r"\b" + k + r"=(-?[\d.]+)", own[4]) or [None, None])[1]
+        note = lambda k: (re.search(r"\b" + k + r"=(-?[\d.]+)", own[5]) or [None, None])[1]
         if note("up") in ("1", "2"):
             out.append("replaces a simple extractor")
         if note("gm"):
             out.append(f"brings {float(note('gm')):.1f} metal a second")
         if note("held"):
             out.append(f"{100 * float(note('held')):.0f} % sure to keep it against raids")
-        risk = re.search(r"way_unseen=\d+ share=([\d.]+)", own[4])
+        risk = re.search(r"way_unseen=\d+ share=([\d.]+)", own[5])
         if risk:
             out.append(f"{100 * float(risk[1]):.0f} % risk that the builder dies on the way")
         if note("com_risk"):
             out.append(f"risk for the Commander counted as {int(float(note('com_risk'))):,}")
-    others = [f"{hum(o[0])} ({int(o[3]):,})" for o in opts if f"{o[0]}@{o[1]},{o[2]}" != job][:3]
-    return out + ["chosen over " + ", ".join(others) if others else "nothing else was worth weighing"]
+    others = [f"{hum(o[0])} ({int(o[3]):,} in {o[4]} s)" for o in opts if f"{o[0]}@{o[1]},{o[2]}" != job][:3]
+    return out + ["most worth for its time; chosen over " + ", ".join(others) if others else "nothing else was worth weighing"]
 
 
 def chosen(L):

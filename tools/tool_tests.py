@@ -3044,7 +3044,7 @@ class Chosen(unittest.TestCase):
         rows = live.chosen(live.as_log(text))
         self.assertEqual([(r[2], r[1], r[12], r[13]) for r in rows],
                          [("attack", 1, 120.0, "called off for a larger one"), ("build", 3, None, ""), ("attack", 1, None, "")])
-        self.assertEqual(rows[1][14], ["chosen over Metal Extractor (90)"])
+        self.assertEqual(rows[1][14], ["most worth for its time; chosen over Metal Extractor (90 in 3 s)"])
 
 
 if __name__ == "__main__":
