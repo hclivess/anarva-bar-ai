@@ -126,6 +126,22 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - 8 of 75 parties of ten or more arrived; they lost 48,194 and killed 22,435. Called off for a larger one 71 (v1a258: 145). At 25:25 67 units (15,260) went to their Commander while player 2's base burned.
   - The base against winners at 20 min: advanced extractors 2.2 v 4.2 a player, Construction Turrets 2.0 v 7.0, wind 17 v 41, Solars 7.5 v 1.9 (v1a258: 12.8). Wind in a row 1.4 v 8.0. Advanced constructors by 20:00 14 for 10 upgrades,
     winners 5 for 17; ours spend 46 % of their time on upgrades, 24 % helping others, 17 % waiting for a first order. The first advanced plant stood late (11:21).
+- THE GUARDS ARM FOR THE BASE THEY GUARD (2027-01-01, version `gy`, coded, NOT in main nor installed; same order of the owner as below)
+  - `gx` on all four seeds (the entry below had one): the grower makes 79, 80, 62, 90 metal a second at 16:00 (Liduric 66), 1,148 to 1,773 energy (1,877).
+    The side is no stronger: score 48.3 v 50.4 for `ng`, +-3.4, can't tell. At 16:00, means of four: the grower's buildings 17,173 metal (6,438 without the
+    role), its army 30 (5,838), but the three guards' army 15,420 (17,942), and they killed 10,233 (13,348).
+  - Cause in the code: a lab's fighters are priced by what a raid could take of its own player's ground (`raid_ctx`); nobody counted the grower's. Now each
+    guard counts its part of that base (`Brain::guarded`, told by `team::grows`).
+  - Seeds 1, 3, 4, at 20:00, `ng` / `gx` / `gy`: guards' army 27,282 / 14,527 / 24,234; grower's metal 52 / 106 / 140 and energy 893 / 2,571 / 2,973
+    a second (Liduric 107, 4,819); their army 29,461 / 30,058 / 27,628. At 10:00 the guards' army is the smallest with `gy`: 11,445 / 11,833 / 9,116, not explained.
+    Score of `gy` 49.5 (3 games), can't tell from 50.4. In `gy` the grower orders its Advanced Bot Lab at 3:00-5:42, first upgrade 7:30-8:48, Fusion
+    11:36-16:12, as he did.
+  - Seed 2 broke off at 13:15, three times at the same frame: `FAULT 0xc0000005 at hosted AI +0x313a15`, in BARb's library, not ours. `practice.py` names
+    the module now (`whose_fault`), it threw the line away.
+  - No test holds the guards' share of the base in their price; only that they are told whose base and how many guard it (`grows_tests`).
+  - My first try at this change was never written (an anchor didn't fit, its error hidden), and the tests ran on the old code. `guard_edit.py` looks all
+    anchors up before it writes.
+  - Next: 38-minute games with and without the role, as growing pays after 20:00, where these end.
 - ONE GROWS WHILE THE OTHERS GUARD IT (2027-01-01, coded, NOT in main nor installed; trials on Salt Reef in memory, seed 1, at +0 %, v `ng`;
   owner: "make one anarva eco while the others protect it" / "do a few trials after you fix code and compare to liduric, keep improving it")
   - `team::grows`: the player the enemy needs longest to reach, named once all have told, kept until it falls silent (`SILENT`, 3,000 frames:

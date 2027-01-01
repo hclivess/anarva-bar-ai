@@ -3047,5 +3047,14 @@ class Chosen(unittest.TestCase):
         self.assertEqual(rows[1][14], ["most worth for its time; chosen over Metal Extractor (90 in 3 s)"])
 
 
+class WhoseFault(unittest.TestCase):
+    """es_gy_2 broke off at 13:15 with nothing but an exit code: the module at fault is told. The opposite: a game that ended well tells none"""
+    def test_the_module_is_named(self):
+        import practice
+        err = "skirmish\nFAULT 0xc0000005 at hosted AI +0x313a15, access [0, 6]\nFAULT stack +0x1\n"
+        self.assertIn("hosted AI", practice.whose_fault(3221225477, err))
+        self.assertEqual(practice.whose_fault(0, err), "")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -47,6 +47,14 @@ def busy():
     return sorted(set(re.findall(r"^(spring-headless\.exe|play_\w+\.exe)", t, re.M)))
 
 
+def whose_fault(code, err):
+    """What a game that broke off died of, from its error output: the line naming the module (`hosted AI` is BARb's library, not ours) or
+    our own panic; nothing for a game that ended well. Thrown away until es_gy_2 broke off at 13:15 and had to be played again to know"""
+    if not code:
+        return ""
+    return next((x[:160] for x in err.splitlines() if x.startswith("FAULT 0x") or "panicked" in x), "no reason given")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("version")
@@ -81,8 +89,8 @@ def main():
         if b:
             sys.exit("not played beside " + ", ".join(b) + "; run it again after")
         r = subprocess.run([exe, tape, os.path.join("runs", "sim", d), "--bonus", "0", "--barb", BARB, "--barb-profile", "hard_aggressive", *args],
-                           cwd=ROOT, creationflags=LOW, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print(d, "exit", r.returncode, flush=True)
+                           cwd=ROOT, creationflags=LOW, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, errors="replace")
+        print(d, "exit", r.returncode, whose_fault(r.returncode, r.stderr), flush=True)
     tn = lambda v: ",".join(f"sim/tn_{tp}_{v}_" for tp in (251, 243, 187))
     for only, base, of in (("1v1", a.base, tn), ("4v4", a.teams_base, lambda v: f"sim/es_{v}_"), ("late", a.teams_base, lambda v: f"sim/el_{v}_")):
         if base and (a.only == only or a.only is None and only != "late"):
