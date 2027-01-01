@@ -20,7 +20,7 @@ for p in glob.glob('runs/sim/es_*_*/g00/infolog.txt'):
       lost12=g(12,'lost_m'),lost20=g(last,'lost_m'),fus=first(r'(arm|cor|leg)(ck)?fus'),labs=num(r'(arm|cor|leg)(lab|vp|ap)',600),made=sum(float(st[k].get('m_inc',0)) for k in st if k<=12))
     R.append((g(last,'m_inc'),n,F))
 R.sort(reverse=True); print(len(R),'games; income at 20:', ' '.join(f'{r[0]:.0f}' for r in R))
-rk=lambda a:np.argsort(np.argsort(a))
+rk=lambda a:np.array([np.mean([(x<v)+(x==v)/2 for x in a]) for v in a])
 y=rk([r[0] for r in R])
 for k in sorted(R[0][2],key=lambda k:-abs(np.corrcoef(y,rk([r[2][k] for r in R]))[0,1])):
     c=np.corrcoef(y,rk([r[2][k] for r in R]))[0,1]; h=len(R)//3
