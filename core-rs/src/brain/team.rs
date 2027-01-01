@@ -542,8 +542,8 @@ pub fn raids_are(ally: i32, team: i32, sums: [f64; crate::brain::est::hold::SUMS
 
 /// A fighter told as free: unit, kind, x, z, and the raider of the ally's hunt it is on already, -1 for none
 const FREE_ROW: usize = 5;
-/// A fighter called: unit, raider, the meeting's x and z, the frame the raider leaves it, -1 when it is run down, and whom
-/// it guards on its way (`raid_pace`), -1 for nobody
+/// A fighter called: unit, raider, the meeting's x and z, the frame the raider leaves it, -1 when it is run down, and the
+/// frame it sets off (`raid_goes`), -1 for at once
 const CALL_ROW: usize = 6;
 
 /// A fighter and its order: kind, its x and z, and the x and z it is sent to (`Brain::bound_for`)
@@ -1890,12 +1890,13 @@ impl Brain {
 
     /// Tells our calls (`tell_calls`), and reads whom our allies call of ours.
     /// A call that is new, changed or over opens a hunt round at once (`raid_new`), which sends the units or frees them
-    pub(super) fn read_calls(&mut self, g: &Game) {
+    pub(super) fn read_calls(&mut self, g: &mut Game) {
         // our own first, with allies or alone: a goal's wait and a base's call end here. Left out without an ally, no call home
         // ever ended in a 1v1: 61 calls and none over in v1a249, 39 of 78 fighters still called home at 23:23 and 67 of 98 at
         // 25:02, with twice their army and every attack turned down for want of units (owner, 2026-12-30: "can you stop walking
         // your wntire army back to your base?")
         self.goal_allies(g);
+        self.hunters_go_in(g);
         self.home_follow(g);
         if self.world.ally_home.is_empty() {
             return;
@@ -1914,14 +1915,14 @@ impl Brain {
         let on = on.as_chunks::<{ army::ON_ROW }>().0.iter().map(army::Hunter::of_row);
         self.army.ally_on = on.filter(|x| self.world.ally_mob.contains_key(&x.1.id)).collect();
         let mut called = std::collections::BTreeMap::new();
-        let mut paced = std::collections::BTreeMap::new();
+        let mut not_yet = std::collections::BTreeSet::new();
         for r in told.as_chunks::<CALL_ROW>().0.iter().filter(|r| self.world.own.contains_key(&(r[0] as i32))) {
             let met = (r[4] >= 0.0).then_some((Vec3 { x: r[2] as f32, y: 0.0, z: r[3] as f32 }, r[4] as i32));
             // the first ally that calls it has it
             let new = !called.contains_key(&(r[0] as i32));
             called.entry(r[0] as i32).or_insert((r[1] as i32, met));
             if new && r[5] >= 0.0 {
-                paced.insert(r[0] as i32, r[5] as i32);
+                not_yet.insert(r[0] as i32);
             }
         }
         let who = |m: &std::collections::BTreeMap<i32, (i32, Option<(Vec3, i32)>)>| -> Vec<(i32, i32)> {
@@ -1932,12 +1933,12 @@ impl Brain {
             let to = |c: &(i32, Option<(Vec3, i32)>)| c.1.map_or((0, 0), |p| (p.0.x as i32, p.0.z as i32));
             m.iter().filter(|c| super::army::goal_of(c.1 .0).is_some()).map(|(&u, c)| (u, c.0, to(c).0, to(c).1)).collect()
         };
-        self.army.lent_new |= goals(&called) != goals(&self.army.called) || paced != self.army.paced;
+        self.army.lent_new |= goals(&called) != goals(&self.army.called) || not_yet != self.army.not_yet;
         if who(&called) != who(&self.army.called) {
             self.army.raid_new = true;
         }
         self.army.called = called;
-        self.army.paced = paced;
+        self.army.not_yet = not_yet;
     }
 
     /// Where a new lab may stand about: our own home, and once our labs have fallen (`rebuilds`) our allies' homes too,

@@ -74,8 +74,11 @@ pub struct Party {
     /// of, so the waiting is ours
     pub raid_leg: Option<Vec3>,
     pub raid_legs: std::collections::VecDeque<Vec3>,
-    /// the members that were at the leg first and guard one still on its way (`raid_gather`)
-    pub raid_wait: BTreeSet<i32>,
+    /// the members, an ally's too, yet to set off for the leg, and the frame each does: the sooner one is there the later it leaves,
+    /// so all come at once and none follows another (`sets_off`)
+    pub raid_goes: BTreeMap<i32, i32>,
+    /// each member's place beside the party's last stop before the building, an ally's too (`drag_line`), from the stop
+    pub raid_line: BTreeMap<i32, Vec3>,
     /// the goal's other hands: our allies' fighters called into the party, their def and where they last told they stood
     /// (`goal_allies`). Until 2026-12-28 a party was one army's few left over: v1a196-199 sent 151, promised 57,000 of
     /// worth and took 8,300, while the four armies together outweighed what stood by an enemy field at every minute looked at
@@ -96,8 +99,8 @@ pub struct Party {
     /// longer for an ally's unit, and is not judged beaten before while it `raid_musters`
     pub raid_until: i32,
     pub raid_musters: bool,
-    /// the party's slowest, ours or an ally's, between its stops: it walks and the rest guard it (`raid_walk`)
-    pub raid_pace: Option<i32>,
+    /// the seconds the party was last given to be at its leg: those late are given more only while they come on (`still_comes`)
+    pub raid_span: f32,
     /// whether `goal_allies` has said that the allies' units are at the leg: said once a leg
     pub raid_met: bool,
 }
@@ -237,10 +240,12 @@ pub struct Army {
     pub post_no: std::cell::RefCell<BTreeMap<i32, i32>>,
     /// our units an ally's hunt calls, as last read: unit -> (raider, the meeting and the frame it leaves there)
     pub called: BTreeMap<i32, (i32, Option<(Vec3, i32)>)>,
-    /// our allies' hunters of raiders met in a fight, as last read: the raider, the hunter, where it stands (`go_in_together`)
-    pub ally_on: Vec<(i32, Hunter, Vec3)>,
-    /// ...and whom of its party each called to a goal guards on the way (`raid_pace`)
-    pub paced: BTreeMap<i32, i32>,
+    /// our allies' hunters of raiders met in a fight, as last read: the raider and the hunter (`go_in_together`)
+    pub ally_on: Vec<(i32, Hunter)>,
+    /// our hunters that stand till the last of their hunt is as near the raider as they are, and the frame each goes in (`hunters_go_in`)
+    pub hunt_goes: BTreeMap<i32, i32>,
+    /// ...and those called to a goal that are to stand yet, as they would be there before the rest (`raid_goes`)
+    pub not_yet: BTreeSet<i32>,
     /// our units that answered such a call (unit -> raider). They stand in `hunt` too, which orders them; the ally that
     /// called them weighs that hunt, so ours neither weighs nor ends it
     pub joined: BTreeMap<i32, i32>,
@@ -442,16 +447,17 @@ fn siege_worth(worth: f32, ours: (f32, f32), theirs: (f32, f32)) -> f32 {
 
 impl Army {
     /// Whom of our allies' our joint hunts and joint posts call, told to them at each world read (`read_calls`): unit,
-    /// raider, the meeting's x and z and the frame it is over (-1 for a hunt with no meeting), and whom it guards on its way
-    /// there (-1 for nobody)
+    /// raider, the meeting's x and z and the frame it is over (-1 for a hunt with no meeting), and the frame it sets off
+    /// (-1 for at once)
     pub fn calls(&self) -> Vec<f64> {
         let hunts = self.led.iter().flat_map(|(&e, (met, us))| us.iter().map(move |&u| (u, e, *met, None)));
         let posts = self.post_led.borrow();
         let posts = posts.iter().flat_map(|(k, (at, until, us))| us.iter().map(move |u| (u.0, k.0, Some((*at, *until)), None)));
         // the goal's: told by a building's id below zero, which no hunt reads as its raider
         let goal = self.goals().filter_map(|p| Some((p, p.raid_at, p.raid_prey?))).flat_map(|(p, at, e)| {
-            let to = (p.raid_leg.unwrap_or(at), p.raid_until.max(0));
-            p.raid_allies.keys().map(move |&u| (u, goal_mark(e), Some(to), p.raid_pace))
+            let (to, until) = (p.raid_leg.unwrap_or(at), p.raid_until.max(0));
+            // (each to its own place in the party's line)
+            p.raid_allies.keys().map(move |&u| (u, goal_mark(e), Some((p.raid_line.get(&u).map_or(to, |x| to.add(x)), until)), p.raid_goes.get(&u).copied()))
         });
         // and a base's: whoever of them its call took off a goal of ours (`home_send`)
         let home = self.home.iter().flat_map(|h| h.us.iter().map(move |&u| (u, goal_mark(h.foe), Some((h.at, 0)), None)));
@@ -1317,6 +1323,35 @@ fn line_up(from: Vec3, to: Vec3, guns: &[(Vec3, f32)]) -> Option<Vec3> {
     first.is_finite().then(|| from.add(&to.sub(&from).scale(first / from.d2(&to).max(f32::EPSILON))))
 }
 
+/// A party's line at its stop `leg` before what it goes for at `next`, as a player drags one: side by side across the way, the left ones
+/// on the left so no path crosses another, a body apart or as far as their `blast` reaches. A row holds as many as have `next` in
+/// their reach from a half circle round it, the short guns in the first; the next row stands behind. `us`: unit, place, reach, radius.
+/// Gives each one's place from the stop. All sent to one point they came as a clump with a tail, 34-42 % of them with a foe in range
+/// for the 46-64 % of theirs (v1a268, v1a266; owner: "just a tail behind other units, useless" / "do you know drag formations?")
+fn drag_line(us: &[(i32, Vec3, f32, f32)], leg: Vec3, next: Vec3, blast: f32) -> Vec<(i32, Vec3)> {
+    let far = leg.d2(&next);
+    if us.len() < 2 || far <= f32::EPSILON {
+        return Vec::new();
+    }
+    let on = next.sub(&leg).scale(1.0 / far);
+    let side = Vec3::new(-on.z, 0.0, on.x);
+    let across = |p: &Vec3| (p.x - leg.x) * side.x + (p.z - leg.z) * side.z;
+    let wide = us.iter().map(|x| x.3).fold(0.0, f32::max);
+    let gap = (2.0 * wide).max(blast + wide);
+    let mut left: Vec<&(i32, Vec3, f32, f32)> = us.iter().collect();
+    left.sort_by(|a, b| a.2.total_cmp(&b.2).then(a.0.cmp(&b.0)));
+    let (mut out, mut back) = (Vec::new(), 0.0);
+    while let Some(first) = left.first() {
+        let holds = ((std::f32::consts::PI * first.2 / gap) as usize + 1).min(left.len());
+        let mut row: Vec<_> = left.drain(..holds).collect();
+        row.sort_by(|a, b| across(&a.1).total_cmp(&across(&b.1)).then(a.0.cmp(&b.0)));
+        let mid = (row.len() - 1) as f32 / 2.0;
+        out.extend(row.iter().enumerate().map(|(i, x)| (x.0, side.scale((i as f32 - mid) * gap).sub(&on.scale(back)))));
+        back += gap;
+    }
+    out
+}
+
 /// Where a unit at `at` with a gun of `reach` stands for the party's stop at `stop`: its reach short of it on its own way there, and where it
 /// is once it is nearer. So the short guns stand in front, the long ones behind, and all begin to fire at one place together. All
 /// sent to the stop itself, the long guns stood 643 behind the foremost and the short ones 888 (the same 210 attacks)
@@ -1327,8 +1362,28 @@ fn stands_off(at: Vec3, stop: Vec3, reach: f32) -> Vec3 {
 
 #[cfg(test)]
 mod order_tests {
-    use super::{line_up, stands_off};
+    use super::{drag_line, line_up, stands_off};
     use crate::game::Vec3;
+
+    /// Eight short guns and two long in a clump before a building 600 off: the short ones abreast across the way, nobody's way
+    /// over another's, the long ones in the row behind; the opposite: one alone has no line
+    #[test]
+    fn a_party_stands_abreast() {
+        let (leg, next) = (Vec3::new(1000.0, 0.0, 1000.0), Vec3::new(1600.0, 0.0, 1000.0));
+        let us: Vec<(i32, Vec3, f32, f32)> =
+            (0..10).map(|i| (i, Vec3::new(700.0 - 20.0 * i as f32, 0.0, 1000.0 + (i * 7 % 10) as f32), if i < 8 { 100.0 } else { 700.0 }, 20.0)).collect();
+        let out: std::collections::BTreeMap<i32, Vec3> = drag_line(&us, leg, next, 0.0).into_iter().collect();
+        assert_eq!(out.len(), 10);
+        let front: Vec<i32> = (0..8).filter(|i| out[i].x.abs() < 1.0).collect();
+        assert_eq!(front.len(), 8);
+        for a in 0..8 {
+            for b in 0..8 {
+                assert!(us[a as usize].1.z >= us[b as usize].1.z || out[&a].z < out[&b].z, "{a} {b}");
+            }
+        }
+        assert!(out[&8].x < -30.0 && out[&9].x < -30.0);
+        assert!(drag_line(&us[..1], leg, next, 0.0).is_empty());
+    }
 
     /// A party 3,000 from a building with a gun of 600 beside it and one of 400 out on the way
     #[test]
@@ -4444,7 +4499,9 @@ impl Brain {
         type Alone = (std::cell::OnceCell<Vec<(Stop, Vec3)>>, bool, Vec<(f32, f32)>, f32);
         let mut looked: BTreeMap<i32, std::rc::Rc<Alone>> = BTreeMap::new();
         // the whole tour each raider priced this round was told to raze, booked after the round (`Razes::tell`)
-        let tours: std::cell::RefCell<BTreeMap<i32, f32>> = Default::default();
+        let tours: std::cell::RefCell<BTreeMap<i32, (f32, f32)>> = Default::default();
+        // who of theirs hit a building of any of our four, and when
+        let hit = super::team::hitters_of(g).1;
         // The length of a hunter's walk to a place, asked of the ground once a round for all of one move type on one piece
         // of ground, each hunter timed by its own reach and speed: raiders' tours go to the same buildings of ours, and
         // the counts tried by halving are the same hunters again (v1a80 replayed to 31:11: 269,366 walks to the stops and
@@ -4552,6 +4609,17 @@ impl Brain {
                 .map(|(o, od)| (o.id, o.pos.d2(&rpos), od, if o.hp > 0.0 { o.hp } else { od.health }))
                 .filter(|x| x.1 < blast)
                 .collect();
+            // the armed ones that stand with it, itself among them, by kind: they raze together
+            let mates = std::cell::OnceCell::new();
+            let mates = || -> &Vec<(i32, f32)> {
+                mates.get_or_init(|| {
+                    super::econ::merge_kinds(
+                        &armed.iter().filter(|a| a.5 == rid || a.1.d2(&rpos) + a.4 <= a.2).map(|a| (a.0, 1.0)).collect::<Vec<_>>(),
+                    )
+                })
+            };
+            let many = || mates().iter().map(|x| x.1).sum::<f32>().max(1.0);
+            let pack_dps = |od: &Def, own: f32| mates().iter().filter_map(|&(k, n)| self.def(k).map(|d| n * self.defs.dps(d, od))).sum::<f32>().max(own);
             // the buildings it may kill while we close: its time to kill each, the value, where, its dark metal
             let near_all = std::cell::OnceCell::new();
             let near_all = || -> &Vec<(f32, f32, Vec3, f32)> {
@@ -4583,7 +4651,8 @@ impl Brain {
                     // first hit (metal a second, for `tour_takes`)
                     let shuts = o.done && od.shut.is_some();
                     let dark = if shuts { (-od.upkeep_e).max(0.0) / ev } else { 0.0 };
-                    let kill = if o.done { od.kill_secs(hp, dps) } else { hp / dps };
+                    let all = pack_dps(od, dps);
+                    let kill = if o.done { od.kill_secs(hp, all) } else { hp / all };
                     (dps > 0.0).then_some((kill, v, o.pos, dark))
                 })
                 // an ally's building is worth to the team what ours is; its health isn't read, so it counts as whole
@@ -4591,7 +4660,7 @@ impl Brain {
                     let od = self.def(d)?;
                     let dps = self.defs.dps(rd, od);
                     let dark = if od.shut.is_some() { (-od.upkeep_e).max(0.0) / ev } else { 0.0 };
-                    (dps > 0.0).then(|| (od.kill_secs(od.health, dps), od.value(ev), at, dark))
+                    (dps > 0.0).then(|| (od.kill_secs(od.health, pack_dps(od, dps)), od.value(ev), at, dark))
                 }))
                 .collect())
             };
@@ -4613,17 +4682,11 @@ impl Brain {
                     .own
                     .values()
                     .filter(|o| o.done)
-                    .filter_map(|o| self.def(o.def).filter(|d| d.is_armed()).map(|d| (o.pos, d)))
+                    .filter_map(|o| self.def(o.def).filter(|d| holds_unasked(d)).map(|d| (o.pos, d)))
                     // an ally's turrets stop a raider as ours do
                     .chain(self.world.ally_bld.values().filter_map(|&(d, at)| self.def(d).filter(|d| d.is_armed()).map(|d| (at, d))))
                     .collect();
-                let pack: Vec<(i32, f32)> = super::econ::merge_kinds(
-                    &armed
-                        .iter()
-                        .filter(|a| a.5 == rid || a.1.d2(&rpos) + a.4 <= a.2)
-                        .map(|a| (a.0, 1.0))
-                        .collect::<Vec<_>>(),
-                );
+                let pack = mates();
                 raid_stops(
                     near,
                     h,
@@ -4635,12 +4698,8 @@ impl Brain {
                         let there: Vec<&(Vec3, &Def)> = guards.iter().filter(|g| g.0.d2(&p) <= g.1.range_ground).collect();
                         let kinds = super::econ::merge_kinds(&there.iter().map(|g| (g.1.id, 1.0)).collect::<Vec<_>>());
                         let beaten = !there.is_empty()
-                            && self.force_of(&kinds, &pack).strength() >= self.force_of(&pack, &kinds).strength();
-                        match beaten {
-                            false => Held::Open,
-                            true if there.iter().any(|g| g.1.speed >= rd.speed) => Held::Ends,
-                            true => Held::Round,
-                        }
+                            && self.force_of(&kinds, pack).strength() >= self.force_of(pack, &kinds).strength();
+                        if beaten { Held::Round } else { Held::Open }
                     },
                 )
             };
@@ -4989,9 +5048,8 @@ impl Brain {
                 // - of that tour, the part raiders have carried out so far this game (`Razes::share`)
                 let stops = stops.get_or_init(|| left_alone(false));
                 let whole = tour_takes(stops, 0.0, h);
-                tours.borrow_mut().insert(rid, whole);
-                let kept = tour_takes(stops, t, h) * self.army.razes.share(f, whole);
-                saved += kept;
+                tours.borrow_mut().insert(rid, (whole, many()));
+                let kept = tour_takes(stops, t, h) * self.army.razes.share(f, whole, many());
                 pt[3] = kept;
                 // and what it denies by standing there: the spots in its reach make nothing while it stays - our
                 // constructors leave them and build none there - for as long again as it has stayed so far (rs108: two
@@ -5014,10 +5072,14 @@ impl Brain {
                 // died in 141 of 484 chases, those over 30 s off in 337 of 4,039, on more than half of all the hunters' time
                 let lp = loss_parts.get();
                 let over = a / b.max(f32::EPSILON);
-                let shares = (catch_share(&self.army.hunt_book, t, over), pack_share(&self.army.hunt_book, t, over, pt[2]));
+                // one that hits a building of ours is at work there: it is found where it stands, and those with it. The hunts
+                // remembered are mostly of raiders that ran, and told 0.11-0.18 of the forty in the growing player's base would
+                // be met, so nobody was sent while 58 buildings fell (v1a268, 20:00-21:00)
+                let works = hit.get(&rid).is_some_and(|l| f - l <= REDECIDE_FRAMES);
+                let shares = met_shares(works, || (catch_share(&self.army.hunt_book, t, over), pack_share(&self.army.hunt_book, t, over, pt[2])));
                 // The pack counts at what hunts of packs like it killed of theirs (`pack_share`): at the catch, v1a193's 1,851
                 // chases were told 1,016 of pack and raider each and their hunters killed 107 metal
-                let (saved, loss) = at_share(saved - pt[2], pt[2], rd.value(ev), lp[0] + lp[2], lp[1], shares);
+                let (saved, loss) = at_share(saved - pt[2], pt[2], kept, rd.value(ev), lp[0] + lp[2], lp[1], shares);
                 (pt[5], pt[6]) = shares;
                 parts.set(pt);
                 Some((saved, loss, t, a, b))
@@ -5235,8 +5297,8 @@ impl Brain {
         // Reapers at (3900,2400) read `not worth it: saved=838 loss=1937`, while those raiders turned a Construction
         // Vehicle from four builds in 39 s, none finished (sim shot23 f=28327-29348, the `unfinished` stop at 16:18)
         {
-            for (rid, whole) in tours.into_inner() {
-                self.army.razes.tell(rid, f, whole, h);
+            for (rid, (whole, many)) in tours.into_inner() {
+                self.army.razes.tell(rid, f, whole, h, many);
             }
             let on: BTreeSet<i32> = self.army.hunt.values().copied().collect();
             let ended: Vec<i32> = self
@@ -5275,6 +5337,7 @@ impl Brain {
             }
             let hunters: BTreeSet<i32> = self.army.hunt.keys().copied().collect();
             self.army.hunt_guard.retain(|u, _| hunters.contains(u));
+            self.army.hunt_goes.retain(|u, _| hunters.contains(u));
         }
         // a hunter the round gave another raider, or none, says so
         self.time_part("hunt.tidy", &mut tp);
@@ -5303,13 +5366,13 @@ impl Brain {
         // 16 Blitzes sent at the Construction Bot #1722 on `us=4949 them=4792`, four reached the five Thugs and five
         // Storms with it at f=17760 and died within 4 s while the rest stood 650-700 off, and the six that went in at
         // f=18000 died too, no Thug killed (sim ht0 f=17197-18150). As the raid party gathers (`raid_gather`), each
-        // hunter of such a raider but the one with the longest walk to it guards that one and goes in with it
-        // - near the foe only (`waits_for`): farther off than an order stands it walks on. Told to from anywhere, the front of
+        // hunter of such a raider stands till the one with the longest walk is as near it, and all go in at once
+        // - near the foe only (`go_in_together`): farther off than an order stands it walks on. Told to from anywhere, the front of
         // 85 hunters 18 s from their raider turned back round its own tail: a body of 30-95 stood at (1350-1830,1780-2460)
         // for two minutes while T2's and T3's bases fell 10-36 s away (v1a139 T1 f=49500-52900)
         let tick = (2 * super::SLOW) as f32 / FPS;
         self.time_part("hunt.was", &mut tp);
-        let mut with: BTreeMap<i32, i32> = BTreeMap::new();
+        let mut with: BTreeMap<i32, f32> = BTreeMap::new();
         let mut told_on: Vec<[f64; ON_ROW]> = Vec::new();
         {
             let mut by_e: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
@@ -5361,29 +5424,26 @@ impl Brain {
                         // along: `left` is its walk over the ground to its own range; where they outreach it, the end of
                         // that walk is under fire
                         let secs = left - (brink - d.range_ground).max(0.0) / d.speed.max(1.0);
-                        let guard = self.army.hunt_guard.get(&u).copied();
-                        Some(Hunter { id: u, left, secs, held: guard.is_some() && self.order_stands(g, u), guard })
+                        Some(Hunter { id: u, left, secs, held: self.army.hunt_guard.contains_key(&u) && self.order_stands(g, u) })
                     })
                     .collect();
                 // told to our allies, whose hunters of this raider wait by the same rule beside ours
-                told_on.extend(far.iter().filter_map(|h| self.world.own.get(&h.id).map(|o| h.row(e, o.pos))));
+                told_on.extend(far.iter().map(|h| h.row(e)));
                 // One hunt whoever's its hunters are: with each player waiting for the last of its own alone, 37-39% of a hunt
                 // joined with allies were there when its first met the foe, 62-83% of one player's own (v1a231, 232 and 234),
                 // while its odds count them all; 41-48% of the fighters lost from 5:00 to 20:00 fell on such hunts
                 let all: Vec<Hunter> = far.into_iter().chain(self.army.ally_on.iter().filter(|x| x.0 == e).map(|x| x.1)).collect();
-                with.extend(go_in_together(&all, REDECIDE_FRAMES as f32 / FPS).into_iter().filter(|x| us.contains(&x.0)));
+                with.extend(go_in_together(&all, REDECIDE_FRAMES as f32 / FPS, tick).into_iter().filter(|x| us.contains(&x.0)));
             }
         }
         super::team::hunters_on(g, told_on);
         self.time_part("hunt.gather", &mut tp);
         for (u, e) in hunts {
-            if let Some(&m) = with.get(&u) {
-                let was = self.army.hunt_guard.get(&u) == Some(&m);
-                if self.hunt_wait(g, u, m) && !was && self.army.hunt_guard.get(&u) == Some(&m) {
-                    g.log(&format!("[ANV-REST] f={} #{u} guards #{m}, the last of the hunt on #{e}", g.frame));
-                }
+            if let Some(&wait) = with.get(&u) {
+                self.hunt_stand(g, u, f.saturating_add((wait * FPS) as i32));
                 continue;
             }
+            self.army.hunt_goes.remove(&u);
             let seen = self.world.enemies.get(&e).is_some_and(|x| x.los || x.radar);
             // unseen but heard this slow update at our building (`on_damaged`): its place is known to within the hunter's
             // reach, so the hunter goes there, as a player sends the detachment to the alert (sim hc2: #1344 killed four
@@ -5487,50 +5547,70 @@ impl Brain {
     /// `army_move` reads it): the last place it was given, so a member whose order was held is known from one that got it
     fn raid_told(&self, u: i32, p: Vec3) -> bool {
         let reach = self.world.own.get(&u).and_then(|o| self.def(o.def)).map_or(0.0, |d| d.range_ground.max(d.radius));
+        let p = self.line_place(u, p);
         self.army.moved_at.get(&u).is_some_and(|m| m.1.d2(&p) <= reach)
+    }
+
+    /// Where member `u` stands for the party's stop at `p`: its own place in the line there (`drag_line`), the stop where it has none
+    fn line_place(&self, u: i32, p: Vec3) -> Vec3 {
+        let here = self.army.raid_leg.is_some_and(|l| l.d2(&p) <= f32::EPSILON);
+        self.army.raid_line.get(&u).filter(|_| here).map_or(p, |x| p.add(x))
+    }
+
+    /// The places of the party's line at its last stop `leg`, each drawn in by halves until its unit can walk there from the stop
+    fn raid_lines_up(&self, leg: Vec3) -> BTreeMap<i32, Vec3> {
+        let ours = self.army.raid.keys().filter_map(|u| self.world.own.get(u)).map(|o| (o.id, o.def, o.pos));
+        let all = ours.chain(self.army.raid_allies.iter().map(|(&u, a)| (u, a.0, a.1)));
+        let us: Vec<(i32, Vec3, f32, f32)> = all
+            .filter_map(|(u, k, at)| self.def(k).filter(|d| d.is_armed() && !d.flies).map(|d| (u, at, d.range_ground, d.radius)))
+            .collect();
+        let kind = |u: i32| self.world.own.get(&u).map(|o| o.def).or_else(|| self.army.raid_allies.get(&u).map(|a| a.0));
+        drag_line(&us, leg, self.army.raid_at, self.their_blast())
+            .into_iter()
+            .filter_map(|(u, mut x)| {
+                let d = self.def(kind(u)?)?;
+                // (a way twice the line is round something)
+                while x.d2(&Vec3::default()) > d.radius {
+                    if self.walk_own(d, leg, leg.add(&x), 0.0) * d.speed <= 2.0 * x.d2(&Vec3::default()) {
+                        return Some((u, x));
+                    }
+                    x = x.scale(0.5);
+                }
+                None
+            })
+            .collect()
     }
 
     /// The party's next leg (`None`: the building itself), and the frame by which the slowest of it, ours and our allies',
     /// is there by its own walk over the ground from where it stands now (`longest_walk`)
     fn raid_leg_to(&mut self, f: i32, leg: Option<Vec3>) {
         let to = leg.unwrap_or(self.army.raid_at);
-        let ours = self.army.raid.keys().filter_map(|u| self.world.own.get(u)).map(|o| (o.def, o.pos));
-        let walks = ours.chain(self.army.raid_allies.values().copied()).filter_map(|(def, at)| Some((self.def(def)?, at)));
-        let secs = longest_walk(walks.map(|(d, at)| self.walk_own(d, at, to, 0.0)));
         self.army.raid_leg = leg;
+        // side by side at the last stop before the building, not on the way: a line doesn't pass a narrow
+        self.army.raid_line = leg.filter(|_| self.army.raid_legs.is_empty()).map_or_else(Default::default, |l| self.raid_lines_up(l));
+        let ours = self.army.raid.keys().filter_map(|u| self.world.own.get(u)).map(|o| (o.id, o.def, o.pos));
+        let walks: Vec<(i32, f32)> = ours
+            .chain(self.army.raid_allies.iter().map(|(&u, a)| (u, a.0, a.1)))
+            .filter_map(|(u, def, at)| Some((u, self.walk_own(self.def(def)?, at, self.line_place(u, to), 0.0))))
+            .collect();
+        let secs = longest_walk(walks.iter().map(|w| w.1));
+        // at the building itself nobody is held back: there the line goes in as it stands
+        self.army.raid_goes = if leg.is_some() { sets_off(f, &walks) } else { BTreeMap::new() };
+        self.army.raid_span = secs;
         self.army.raid_until = f.saturating_add((secs * FPS) as i32);
         self.army.raid_met = false;
-        self.army.raid_pace = self.pace_setter();
     }
 
-    /// Who sets the party's pace between two stops (`pace_of`): nobody while it gathers, nor on its way to where it lines up
-    /// (`line_up`) and from there to the building: there each goes to its own place in the order (`stands_off`), and behind the
-    /// slowest, an artillery piece as a rule, the short guns came last
-    fn pace_setter(&self) -> Option<i32> {
-        if self.army.raid_musters || self.army.raid_leg.is_none() || self.army.raid_legs.len() <= 1 {
-            return None;
-        }
-        let ours = self.army.raid.keys().filter_map(|u| self.world.own.get(u)).map(|o| (o.id, o.def));
-        let all = ours.chain(self.army.raid_allies.iter().map(|(&u, a)| (u, a.0)));
-        pace_of(all.filter_map(|(u, def)| Some((u, self.def(def)?.speed))))
-    }
-
-    /// Sends a party's member on its way to the stop `p`: the one that sets the pace walks, the others guard it. A guard takes the
-    /// speed of the one it guards (Recoil `CMobileCAI::StartSlowGuard`), so the party comes as one. Each walked at its own speed,
-    /// from 46 to 168 in one party, and where v1a228's attacks of 20 and more died they had 0.2 of the metal that stood against
-    /// them, told 1.7 to 1 (`tools/odds_close.py`)
+    /// Sends a party's member on its way to the stop `p`, to its own place where the party has a line there. Each walks by itself and
+    /// sets off so that all come at once (`raid_goes`). They guarded the slowest to take its speed, which made them a tail behind it that
+    /// had a foe in gun range at 18-31 % of the looks with one near, against 29-39 % on a move (v1a265-268; owner: "of course they
+    /// fight the least because they are just a tail behind other units, useless")
     #[track_caller]
-    fn raid_walk(&mut self, g: &mut Game, u: i32, p: Vec3, pace: Option<i32>) -> bool {
-        let Some(slow) = pace.filter(|&s| s != u) else {
-            let own = self.world.own.get(&u).and_then(|o| Some((o.pos, self.def(o.def)?.range_ground)));
-            return self.army_move(g, u, own.map_or(p, |(at, reach)| stands_off(at, p, reach)), "raid");
-        };
-        if !self.chain(g, u, "raid") {
-            return false;
-        }
-        g.guard(u, slow, 0);
-        self.army.moved_at.insert(u, (g.frame, p));
-        true
+    fn raid_walk(&mut self, g: &mut Game, u: i32, p: Vec3) -> bool {
+        let own = self.world.own.get(&u).and_then(|o| Some((o.pos, self.def(o.def)?.range_ground)));
+        let lined = self.army.raid_line.contains_key(&u);
+        let p = self.line_place(u, p);
+        self.army_move(g, u, own.filter(|_| !lined).map_or(p, |(at, reach)| stands_off(at, p, reach)), "raid")
     }
 
     /// Who joins a `party` about to turn back at `c`, with `ahead` still to walk to a goal of `worth`: the fewest of the free fighters,
@@ -5614,9 +5694,10 @@ impl Brain {
             self.army.raid_legs.push_front(l);
         }
         self.army.raid_pays.1 = self.army.raid_pays.1.saturating_add((wait * FPS) as i32);
-        self.army.raid_wait.clear();
         self.army.raid_musters = true;
         self.raid_leg_to(f, Some(at));
+        // (the party stops where it is and the joiners come up behind it: nobody is held back)
+        self.army.raid_goes.clear();
         let all: Vec<i32> = self.army.raid.keys().copied().collect();
         for u in all {
             if self.commander(u) == "raid" {
@@ -5629,9 +5710,12 @@ impl Brain {
 
     /// Whether every ally's unit called to the goal stands at the leg, by where its army last told it to be
     fn goal_met(&self, leg: Vec3) -> bool {
-        self.army.raid_allies.values().all(|&(def, at)| {
-            self.def(def).is_none_or(|d| at.d2(&leg) <= d.range_ground.max(d.radius) + d.speed * super::SLOW as f32 / FPS)
-        })
+        self.army.raid_allies.iter().all(|(&u, &(def, at))| self.at_leg(u, def, at, leg))
+    }
+
+    /// Whether the party's member `u` of kind `def`, standing at `at`, is at the stop `leg`: its guns cover its place there by the next look
+    fn at_leg(&self, u: i32, def: i32, at: Vec3, leg: Vec3) -> bool {
+        self.def(def).is_none_or(|d| at.d2(&self.line_place(u, leg)) <= d.range_ground.max(d.radius) + d.speed * super::SLOW as f32 / FPS)
     }
 
     /// The goal's allied hands, at each world read: where they stand now, by what their armies tell (`free_of_allies`). One
@@ -5649,9 +5733,11 @@ impl Brain {
         if called {
             self.army.raid_allies = self.goal_told(g);
         }
-        // the one that set the pace is dead or gone: the next slowest does
-        if self.army.raid_pace.is_some_and(|s| !self.world.own.contains_key(&s) && !self.army.raid_allies.contains_key(&s)) {
-            self.army.raid_pace = self.pace_setter();
+        // whose time to set off has come is sent (`raid_gather`), an ally's by the call that holds it no longer (`calls`)
+        let held = self.army.raid_goes.len();
+        self.army.raid_goes.retain(|_, t| *t > g.frame);
+        if self.army.raid_goes.len() < held {
+            self.due.push(super::Due::Gather);
         }
         // (with no ally called, only the time: our own say by going idle that they are there)
         if !self.army.raid_met && (g.frame >= self.army.raid_until || called && self.goal_met(leg)) {
@@ -5812,9 +5898,8 @@ impl Brain {
             let still = !g.order_on_way(u) && g.unit_order_count(u) == 0;
             if prey.is_some() {
                 self.aim_unit(g, u, e, "raid");
-            } else if !self.raid_told(u, p) || still && o.pos.d2(&p) > d.range_ground.max(d.radius) {
-                let pace = self.army.paced.get(&u).copied();
-                self.raid_walk(g, u, p, pace);
+            } else if !self.army.not_yet.contains(&u) && (!self.raid_told(u, p) || still && o.pos.d2(&p) > d.range_ground.max(d.radius)) {
+                self.raid_walk(g, u, p);
             }
         }
     }
@@ -5824,70 +5909,53 @@ impl Brain {
     /// - A member with no order that was never told this leg is told it now. Its order is held while it still walks an
     ///   older one (`army_move`): the Grunt #1582, sent to a place by the army 30 frames before the party of two left,
     ///   stood at that place while the other went alone (sim idle22 f=11647-11790, the idle stop at 6:33).
-    /// - One at the leg before the others guards the member with the longest walk left (its distance over its speed), so
-    ///   none stands idle and the last does not walk alone, as the army's round does for a wave (`army_rest`).
-    /// - Once none is still on its way, those with no order walk on to the next leg and the guarding ones go with them, no
-    ///   order of their own needed; after the last leg the party is at its spot and `raid_party` fires on it.
+    /// - Nobody guards another: each sets off so that all come at once (`raid_goes`), and one there early stands till the last comes,
+    ///   as long as the late ones still come on (`still_comes`).
+    /// - Once none is still on its way, all walk on to the next leg; after the last leg the party is at its spot and `raid_party` fires on it.
     /// Asked of the party's members alone, a handful of order counts per event, nothing per tick
     pub fn raid_gather(&mut self, g: &mut Game) {
         let Some(leg) = self.army.raid_leg else { return };
         let party: Vec<i32> = self.army.raid.keys().copied().filter(|u| self.world.own.contains_key(u)).collect();
         let idle = |u: i32| !g.order_on_way(u) && g.unit_order_count(u) == 0;
-        // the members with no order, and those still on their way: not idle and not guarding one that is. One whose guard
-        // ended (the guarded one died) guards no longer. One on a guard that is none of the party's (a hunter's, of a building) comes
-        // to no leg by it: it is told its leg as an idle one is. Waited for as the last one walking, the Fatboy #15044, set to
-        // guard a Tidal Generator, held the party of 21 for a minute and was guarded by it (v1a266 T2 26:09)
-        let (free, busy): (Vec<i32>, Vec<i32>) =
-            party.iter().copied().partition(|&u| idle(u) || g.guard_sent_last(u) && !self.army.raid_wait.contains(&u));
-        for u in &free {
-            self.army.raid_wait.remove(u);
-        }
-        let mut walking: Vec<i32> = busy.into_iter().filter(|u| !self.army.raid_wait.contains(u)).collect();
+        // the members with no order, and those still on their way. One on a guard (a hunter's, of a building) comes to no leg by it: it
+        // is told its leg as an idle one is. Waited for as the last one walking, the Fatboy #15044, set to guard a Tidal Generator,
+        // held the party of 21 for a minute (v1a266 T2 26:09)
+        let (free, mut walking): (Vec<i32>, Vec<i32>) = party.iter().copied().partition(|&u| idle(u) || g.guard_sent_last(u));
         // (none is waited for past the time the slowest was told to need: one held up on its way held the party for good)
         let waits = g.frame < self.army.raid_until;
         // the members the raid commands now: one in contact is micro's till it ends (`Brain::commander`)
         // told the leg and led off it since (a target, a guard of another that then died) is not at it: sent there again.
         // Counted as there, the Tick #7909, 1,560 from its leg when the Sharpshooter #5795 it guarded died, ended the leg
         // and stood with no order (sim vi7 f=47610-47670, the idle stop at 26:29)
-        let at_leg = |u: i32| {
-            self.world.own.get(&u).is_some_and(|o| {
-                self.def(o.def).is_some_and(|d| o.pos.d2(&leg) <= d.range_ground.max(d.radius) + d.speed * super::SLOW as f32 / FPS)
-            })
-        };
+        let at_leg = |u: i32| self.world.own.get(&u).is_some_and(|o| self.at_leg(u, o.def, o.pos, leg));
         let (late, there): (Vec<i32>, Vec<i32>) =
             free.into_iter().filter(|&u| self.commander(u) == "raid").partition(|&u| told_again(waits, self.raid_told(u, leg), at_leg(u)));
-        let pace = self.army.raid_pace.filter(|s| self.world.own.contains_key(s) || self.army.raid_allies.contains_key(s));
         for u in late {
-            if self.raid_walk(g, u, leg, pace) {
-                if pace.is_some_and(|s| s != u) {
-                    self.army.raid_wait.insert(u);
-                } else {
-                    walking.push(u);
-                }
+            // (one whose time hasn't come stands where it is, and is waited for)
+            if self.army.raid_goes.contains_key(&u) || self.raid_walk(g, u, leg) {
+                walking.push(u);
             }
         }
-        let left = |u: i32| {
-            self.world.own.get(&u).map_or(0.0, |o| self.def(o.def).map_or(0.0, |d| self.walk_own(d, o.pos, leg, 0.0)))
-        };
-        if let Some(last) = walking.iter().copied().max_by(|&a, &b| left(a).total_cmp(&left(b)).then(b.cmp(&a))).filter(|_| waits) {
-            for u in there {
-                if self.chain(g, u, "raid") {
-                    g.guard(u, last, 0);
-                    self.army.raid_wait.insert(u);
-                    // the order stands 10 s like any other, its place still this leg
-                    if let Some(m) = self.army.moved_at.get_mut(&u) {
-                        m.0 = g.frame;
-                    }
-                    g.log(&format!("[ANV-REST] f={} #{u} guards #{last}, the last of the raid party", g.frame));
-                }
-            }
+        // those there first stand till the last one comes
+        if waits && !walking.is_empty() {
             return;
         }
-        // the time is over with the last of them still held up: those that guard it there walk on without it. Asked only once
-        // none was walking, it never came to that: a stuck Tick held T3's 22 fighters to the end, 27 minutes (v1a210)
-        // (and behind an ally's unit all of ours go on once the allies are there, asked below)
-        let led = pace.is_some_and(|s| !self.world.own.contains_key(&s));
-        let there: Vec<i32> = if waits && !led { there } else { there.into_iter().chain(std::mem::take(&mut self.army.raid_wait)).collect() };
+        // the time is over and some are still on their way, as all are to come at its end: given what they still need, as long as they come on
+        if !waits {
+            let ours = walking.iter().filter_map(|u| self.world.own.get(u)).map(|o| (o.id, o.def, o.pos));
+            let all = ours.chain(self.army.raid_allies.iter().map(|(&u, a)| (u, a.0, a.1)));
+            let rest = all
+                .filter(|&(u, k, p)| !self.at_leg(u, k, p, leg))
+                .filter_map(|(u, k, p)| Some(self.walk_own(self.def(k)?, p, self.line_place(u, leg), 0.0)))
+                .filter(|&s| still_comes(s, self.army.raid_span));
+            let rest = longest_walk(rest);
+            if rest > 0.0 {
+                self.army.raid_span = rest;
+                self.army.raid_until = g.frame.saturating_add((rest * FPS) as i32);
+                self.army.raid_met = false;
+                return;
+            }
+        }
         // (with none of ours left, the allies' go on by themselves)
         if there.is_empty() && !party.is_empty() {
             return;
@@ -5900,25 +5968,26 @@ impl Brain {
         self.army.raid_musters = false;
         self.raid_leg_to(g.frame, next);
         g.log(&format!(
-            "[ANV-GATHER] f={} n={} at ({:.0},{:.0}) -> {} legs left={} pace={}",
+            "[ANV-GATHER] f={} n={} at ({:.0},{:.0}) -> {} legs left={} line={} wide={:.0} held={} for={:.0}",
             g.frame,
             party.len(),
             leg.x,
             leg.z,
             next.map_or("the spot".to_string(), |p| format!("({:.0},{:.0})", p.x, p.z)),
             self.army.raid_legs.len(),
-            self.army.raid_pace.unwrap_or(-1)
+            self.army.raid_line.len(),
+            2.0 * self.army.raid_line.values().map(|x| x.d2(&Vec3::default())).fold(0.0, f32::max),
+            self.army.raid_goes.len(),
+            self.army.raid_goes.values().max().map_or(0.0, |t| (t - g.frame) as f32 / FPS)
         ));
         if let Some(p) = next {
-            let pace = self.army.raid_pace;
-            for u in sent_on(there, pace.filter(|s| self.world.own.contains_key(s) && self.commander(*s) == "raid")) {
-                if self.raid_walk(g, u, p, pace) && pace.is_some_and(|s| s != u) {
-                    self.army.raid_wait.insert(u);
+            for u in there {
+                if !self.army.raid_goes.contains_key(&u) {
+                    self.raid_walk(g, u, p);
                 }
             }
         }
     }
-
 
     /// A party ended: what it was weighed at goes into the book against what it did. One sent on a guess that got there
     /// tells the side what it found at that spot too (`empty`, or a building of theirs, `raid_prey`); one that turned back
@@ -6266,7 +6335,7 @@ impl Brain {
                     for u in called {
                         alive.remove(u);
                         self.army.raid_allies.remove(u);
-                        self.army.raid_wait.remove(u);
+                        self.army.raid_goes.remove(u);
                     }
                     if let Some(o) = self.army.raid_open.as_mut() {
                         o.2.retain(|m| !called.contains(&m.0));
@@ -6309,12 +6378,9 @@ impl Brain {
                             }
                             // one not yet told the party's leg (its order held while it walked an older one, or micro
                             // had it) is told it as soon as its hold lets it go (`raid_gather`; sim idle22, #1582)
-                            _ if self.army.raid_leg.is_some_and(|l| !self.army.raid_wait.contains(&u) && !self.raid_told(u, l)) => {
+                            _ if self.army.raid_leg.is_some_and(|l| !self.army.raid_goes.contains_key(&u) && !self.raid_told(u, l)) => {
                                 if let Some(l) = self.army.raid_leg {
-                                    let pace = self.army.raid_pace;
-                                    if self.raid_walk(g, u, l, pace) && pace.is_some_and(|s| s != u) {
-                                        self.army.raid_wait.insert(u);
-                                    }
+                                    self.raid_walk(g, u, l);
                                 }
                             }
                             _ if self.army.raid_leg.is_none() && g.unit_order_count(u) == 0 && p.d2(&spot) > reach => {
@@ -6977,7 +7043,6 @@ impl Brain {
                     }
                 }
                 let first = legs.pop_front();
-                self.army.raid_wait.clear();
                 // the army hands each member to the raid before the raid orders it (`Brain::chain`; sim chain6 f=8077: a
                 // Rover ordered by the raid while the army still held it)
                 // - and one in contact is micro's till that ends: told its leg then (`raid_gather`, `raid_told`). Ordered
@@ -6993,9 +7058,6 @@ impl Brain {
                     self.army.hunt.remove(&u);
                     self.army.hunt_guard.remove(&u);
                     self.army.raid.insert(u, at);
-                    if let Some(p) = first.filter(|_| self.commander(u) == "raid") {
-                        self.army_move(g, u, p, "raid");
-                    }
                 }
                 // members left the body: a jammer walking with one goes back to the body (`jams_join`)
                 self.due.push(super::Due::Jams);
@@ -7008,8 +7070,14 @@ impl Brain {
                 self.army.raid_razed = 0.0;
                 self.army.raid_field = field;
                 self.army.raid_allies = allies.iter().map(|p| (p.0, (p.1, p.2))).collect();
-                self.raid_leg_to(f, first);
                 self.army.raid_legs = legs;
+                self.raid_leg_to(f, first);
+                // (sent once the party's line is known, where its first stop is the last)
+                for u in self.army.raid.keys().copied().collect::<Vec<_>>() {
+                    if let Some(p) = first.filter(|_| !self.army.raid_goes.contains_key(&u) && self.commander(u) == "raid") {
+                        self.army_move(g, u, self.line_place(u, p), "raid");
+                    }
+                }
                 self.army.raid_sent = f;
                 self.army.raid_dared = 0.0;
                 self.army.raid_key = None;
@@ -8151,8 +8219,29 @@ impl Brain {
         }
     }
 
-    /// A hunter guards `b`: on a meeting, the building of ours the raider is due at, one order while it waits there; on a
-    /// raider with armed company, the hunter with the longest walk to it, so they go in together (`hunt`).
+    /// A hunter near a raider met in a fight stands where it is until frame `t`, when the last of its hunt is as near (`go_in_together`).
+    /// One waiting beside a building of ours (`hunt_wait`) stands already
+    fn hunt_stand(&mut self, g: &mut Game, u: i32, t: i32) {
+        let stands = self.army.hunt_goes.insert(u, t).is_some() || self.army.hunt_guard.contains_key(&u);
+        if let Some(at) = self.world.own.get(&u).map(|o| o.pos).filter(|_| !stands && (g.order_on_way(u) || g.unit_order_count(u) > 0)) {
+            if !self.army_move(g, u, at, "hunt") {
+                self.army.hunt_goes.remove(&u);
+            }
+        }
+    }
+
+    /// Our hunters whose time to go in has come are sent at their raider, at each world read: between two hunt rounds, as the round weighs
+    /// every hunt anew and the last one's walk doesn't wait for it
+    pub(super) fn hunters_go_in(&mut self, g: &mut Game) {
+        let due: Vec<i32> = self.army.hunt_goes.iter().filter(|x| *x.1 <= g.frame).map(|x| *x.0).collect();
+        for u in due {
+            self.army.hunt_goes.remove(&u);
+            let Some(&e) = self.army.hunt.get(&u).filter(|_| self.commander(u) == "hunt") else { continue };
+            self.chase_unit(g, u, e, "hunt");
+        }
+    }
+
+    /// A hunter guards `b`, the building of ours the raider is due at on a meeting, one order while it waits there.
     /// It keeps the 10 s hold of any order, and one already guarding `b` is not told again
     fn hunt_wait(&mut self, g: &mut Game, u: i32, b: i32) -> bool {
         let busy = g.order_on_way(u) || g.unit_order_count(u) > 0;
@@ -8162,9 +8251,7 @@ impl Brain {
         if busy && self.order_stands(g, u) {
             return false;
         }
-        // (an ally's hunter stands where its player told: `ally_on`)
-        let ally = || self.army.ally_on.iter().find(|x| x.1.id == b).map(|x| x.2);
-        let Some(at) = self.world.own.get(&b).map(|o| o.pos).or_else(ally) else { return false };
+        let Some(at) = self.world.own.get(&b).map(|o| o.pos) else { return false };
         if !self.chain(g, u, "hunt") {
             return false;
         }
@@ -8756,6 +8843,8 @@ impl Brain {
             .iter()
             // (whether it was asked for already is known here, whether it has an order only by the engine: that one last)
             .filter(|&&u| self.army.asked.get(&u).copied() != Some(g.last_sent_at(u).unwrap_or(0)))
+            // (a hunter that stands till its hunt goes in has its answer: `hunt_goes`)
+            .filter(|&&u| !self.army.hunt_goes.contains_key(&u))
             .filter(|&&u| self.army.members.contains(&u) && !g.order_on_way(u) && g.unit_order_count(u) == 0)
             .map(|&u| (u, self.commander(u)))
             .filter(|(_, c)| matches!(*c, "army" | "hunt" | "raid" | "escort" | "scout" | "bomb"))
@@ -12787,12 +12876,19 @@ mod gone_tests {
     }
 }
 
-/// Who of ours is sent on from a stop: those standing there with no order, and the one that sets the pace (`slow`, ours) whatever it
-/// does. One still shooting has an order, so it got none: v1a229 27:17, Tremor #4865 fired on at its stop, four of the six others came
-/// back up to 460 to stand round it, and it went on alone and died at 28:53
-fn sent_on(there: Vec<i32>, slow: Option<i32>) -> Vec<i32> {
-    let late = slow.filter(|s| !there.contains(s));
-    late.into_iter().chain(there).collect()
+/// When each of a party sets off at frame `f`, by its walk in seconds to its place at the next stop: so that it comes there with the last
+/// one. The last itself, and one with no way there, leave at once and aren't in it. Each at its own speed from the same moment, v1a228's
+/// parties of 46 to 168 a second came strung out and had 0.2 of the metal that stood against them, told 1.7 to 1
+fn sets_off(f: i32, walks: &[(i32, f32)]) -> BTreeMap<i32, i32> {
+    let last = longest_walk(walks.iter().map(|w| w.1));
+    walks.iter().map(|w| (w.0, f.saturating_add(((last - w.1) * FPS) as i32))).filter(|w| w.1 > f).collect()
+}
+
+/// Whether one with `rest` seconds still to walk, the `span` it was given over, is waited for that much longer: it has come at least half
+/// its way. One held up is not (a stuck Tick held T3's 22 fighters for 27 minutes, v1a210), and as each wait is at most half of the one
+/// before, they are never over twice the first
+fn still_comes(rest: f32, span: f32) -> bool {
+    rest <= span / 2.0
 }
 
 /// Each kind of ours' part of a kill, by the damage `on` it landed on a foe of `health`. What we didn't land an ally or the foe's own
@@ -12823,11 +12919,6 @@ fn trade_rel(own: &[(i32, f32, f32)], stray: f32, all: (f32, f32), one: f32, fie
         ln += m * (rate(took, lost + stray * m / w.max(f32::EPSILON), kind) / army).max(f32::EPSILON).ln();
     }
     if w > 0.0 { (ln / w).exp() } else { kind / army }
-}
-
-/// Who sets a party's pace: its slowest (unit, speed), the lowest number of equals
-fn pace_of(party: impl Iterator<Item = (i32, f32)>) -> Option<i32> {
-    party.min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).map(|p| p.0)
 }
 
 /// What a goal pays a second over its `t`: its gain (the buildings razed and the defenders killed) less what we lose and what
@@ -13147,57 +13238,42 @@ fn counted(foes: impl Iterator<Item = (i32, f32, f32, f32)>) -> BTreeSet<i32> {
     foes.filter(|&(_, gap, near, unsure)| in_pack(gap, near, unsure) >= 1.0).map(|x| x.0).collect()
 }
 
-/// A hunter of a raider met in a fight, as `waits_for` reads it: the seconds `left` to its own range of the raider, the
-/// `secs` until their fire reaches it, whether it is `held` on a guard younger than an order's hold, and whom it guards
+/// A hunter of a raider met in a fight, as `go_in_together` reads it: the seconds `left` to its own range of the raider, the
+/// `secs` until their fire reaches it, and whether it is `held` by an order too young to be changed
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Hunter {
     pub id: i32,
     pub left: f32,
     pub secs: f32,
     pub held: bool,
-    pub guard: Option<i32>,
 }
 
 /// The numbers of a hunter's row as our AIs tell it to each other (`Hunter::row`)
-pub const ON_ROW: usize = 8;
+pub const ON_ROW: usize = 5;
 
 impl Hunter {
-    /// This hunter of raider `e`, standing at `at`, as numbers
-    pub fn row(&self, e: i32, at: Vec3) -> [f64; ON_ROW] {
-        let n = [self.left, self.secs, at.x, at.z].map(f64::from);
-        [e as f64, self.id as f64, n[0], n[1], self.held as i32 as f64, self.guard.unwrap_or(-1) as f64, n[2], n[3]]
+    /// This hunter of raider `e`, as numbers
+    pub fn row(&self, e: i32) -> [f64; ON_ROW] {
+        [e as f64, self.id as f64, self.left as f64, self.secs as f64, self.held as i32 as f64]
     }
 
-    /// See `row`: the raider, the hunter and where it stands
-    pub fn of_row(r: &[f64; ON_ROW]) -> (i32, Hunter, Vec3) {
-        let guard = (r[5] >= 0.0).then_some(r[5] as i32);
-        let h = Hunter { id: r[1] as i32, left: r[2] as f32, secs: r[3] as f32, held: r[4] > 0.0, guard };
-        (r[0] as i32, h, Vec3 { x: r[6] as f32, y: 0.0, z: r[7] as f32 })
+    /// See `row`: the raider and the hunter
+    pub fn of_row(r: &[f64; ON_ROW]) -> (i32, Hunter) {
+        (r[0] as i32, Hunter { id: r[1] as i32, left: r[2] as f32, secs: r[3] as f32, held: r[4] > 0.0 })
     }
 }
 
-/// Whom each hunter of one raider guards so that they go in as the one force their odds count: those that wait
-/// (`waits_for`) guard the last, whoever's units they are. Each of our AIs asks it of the same hunters and orders its own
-/// - One already guarding a hunter still on its way keeps it: the last changes as they walk, and each change was a new order
-///   (sim hv0: 3,865 guards given in a game)
-/// - A ring of kept guards, each following another and none walking, stands still: its members guard the last
-fn go_in_together(us: &[Hunter], stand: f32) -> BTreeMap<i32, i32> {
-    let Some((last, wait)) = waits_for(us, stand) else { return BTreeMap::new() };
-    let on_way = |m: i32| us.iter().any(|x| x.id == m && x.left > 0.0);
-    let kept = |u: i32| us.iter().find(|x| x.id == u).and_then(|x| x.guard).filter(|&m| m != u && on_way(m));
-    let with: BTreeMap<i32, i32> = wait.iter().map(|&u| (u, kept(u).unwrap_or(last))).collect();
-    // after as many steps as there are hunters one still follows another only in a ring
-    let ring = |u: i32| (0..us.len()).try_fold(u, |at, _| with.get(&at).copied()).is_some();
-    with.iter().map(|(&u, &m)| (u, if ring(u) { last } else { m })).collect()
-}
-
-/// The hunter the others go in with, and those that wait for it. It is the one with the longest walk of those free to
-/// take a walk: one still held on a guard goes nowhere, and half the guards of v1a139 T1 were on such a one. Only those
-/// their fire reaches within `stand`, the seconds an order holds, wait: one farther off can be told again before it is
-/// shot at, so it walks on
-fn waits_for(us: &[Hunter], stand: f32) -> Option<(i32, Vec<i32>)> {
-    let last = us.iter().max_by(|a, b| b.held.cmp(&a.held).then(a.left.total_cmp(&b.left)).then(b.id.cmp(&a.id)))?.id;
-    Some((last, us.iter().filter(|x| x.id != last && x.left > 0.0 && x.secs <= stand).map(|x| x.id).collect()))
+/// How long each hunter of one raider stands so that they go in as the one force their odds count: until the last, the one with the longest
+/// walk whoever's it is, is as near its range as they are. Each of our AIs asks it of the same hunters and orders its own
+/// - The last is one free to walk: one held by a young order goes nowhere, and half the waits of v1a139 T1 were for such a one
+/// - Only those their fire reaches within `stand`, the seconds an order holds, wait: one farther off can be told again before it is shot
+///   at, so it walks on. One less than a `look` ahead goes at once
+/// - They guarded the last one, which took them back to it and in behind it: a tail (owner, 2027-01-01: "useless")
+fn go_in_together(us: &[Hunter], stand: f32, look: f32) -> BTreeMap<i32, f32> {
+    let Some(last) = us.iter().max_by(|a, b| b.held.cmp(&a.held).then(a.left.total_cmp(&b.left)).then(b.id.cmp(&a.id))) else {
+        return BTreeMap::new();
+    };
+    us.iter().filter(|x| x.left > 0.0 && x.secs <= stand && last.left - x.left > look).map(|x| (x.id, last.left - x.left)).collect()
 }
 
 /// The hunters of the hunts weighed again (`was`: hunter to raider) that stay on their raider: the round gave them no other
@@ -13680,12 +13756,19 @@ impl Army {
 /// razing one building of ours after another until the horizon, each of a pack the same ones: v1a131's 348 raiders were
 /// told 857,608 and razed 18,868 metal, and that alone paid for hunts over 30 s off. Not one raider's own record tells
 /// more: over v1a125-132 those that had razed before razed no more afterwards than the rest
+///
+/// A pack razes its buildings once, all its guns together: each of `many` is told its part of the one tour. And each is closed
+/// beside packs of its size (`size`, as `pack_share`): one share over all raiders, the lone scouts with them, put forty that stood
+/// in a base at 0.03 of its worth, and three guards with more metal left them be: 1,201-4,268 told, 13,404 metal and 125,790 energy
+/// of buildings gone in two minutes (v1a268, 19:50-21:00)
 #[derive(Default)]
 pub struct Razes {
-    /// raiders whose tour was told: from which frame, how much a frame, until which frame (the horizon it was told to)
-    open: BTreeMap<i32, (i32, f32, i32)>,
-    /// told by the ended ones, for the time they had, and what they all razed
-    told: f32,
+    /// raiders whose tour was told: from which frame, how much a frame, until which frame (the horizon it was told to), its
+    /// pack's size
+    open: BTreeMap<i32, (i32, f32, i32, usize)>,
+    /// by the pack's size, told by the ended ones for the time they had, and what they razed
+    done: [(f32, f32); 8],
+    /// what they all razed
     pub came: f32,
     /// the whole tours told, and how many
     tours: (f32, f32),
@@ -13693,43 +13776,56 @@ pub struct Razes {
 
 impl Razes {
     /// Raider `id` told at `f` to raze `whole` within `h` seconds: its first telling holds until it ends
-    pub fn tell(&mut self, id: i32, f: i32, whole: f32, h: f32) {
+    /// `many`: how many raze it together, each told its part
+    pub fn tell(&mut self, id: i32, f: i32, whole: f32, h: f32, many: f32) {
         if h > 0.0 && !self.open.contains_key(&id) {
             let frames = (h * FPS).max(1.0);
-            self.open.insert(id, (f, whole / frames, f + frames as i32));
-            self.tours = (self.tours.0 + whole, self.tours.1 + 1.0);
+            let part = whole / many.max(1.0);
+            self.open.insert(id, (f, part / frames, f + frames as i32, Self::size(many)));
+            self.tours = (self.tours.0 + part, self.tours.1 + 1.0);
         }
     }
 
     /// A building worth `v` razed by `id`; nothing where no tour of its was told
     pub fn razed(&mut self, id: i32, v: f32) {
-        if self.open.contains_key(&id) {
+        if let Some(x) = self.open.get(&id) {
             self.came += v;
+            self.done[x.3].1 += v;
         }
+    }
+
+    /// A pack's size as its place in `done`: each holds twice the one before
+    fn size(many: f32) -> usize {
+        (many.max(1.0).log2() as usize).min(7)
     }
 
     /// What was told to be razed by frame `f`, each raider for the time it has had
     pub fn told_by(&self, f: i32) -> f32 {
-        self.told + self.open.values().map(|&(from, rate, until)| rate * (f.min(until) - from) as f32).sum::<f32>()
+        self.done.iter().map(|x| x.0).sum::<f32>() + self.open.values().map(|&(from, rate, until, _)| rate * (f.min(until) - from) as f32).sum::<f32>()
     }
 
     /// Ends the tours of raiders gone (`lives` says who is not) and those whose horizon passed
     pub fn close(&mut self, f: i32, lives: impl Fn(i32) -> bool) {
-        let told = &mut self.told;
-        self.open.retain(|&id, &mut (from, rate, until)| {
+        let done = &mut self.done;
+        self.open.retain(|&id, &mut (from, rate, until, size)| {
             let on = f < until && lives(id);
             if !on {
-                *told += rate * (f.min(until) - from) as f32;
+                done[size].0 += rate * (f.min(until) - from) as f32;
             }
             on
         });
     }
 
     /// The part of a told tour a raider carries out: razed over told, beside one tour (the mean of those told, this one's
-    /// `whole` among them) taken as carried out, so the first raider of a game counts in full
-    pub fn share(&self, f: i32, whole: f32) -> f32 {
-        let one = (self.tours.0 + whole) / (self.tours.1 + 1.0);
-        ((self.came + one) / (self.told_by(f) + one).max(f32::EPSILON)).min(1.0)
+    /// `whole` among them) taken as carried out, so the first raider of a game counts in full. Packs of half or twice the size
+    /// count half, and so on
+    pub fn share(&self, f: i32, whole: f32, many: f32) -> f32 {
+        let one = (self.tours.0 + whole / many.max(1.0)) / (self.tours.1 + 1.0);
+        let like = |size: usize| 0.5f32.powi(size.abs_diff(Self::size(many)) as i32);
+        let told = self.done.iter().enumerate().map(|(i, x)| like(i) * x.0).sum::<f32>()
+            + self.open.values().map(|&(from, rate, until, size)| like(size) * rate * (f.min(until) - from) as f32).sum::<f32>();
+        let came: f32 = self.done.iter().enumerate().map(|(i, x)| like(i) * x.1).sum();
+        ((came + one) / (told + one).max(f32::EPSILON)).min(1.0)
     }
 }
 
@@ -13739,7 +13835,7 @@ impl Razes {
     /// 85,652 metal fell in the two minutes after each; posts held 0.30 of the fighters' time to 10:00 in six 4v4s
     /// (v1a188 to v1a194) while a median of 2 units stood at the line
     fn post_save(&self, f: i32, first: f32, all: f32) -> f32 {
-        first + (all - first).max(0.0) * self.share(f, all)
+        first + (all - first).max(0.0) * self.share(f, all, 1.0)
     }
 }
 
@@ -13761,12 +13857,27 @@ impl Brain {
     }
 }
 
+/// The chance to catch a raider and the share of its pack a hunt kills: all of both where it `works` at a building of ours, what
+/// our hunts remember (`book`) where it is on its way
+fn met_shares(works: bool, book: impl Fn() -> (f32, f32)) -> (f32, f32) {
+    if works { (1.0, 1.0) } else { book() }
+}
+
+/// Whether `d` holds a building against raiders when no hunt is sent: an armed building does, a fighter only if it is sent, which is
+/// what the hunt asks. Counted as holding it, the 35-51 fighters beside the growing player's base made all that would fall there 0 (the
+/// median of 894 looks), so none was worth sending, and 58 buildings fell (v1a268, 20:00-21:00)
+fn holds_unasked(d: &Def) -> bool {
+    d.is_armed() && !d.mobile
+}
+
 /// What a hunt saves and what it costs: the raider and what it would do (`own`) at the chance to catch it, its `pack` at the
 /// share such hunts kill (`pack_share`), and the `fight` at the same two, each for its part of what is fought: a fight that
-/// isn't met costs nothing and kills nothing. The absence is paid whole
-fn at_share(own: f32, pack: f32, raider: f32, fight: f32, away: f32, (catch, met): (f32, f32)) -> (f32, f32) {
+/// isn't met costs nothing and kills nothing. What they would raze (`raze`) is theirs together, as the fight is: paid at the chance
+/// to catch the one alone, a base under forty was worth 0.03 of itself (v1a268, 20:41). The absence is paid whole
+fn at_share(own: f32, pack: f32, raze: f32, raider: f32, fight: f32, away: f32, (catch, met): (f32, f32)) -> (f32, f32) {
     let lone = raider / (raider + pack).max(f32::EPSILON);
-    (own * catch + pack * met, fight * (lone * catch + (1.0 - lone) * met) + away)
+    let both = lone * catch + (1.0 - lone) * met;
+    (own * catch + pack * met + raze * both, fight * both + away)
 }
 
 #[cfg(test)]
@@ -13839,12 +13950,11 @@ mod hunt_tests {
         assert_eq!(left, [false, false, false, true]);
         assert!(field_from(3, &mut left, &b, 40.0, 50.0).0.is_empty());
     }
-    /// The pace setter still shooting at the stop is sent on with the rest, first and once; an ally's is its own army's to send
+    /// One held up is waited for no longer than twice its time. The opposite: one a little late is, so the party doesn't go on in pieces
     #[test]
-    fn a_pace_setter_that_shoots_is_sent_on() {
-        assert_eq!(sent_on(vec![7, 8], Some(9)), [9, 7, 8]);
-        assert_eq!(sent_on(vec![7, 8], Some(8)), [7, 8]);
-        assert_eq!(sent_on(vec![7, 8], None), [7, 8]);
+    fn the_late_are_waited_for_while_they_come() {
+        assert!(still_comes(3.0, 40.0) && still_comes(20.0, 40.0));
+        assert!(!still_comes(39.0, 40.0) && !still_comes(21.0, 40.0));
     }
 
     /// A Thug of 1,000 health that three players brought down is one kill among them, not three. The opposites: brought down by one
@@ -13858,20 +13968,24 @@ mod hunt_tests {
         assert!((whole(&[(1, 1500.0), (2, 500.0)]) - 1.0).abs() < 1e-4);
     }
 
-    /// v1a228's parties mixed speeds from 46 to 168 and died strung out. The slowest sets the pace, whoever's it is, and the call
-    /// tells an ally's unit whom to guard; while they gather nobody does
+    /// v1a228's parties mixed speeds from 46 to 168 and died strung out: over 1,680 the fast one leaves 26.5 s after the slow one and both
+    /// come at 36.5 s. The opposites: the slowest leaves at once, one with no way there holds nobody back, equals all leave together
     #[test]
-    fn the_slowest_sets_the_partys_pace() {
-        assert_eq!(pace_of([(7, 168.0), (70, 46.0), (8, 62.0)].into_iter()), Some(70));
-        assert_eq!(pace_of([(9, 46.0), (8, 46.0)].into_iter()), Some(8));
-        assert_eq!(pace_of([].into_iter()), None);
+    fn all_of_a_party_come_at_once() {
+        let way = |v: f32| 1680.0 / v;
+        let goes = sets_off(900, &[(7, way(168.0)), (70, way(46.0)), (8, f32::MAX)]);
+        assert!(!goes.contains_key(&70) && !goes.contains_key(&8));
+        let comes = goes[&7] as f32 / FPS + way(168.0);
+        assert!((comes - (30.0 + way(46.0))).abs() < 0.1, "{comes}");
+        assert!(sets_off(900, &[(7, 20.0), (8, 20.0)]).is_empty());
+        // an ally's unit is told when it sets off, and nothing once it may
         let mut army = Army::default();
         army.raid.insert(7, Vec3::default());
         army.raid_prey = Some(0);
         army.raid_allies.insert(70, (5, Vec3::default()));
         assert_eq!(army.calls()[5], -1.0);
-        army.raid_pace = Some(7);
-        assert_eq!(army.calls()[5], 7.0);
+        army.raid_goes.insert(70, 1200);
+        assert_eq!(army.calls()[5], 1200.0);
     }
 
     /// v1a199's four armies together outweighed what stood by an enemy field at every minute looked at, and none ever
@@ -14067,49 +14181,41 @@ mod hunt_tests {
         assert!(claimed(300.0, came_since(&push, &[1].into(), Some(&saw)), false));
     }
 
-    /// A hunter for `waits_for`
+    /// A hunter for `go_in_together`
     fn hunter(id: i32, left: f32, secs: f32, held: bool) -> Hunter {
-        Hunter { id, left, secs, held, guard: None }
+        Hunter { id, left, secs, held }
     }
 
     /// v1a234, v1a232, v1a231: 37-39% of a hunt joined with allies were there at the first contact, each player's hunters
-    /// waiting for the last of their own only. Ours (1, 2) wait for the ally's (9), the farthest; the ally, asking the same,
-    /// lets it walk. The opposites: our own last waits for nobody nearer, and with no ally ours wait for our own last
+    /// waiting for the last of their own only. Ours (1, 2) wait for the ally's (9), the farthest, each as long as it is ahead of it.
+    /// The opposites: our own last waits for nobody nearer, and with no ally ours wait for our own last
     #[test]
     fn hunters_wait_for_the_last_whoever_owns_it() {
         let ours = [hunter(1, 4.0, 1.0, false), hunter(2, 9.0, 6.0, false)];
-        let row = Hunter::of_row(&hunter(9, 20.0, 17.0, false).row(55, Vec3 { x: 3.0, y: 0.0, z: 4.0 }));
-        assert_eq!((row.0, row.1), (55, hunter(9, 20.0, 17.0, false)));
+        let row = Hunter::of_row(&hunter(9, 20.0, 17.0, false).row(55));
+        assert_eq!(row, (55, hunter(9, 20.0, 17.0, false)));
         let all: Vec<Hunter> = ours.into_iter().chain([row.1]).collect();
-        assert_eq!(go_in_together(&all, 10.0), [(1, 9), (2, 9)].into());
-        assert_eq!(go_in_together(&ours, 10.0), [(1, 2)].into());
+        assert_eq!(go_in_together(&all, 10.0, 2.0), [(1, 16.0), (2, 11.0)].into());
+        assert_eq!(go_in_together(&ours, 10.0, 2.0), [(1, 5.0)].into());
         let near = [ours[0], ours[1], hunter(9, 5.0, 2.0, false)];
-        assert_eq!(go_in_together(&near, 10.0), [(1, 2), (9, 2)].into());
+        assert_eq!(go_in_together(&near, 10.0, 2.0), [(1, 5.0), (9, 4.0)].into());
+        // less than a look ahead is not worth two orders
+        assert!(go_in_together(&[hunter(1, 8.0, 5.0, false), ours[1]], 10.0, 2.0).is_empty());
     }
 
-    /// Two players' hunters each guarding the other's stand still: both guard the last instead
-    #[test]
-    fn a_ring_of_guards_across_players_is_broken() {
-        let on = |id, left, guard| Hunter { guard: Some(guard), ..hunter(id, left, 5.0, false) };
-        assert_eq!(go_in_together(&[on(1, 5.0, 9), on(9, 6.0, 1), hunter(3, 20.0, 17.0, false)], 10.0), [(1, 3), (9, 3)].into());
-        // one that guards a walker keeps it
-        let walker = Hunter { secs: 12.0, ..hunter(4, 15.0, 0.0, false) };
-        assert_eq!(go_in_together(&[on(1, 5.0, 4), walker, hunter(3, 20.0, 17.0, false)], 10.0), [(1, 4)].into());
-    }
-
-    /// v1a139 T1 f=49747-50385: hunters 18 s from their raider were told to guard the rearmost and turned back round their
-    /// own tail while two allies' bases fell. That far off they walk on
+    /// v1a139 T1 f=49747-50385: hunters 18 s from their raider turned back round their own tail while two allies' bases fell. That
+    /// far off they walk on
     #[test]
     fn hunters_far_from_the_foe_walk_on() {
         let us = [hunter(1, 18.0, 15.0, false), hunter(2, 20.0, 17.0, false), hunter(3, 30.0, 27.0, false)];
-        assert_eq!(waits_for(&us, 10.0), Some((3, vec![])));
+        assert!(go_in_together(&us, 10.0, 2.0).is_empty());
     }
 
-    /// v1a139 T1: half the guards were on a hunter itself held on a guard, so neither walked
+    /// v1a139 T1: half the waits were for a hunter itself held, so neither walked
     #[test]
     fn no_hunter_waits_for_one_that_is_held() {
         let us = [hunter(1, 8.0, 5.0, false), hunter(2, 20.0, 17.0, false), hunter(3, 30.0, 27.0, true)];
-        assert_eq!(waits_for(&us, 10.0), Some((2, vec![1])));
+        assert_eq!(go_in_together(&us, 10.0, 2.0), [(1, 12.0)].into());
     }
 
     /// The opposite, sims ht0 f=17197-18150 and seed_od21_1 f=33120-36540: hunters that went in as each came died one by
@@ -14117,7 +14223,7 @@ mod hunt_tests {
     #[test]
     fn hunters_near_the_foe_go_in_together() {
         let us = [hunter(1, 0.0, -3.0, false), hunter(2, 5.0, 2.0, false), hunter(3, 9.0, 6.0, false), hunter(4, 25.0, 22.0, false)];
-        assert_eq!(waits_for(&us, 10.0), Some((4, vec![2, 3])));
+        assert_eq!(go_in_together(&us, 10.0, 2.0), [(2, 20.0), (3, 16.0)].into());
     }
 
     /// v1a131: a raider was told to deny every spot of the map's half, under anyone's extractor or none. It denies the free
@@ -14178,6 +14284,45 @@ mod hunt_tests {
         assert!(a.hunted[&9].caught);
     }
 
+    /// v1a268 20:41, the medians told: pack 10,066, what they raze 3,852, fight 7,501, time away 5,240. At work in the base they are
+    /// fought; the opposite: on their way past it, remembered as raiders that run, they are not
+    #[test]
+    fn a_pack_at_work_is_met() {
+        let goes = |works| {
+            let (s, l) = at_share(193.0, 10_066.0, 3852.0, 193.0, 7501.0, 5240.0, met_shares(works, || (0.03, 0.11)));
+            s > l
+        };
+        assert!(goes(true) && !goes(false));
+    }
+
+    /// v1a268 20:41: a fighter beside the base is no reason not to send it; the opposite, a tower there holds without being asked
+    #[test]
+    fn only_what_stands_holds_unasked() {
+        let gun = || Def { weapons: vec![crate::defs::Weapon { damages: vec![10.0], ..Default::default() }], ..Default::default() };
+        let (tower, fighter) = (gun(), Def { mobile: true, speed: 60.0, ..gun() });
+        assert!(tower.is_armed() && super::holds_unasked(&tower));
+        assert!(!super::holds_unasked(&fighter));
+    }
+
+    /// v1a268: lone scouts razed nothing of what they were told, packs of forty all of it. The next forty are told the base whole,
+    /// and hunted for it at the chance to meet the pack; the opposite: the next scout is told next to nothing
+    #[test]
+    fn a_pack_in_the_base_is_no_scout() {
+        let mut r = super::Razes::default();
+        for id in 0..100 {
+            r.tell(id, 0, 10_000.0, 100.0, 1.0);
+        }
+        for id in 100..140 {
+            r.tell(id, 0, 13_000.0, 100.0, 40.0);
+            r.razed(id, 13_000.0 / 40.0);
+        }
+        r.close(3000, |_| false);
+        let (pack, scout) = (r.share(3000, 13_000.0, 40.0), r.share(3000, 10_000.0, 1.0));
+        assert!(pack > 0.25 && scout < 0.05, "{pack} {scout}");
+        let raze = |x: f32| at_share(0.0, 9_500.0, x, 500.0, 0.0, 0.0, (0.03, 0.3)).0 - at_share(0.0, 9_500.0, 0.0, 500.0, 0.0, 0.0, (0.03, 0.3)).0;
+        assert!((raze(13_000.0) - 13_000.0 * 0.2865).abs() < 1.0);
+    }
+
     /// A post is told the first building whole and the rest at what raiders have razed; the opposite: raiders that raze all
     #[test]
     fn a_post_saves_what_raiders_do_raze() {
@@ -14185,7 +14330,7 @@ mod hunt_tests {
         let mut idle = super::Razes::default();
         assert_eq!(idle.post_save(0, 200.0, 5000.0), 5000.0, "the first raider counts in full");
         for id in 0..50 {
-            idle.tell(id, 0, 5000.0, 600.0);
+            idle.tell(id, 0, 5000.0, 600.0, 1.0);
         }
         let quiet = idle.post_save(18000, 200.0, 5000.0);
         assert!(quiet > 200.0 && quiet < 500.0, "{quiet}");
@@ -14201,18 +14346,18 @@ mod hunt_tests {
     #[test]
     fn a_raider_razes_what_raiders_have_razed() {
         let mut idle = super::Razes::default();
-        assert_eq!(idle.share(0, 1000.0), 1.0);
+        assert_eq!(idle.share(0, 1000.0, 1.0), 1.0);
         let mut real = super::Razes::default();
         for id in 0..20 {
-            idle.tell(id, 0, 1000.0, 100.0);
-            real.tell(id, 0, 1000.0, 100.0);
+            idle.tell(id, 0, 1000.0, 100.0, 1.0);
+            real.tell(id, 0, 1000.0, 100.0, 1.0);
             real.razed(id, 1000.0);
         }
         idle.razed(3, 500.0);
         // one never told of is no part of it
         idle.razed(99, 50_000.0);
-        assert!(idle.share(3000, 1000.0) < 0.1, "{}", idle.share(3000, 1000.0));
-        assert_eq!(real.share(3000, 1000.0), 1.0);
+        assert!(idle.share(3000, 1000.0, 1.0) < 0.1, "{}", idle.share(3000, 1000.0, 1.0));
+        assert_eq!(real.share(3000, 1000.0, 1.0), 1.0);
         // one gone half way is held to half its tour
         idle.close(1500, |id| id != 0);
         assert!((idle.told_by(3000) - 19_500.0).abs() < 1.0, "{}", idle.told_by(3000));
@@ -14281,7 +14426,7 @@ mod hunt_tests {
     #[test]
     fn a_hunts_fight_is_paid_only_when_it_is_fought() {
         let goes = |saved, fight, away| {
-            let (s, l) = at_share(saved, 0.0, 500.0, fight, away, (0.14, 0.14));
+            let (s, l) = at_share(saved, 0.0, 0.0, 500.0, fight, away, (0.14, 0.14));
             s > l
         };
         assert!(goes(6464.0, 1401.0, 295.0), "the medians of the raiders refused in v1a125");

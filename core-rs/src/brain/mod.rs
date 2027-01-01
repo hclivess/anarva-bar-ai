@@ -5889,9 +5889,6 @@ impl Brain {
         self.army.moved_at.insert(u, (g.frame, to));
         self.army.patrol.remove(&u);
         self.army.want.remove(&u);
-        self.army.goals_mut().for_each(|p| {
-            p.raid_wait.remove(&u);
-        });
         self.army.chasing.remove(&u);
         self.army.hunt_guard.remove(&u);
         g.move_to(u, to, 0);
@@ -5912,16 +5909,12 @@ impl Brain {
         if busy && self.army.chasing.get(&u) == Some(&e) {
             return true;
         }
-        if busy && self.order_stands(g, u) {
+        if self.order_stands(g, u) {
             self.ctr.move_held += 1;
             return false;
         }
-        // with none left, a second attack inside 10 s is a guard instead, as an aim's is (`beside_mate`): a Tick #7615 was
-        // sent at five Construction Bots that fell one after another, 45 frames apart (sim vm12 f=39960-40140, the churn
-        // stop at 22:18)
-        if !busy && self.beside_mate(g, u, from) {
-            return false;
-        }
+        // (with none left too: its guns fire at what comes near while it stands. It was told to guard a mate instead, and followed it
+        // about, `v1a268`: a follower had a foe in range at 18 % of the looks with one near, an attacker at 33 %)
         let Some(at) = self.world.enemies.get(&e).map(|x| x.pos) else { return false };
         // the army's place for it is let go: it is sent there again once the chase is over
         self.army.slot.remove(&u);
@@ -5945,60 +5938,6 @@ impl Brain {
         !g.order_room(u, crate::game::ORDER_PACE)
     }
 
-    /// A fighter with no order left, its last attack younger than 10 s, guards the nearest fighter of ours that has one:
-    /// a foe that falls at once leaves it free again, and an attack a kill was four orders in 285 frames to a Banshee #4654
-    /// (sim idle40 f=24405-24690, the churn stop at 13:54). A guard does not end with a kill, its guns pick their own
-    /// targets on the way, and the hold then stands for it as for any other. Returns whether such an attack is that young
-    /// and there is one to guard: the attack asked for is then not sent
-    fn beside_mate(&mut self, g: &mut Game, u: i32, from: &'static str) -> bool {
-        // - and so is one whose minute has no room left (`Game::order_room`), however old its last attack: the Rover #6971's
-        // attacks each ended within 45 frames and came 300 apart, a guard after each, 11 orders in 1,740 frames (sim vw1
-        // f=46320-48015, the churn stop at 26:40)
-        if g.order_room(u, crate::game::ORDER_PACE) {
-            return false;
-        }
-        let Some(at) = self.world.own.get(&u).map(|o| o.pos) else { return false };
-        // one that outlives the hold before one that doesn't: a guard ends with the one it guards. How long it lives is its
-        // health over the fire of every armed foe we know that reaches it, tower or walker. The Hammer #5809's partners
-        // #5676 and #5977 were both shot by the Twin Guard #5705, 40 and 89 frames after it was sent to guard them (sim vo10
-        // f=36877-37180, the churn stop at 20:48); with only towers counted, the Stout #4220's partners #4514, #4885,
-        // #6586 and #5683 were each shot by Aggravators 28-135 frames after, and each time it needed another order (sim vr4
-        // f=32745-33285, the churn stop at 18:29). With none that lasts, the longest-lived
-        let foes: Vec<(Vec3, f32, &Def)> = self
-            .world
-            .enemies
-            .values()
-            .filter_map(|e| self.def(e.def).filter(|d| d.is_armed()).map(|d| (e.pos, self.world.reach(e.id, d), d)))
-            .collect();
-        let hold_s = crate::game::ORDER_PACE as f32 / FPS;
-        let lives = |o: &crate::world::Own| {
-            // (against one that flies, the reach its foes have on aircraft: a Crasher's on the ground is 0)
-            let flier = self.def(o.def).filter(|d| d.flies);
-            let reach = |e: &(Vec3, f32, &Def)| flier.map_or(e.1, |d| self.defs.range_vs(e.2, d));
-            let fire: f32 = foes.iter().filter(|e| reach(e) > 0.0 && e.0.d2(&o.pos) <= reach(e)).map(|e| self.dps_vs(e.2, &[(o.def, 1.0)])).sum();
-            let hp = if o.hp > 0.0 { o.hp } else { self.def(o.def).map_or(0.0, |d| d.health) };
-            (hp / fire.max(f32::EPSILON)).min(hold_s)
-        };
-        let Some(m) = self
-            .world
-            .own
-            .values()
-            .filter(|o| o.id != u && o.done && self.def(o.def).is_some_and(|d| d.mobile && !d.builder && d.is_armed()))
-            .filter(|o| g.unit_order_count(o.id) > 0)
-            .map(|o| (lives(o), o.pos.d2(&at), o.id))
-            .min_by(|a, b| b.0.total_cmp(&a.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)))
-            .map(|x| x.2)
-        else {
-            return false;
-        };
-        if self.chain(g, u, from) {
-            g.guard(u, m, 0);
-            self.army.moved_at.insert(u, (g.frame, at));
-            g.log(&format!("[ANV-REST] f={} #{u} guards #{m}, its targets falling faster than 10 s", g.frame));
-        }
-        true
-    }
-
     /// Every aim goes out here: a unit's fire is set on `e` by the part `from` that commands it (`chain`). An aim stands
     /// 10 game seconds once set (owner, 2026-12-11: "you are allowed to
     /// redecide every 10 seconds max"); a new one inside the hold is not sent. Three parts set aims each on its own and
@@ -6013,8 +5952,9 @@ impl Brain {
             && !g.order_on_way(u)
             && g.unit_order_count(u) == 0;
         if free {
-            // - but one such attack in 10 s (`beside_mate`)
-            if self.beside_mate(g, u, from) {
+            // - but only while its minute has room for it: a foe that falls at once leaves it free again, and an attack a kill was four
+            // orders in 285 frames to a Banshee #4654 (sim idle40 f=24405-24690). Its guns pick their own targets till then
+            if self.order_stands(g, u) {
                 return false;
             }
             if self.chain(g, u, from) {
@@ -8636,6 +8576,10 @@ impl Brain {
         // hold fire or fire at will, sent only on a change (`fire_held`)
         self.fire_held.retain(|u| members.contains(u));
         for (u, hold) in fire {
+            // (through the chain as any order: sent past it, the Ballista #14432 was ordered by no branch, v1a268 8:03)
+            if !self.chain(g, u, "aim") {
+                continue;
+            }
             g.fire_state(u, if hold { 0 } else { 2 });
             if hold {
                 self.fire_held.insert(u);

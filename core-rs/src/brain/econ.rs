@@ -2064,6 +2064,59 @@ fn way_loss(met: f32, stake: f32, value: f32) -> f32 {
     met * (stake + value.max(0.0))
 }
 
+/// Whether a helper `away` from what it helps comes there before it is weighed again: it does while that is out of its reach and
+/// stands. One that moves (a fighter to mend, a builder to help) may never be reached, so its helper looks again on the way
+fn arrives_first(moves: bool, away: f32, reach: f32) -> bool {
+    !moves && away > reach
+}
+
+/// What each energy building in `kinds` (its value with `had` energy a second of the gap already covered, its rate) is worth beside the
+/// better ones: the best first, each next one over what those before it leave of the gap. All were counted over the whole gap, so an
+/// Advanced Construction Bot read a Fusion, a Cloakable Fusion and an Advanced Fusion Reactor as three jobs that each fill it
+fn one_gap(kinds: &[f32], worth: impl Fn(usize, f32) -> f32) -> Vec<(usize, f32)> {
+    let (mut left, mut had, mut out): (Vec<usize>, f32, Vec<(usize, f32)>) = ((0..kinds.len()).collect(), 0.0, Vec::new());
+    while let Some((i, v)) = left.iter().map(|&i| (i, worth(i, had))).max_by(|a, b| a.1.total_cmp(&b.1).then(b.0.cmp(&a.0))) {
+        if v <= 0.0 {
+            break;
+        }
+        out.push((i, v));
+        had += kinds[i];
+        left.retain(|&x| x != i);
+    }
+    out
+}
+
+#[cfg(test)]
+mod one_gap_tests {
+    use super::*;
+
+    /// A gap one reactor fills makes one job, not three; the opposite: a gap for all of them leaves all three
+    #[test]
+    fn a_gap_is_filled_once() {
+        let rates = [750.0, 750.0, 3000.0];
+        // worth a unit of gap covered, less a price
+        let worth = |gap: f32| move |i: usize, had: f32| ((gap - had).clamp(0.0, rates[i]) - 500.0).max(-500.0);
+        assert_eq!(one_gap(&rates, worth(800.0)).len(), 1);
+        assert_eq!(one_gap(&rates, worth(4500.0)).len(), 3);
+    }
+
+    /// A helper comes to the standing building it set out for; at it, or after one that walks, it is weighed again
+    #[test]
+    fn a_helper_arrives_first() {
+        assert!(arrives_first(false, 900.0, 180.0));
+        assert!(!arrives_first(false, 150.0, 180.0) && !arrives_first(true, 900.0, 180.0));
+    }
+}
+
+/// What a builder on its way to a job worth `v`, `secs` of walk and work from done, gives up by `away` seconds of walk to cover and back:
+/// what it earns a second, for as long. Told as its job put off by that much of the horizon, 36 s to cover cost 4 % of the job, so nearly any
+/// foe heading its way turned it round, and the choice sent it again: half of the time its
+/// dropped trips took (`qh` starts 1, 3, 4, 5, 12:00-20:00). In start 4 the Advanced Construction Bot #7240 went for one upgrade from 16:03 to 19:27 so and never
+/// got there (owner: "walking costs time (energy and metal)")
+fn turn_back(v: f32, secs: f32, away: f32) -> f32 {
+    v.max(0.0) * away / secs.max(1.0 / FPS)
+}
+
 /// The share of a builder of `health` that `dmg` of fire on the way and at the site takes: that share of it is lost, and of
 /// its job (`way_loss`)
 fn fire_share(dmg: f32, health: f32) -> f32 {
@@ -2084,7 +2137,7 @@ mod way_tests {
     }
 
     use super::{Vec3, fire_share, met_by_flyer, met_on, share_met, way_loss};
-    use crate::brain::put_off;
+    use super::turn_back;
 
     /// v1a137: 17 of 50 Construction Aircraft were shot down by Falcons, none of them counted on the way. One 3,000 off
     /// that flies three times as fast has a builder on a way of 4,000 long before it is there, though it flies the other
@@ -2123,7 +2176,7 @@ mod way_tests {
     // (what walking on loses, what the walk to cover 15 s away and back puts off) against foes met as often as `came`
     fn weighed(foes: &[(Vec3, Vec3, f32, f32)], came: f32) -> (f32, f32) {
         let by = foes.iter().filter_map(|f| met_on(&way(), 46.0, 0.0, f.0, f.1, f.2).map(|m| (came, m.1 * f.3))).collect();
-        (way_loss(share_met(by, HP), STAKE, V), put_off("job", V, 30.0, 453.0))
+        (way_loss(share_met(by, HP), STAKE, V), turn_back(V, 95.0 + 40.0, 30.0))
     }
 
     /// Their army coming up the road, as logged at f=28260: walking on loses more than the walk to cover puts off, and at
@@ -2143,6 +2196,15 @@ mod way_tests {
         let far = (at(3000.0, 4500.0), at(0.0, 0.0), 350.0, 56.0);
         let passed = (at(3000.0, 1100.0), at(0.0, 60.0), 350.0, 56.0);
         assert_eq!(weighed(&[far, passed], 1.0).0, 0.0);
+    }
+
+    /// `qh` start 4, 17:43: #7240 on its way to an upgrade worth 7,391, 138 s from done, its cover 36 s off: one in five to meet the foes
+    /// that showed up is no reason to turn round. The opposite: with cover 5 s off it is
+    #[test]
+    fn a_far_cover_costs_more_than_a_small_risk() {
+        let on = way_loss(0.2, 549.0, 7391.0);
+        assert!(turn_back(7391.0, 138.0, 72.0) > on);
+        assert!(turn_back(7391.0, 138.0, 10.0) < on);
     }
 
     /// The opposite: one light raider that passes, met as rarely as one so far ahead comes (40 of 190 that game), is walked
@@ -8505,7 +8567,7 @@ impl Brain {
             // the way to a site is weighed once for all the jobs there (a spot's extractor, its energy kinds, its towers share
             // one route): only the seconds built there differ. And a job already worth nothing is never taken, so its way
             // is not weighed (bb10 31:00: `route_fire` 44,898 times a game minute, one route per job)
-            let mut ways: Vec<(Vec3, (f32, f32, f32, f32, usize), f32)> = Vec::new();
+            let mut ways: Vec<(Vec3, (f32, f32, f32, f32, usize))> = Vec::new();
             // - and their army on the road, for every builder that walks: only the commander's way counted those that move
             // (`com_risk_rel`). The Advanced Construction Vehicle #4587 was sent 102 s west for `cormoho@1280,320 v=15293
             // risk=0`, their tanks (`corraid`) and Thugs known by it, and was killed among them at (4797,1812) (the
@@ -8523,20 +8585,23 @@ impl Brain {
                 if p.value <= 0.0 && !self.foe_asked.get() {
                     continue;
                 }
-                let (w, met) = match ways.iter().find(|w| w.0.d2(&p.pos) <= f32::EPSILON) {
-                    Some(w) => (w.1, w.2),
+                let w = match ways.iter().find(|w| w.0.d2(&p.pos) <= f32::EPSILON) {
+                    Some(w) => w.1,
                     None => {
                         let w = self.route_fire(g, b, o.pos, p.pos);
-                        let met = self.way_met(g, b, b.health, (o.pos, p.pos), 0.0, &movers);
-                        ways.push((p.pos, w, met));
-                        (w, met)
+                        ways.push((p.pos, w));
+                        w
                     }
                 };
+                let tt = self.travel_secs(g, b, o.pos, p.pos);
+                let tb = (p.busy - tt).max(0.0);
+                // (the time it builds there with it, as its own safety reads the same foes once it is under way: told for the walk
+                // alone, a site they stood at was met by nobody, and safety sent the builder off it a second later)
+                let met = self.way_met(g, b, b.health, (o.pos, p.pos), tb, &movers);
                 if met > 0.0 {
                     let risk = p.way_off(met, stake);
                     p.note.push_str(&format!("[way_met={risk:.0} share={met:.2}]"));
                 }
-                let tt = self.travel_secs(g, b, o.pos, p.pos);
                 // and the foes nobody saw: as often as our side's builders died this game on the ground this walk crosses,
                 // by its seconds (`WayDeaths`). Over v1a110 to v1a114, 147 builders sent to extractors with no danger told
                 // died, 105 of them on the walk. Not when a job under way is asked what the foes in sight add to it
@@ -8552,7 +8617,6 @@ impl Brain {
                     let risk = p.way_off(unseen, stake);
                     p.note.push_str(&format!("[way_unseen={risk:.0} share={unseen:.2}]"));
                 }
-                let tb = (p.busy - tt).max(0.0);
                 let (secs, dmg, n) = (w.0 + tb * w.2, w.1 + tb * w.3, w.4);
                 if dmg <= 0.0 {
                     continue;
@@ -8727,8 +8791,8 @@ impl Brain {
     /// The share of builder `b`, `hp` left, lost to `foes` (`way_foes`) on its walk from `from` to `to`: each met where its
     /// own way and the walk cross (`met_on`), an aircraft where it can have flown to it (`met_by_flyer`). One that moves is there as often as a raider read as coming that many seconds
     /// ahead did come this game (`threat_came`): a raider passing by far off takes little, one that stands on the road is
-    /// there. The walk is followed by `stand` seconds at its end: 0 for a job being priced, whose site is
-    /// its own to price (`exposure`). One too far off to meet it in that time at both their speeds is left out before the
+    /// there. The walk is followed by `stand` seconds at its end, the time it builds there: the choice of a
+    /// job and the safety of one under way ask the same. One too far off to meet it in that time at both their speeds is left out before the
     /// route is asked
     fn way_met(&self, g: &Game, b: &Def, hp: f32, (from, to): (Vec3, Vec3), stand: f32, foes: &[WayFoe]) -> f32 {
         if foes.is_empty() {
@@ -10667,8 +10731,8 @@ impl Brain {
                 let came = if fire_at > 0.0 { self.threat_came(fire_at) } else { 1.0 };
                 let at_risk = came * d.value(self.defs.e_per_m);
                 // - and one still on its way to its site builds nothing yet: a stay is no stand, its order walks it on. What
-                // it loses is what walking on into them and building there loses, the job with it (`way_met`, `way_loss`), and leaving puts its
-                // job off by the walk to cover and back (`put_off`). Credited with the work it was not doing yet, the Advanced
+                // it loses is what walking on into them and building there loses, the job with it (`way_met`, `way_loss`), and leaving costs
+                // what it earns in the time it walks to cover and back (`turn_back`). Credited with the work it was not doing yet, the Advanced
                 // Construction Vehicle #4587 read `stay` on 25 looks, its cover 15 s off under no fire (`t_go=15.0 t_die=25.9
                 // work=491 worth=701 came=0.62`), and walked 530 on into their army, dead at (4797,1812) (the owner's game of
                 // 2026-12-23, f=28260-28621)
@@ -10683,7 +10747,7 @@ impl Brain {
                     Some((p, stand)) => {
                         let met = self.way_met(g, d, hp, (o.pos, p), stand, &self.way_foes(d));
                         cover_why += &format!(" way_met={met:.2}");
-                        (super::put_off("job", o.task_v, 2.0 * t_go, self.horizon(g)), way_loss(met, self.at_stake(g, &eco, d), o.task_v))
+                        (turn_back(o.task_v, self.travel_secs(g, d, o.pos, p) + stand, 2.0 * t_go), way_loss(met, self.at_stake(g, &eco, d), o.task_v))
                     }
                     None => (rate * 2.0 * t_go, at_risk),
                 };
@@ -12831,6 +12895,23 @@ impl Brain {
         // slow update, the commander assisting at 22:00 weighed every wreck in reach 120 times a minute, each answer the
         // one it had (gate14 replayed, `Feature_getReclaimLeft@reclaim.weigh` 10,231 of 10,231 asked again)
         let mut pre_eco = None;
+        // - once it is there: what it walks to help stands, so it arrives first (owner: "walking costs time (energy and metal)"). Weighed
+        // on the way at any wreck, building, enemy or claim anywhere, 114 of 226 walking helpers turned round before they helped anybody
+        // (the growing player in four practice games of `qh`, 12:00-20:00). What it helps gone, its order ends and it is free; a foe on
+        // the way is its safety's to answer
+        let on_way = self.world.own.get(&bid).is_some_and(|o| {
+            let (Job::Assist(t) | Job::Repair(t)) = o.job else { return false };
+            let (Some(q), Some(d)) = (self.world.own.get(&t), self.def(o.def)) else { return false };
+            let Some(qd) = self.def(q.def) else { return false };
+            arrives_first(qd.mobile, o.pos.d2(&q.pos), d.build_distance + (qd.xsize.max(qd.zsize) * 4) as f32)
+        });
+        if fresh && on_way && g.unit_order_count(bid) > 0 {
+            if let Some(o) = self.world.own.get_mut(&bid) {
+                o.job_frame = g.frame;
+            }
+            self.search_end(bid, "on its way to help");
+            return;
+        }
         let waits = self
             .world
             .own
@@ -17380,23 +17461,32 @@ impl Brain {
         // its energy jobs, valued as a builder's energy job is: built by the base, worth what it lets our spending run
         // while energy is short (rs033: the lab waited on energy with the commander the only builder, while the lab
         // weighed a constructor by extractors alone)
-        for &opt in &cv.options {
-            let Some(d) = self.def(opt) else { continue };
-            let er = energy_rate(d, g);
-            if d.mobile || er <= 0.0 || !d.weapons.is_empty() || d.factory {
-                continue;
-            }
-            let tt = straight(self.home) + build;
-            let tb = self.build_secs(eco, cv.build_speed, d);
+        // (one gap for all of them, the best first: `one_gap`)
+        let kinds: Vec<(i32, f32, f32, f32, f32)> = cv
+            .options
+            .iter()
+            .filter_map(|&opt| {
+                let d = self.def(opt)?;
+                let er = energy_rate(d, g);
+                if d.mobile || er <= 0.0 || !d.weapons.is_empty() || d.factory {
+                    return None;
+                }
+                let tt = straight(self.home) + build;
+                Some((opt, er, tt, self.build_secs(eco, cv.build_speed, d), d.value(ev)))
+            })
+            .collect();
+        let rates: Vec<f32> = kinds.iter().map(|k| k.1).collect();
+        for (i, v) in one_gap(&rates, |i, had| {
+            let (_, er, tt, tb, price) = kinds[i];
             let left = (h - tt - tb).max(0.0);
-            // each second the lesser of its rate and the gap then (`Eco::e_gap_covered`)
-            let useful = eco.e_gap_covered(tt + tb, left, er);
-            let v = lives(tt + tb) * (useful * pe + (er - useful) * eco.e_floor) * left
-                - d.value(ev)
-                - cv.value(ev) * (1.0 - lives(tt + tb));
+            // each second the lesser of its rate and the gap then (`Eco::e_gap_covered`), past what the better ones cover
+            let useful = eco.e_gap_covered(tt + tb, left, had + er) - eco.e_gap_covered(tt + tb, left, had);
+            lives(tt + tb) * (useful * pe + (er - useful) * eco.e_floor) * left - price - cv.value(ev) * (1.0 - lives(tt + tb))
+        }) {
+            let (opt, _, tt, tb, price) = kinds[i];
             // (each second it waits is a second of its energy lost; it holds the builder for its walk and its build)
-            let rate = (v + d.value(ev)).max(0.0) / left.max(f32::EPSILON);
-            jobs.push((v, rate, tt - build + tb, Some(opt), d.value(ev)));
+            let rate = (v + price).max(0.0) / (h - tt - tb).max(f32::EPSILON);
+            jobs.push((v, rate, tt - build + tb, Some(opt), price));
         }
         // its reclaim, a fill of its horizon at a time (`reclaim_fills`), lost with it if it dies first; any of our builders
         // that reclaims takes it too. Waiting loses none of a rock (it stays), a wreck a foe takes is out of the fills already
@@ -17540,7 +17630,11 @@ impl Brain {
         let new_jobs = {
             let mine = crew(1).into_iter().filter(|t| t.0 == frees.len()).take(6);
             let out: Vec<String> =
-                mine.map(|(_, j, got, at)| format!("{:.0}>{got:.0}@{at:.0}{}", jobs[j].v, if frees.iter().any(|x| able(x.2, jobs[j].opt)) { "s" } else { "" })).collect();
+                mine.map(|(_, j, got, at)| {
+                    let what = jobs[j].opt.map_or("reclaim", |o| self.def(o).map_or("?", |d| d.name.as_str()));
+                    format!("{what}:{:.0}>{got:.0}@{at:.0}/{}", jobs[j].v, frees.iter().filter(|x| able(x.2, jobs[j].opt)).count())
+                })
+                .collect();
             format!("h={h:.0} purse={:.0}+{:.1}x{:.2} new={}", purse.0, purse.1, purse.2, out.join("/"))
         };
         let top = jobs.len();

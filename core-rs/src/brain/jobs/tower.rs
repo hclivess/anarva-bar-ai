@@ -648,7 +648,7 @@ impl Brain {
                 // raiders already past the front raze the part of what they could that raiders have razed this game
                 // (`Razes::share`, as a hunt counts it): taken whole, a few of them put all 25 buildings of T0's base at
                 // stake at every look, 5,551 a site against 1,285 at the front (v1a192 to 14:00)
-                let razed = if now { self.army.razes.share(g.frame, site.worth) } else { 1.0 };
+                let razed = if now { self.army.razes.share(g.frame, site.worth, behind.iter().map(|x| x.1).sum()) } else { 1.0 };
                 let worth = site.worth * chance * razed;
                 let kind_dps = std::cell::RefCell::new(if now { Default::default() } else { site.kind_dps.clone() });
                 let tower = |t: &Def| Force {

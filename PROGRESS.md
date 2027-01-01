@@ -168,6 +168,17 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- THE DEEPER FAULT BOTH VERSIONS SHARE (owner: "no it is not noise but it points to a deeper issue obviously" / "you cant tell a good feature
+  discovering underlaying issues from a bad patch"; `early_split.py`, ten starts, `ha` against `qh`, the growing player): `qh` earns less metal in 9 of 10 at
+  12:00, 16:00 and 20:00 (38 to 51, 73 to 102, 115 to 161), its energy is behind at 8:00 in 9 of 10, before its losses differ. By 12:00 it has 6.3
+  upgraded extractors, `ha` 10.6. I had called the score's 47.9 to 50.0 luck. Both buy 7-9 Advanced Construction Bots by 12:00
+  with the metal store empty (3,000-3,900 metal, the price of 5-6 upgrades; Liduric has 4 at 15:00): `crew_takes` has each of them build alone, so
+  one more always shortens the queue; Liduric's cheap builders help a few advanced ones. Next: the crew's helpers in that price. Why `qh`
+  shows it worse is not found yet.
+- `qi` GOES IN, NOT PLAYED IN PRACTICE (owner: "ok apply fixes fist" / "then play" / "so youre leaving the follows in the game?"): nobody follows
+  (`qh`), and for the builders: turning back costs what it earns in that time (`turn_back`), the choice counts the foes at the site
+  as its safety does, a helper arrives before it is weighed again (`arrives_first`), one energy gap is one job, not three (`one_gap`), fire
+  orders pass the chain of command. 764 tests pass; each fix's test was not yet run without its fix.
 - v1a269 IS PLAYED BECAUSE THE OWNER ASKED ("play a real game i want to watch it", 2027-01-02): the installed version again (`ha`, ec8f98f),
   4v4 on Salt Reef. `next_game.py --asked` lets that through without a new fix, and installs nothing. The builder fix isn't finished and isn't in it.
 - THE CHAIN OF COMMAND ("the chain of command is still just one, right?"): one in each player; four players, four chains. Two leaks in v1a268:
