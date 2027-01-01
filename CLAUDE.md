@@ -109,6 +109,16 @@ Owner, 2026-11-25 / 2026-12-01: "ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BARB".
 - BARb is only the opponent: say the result (win or loss, and when). Beating it is a gate, not the measure.
 - An army that neither trades nor holds ground costs expansion. Scouting decides between expanding, army and attack.
 
+## DOCTRINE: their energy first, then their build power
+
+Owner, 2027-01-01: "i need you to set priority 1 to destroyng energy production and priority 2 destruction of build power
+(turrets, cons)" / "that will be our doctrine".
+
+- Priority 1 is destroying what makes their energy; priority 2 is their build power: Construction Turrets and constructors.
+  Everything else of theirs comes after.
+- It holds for every part that picks a target: the attack, hunts, bombers, long guns and each unit's aim.
+- After every game, tell what our attacks went for and what fell, in these classes.
+
 ## Large issues first; never answer a loss with less
 
 Owner, 2026-12-09, after 18 losses in a row: "large issues like this were never addressed, only small details".

@@ -53,7 +53,7 @@ replays. A table is a frozen rule, and the right answer depends on the enemy act
 The present state is in the [README](../../README.md) and at the top of [PROGRESS.md](../../PROGRESS.md). What follows is
 the status as the README told it on 2026-12-23, kept as history: its games, faults and goal are of that day.
 
-**Anarvā does not reliably beat BARb** (2026-12-23). Real games against BARb hard_aggressive with the code of v0.4.1
+**Anarvā does not reliably beat BARb** (2027-01-01, v0.5.0: of its latest games against hard_aggressive without a bonus 3 of 4 1v1s won, none of 11 4v4s). On 2026-12-23: Real games against BARb hard_aggressive with the code of v0.4.1
 before its start-choice fix (c2166c0): won 32:12 and 24:23 as Armada on Comet Catcher Remake (v1a81, v1a82), lost 37:03
 as Armada on Mariposa Island (v1a83), won 25:32 as Cortex on AcidicQuarry
 (v1a84, where BARb barely developed), won 29:19 as Legion on Shore_to_Shore_V3 (v1a85, where BARb hardly played). v0.4.0
