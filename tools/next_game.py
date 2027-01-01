@@ -159,6 +159,7 @@ def main():
     ap.add_argument("--map")
     ap.add_argument("--we", choices=FACTIONS)
     ap.add_argument("--they", choices=FACTIONS)
+    ap.add_argument("--asked", action="store_true", help="the owner asked for a game: the installed version plays again, with no new fix")
     a = ap.parse_args()
     if a.enter:
         return enter(a.enter)
@@ -166,9 +167,10 @@ def main():
     g, last = choose(games, a.format, a.map, a.we, a.they), games[-1]
     print("next:", ", ".join(f"{k} {v}" for k, v in g.items()), flush=True)
     git("fetch", "-q")
+    new = git("diff", "--name-only", last["code"], "HEAD", "--", "core-rs/src")
     no = in_the_way([l[3:] for l in git("status", "--porcelain", "-uno").splitlines()],
                     git("rev-parse", "HEAD") == git("rev-parse", "origin/main"),
-                    git("diff", "--name-only", last["code"], "HEAD", "--", "core-rs/src"), last["code"],
+                    new or a.asked, last["code"],
                     "spring-headless" in tasks("/FI", "IMAGENAME eq spring-headless.exe"),
                     "spring" in tasks("/M", "SkirmishAI.dll").lower(),
                     os.path.exists(os.path.join(ROOT, "docs", "spectator", last["run"] + ".md")))
@@ -179,7 +181,8 @@ def main():
     real = next((l.split()[0] for l in git("worktree", "list").splitlines() if l.split()[0].endswith("/bar_real")), None)
     if not real:
         sys.exit("no checkout for real games (a worktree named bar_real)")
-    install(real, g["run"])
+    if new:
+        install(real, g["run"])
     n = g["format"][0]
     cmd = [sys.executable, "-I", "tools/swing.py", os.path.join(ROOT, "runs", g["run"]).replace("\\", "/"), "--map", g["map"],
            "--side0", g["we"], "--side1", g["they"], "--n0", n, "--n1", n, "--no-post"]

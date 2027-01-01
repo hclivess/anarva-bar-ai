@@ -168,11 +168,22 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- v1a269 IS PLAYED BECAUSE THE OWNER ASKED ("play a real game i want to watch it", 2027-01-02): the installed version again (`ha`, ec8f98f),
+  4v4 on Salt Reef. `next_game.py --asked` lets that through without a new fix, and installs nothing. The builder fix isn't finished and isn't in it.
+- THE CHAIN OF COMMAND ("the chain of command is still just one, right?"): one in each player; four players, four chains. Two leaks in v1a268:
+  an order to a Ballista no branch gave (8:03, `apart`; its fire switch is logged at the same frame, not confirmed as the cause) and 47 raid orders
+  for units not the raid's, refused (17:11, `insub`). None refused in five practice games. To fix.
 - `qh` AGAINST THE INSTALLED `ha`, starts 1, 3, 4, 5: 48.8 v 51.5, -2.7 +-3.0, can't tell. At 20:00 our side's income 249 v 315, metal
   lost 40.2k v 36.2k (starts 3, 4 and 5: 34.6k v 36.0k), army 24.2k v 25.9k; a foe in gun range at 38 and 36 % of the looks v 28 and 24 %
   (starts 1, 3). Told to the owner first as "the economy is the problem": NOT shown. The growing player's income at 20:00 over
   44 practice games of 15 versions is 33 to 237; `qh`'s mean of 121 is among the others' (98-126 where all four starts are whole), `ha`'s
   165 is the highest of all, and four starts may have been lucky for it. Six more starts of both are played (6-11).
+- WHY THEY WALK (owner: "walking costs time (energy and metal)" / "if no walking is needed, none should be done"; `walk_jobs.py`,
+  `walk_why.py`, the growing player, 12:00-20:00, starts 1, 3, 4, 5): 317 trips were given up before the builder got there, 9,098 of
+  42,140 builder-seconds (22 %; installed 19 %). By seconds: 54 % the builder fled, 22 % its plan was `weighed again` because wrecks, base, enemies or
+  claims changed anywhere, 17 % nothing logged. 49 trips had five flights or more: the choice sends it there, safety
+  sends it home, the choice sends it again. `qh` start 4, the Advanced Construction Bot #7240: an upgrade at (2448,3328) from 16:03, home and back
+  until 19:27, never there; risk told 0.05-0.12 at each start. Two judges of one danger: to become one.
 - OUR BUILDERS WALK, LIDURIC'S BUILD (12:00-20:00, the growing player; 10 s steps in which a unit got over 60 on): Advanced
   Construction Bots 53-58 % v his 32 %, Construction Bots 55-92 % v 18 %, way a minute 900-960 v 500 and 880-1,770 v 210. And we have more
   of them: at 15:00 11 Construction Bots, 10 advanced, 4 Lazarus (4,230 build power on the move) in start 1 v his 5, 4 and 7 Butlers
