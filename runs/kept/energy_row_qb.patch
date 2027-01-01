@@ -1,0 +1,96 @@
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index 314c07e..9cfac6b 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -3249,41 +3249,45 @@ mod seen_first_tests {
+     }
+ }
+ 
+-/// A generator a builder could raise: its energy a second, its value, the walk there and its build (seconds)
++/// A generator a builder could raise: its value (the walk there and its build are in it), what each second it stands later loses of it, and its build (seconds)
+ #[derive(Debug, Clone, Copy)]
+ struct Generator {
+-    er: f32,
+     value: f32,
+-    walk: f32,
++    late: f32,
+     build: f32,
+ }
+ 
+-/// Which of several generators answers `short` energy a second best: the most value a second of the builder with as many of the
+-/// kind as the shortage takes (one at least), in a row from one walk
+-fn best_generator(all: &[Generator], short: f32) -> usize {
+-    let rate = |x: &Generator| {
+-        let n = (short / x.er.max(f32::EPSILON)).max(1.0);
+-        n * x.value / (x.walk + n * x.build).max(f32::EPSILON)
++/// Which of several generators a builder gains most by until the horizon, raising one after another from one walk: each starts a
++/// build later than the one before and loses what it would have made by then. Energy is metal through a converter, short of it or
++/// not (owner: "not having it finished earlier means losing metal directly"). Counted only as far as a shortage went, one of each
++/// was weighed and the Solar, quicker up at twice the metal, won: 54 of 55 picks of a Solar or an Advanced Solar had no wind
++/// generator on the list (practice pf_1, wind 10.6)
++fn best_generator(all: &[Generator]) -> usize {
++    let row = |x: &Generator| {
++        let step = (x.late * x.build).max(f32::EPSILON);
++        let n = (x.value / step).floor() + 1.0;
++        n * x.value - step * n * (n - 1.0) / 2.0
+     };
+-    (0..all.len()).max_by(|&i, &k| rate(&all[i]).total_cmp(&rate(&all[k]))).unwrap_or(0)
++    (0..all.len()).max_by(|&i, &k| row(&all[i]).total_cmp(&row(&all[k]))).unwrap_or(0)
+ }
+ 
+ #[cfg(test)]
+ mod generator_tests {
+     use super::{best_generator, Generator};
+ 
+-    /// v1a258, the median of 274 choices of a Solar with wind priced beside it (211 in 39 s, 160 in 34 s): for the Solar's 20
+-    /// energy two wind generators in a row are the better answer. The opposite: hardly any shortage, one of either does and
+-    /// the Solar is; little wind; and a shortage a Fusion Reactor's builders answer sooner than a field of wind generators
++    /// A generator worth `gross` until 870 s less its cost
++    fn kind(gross: f32, cost: f32, walk: f32, build: f32) -> Generator {
++        Generator { value: gross - cost, late: gross / (870.0 - walk - build), build }
++    }
++
++    /// Salt Reef's wind: a Solar makes 20 for 155 metal in 27 s, a wind generator 10.6 for 52 in 21 s. Worth little each, the
++    /// cheap one gains more; worth much, a second earlier is worth more than the price and the quicker one does. No wind: the Solar
+     #[test]
+-    fn a_row_is_weighed_against_one_large_generator() {
+-        let solar = Generator { er: 20.0, value: 211.0, walk: 12.0, build: 27.0 };
+-        let wind = Generator { er: 10.6, value: 160.0, walk: 13.0, build: 21.0 };
+-        assert_eq!(best_generator(&[solar, wind], 60.0), 1);
+-        assert_eq!(best_generator(&[solar, Generator { walk: 40.0, ..wind }], 5.0), 0);
+-        assert_eq!(best_generator(&[solar, Generator { er: 3.0, value: 10.0, ..wind }], 60.0), 0);
+-        let fusion = Generator { er: 750.0, value: 9000.0, walk: 12.0, build: 300.0 };
+-        assert_eq!(best_generator(&[solar, wind, fusion], 700.0), 2);
++    fn what_stands_sooner_is_weighed_against_its_price() {
++        let (solar, wind) = (|w: f32| kind(20.0 * w, 155.0, 12.0, 27.0), |w: f32| kind(10.6 * w, 52.0, 13.0, 21.0));
++        assert_eq!(best_generator(&[solar(18.0), wind(18.0)]), 1);
++        assert_eq!(best_generator(&[solar(500.0), wind(500.0)]), 0);
++        assert_eq!(best_generator(&[solar(18.0), kind(2.0 * 18.0, 30.0, 13.0, 21.0)]), 0);
+     }
+ }
+ 
+@@ -8666,18 +8670,20 @@ impl Brain {
+             .filter(|(_, p)| p.what == "energy" && p.value > 0.0 && !self.world.own.values().any(|x| !x.done && x.def == p.def && x.pos.d2(&p.pos) < 1.0))
+             .filter_map(|(i, p)| {
+                 let walk = self.travel_secs(g, b, o.pos, p.pos).min(p.busy);
+-                Some((i, Generator { er: energy_rate(self.def(p.def)?, g), value: p.value, walk, build: p.busy - walk }))
++                let d = self.def(p.def)?;
++                // its price comes back on top: only what it makes is lost by standing later
++                let made = p.value + d.cost_m * eco.p_m + d.cost_e * eco.e_worth();
++                Some((i, Generator { value: p.value, late: made / (h - p.busy).max(1.0), build: p.busy - walk }))
+             })
+             .collect();
+         if gens.len() > 1 {
+-            let short = gens.iter().map(|x| eco.e_gap_mean(x.1.walk + x.1.build, h - x.1.walk - x.1.build)).fold(0.0, f32::max);
+-            let best = best_generator(&gens.iter().map(|x| x.1).collect::<Vec<_>>(), short);
++            let best = best_generator(&gens.iter().map(|x| x.1).collect::<Vec<_>>());
+             let mut i = 0;
+             out.retain(|p| {
+                 let other = gens.iter().enumerate().any(|(k, x)| x.0 == i && k != best);
+                 i += 1;
+                 if other {
+-                    self.kind_why.borrow_mut().insert(p.def, format!("other_generator[{:.1}/s short={short:.0}]", p.value / p.busy.max(f32::EPSILON)));
++                    self.kind_why.borrow_mut().insert(p.def, format!("other_generator[{:.1}/s]", p.value / p.busy.max(f32::EPSILON)));
+                 }
+                 !other
+             });

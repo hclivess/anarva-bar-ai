@@ -168,6 +168,58 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- THE GROUP COMES AT ONCE, NOBODY FOLLOWS (version `qh`, being built, not installed, not played). `qg` had the follow orders out and
+  nothing in their place; its practice games were stopped unread (owner: "do not make any fucking interim measurements, you need
+  to replace it first"). The engine has no speed order for an AI (`COMMAND_UNIT_SET_WANTED_MAX_SPEED`, "unused", Recoil `AISCommands.h`).
+  In its place each member sets off so that it reaches the stop together with the last one (`sets_off`, `raid_goes`); our allies' units
+  are told the frame in the call. Those late at the end are waited for while they have come at least half their way
+  (`still_comes`), so never over twice the time. Out: `raid_pace`, `raid_wait`, `pace_of`, `sent_on`, the guard orders. Army.rs is
+  shorter by it. Not at the last stretch to the building, where the line goes in as it stands.
+- ALL THREE AT ONCE (version `qg`, practice running, not installed). Owner: "you could do all three at once and then finetune". `qf`'s base defence; both follow orders out; and an attack party, allies' units in it, takes places side by side across
+  the way at its last stop before the building (`drag_line`): left ones left so no path crosses, short guns in the first row, a place that can't be walked to drawn in by halves. `[ANV-GATHER]` tells `line=` (how many) and `wide=`.
+  Test `a_party_stands_abreast`, proven by mutation; 762 pass. Still one point, no line: the march before that stop, the last walk to the building, hunts and calls home.
+  - `qe` (no follow orders alone) stopped after seeds 1 and 3 for this, no verdict; seed 1 at 20:00: army 18,747 for 31,193 installed, killed 26,092 for 24,823, lost 51,267 for 36,833.
+- THE GUARDS ARE SENT (version `qf` = `qd` + foes that hit a building of ours are met where they stand, `met_shares`; replayed only, to be practised). v1a268 T3, 19:55-20:50, hunts against 5,000 and more at the base: installed 2 sent,
+  `qd` 0, `qf` 12, from 20:16 (16 fighters, saved 15,993 for 13,014). 13 s after the first building fell, not before. Tests `a_pack_at_work_is_met`, `only_what_stands_holds_unasked`, `a_pack_in_the_base_is_no_scout`, each proven by mutation.
+- ENERGY RULE ALONE (`qb`): 49.0 for 51.5 installed, -2.5 +-3.7. Not in; `kept/energy_row_qb.patch`.
+- DRAG FORMATIONS. Owner: "do you know drag formations?" / "they are just a tail behind other units, useless". Groups of 8 and more in a fight (`kept/fire_2026-12-31/width.py`), across / deep / share with a foe in range: v1a268 ours 526/361/34 %,
+  theirs 289/306/46 %; v1a266 ours 548/522/42 %, theirs 303/252/64 %. Ours stand scattered, not in a line. `qe` takes both follow orders out (practice running).
+- THE SAME FALL, TRACED FURTHER (versions `qc`, `qd`; not installed, not practised; the minute replayed still sends NOBODY: refused 936 times installed, 995 `qc`, 1,077 `qd`).
+  - `qc`: a pack's razing is told once for the pack, with its guns together, and closed beside packs of its size (`Razes::share`); `at_share` pays it at the chance to meet the pack. Alone it changes nothing there: what they would raze was told as 0.
+  - Why 0 (`qd`): `left_alone` counted our own fighters beside the base as holding it, the very ones the hunt asks for. Only what stands does now (`holds_unasked`): razing told 3,852 at the median for 0, still far under the 13,404 metal that fell.
+  - What still refuses: `pack_share`, the part of a pack our hunts are remembered to kill, 0.11-0.18: gain 10,066 pack + 3,852 razing - 7,501 fight is paid at 0.11, the time away (5,240) whole. Foes razing a base don't run. Next.
+  - FOLLOWERS. Owner: "that follow might be bad" / "added only in a failed attempt to reduce churn with the earlier model". Two places: behind the slowest (12ad18c, 2026-12-29, one pace for a party) and behind the last of the party
+    (4326248, 2026-12-15). Looks with a foe within 1,000, share with one in gun range, follow / move / attack: v1a268 18/29/33 %, v1a266 31/39/34 %, v1a265 28/38/35 % (`kept/fire_2026-12-31/follow_fire.py`).
+    That they fight less is shown, that the order is the cause is not: to be taken out alone and played.
+- WHY THE GROWER'S BASE FELL WITH THE ARMY BESIDE IT (v1a268, 19:50-21:00), THE NEXT FIX. 35-51 fighters of ours (7,600-16,900 metal) within 1,600 of it, 0-9 of them with a foe in gun range, the rest a median 930-1,940 off; theirs
+  30-54 (6,300-10,400). 58 buildings fell. Player 3's 22-34 fighters: at most 3 with a foe in range (`kept/fire_2026-12-31/{base_fall,in_reach}.py`).
+  - The decision: each guard's `[ANV-HUNT]` leaves them, "not worth it", every look: `saved` 1,201-4,268 against `loss` 1,846-9,544 at us 10,900-22,400, them 7,500-16,500. What fell in the time it told (from 19:50, 124-156 s):
+    58-60 buildings, 13,400 metal and 126,000 energy.
+  - Where the forecast is wrong: what raiders will raze is multiplied by one share learned over every raider of the game, lone scouts too (`Razes::share`: razed/told 34-37k of 796-1,371k, about 3-4 %), also for forty that stand in the base.
+    Each guard also weighs alone with its own count. Not fixed yet.
+  - TURBINES DO GO UP IN A CHAIN: 23 of the 58 fell with no killer named, 18 of them with a neighbour within 90 gone in the half second before; 10 of the 23 in 20:13-20:14. The two-wide rows of `pc` answer that; to be tested alone.
+- WHAT LIDURIC HAS AND WE DON'T IS A BASE THAT STANDS. Metal / energy a second of the growing player at 8, 12, 16, 20, 24, 28, 32, 36 min:
+  Liduric 28/442 40/773 64/1,718 97/4,121 132/7,266 363/16,957 392/25,895 551/43,957; practice el_ha_1 32/434 67/708 94/1,743 170/3,458 181/5,171 230/10,569 379/18,379 403/24,351;
+  real v1a268 25/383 34/425 49/1,364 56/1,315 65/514 46/1,555 83/3,560 100/4,656. Practice keeps up with Liduric to 24:00; in the real game we don't.
+  - v1a268 20:00-21:00: 35 generators of the grower fell in one minute, to 48 foes near, 9,800 metal of ours beside 7,389 of theirs there; 24 turbines and 12 Solars lost 20-28. Liduric 12-28: 3 turbines, 2 Solars, 2 Fusion Reactors.
+    18 of those generators fell with no killer named: turbines taking their neighbours along would look like that, not checked.
+  - DISPROVED, my entry below (energy and converters in a circle): a generator is already credited with the converters to come, and our store stood full in only 3-22 % of the looks from 8:00 to 20:00 (Liduric 7 %). The energy is
+    spent: 12:00-20:00 on extractor upgrades 135-217k (Liduric 36k), converters 3-54k (78k); metal into generators 3.7-12.7k (13.7k). `kept/fire_2026-12-31/{thrown,energy_goes}.py`.
+- FOUND, NOT FIXED YET: ENERGY AND CONVERTERS WAIT FOR EACH OTHER. Owner: "maybe you dont know how to build it properly?" / "in the range of construction turrets etc" / "liduric has a better score than you so something must be missing".
+  - Energy made / what the converters could take, a second, Liduric: 294/140 at 8:00, 758/420 at 12:00, 1,676/1,540 at 16:00, 5,183/4,900 at 20:00. Our grower at 20:00 (installed, seeds 1, 3, 4, 5): 3,458/1,970, 3,795/1,440,
+    2,091/770, 2,489/420. ha_1 stood with its energy store full at 12:00 and 14:00 and one Energy Converter.
+  - Read in the code: `job_conv` pays a converter only for energy thrown away already (`e_thrown`), so none is built ahead of the energy it is for. Not proven yet that this alone is what keeps the converters few.
+  - Turrets: Liduric 3 by 10:00 and 6 by 20:00, 55 of 175 energy and converter buildings put up in reach (400) of one. Ours 0-1 by 10:00; in reach 9 of 81 (ha_1), 22 of 57 (ha_4), 33 of 53 (qb_1). Liduric puts up
+    175 such buildings by 20:00, we 53-81 (`kept/fire_2026-12-31/turret_reach.py`).
+- ENERGY IS METAL FROM THE SECOND IT STANDS (version `qb`, on the installed decisions alone; practice running, not installed). Owner: "ENERGY -> CONVERTOR -> METAL NOT HAVING IT FINISHED EARLIER MEANS LOSING METAL DIRECTLY".
+  The choice among generators counted only as many as today's energy shortage takes, under 20 energy/s in three quarters of the comparisons, so one of each: 54 of 55 Solars and Advanced Solars of pf_1 were picked with no
+  turbine on the list. `best_generator` now takes the kind a builder has gained most metal by until the horizon, one after another, each loses what it makes by standing later. No shortage in it. Its test is proven by mutation.
+  - One builder (power 80, wind 10.6), all energy through Energy Converters, all costs off: after 15 min turbines +721, Advanced Solars +199, Solars -684 metal; after 20 min +1,973 / +1,742 / +209; after 30 min
+    +5,997 / +7,042 / +3,755. With power 300 Advanced Solars lead from 20 min (`kept/fire_2026-12-31/energy_to_metal.py`).
+  - DISPROVED, my first answer (`qa`): a row done only when one builder's part of the metal had paid for it. It left the lost metal out; stopped on the owner's "THAT IS NOT CORRECT THINKING", never scored.
+- ALL THREE (`pf`: Butlers, turbines on the list, rows two wide): 48.4 for 51.5 installed, -3.1 +-4.2. Out as it stands, kept as `kept/butlers_turbines_rows_pf.patch`. Seed 4 had its Advanced Bot Lab at 16:27, seed 5 lost 67,782 metal.
+- BUTLERS ALONE (`pd`, four starts): 48.2 for 50.5 of `ng`, -2.3 +-2.9, no gain shown. Grower's metal at 20:00 129 / 94 / 103 for 170 / 133 / 204 installed (seeds 1, 3, 4). A fault of the change found: it scaled a job's whole
+  time by build power, the walk with it, so the Commander's jobs read a quarter as long and the first constructors less worth. In `pf` (all three changes, practice running) a builder alone takes the job's own seconds as before.
 - `pa` OVERDID IT, FIXED IN `pd` (practice running, not installed): pa_1 made 41 Butlers and 2 advanced constructors by 18:00, 7 upgrades for 17 (`ha_1`), army at 18:00 19,246 for 22,547. Standing Butlers were not counted as
   helpers, so each new one found all the work left; and a helper needs one of ours that begins the job. `crew_takes` now pairs a helper with a beginner at the power of both. Test `a_helper_needs_one_that_begins`, proven by
   mutation; 763 tests pass. Legion, v1a268 replayed: no helper (310 metal for 125 power against the Butler's 210 for 140). `pe` = `pd` with the turbines of `pb` and the rows of `pc`.

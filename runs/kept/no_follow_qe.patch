@@ -1,0 +1,41 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 7712c63..0cd7342 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -5507,12 +5507,8 @@ impl Brain {
+     /// (`line_up`) and from there to the building: there each goes to its own place in the order (`stands_off`), and behind the
+     /// slowest, an artillery piece as a rule, the short guns came last
+     fn pace_setter(&self) -> Option<i32> {
+-        if self.army.raid_musters || self.army.raid_leg.is_none() || self.army.raid_legs.len() <= 1 {
+-            return None;
+-        }
+-        let ours = self.army.raid.keys().filter_map(|u| self.world.own.get(u)).map(|o| (o.id, o.def));
+-        let all = ours.chain(self.army.raid_allies.iter().map(|(&u, a)| (u, a.0)));
+-        pace_of(all.filter_map(|(u, def)| Some((u, self.def(def)?.speed))))
++        // (version qe, on trial: nobody, each walks by itself and is waited for at the next stop)
++        None
+     }
+ 
+     /// Sends a party's member on its way to the stop `p`: the one that sets the pace walks, the others guard it. A guard takes the
+@@ -5869,18 +5865,9 @@ impl Brain {
+         let left = |u: i32| {
+             self.world.own.get(&u).map_or(0.0, |o| self.def(o.def).map_or(0.0, |d| self.walk_own(d, o.pos, leg, 0.0)))
+         };
+-        if let Some(last) = walking.iter().copied().max_by(|&a, &b| left(a).total_cmp(&left(b)).then(b.cmp(&a))).filter(|_| waits) {
+-            for u in there {
+-                if self.chain(g, u, "raid") {
+-                    g.guard(u, last, 0);
+-                    self.army.raid_wait.insert(u);
+-                    // the order stands 10 s like any other, its place still this leg
+-                    if let Some(m) = self.army.moved_at.get_mut(&u) {
+-                        m.0 = g.frame;
+-                    }
+-                    g.log(&format!("[ANV-REST] f={} #{u} guards #{last}, the last of the raid party", g.frame));
+-                }
+-            }
++        // those there first stand till the last one comes: following it back they left the place, and fought least of all (a foe in gun
++        // range at 18-31 % of the looks with one near, 29-39 % on a move; owner: "that follow might be bad")
++        if waits && !walking.is_empty() {
+             return;
+         }
+         // the time is over with the last of them still held up: those that guard it there walk on without it. Asked only once

@@ -1,0 +1,430 @@
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index 314c07e..7843c5a 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -201,6 +201,7 @@ fn crew_takes(
+     new: (usize, f32, f32),
+     purse: (f32, f32, f32),
+     h: f32,
++    (cv, power): (i32, &dyn Fn(i32) -> f32),
+ ) -> Vec<(usize, usize, f32, f32)> {
+     let mut free: Vec<f32> = frees.iter().map(|x| x.0).collect();
+     let mut till = Till { at: 0.0, held: purse.0.max(0.0), inc: (purse.1 * purse.2).max(0.0), coming: Vec::new() };
+@@ -209,15 +210,34 @@ fn crew_takes(
+     }
+     let mut out = Vec::new();
+     for (j, x) in jobs.iter().enumerate() {
+-        let can = |i: usize| frees.get(i).is_none_or(|&(_, no_spot, kind)| !(x.spot && no_spot) && able(kind, x.opt));
+-        let Some(i) = (0..free.len()).filter(|&i| can(i)).min_by(|&a, &b| free[a].total_cmp(&free[b])) else { continue };
++        // - by one that can begin it, or by such a one and a helper together, whichever has it done first: a helper waits for the
++        //   beginner, holds it for the job, and the two do it at the power of both. A helper's work counted as its own, and those we
++        //   had as none, each new Butler found all of the work left: 41 by 18:00 beside 2 advanced constructors, 7 upgrades for 17
++        //   (practice pa_1 against ha_1)
++        let kind = |i: usize| frees.get(i).map_or(cv, |f| f.2);
++        let goes = |i: usize| !(x.spot && frees.get(i).is_some_and(|f| f.1));
++        let begins = |i: usize| goes(i) && able(kind(i), x.opt);
++        let first = |f: &dyn Fn(usize) -> bool| (0..free.len()).filter(|&i| f(i)).min_by(|&a, &b| free[a].total_cmp(&free[b]));
++        let Some(b) = first(&begins) else { continue };
++        //   Alone it takes the job's own seconds, whatever its kind: most of them are the walk, which power doesn't shorten. Scaled by
++        //   power, the Commander's jobs read a quarter as long and fewer first constructors were worth making (practice pd: the
++        //   grower's metal at 20:00 129, 94 and 103 for 170, 133 and 204)
++        let secs = |i: usize| x.secs * power(kind(b)) / (power(kind(b)) + power(kind(i))).max(f32::EPSILON);
++        let alone = free[b] + x.secs;
++        let helper = first(&|i| x.opt.is_some() && goes(i) && !begins(i) && power(kind(i)) > 0.0)
++            .filter(|&i| free[i].max(free[b]) + secs(i) < alone);
++        let (i, from, took) = match helper {
++            Some(i) => (i, free[i].max(free[b]), secs(i)),
++            None => (b, free[b], x.secs),
++        };
+         let mut t = till.clone();
+-        let at = free[i].max(t.pay(x.price) - x.secs);
++        let at = from.max(t.pay(x.price) - took);
+         let got = x.v * (-at / h.max(f32::EPSILON)).exp();
+         if got <= 0.0 || at >= h {
+             continue;
+         }
+-        free[i] = at + x.secs.max(1.0 / FPS);
++        free[i] = at + took.max(1.0 / FPS);
++        free[b] = free[i];
+         t.coming.push((free[i], x.brings.max(0.0) * purse.2));
+         till = t;
+         out.push((i, j, got, at));
+@@ -225,6 +245,53 @@ fn crew_takes(
+     out
+ }
+ 
++/// The buildings a new builder works on: its `own` options, then those a builder of ours (`ours`, one list a kind) can begin, each once
++fn helped<'a>(own: &[i32], ours: impl Iterator<Item = &'a [i32]>) -> Vec<i32> {
++    let mut all = own.to_vec();
++    for &o in ours.flatten() {
++        if !all.contains(&o) {
++            all.push(o);
++        }
++    }
++    all
++}
++
++#[cfg(test)]
++mod helper_tests {
++    use super::{crew_takes, CrewJob};
++
++    /// Six upgrades with the metal for all: beside one Advanced Construction Bot (kind 9, power 210) a Butler (1, 140) is worth work,
++    /// a second one little beside it, for the one bot can begin one at a time (pa_1: 41 Butlers beside 2); with none it is worth nothing
++    #[test]
++    fn a_helper_needs_one_that_begins() {
++        let jobs = [CrewJob { v: 1000.0, brings: 0.0, secs: 100.0, opt: Some(5), spot: false, price: 1.0 }; 6];
++        let sum = |frees: &[(f32, bool, i32)], new: usize| -> f32 {
++            let power = |k: i32| if k == 9 { 210.0 } else { 140.0 };
++            crew_takes(&jobs, frees, |k, _| k == 9, (new, 0.0, 1.0), (1.0e6, 1.0e3, 1.0), 600.0, (1, &power)).iter().map(|t| t.2).sum()
++        };
++        let bot = (0.0, false, 9);
++        assert_eq!(sum(&[], 1), 0.0);
++        let (none, one, two) = (sum(&[bot], 0), sum(&[bot], 1), sum(&[bot], 2));
++        assert!(one > none + 100.0, "{none} {one}");
++        assert!(two - one < 1.0, "{one} {two}");
++        // one we have already counts as the new one does
++        assert!((sum(&[bot, (0.0, false, 1)], 0) - one).abs() < 1.0);
++    }
++}
++
++#[cfg(test)]
++mod helped_tests {
++    use super::helped;
++
++    /// A Butler (options 1, 2) beside an Advanced Construction Bot of ours (2, 9, the upgrade) helps with the upgrade; alone it
++    /// has its own work only
++    #[test]
++    fn a_helper_works_on_what_one_of_ours_can_begin() {
++        assert_eq!(helped(&[1, 2], [&[2, 9][..]].into_iter()), vec![1, 2, 9]);
++        assert_eq!(helped(&[1, 2], [].into_iter()), vec![1, 2]);
++    }
++}
++
+ /// The seconds a builder's plan holds it for, of its jobs (seconds, whether it is among the jobs a new constructor is weighed for):
+ /// those that are, any builder can still take. Booked for them too, each advanced constructor of ours read as taken for
+ /// 1,600-5,300 s by the very upgrades that then all stood open for a new one: a fourth was worth as much as the first
+@@ -310,13 +377,13 @@ mod crew_tests {
+     fn a_crew_does_no_more_than_is_paid_for() {
+         let job = |v: f32, brings: f32, secs: f32, price: f32| CrewJob { v, brings, secs, opt: Some(7), spot: true, price };
+         let ups = vec![job(4000.0, 6.0, 90.0, 780.0); 50];
+-        let poor = crew_takes(&ups, &[], |_, _| true, (4, 40.0, 700.0), (100.0, 8.0, 1.0), 870.0);
+-        let rich = crew_takes(&ups, &[], |_, _| true, (4, 40.0, 700.0), (20000.0, 200.0, 1.0), 870.0);
++        let poor = crew_takes(&ups, &[], |_, _| true, (4, 40.0, 700.0), (100.0, 8.0, 1.0), 870.0, (2, &|_| 1.0));
++        let rich = crew_takes(&ups, &[], |_, _| true, (4, 40.0, 700.0), (20000.0, 200.0, 1.0), 870.0, (2, &|_| 1.0));
+         let worth = |x: &[(usize, usize, f32, f32)]| x.iter().map(|t| t.2).sum::<f32>();
+         assert!(worth(&poor) * 2.0 < worth(&rich), "{} {}", worth(&poor), worth(&rich));
+         assert!(rich.len() >= 35, "{}", rich.len());
+         let mex = vec![job(1000.0, 2.0, 60.0, 60.0); 3];
+-        let one = crew_takes(&mex, &[], |_, _| true, (1, 20.0, 150.0), (200.0, 8.0, 1.0), 870.0);
++        let one = crew_takes(&mex, &[], |_, _| true, (1, 20.0, 150.0), (200.0, 8.0, 1.0), 870.0, (2, &|_| 1.0));
+         assert_eq!(one.iter().map(|t| t.3 as i32).collect::<Vec<_>>(), [0, 60, 120]);
+     }
+ 
+@@ -328,7 +395,7 @@ mod crew_tests {
+         let ups = [job(1500.0); 20];
+         let brings = |labs: f32| {
+             let of = |n: usize| -> f32 {
+-                crew_takes(&ups, &[(0.0, false, 2); 3], |_, _| true, (n, 40.0, 700.0), (100.0, 42.0, super::builders_share(42.0, labs)), 700.0).iter().map(|t| t.2).sum()
++                crew_takes(&ups, &[(0.0, false, 2); 3], |_, _| true, (n, 40.0, 700.0), (100.0, 42.0, super::builders_share(42.0, labs)), 700.0, (2, &|_| 1.0)).iter().map(|t| t.2).sum()
+             };
+             of(1) - of(0)
+         };
+@@ -348,7 +415,7 @@ mod crew_tests {
+     fn an_upgrade_waits_for_the_advanced_constructor_we_have() {
+         let job = |v: f32| CrewJob { v, brings: 6.0, secs: 90.0, opt: Some(7), spot: true, price: 780.0 };
+         let worth = |frees: &[(f32, bool, i32)], new: usize| -> f32 {
+-            crew_takes(&[job(1000.0), job(900.0)], frees, |kind, _| kind == 2, (new, 40.0, 700.0), (100.0, 20.0, 1.0), 700.0).iter().map(|t| t.2).sum()
++            crew_takes(&[job(1000.0), job(900.0)], frees, |kind, _| kind == 2, (new, 40.0, 700.0), (100.0, 20.0, 1.0), 700.0, (2, &|k| if k == 2 { 1.0 } else { 0.0 })).iter().map(|t| t.2).sum()
+         };
+         let brings = |frees: &[(f32, bool, i32)]| worth(frees, 1) - worth(frees, 0);
+         assert!(brings(&[(20.0, false, 2)]) * 4.0 < brings(&[(20.0, false, 1)]), "{} {}", brings(&[(20.0, false, 2)]), brings(&[(20.0, false, 1)]));
+@@ -702,6 +769,26 @@ fn energy_due(gap: &[f32], next: f32, makers: &[(f32, f32, f32)], power: f32, me
+     })
+ }
+ 
++/// Whether more energy is an answer to metal short: converters can be had (`floor`, metal an energy) and none of it is thrown
++/// away yet. What is thrown away is answered by the converters themselves (`weighs_converter`), and more of it is no metal
++fn grows_on_energy(floor: f32, thrown_e: f32) -> bool {
++    floor > 0.0 && thrown_e <= 0.0
++}
++
++#[cfg(test)]
++mod grows_tests {
++    use super::grows_on_energy;
++
++    /// Practice li_1, 8:00-16:00: metal short, no energy thrown away, converters to be had: a turbine is weighed. The
++    /// opposite: energy thrown away already (v1a210's 70 Fusion Reactors), and no converter to be had
++    #[test]
++    fn metal_short_is_answered_with_energy_too() {
++        assert!(grows_on_energy(0.017, 0.0));
++        assert!(!grows_on_energy(0.017, 900.0));
++        assert!(!grows_on_energy(0.0, 0.0));
++    }
++}
++
+ /// Whether a converter is weighed for a shortage: metal is short, alone or with energy (`both`), while the forecast throws energy
+ /// away. Energy short later is not energy lacking now: weighed for metal short alone, 0 of the 272 looks at 12:00-20:00 of v1a165
+ /// that read `energy and metal short` held a converter, and T2 threw 35,000 of its 152,000 energy away from 12:00 to 16:00 at 0
+@@ -7470,6 +7557,12 @@ impl Brain {
+         } else if gm > 0.0 {
+             let mut v = pick(&|d: &Def| d.is_mex());
+             v.extend(labs());
++            // - and the energy converters turn into metal: a side short of metal grows on it as on extractors, and the value
++            // says which. Left out, 132 of the grower's looks 8:00-16:00 held no generator (practice li_1), 29 turbines by
++            // 20:00 to Liduric's 95 with 74 converters (`ours-bar` team 0)
++            if grows_on_energy(eco.e_floor, thrown_e) {
++                v.extend(pick(&is_energy));
++            }
+             // and the lab whose constructors put up a richer extractor than any this builder can (a player short of
+             // metal with the spots taken goes up a tier for them): read off the defs, the lab's builders' options. Only
+             // extractors were weighed while metal was short, so no advanced lab was ever weighed: v2a02 played 37 min on
+@@ -17311,6 +17404,12 @@ impl Brain {
+         let able = |kind: i32, job: Option<i32>| {
+             self.def(kind).is_some_and(|x| job.map_or(x.can_reclaim && x.reclaim_speed > 0.0, |o| x.options.contains(&o)))
+         };
++        // what it works on: what it can begin itself, and what a builder of ours can begin, which it then helps with at its own power.
++        // Credited with its own alone, a Butler (210 metal, power 140, three times an upgrade's work a minute per energy) read -0.9 to 2.7
++        // where an Advanced Construction Bot (430, power 210) read 11 to 47: ours had 0-2 of them by 20:00 in eight practice games, Liduric 17
++        // beside 5 advanced constructors (runs/replays_deep.db `ours-bar`). With nobody of ours able to begin it, a job is no work for it
++        let kinds: std::collections::BTreeSet<i32> = self.world.own.values().filter(|o| o.done && !self.army.has(o.id)).map(|o| o.def).collect();
++        let helps = helped(&cv.options, kinds.iter().filter_map(|&k| self.def(k)).filter(|d| d.builder && d.mobile).map(|d| &d.options[..]));
+         // every job it could take: (value begun on arrival, value lost a second it waits, seconds it holds a builder,
+         // what is built). A constructor builds one job after another for its whole life; valued by its first
+         // job alone, the second Construction Bot read `best=1266` (one extractor, 8x its cost) against a Peewee's 31x,
+@@ -17320,7 +17419,7 @@ impl Brain {
+         let mut jobs: Vec<(f32, f32, f32, Option<i32>, f32)> = Vec::new();
+         // whether a planned job is one of those weighed here: an extractor or a generator this constructor builds too
+         let pooled = |def: i32| {
+-            cv.options.contains(&def)
++            helps.contains(&def)
+                 && self.def(def).is_some_and(|d| d.is_mex() || energy_rate(d, g) > 0.0 && d.weapons.is_empty() && !d.factory)
+         };
+         // when each builder of ours is free for the next of them: now for one standing spare or helping, at its job's
+@@ -17380,7 +17479,7 @@ impl Brain {
+         // its energy jobs, valued as a builder's energy job is: built by the base, worth what it lets our spending run
+         // while energy is short (rs033: the lab waited on energy with the commander the only builder, while the lab
+         // weighed a constructor by extractors alone)
+-        for &opt in &cv.options {
++        for &opt in &helps {
+             let Some(d) = self.def(opt) else { continue };
+             let er = energy_rate(d, g);
+             if d.mobile || er <= 0.0 || !d.weapons.is_empty() || d.factory {
+@@ -17426,7 +17525,7 @@ impl Brain {
+         // the kind worth most there, as a player decides what to put on it: a job of each kind, the schedule gave the new
+         // constructor the same spot twice (v1a02 replayed 18:00-19:00: a Construction Bot's every spot a job as a Metal
+         // Extractor and again as a Twilight, 14 lab, site, constructor and kind keys valued at each spot news)
+-        for &opt in &cv.options {
++        for &opt in &helps {
+             // every spot is weighed. A bound from the straight line (never longer than the path) to pass over spots that
+             // cannot beat the best found cost a force value per spot, as the spot's own value does, and passed over 421 of
+             // 746460 spots a game minute: it doubled the lab's cost for nothing (rs264 decide 13:00: `cv.open=746039/6380`,
+@@ -17521,7 +17620,9 @@ impl Brain {
+         // - and no job is done before what comes in has paid for it and those before it (`crew_takes`)
+         let all = eco.m_inc + eco.e_inc / ev;
+         let purse = (eco.m_cur + eco.e_cur / ev, all, builders_share(all, eco.lab_draw));
+-        let crew = |k: usize| crew_takes(&jobs, &frees, able, (k, build, cv.value(ev)), purse, h);
++        // (one that builds nothing helps nobody: a Rector)
++        let power = |kind: i32| self.def(kind).map_or(0.0, |d| if d.options.is_empty() { 0.0 } else { d.build_speed });
++        let crew = |k: usize| crew_takes(&jobs, &frees, able, (k, build, cv.value(ev)), purse, h, (cv.id, &power));
+         let sched = |k: usize| -> f32 { crew(k).iter().map(|t| t.2).sum() };
+         let mut stream: Vec<f32> = Vec::new();
+         let mut last = sched(0);
+diff --git a/core-rs/src/brain/jobs/energy.rs b/core-rs/src/brain/jobs/energy.rs
+index 03421f4..5f4825e 100644
+--- a/core-rs/src/brain/jobs/energy.rs
++++ b/core-rs/src/brain/jobs/energy.rs
+@@ -21,7 +21,10 @@ impl Brain {
+             // 67,500 for Titans, some 6 million energy thrown away by then (owner: "1200 metal per second and you cant even
+             // manage to spam titans")
+             let over = crate::brain::econ::mean(&eco.e_thrown, 0.0, eco.run_now);
+-            let floor = spare_price(er, over, eco.e_floor);
++            // - and the metal it becomes is worth what an extractor's is (`Eco::p_m`), as its own cost is counted: left at one
++            // for one, a turbine of 43 metal was charged 228 at `pM=4.72` and credited a fifth of what it brings (v1a268 T0
++            // f=15047: wind `v=-36`, an extractor 409). By 14:00 our grower had 24 turbines, Liduric 72 (`ours-bar` team 0)
++            let (floor, at_face) = (spare_price(er, over, eco.e_floor, eco.p_m), spare_price(er, over, eco.e_floor, 1.0));
+             let framed = self.frame_up.get().is_some_and(|f| f.0 == opt);
+             let water = self.tide_sites.iter().find(|t| t.0 == opt && !framed).map(|t| &t.1);
+             let (at, radius) = match water {
+@@ -60,7 +63,7 @@ impl Brain {
+                     let tb = self.crew_secs(g, eco, bid, self.home, d, er * floor).0;
+                     let ratio = if eco.dem_e > 0.0 { eco.dem_m / eco.dem_e } else { 0.0 };
+                     let need = |cost: f32, price: f32| if er * price > 0.0 { cost / (er * price) } else { f32::INFINITY };
+-                    let left = need(eco.cost(d), eco.p_e.max(floor)).min(need(d.value(ev), ratio.max(floor)));
++                    let left = need(eco.cost(d), eco.p_e.max(floor)).min(need(d.value(ev), ratio.max(at_face)));
+                     let walk = h - tb - left;
+                     if !(walk >= 0.0) {
+                         // no time left to walk: even built here it would not pay its cost within the horizon, so no
+@@ -134,8 +137,8 @@ impl Brain {
+             } else {
+                 0.0
+             };
+-            let face = (useful * ratio.max(floor) + (er - useful) * floor) * left
+-                - d.value(ev) - waits + given_up(back, again * d.value(ev), lost * ratio.max(floor), tb);
++            let face = (useful * ratio.max(at_face) + (er - useful) * at_face) * left
++                - d.value(ev) - waits + given_up(back, again * d.value(ev), lost * ratio.max(at_face), tb);
+             (v, face, short, left)
+             };
+             // as slow as the energy pays it, with the running work worth less giving way; not paid even so, it waits for a job before it
+@@ -225,9 +228,10 @@ mod due_tests {
+ }
+ 
+ /// What each energy a second of a producer of `er` is worth past what is spent, where `over` a second is thrown away already
+-/// and converted energy is worth `floor`: the converters to come take the overflow first, so only what it makes beyond that
+-fn spare_price(er: f32, over: f32, floor: f32) -> f32 {
+-    floor * ((er - over.max(0.0)).max(0.0) / er.max(f32::EPSILON))
++/// and converted energy becomes `floor` metal, each worth `p_m`: the converters to come take the overflow first, so only what
++/// it makes beyond that
++fn spare_price(er: f32, over: f32, floor: f32, p_m: f32) -> f32 {
++    floor * p_m * ((er - over.max(0.0)).max(0.0) / er.max(f32::EPSILON))
+ }
+ 
+ #[cfg(test)]
+@@ -238,8 +242,18 @@ mod spare_tests {
+     /// it is still worth what converters make of it, and what overflows a little takes a little off
+     #[test]
+     fn energy_beside_an_overflow_is_worth_nothing() {
+-        assert_eq!(spare_price(750.0, 1627.0, 0.017), 0.0);
+-        assert_eq!(spare_price(750.0, 0.0, 0.017), 0.017);
+-        assert!((spare_price(20.0, 2.0, 0.017) - 0.0153).abs() < 1e-6);
++        assert_eq!(spare_price(750.0, 1627.0, 0.017, 1.0), 0.0);
++        assert_eq!(spare_price(750.0, 0.0, 0.017, 1.0), 0.017);
++        assert!((spare_price(20.0, 2.0, 0.017, 1.0) - 0.0153).abs() < 1e-6);
++    }
++
++    /// v1a268 T0 f=15047: with metal at 4.72 a turbine (43 metal and 175 energy, 10.7 a second, 972 s left) pays by what
++    /// converters make of it, as an extractor is paid. The opposite: with its energy thrown away it pays nothing at any price
++    #[test]
++    fn converted_energy_is_paid_as_an_extractors_metal() {
++        let pays = |over: f32, p_m: f32| 10.7 * 972.0 * spare_price(10.7, over, 0.017, p_m) > (43.0 + 175.0 * 0.017) * p_m;
++        assert!(pays(0.0, 1.0) && pays(0.0, 4.72));
++        assert!(10.7 * 972.0 * spare_price(10.7, 0.0, 0.017, 4.72) > 3.0 * 228.0);
++        assert!(!pays(20.0, 4.72));
+     }
+ }
+diff --git a/core-rs/src/brain/site.rs b/core-rs/src/brain/site.rs
+index 77b574c..b8c9d24 100644
+--- a/core-rs/src/brain/site.rs
++++ b/core-rs/src/brain/site.rs
+@@ -1017,10 +1017,58 @@ pub struct SiteGround {
+     pub grounds: Grounds,
+     pub walkers: Vec<Walker>,
+     pub walker: i32,
++    /// where the others of its kind stand or are about to (`chains`); none for a kind whose end hurts nobody
++    pub kin: Vec<(f32, f32)>,
+     /// whether each wall met so far runs into the land (`joins_by_land`), asked once a site search
+     pub lands: std::cell::RefCell<std::collections::BTreeMap<usize, bool>>,
+ }
+ 
++impl Def {
++    /// Whether one more of this kind at `p` beside `kin` makes a block that blows up as a chain: with it and all that touch it gone,
++    /// their blasts kill another. What a blast does is the engine's own (`blast`, GameHelper.cpp `DoExplosionDamage`, to the hull).
++    /// A Wind Turbine (196 health) takes 79 from one beside it and 67 from a diagonal one: a row two wide loses what is hit, a block
++    /// three wide goes whole. Liduric's later blocks are two wide with one turbine's width between (`ours-bar`, `wind_chain.py`).
++    /// Owner, 2027-01-01: "you should understand his placement of them (hint: chaining explosion)"
++    /// - A kind whose single blast kills its neighbour (an Energy Converter, 660) is left where it was: no shape of it keeps a chain off
++    ///   but standing apart, and that ground is the later labs'
++    pub fn chains(&self, p: (f32, f32), kin: &[(f32, f32)]) -> bool {
++        let (w, h) = ((self.xsize * 8) as f32, (self.zsize * 8) as f32);
++        // along: a blast goes straight, over whatever lies between
++        let hurt = |a: (f32, f32), b: (f32, f32)| blast(self, (a.0 - b.0).hypot(a.1 - b.1) - self.radius);
++        if blast(self, w.min(h) - self.radius) >= self.health {
++            return false;
++        }
++        let (gone, rest): (Vec<_>, Vec<_>) = kin.iter().copied().partition(|k| (k.0 - p.0).abs() <= w && (k.1 - p.1).abs() <= h);
++        rest.iter().any(|&r| gone.iter().chain([&p]).map(|&x| hurt(x, r)).sum::<f32>() >= self.health)
++    }
++}
++
++/// The damage this kind's end does to a hull `d` elmos away: whole at the middle, falling to the rim as the engine has it
++fn blast(k: &Def, d: f32) -> f32 {
++    let d = d.max(0.0);
++    if d >= k.death_aoe { 0.0 } else { k.death_damage * (k.death_aoe - d) / (k.death_aoe - d * k.death_edge) }
++}
++
++#[cfg(test)]
++mod chain_tests {
++    use super::*;
++
++    /// BAR's armwin: a third row on a row of two is refused, the row itself goes on, and the next begins one turbine's width off. A
++    /// converter, whose one blast kills its neighbour, is refused nowhere
++    #[test]
++    fn turbines_stand_two_wide() {
++        let wind = Def { xsize: 6, zsize: 6, health: 196.0, radius: 17.0, death_aoe: 90.0, death_damage: 89.0, death_edge: 0.75, ..Default::default() };
++        let row: Vec<(f32, f32)> = (0..8).flat_map(|i| [(48.0 * i as f32, 0.0), (48.0 * i as f32, 48.0)]).collect();
++        assert!(!wind.chains((384.0, 0.0), &row), "the row goes on");
++        assert!(!wind.chains((144.0, 144.0), &row), "the next row, a turbine's width off");
++        let full: Vec<_> = (0..8).flat_map(|i| (0..3).map(move |j| (48.0 * i as f32, 48.0 * j as f32))).filter(|&p| p != (144.0, 96.0)).collect();
++        assert!(wind.chains((144.0, 96.0), &row), "a third row is not begun");
++        assert!(wind.chains((144.0, 96.0), &full), "a block three wide");
++        let conv = Def { death_damage: 660.0, ..wind.clone() };
++        assert!(!conv.chains((144.0, 96.0), &full));
++    }
++}
++
+ /// The ground our buildings take (`Brain::own_bodies`): what stands first, ours and our allies', then what is only
+ /// planned (held lab sites and claims), each part with the key `walls_kept` keeps its answers under
+ pub struct Grounds {
+@@ -1497,7 +1545,7 @@ impl Brain {
+         let walker = walkers.last().map_or(0, |k| k.w);
+         let groups = wall_groups(stand, walker);
+         let grounds = Grounds::new(stand.to_vec(), stand.len());
+-        self.may_shut(&SiteGround { lanes: Vec::new(), groups, grounds, walkers, walker, lands: Default::default() }, new)
++        self.may_shut(&SiteGround { lanes: Vec::new(), groups, grounds, walkers, walker, kin: Vec::new(), lands: Default::default() }, new)
+     }
+ 
+     /// Whether `new` shuts ground in among `gr`: among all of it, or among what stands alone. A pocket is laid to the
+@@ -1846,7 +1894,14 @@ impl Brain {
+         let grounds = self.own_bodies(g);
+         // (joined at the widest width: a ring that shuts a narrower walker has gaps narrower than the widest too)
+         let groups = wall_groups(&grounds.blocks, walker);
+-        SiteGround { lanes, groups, grounds, walkers, walker, lands: Default::default() }
++        // (an ally's are not among them: whose turbines stand beside ours is its own choice)
++        let kin: Vec<(f32, f32)> = if d.death_damage > 0.0 {
++            let own = self.world.own.values().filter(|o| o.def == def).map(|o| (o.pos.x, o.pos.z));
++            own.chain(self.claims.iter().filter(|c| c.0 == def).map(|c| (c.1.x, c.1.z))).collect()
++        } else {
++            Vec::new()
++        };
++        SiteGround { lanes, groups, grounds, walkers, walker, kin, lands: Default::default() }
+     }
+ 
+     /// whether `p` still passes every test the search gave the site for `d` (`site_in`'s `fits`): off the lanes and
+@@ -1854,6 +1909,7 @@ impl Brain {
+     fn site_fits(&self, g: &Game, def: i32, d: &Def, sg: &SiteGround, p: Vec3) -> bool {
+         let b = block(g, d, p, 0);
+         !sg.lanes.iter().any(|l| l.overlaps(&b))
++            && !d.chains((p.x, p.z), &sg.kin)
+             && g.can_build_at(def, p, 0)
+             && !(self.may_shut(sg, &b) && self.shuts(&sg.grounds, b, &sg.walkers))
+     }
+@@ -1874,7 +1930,8 @@ impl Brain {
+         };
+         // off the lanes, and off the ground a killer of a frame of ours still holds: `jobs_of` drops any job there
+         let half = super::econ::footprint_half(d);
+-        let open = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0))) && !self.killed_site(p, half);
++        // - and not where the whole block of its kind would go up with the few about it (`Def::chains`)
++        let open = |p: Vec3| !lanes.iter().any(|l| l.overlaps(&body(d, p, 0))) && !self.killed_site(p, half) && !d.chains((p.x, p.z), &sg.kin);
+         let clear = |p: Vec3| open(p) && !walls(p);
+         // a square the ground refuses needs no flood: the ground's answer (worked out by us) is taken before
+         // the walls (a flood of the base's chain, ~0.3 ms in a grown base). vs104 replayed 28:00: 115 floods in one
+diff --git a/core-rs/src/defs.rs b/core-rs/src/defs.rs
+index 76c3324..8b96e72 100644
+--- a/core-rs/src/defs.rs
++++ b/core-rs/src/defs.rs
+@@ -194,6 +194,8 @@ pub struct Def {
+     pub range_air: f32,
+     pub death_aoe: f32,
+     pub death_damage: f32,
++    /// how much of it is kept towards the rim (`Weapon::edge`)
++    pub death_edge: f32,
+     pub has_dgun: bool,
+     pub dgun: Option<Weapon>,
+     /// how it closes when hit (a basic Solar Collector); None for whatever keeps running under fire
+@@ -769,6 +771,7 @@ impl Defs {
+             if de >= 0 {
+                 let w = read(de);
+                 d.death_aoe = w.aoe;
++                d.death_edge = w.edge;
+                 d.death_damage = w.damages.first().copied().unwrap_or(0.0);
+             }
+             all.push(d);

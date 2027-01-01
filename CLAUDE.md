@@ -27,6 +27,15 @@ practice games 4.4 h, against 1.6 h of real games. Where another rule here asks 
   --lib <test>`), with all cores while BAR is closed. What is installed and played is built quickly too. The full
   `release` build is only for a release on GitHub and for the daily run (owner, 2026-12-25: "Make it as fast as possible.
   And we only do the proper release for the GitHub release.").
+- **Never test in the middle of trying a new thing.** Owner, 2027-01-01: "can you like make it your rule? not to test in the
+  middle of trying new things because obviously you would always revert that" (after "do not make any fucking interim
+  measurements, you need to replace it first").
+  - Build the new thing whole first: what is taken out has its replacement in, and the parts that need each other are all in.
+    Only then is it played, scored or compared.
+  - A half-built version always looks worse, and its score says nothing about the finished one. Nothing is reverted or
+    dropped on it, and no figure of it is told as a result.
+  - Once whole, its games are played to the end and then read: no scores from a series still running.
+  - The quick tests that show the code does what was written (compile, the fix's own test) go on as before.
 - **Replays, practice games and mutation runs only to answer a question** a real game can't answer sooner.
 - **While something compiles or plays, the next fix is written.**
 - What was not checked is said plainly, with the commit.
