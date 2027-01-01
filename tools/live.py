@@ -1018,7 +1018,7 @@ def version(run):
 _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and the API answers from
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
-FORM = "v13"          # the form of the kept copies: an older one is worked out again
+FORM = "v16"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):
@@ -2788,6 +2788,69 @@ def owns(run, text, teams, names):
     return out
 
 
+def build_why(looks, f, job):
+    """Why a builder was given `job` (kind@x,z) at frame `f`, from its own last weighing (`looks`: [frame, the `[ANV-PICK]` line's rest]) of
+    the 3 s before: what the place brings, what it risks, and what it was chosen over. None of it where that weighing isn't logged"""
+    text = next((x for at, x in reversed(looks) if 0 <= f - at <= 90 and job in x), None)
+    if text is None:
+        return ["its comparison isn't in the log"]
+    opts = re.findall(r"\| ?\w+:(\w+)@(-?\d+),(-?\d+) v=(-?\d+)([^|]*)", "| " + text.split(" | ", 1)[-1])
+    own = next((o for o in opts if f"{o[0]}@{o[1]},{o[2]}" == job), None)
+    out = []
+    if own:
+        note = lambda k: (re.search(r"\b" + k + r"=(-?[\d.]+)", own[4]) or [None, None])[1]
+        if note("up") in ("1", "2"):
+            out.append("replaces a simple extractor")
+        if note("gm"):
+            out.append(f"brings {float(note('gm')):.1f} metal a second")
+        if note("held"):
+            out.append(f"{100 * float(note('held')):.0f} % sure to keep it against raids")
+        risk = re.search(r"way_unseen=\d+ share=([\d.]+)", own[4])
+        if risk:
+            out.append(f"{100 * float(risk[1]):.0f} % risk that the builder dies on the way")
+        if note("com_risk"):
+            out.append(f"risk for the Commander counted as {int(float(note('com_risk'))):,}")
+    others = [f"{hum(o[0])} ({int(o[3]):,})" for o in opts if f"{o[0]}@{o[1]},{o[2]}" != job][:3]
+    return out + ["chosen over " + ", ".join(others) if others else "nothing else was worth weighing"]
+
+
+def chosen(L):
+    """Every decision that has a place on the map, as it was made, for the page's *Decisions* layer: [second, our team, what (attack, defend,
+    hunt, build, grow, guard), x, z, from x, from z, how many of ours, the kind aimed at or built, what it was forecast to bring, what to cost,
+    the seconds it was given, the second it ended, why it ended, the reasons]. Brings and costs are worth as the decision counts it, energy and time converted, never plain
+    metal. Owner, 2027-01-01: "do you already mark your decisions on the map or not?" / "can you add reasoning too?" """
+    who, rows, open_ = r"[^\n]*?@t(\d)", [], {}
+    weighed = {}
+    for f, u, text in L.all(r"\[ANV-PICK\] f=(\d+) u=(\d+) ([^\n]*)", "ANV-PICK"):
+        weighed.setdefault(u, []).append((int(f), text))
+    for g in L.all(r"\[ANV-RAIDP\] f=(\d+) sent n=(\d+) of \d+ to \((-?\d+),(-?\d+)\) v=\S+ (\S+) worth=(-?\d+)[^\n]*?fell=(-?\d+)[^\n]*? loss=(-?\d+)[^\n]*? held=(-?\d+)[^\n]*? t=(\d+) us=(\d+) them=(\d+)[^\n]*?from=\((-?\d+),(-?\d+)\)" + who, "ANV-RAIDP"):
+        f, n, x, z, code, worth, fell, loss, held, t, us, them, fx, fz, team = g
+        rows.append([int(f) / 30, int(team), "attack", int(x), int(z), int(fx), int(fz), int(n), code, int(worth) + int(fell), int(loss), int(t), None, "",
+                     [f"strength there: ours {us}, theirs {them}", f"the target is worth {worth}, their defenders expected to fall {fell}",
+                      f"these units would otherwise bring {held} elsewhere"]])
+    for f, x, z, why, team in L.all(r"\[ANV-RAIDP\] f=(\d+) end n=\d+ [^\n]*?spot \((-?\d+),(-?\d+)\): ([^\n]*?)(?: here=| odds=| party=| (?=@t))[^\n]*?@t(\d)", "ANV-RAIDP"):
+        mine = [r for r in rows if r[2] == "attack" and r[1] == int(team) and r[3:5] == [int(x), int(z)] and r[0] <= int(f) / 30 and r[12] is None]
+        if mine:
+            mine[-1][12], mine[-1][13] = int(f) / 30, why.strip()
+    for f, n, x, z, foes, saved, kills, cost, team in L.all(r"\[ANV-RAIDP\] f=(\d+) home n=(\d+) at=\((-?\d+),(-?\d+)\) foes=(\d+)[^\n]*? saved=(-?\d+) kills=(-?\d+) cost=(-?\d+)" + who, "ANV-RAIDP"):
+        rows.append([int(f) / 30, int(team), "defend", int(x), int(z), None, None, int(n), f"{foes} of theirs", int(saved) + int(kills), int(cost), None, None, "",
+                     [f"saves {saved} of ours, kills {kills} of theirs, costs {cost}"]])
+    # a hunt is weighed again every few seconds: one row a raider a minute
+    for f, code, uid, x, z, n, saved, loss, t, us, them, team in L.all(r"\[ANV-HUNT\] f=(\d+) (\w+) #(\d+) at \((-?\d+),(-?\d+)\) n=(\d+) saved=(-?\d+) loss=(-?\d+) t=(\d+) us=(\d+) them=(\d+)" + who, "ANV-HUNT"):
+        if int(f) - open_.get((uid, team), -1800) >= 1800:
+            open_[uid, team] = int(f)
+            rows.append([int(f) / 30, int(team), "hunt", int(x), int(z), None, None, int(n), code, int(saved), int(loss), int(t), None, "",
+                         [f"left alone it would take {saved} from us", f"strength: ours {us}, its {them}"]])
+    for f, u, code, x, z, v, t, team in L.all(r"\[ANV-GO\] f=(\d+) u=(\d+) (\w+)@(-?\d+),(-?\d+) v=(-?\d+) t=([\d.]+)" + who, "ANV-GO"):
+        rows.append([int(f) / 30, int(team), "build", int(x), int(z), None, None, 1, code, int(v), None, round(float(t)), None, "",
+                     build_why(weighed.get(u, []), int(f), f"{code}@{x},{z}")])
+    for f, what, team in L.all(r"\[ANV-ROLE\] f=(\d+) (grows|guards)" + who, "ANV-ROLE"):
+        rows.append([int(f) / 30, int(team), "grow" if what == "grows" else "guard", None, None, None, None, None, "", None, None, None, None, "", []])
+    for r in rows:
+        r[8] = hum(r[8]) if r[8] and " " not in r[8] else r[8]
+    return sorted(rows, key=lambda r: r[0])
+
+
 def decided(L):
     """What a log's writers built, made in their labs, chose for their builders and their army, where they scouted, and
     their minute checks: the rows the page draws as decisions. Given one team's log (`Own`), that team's alone."""
@@ -2812,7 +2875,7 @@ def decided(L):
         k = kv(g[1])
         k["t"] = int(g[0])
         checks.append(k)
-    return {"built": built, "fac": fac, "armyd": army, "picks": picks, "scouts": scouts, "checkrows": checks}
+    return {"built": built, "fac": fac, "armyd": army, "picks": picks, "scouts": scouts, "checkrows": checks, "chosen": chosen(L)}
 
 
 def decisions(run, text, cfg):

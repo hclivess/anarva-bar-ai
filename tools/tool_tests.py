@@ -3030,5 +3030,22 @@ class ScaleClose(unittest.TestCase):
             self.assertEqual(scale_close.close("", good + [stat % (39600, 4666, 440), stat % (41400, 4666, 440)]), 1)
 
 
+class Chosen(unittest.TestCase):
+    """The page's *Decisions* layer: each decision at its place, an attack till its own end (owner, 2027-01-01)"""
+
+    def test_an_attack_ends_with_its_own_end(self):
+        import live
+        sent = "[ANV-RAIDP] f=%d sent n=4 of 18 to (%s) v=2.8 armmex worth=1/1 fell=1045 rate=2.3 t_c=13 loss=137/137 held=5 t=147 us=5 them=4 from=(1161,1218) here=[] @t1\n"
+        text = (sent % (3000, "6240,4336") + sent % (3300, "100,200") +
+                "[ANV-RAIDP] f=3600 end n=5 spot (6240,4336): called off for a larger one @t1\n" +
+                "[ANV-RAIDP] f=3700 end n=5 at (1,2) spot (100,200): beaten here=[corak:0.04] odds=0.0 party=9 sent=20.0s @t2\n" +
+                "[ANV-PICK] f=3100 u=7671 H=5 pM=1.00 nosite= | lab:corlab@1264,1712 v=811 t=22[x=1] | mex:cormex@5,6 v=90 t=3[gm=2.0] @t3\n" +
+                "[ANV-GO] f=3121 u=7671 corlab@1264,1712 v=811 t=22.8 @t3\n")
+        rows = live.chosen(live.as_log(text))
+        self.assertEqual([(r[2], r[1], r[12], r[13]) for r in rows],
+                         [("attack", 1, 120.0, "called off for a larger one"), ("build", 3, None, ""), ("attack", 1, None, "")])
+        self.assertEqual(rows[1][14], ["chosen over Metal Extractor (90)"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -62,6 +62,15 @@ time, and behind that every decision, gate, note and log. See [Watching a game l
   - *Losses*: what both sides lost in the two minutes before the moment shown, a circle by its metal, a cross for the last
     20 s, the killer under the pointer; under the map each side's units and metal lost and the three kinds that took most.
     A death whose killer the recorder didn't know (10-15% before v1a166) says only that it died.
+  - *Decisions* (owner, 2027-01-01: "do you already mark your decisions on the map or not?"): what our players decided, each at its
+    place. A crosshair with a dashed line from its start: an attack, kept until it ends, with why it ended. A diamond: a base
+    defended. A ring: a raider hunted. A square: a building ordered. The last three fade over a minute. The pointer shows the team,
+    the units sent, the time it was expected to take, and what it was expected to gain and lose, in worth as the decision counts it,
+    not metal, and why (owner: "can you add reasoning too?"): an attack's strengths on both sides, what its target and defenders are worth
+    and what its units would bring elsewhere; a hunt's raider, what it would take if left alone; a building's metal a second, how sure it is
+    to be kept, the builder's risk and what it was chosen over (`build_why`, from `[ANV-PICK]`; missing for about one order in five, whose
+    weighing isn't logged, and said so). Below the map: how many of each, and who grows while the others guard it (`[ANV-ROLE]`). `chosen` in `data.json` and
+    `/api/view/chosen`, from `chosen()` in `tools/live.py`. Not drawn: what a lab chose, and what was weighed and not done.
   - *Movement*: an arrow for each group walking the same way (fighters solid, wider with their metal; builders dashed), what
     each of our teams set out to do with how many (`T3 intercept, 14`), and each side's fighters walking and in place.
     `/walks.json?run=&t=<seconds>`, `/api/walks?run=&at=m:ss`: {t, us, them}, each {moving, standing, moving_m, standing_m,
