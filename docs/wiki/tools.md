@@ -855,6 +855,13 @@ range, over the deep capture: what the AI's `[ANV-LAND] share=` should read. `py
 `python tools/shots.py --sim runs/sim/<name> ...` sets the world model's landing against the capture's, gun by gun (every shot
 fired against all it landed; a rapid-fire gun, counted fewer shots than it fires, is marked `-`).
 
+### `ballistics.py`: shells in flight, hit rates and whom to aim at, per game
+`python -P -X utf8 tools/ballistics.py <run> [...] [--side ours|theirs]` (also in `overview.py`). Owner, 2027-01-01: "add the ballistics / hit
+rate / optimal trajectory to your tools". (1) Flight of each shell gun on the low and the high arc: seconds, angle down, how far a walker gets
+meanwhile, how far behind the target it still hits. (2) The share of its fire that landed, by the target's speed, distance and gun, and how much
+fell on others. (3) Landed by the target's place in a walking group, each kind of gun against itself, with a 90 % range. Not covered: shots that were
+never fired read as misses; slopes and cliffs.
+
 ### `firing_range.py`: every weapon against every target, in the engine
 A headless game with cheats where each attacker fires on each target (still and moving, near and far), and the damage
 landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range.py run runs/range1`, then `show`.

@@ -35,6 +35,7 @@ def mapname(g):
 # with the reason kept in their output, never run into a traceback (sim/ha_0, 2026-12-21: 12 of 28 tools exited 1 or 101
 # on missing captures and tapes, and the real faults among them were lost in the noise)
 NOT_IN_MEMORY = {
+    "ballistics": "needs the harness's places and the four players' tapes of a real game",
     "diverge": "compares a real game with memory games of its code; this is one",
     "decide": "replays a real game's tape; a memory game is today's code already",
     "blind": "needs the deep capture of a demo; a memory game has none",
@@ -177,6 +178,9 @@ def steps(run):
          cargo + ["sim_check", "--", os.path.join("..", g)], os.path.join(ROOT, "core-rs"), CARGO_ENV),
         ("sim_bias", "the 30 s economy forecast against the stores 30 s later, by minute (bias and error)",
          PY + [t("sim_bias.py"), g], ROOT, None),
+        ("ballistics", "each shell gun's flight (time, angle down, how far behind the target it still hits), what share of its fire "
+         "landed by the target's speed and distance, and whether aiming at the front of a walking group landed more",
+         [sys.executable, "-P", "-X", "utf8", t("ballistics.py"), run], ROOT, None),
         ("sim_parts", "each part the economy model starts from (income, draw, converters) against the engine at the same frame "
          "(needs the deep capture)", PY + [t("sim_parts.py"), run], ROOT, None),
         ("decide", "every decision log replayed from the game's tape with today's code (compare with the subsystems above)",

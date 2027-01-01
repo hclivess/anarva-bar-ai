@@ -344,6 +344,65 @@ pub(crate) fn clump(def: i32, p: Vec3) -> (i32, i32, i32) {
     (def, (p.x / w).floor() as i32, (p.z / w).floor() as i32)
 }
 
+/// Who walks behind one of theirs at `at` going `vel`: the nearest of `others` that is more behind it than beside it, and how far
+/// off. None for one that stands
+fn walks_behind(id: i32, at: Vec3, vel: Vec3, others: impl Iterator<Item = (i32, Vec3)>) -> Option<(i32, f32)> {
+    let v = vel.len2();
+    if v <= 0.0 {
+        return None;
+    }
+    others
+        .filter(|o| o.0 != id)
+        .filter_map(|(o, p)| {
+            let (gap, back) = (p.d2(&at), ((at.x - p.x) * vel.x + (at.z - p.z) * vel.z) / v);
+            (back > 0.0 && 2.0 * back * back >= gap * gap).then_some((o, gap))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// The damage a second of a gun's misses that the one `gap` behind its target takes: a shell in the air while the target walks on
+/// (`speed`) comes down up to that far from it, and its blast reaches further; `share` of the shots land on the target, `rate` does
+/// that. Nothing from a beam, nor where the next is too far back. Owner, 2027-01-01: "target the first unit in the direction of the
+/// movement so it hits those walking behind it". Six lost 4v4s (`tools/ballistics.py`): guns set on the front third of a walking
+/// group landed 1.28 (two games) and 1.47 (four, looked at after) times what those on its rear third did
+fn lands_behind(rate: f32, share: f32, gun: &crate::defs::Weapon, dist: f32, speed: f32, gap: f32) -> f32 {
+    if gun.always_hits || gun.speed <= 0.0 || share <= 0.0 || gap > speed * dist / gun.speed + gun.aoe {
+        return 0.0;
+    }
+    rate * (1.0 / share - 1.0).max(0.0)
+}
+
+#[cfg(test)]
+mod front_tests {
+    use super::{lands_behind, walks_behind};
+    use crate::defs::Weapon;
+    use crate::game::Vec3;
+
+    /// A column of three walking east: the first has the second behind it, the last nobody; one standing has nobody behind it, and
+    /// one beside is not behind
+    #[test]
+    fn the_first_of_a_column_has_the_next_behind_it() {
+        let at = |x: f32, z: f32| Vec3::new(x, 0.0, z);
+        let all = [(1, at(200.0, 0.0)), (2, at(140.0, 10.0)), (3, at(70.0, 0.0))];
+        let east = at(3.0, 0.0);
+        assert_eq!(walks_behind(1, all[0].1, east, all.into_iter()).map(|x| x.0), Some(2));
+        assert_eq!(walks_behind(3, all[2].1, east, all.into_iter()), None);
+        assert_eq!(walks_behind(1, all[0].1, at(0.0, 0.0), all.into_iter()), None);
+        assert_eq!(walks_behind(1, at(200.0, 0.0), east, [(2, at(140.0, 70.0))].into_iter()), None);
+    }
+
+    /// A Hammer's shell at 380: what misses lands on one 60 behind, not on one 200 behind; a beam's nowhere, and a gun that always
+    /// lands has nothing left over
+    #[test]
+    fn a_miss_lands_on_the_next_one() {
+        let ham = Weapon { speed: 286.0, aoe: 18.0, ..Default::default() };
+        assert!((lands_behind(30.0, 0.5, &ham, 380.0, 50.0, 60.0) - 30.0).abs() < 1e-3);
+        assert_eq!(lands_behind(30.0, 0.5, &ham, 380.0, 50.0, 200.0), 0.0);
+        assert_eq!(lands_behind(30.0, 1.0, &ham, 380.0, 50.0, 60.0), 0.0);
+        assert_eq!(lands_behind(30.0, 0.5, &Weapon { always_hits: true, ..ham }, 380.0, 50.0, 60.0), 0.0);
+    }
+}
+
 /// Units as the clumps they stand in, in the order met (`OwnLists::clumps`)
 pub(crate) fn clumps(units: &[(Vec3, i32)]) -> Vec<(Vec3, i32, u32)> {
     let mut at: crate::det::HashMap<(i32, i32, i32), usize> = Default::default();
@@ -7545,6 +7604,13 @@ impl Brain {
         // who gives it: each unit's target and its fire on it, so one that also joins a fight is not counted twice
         let mut given_by: BTreeMap<i32, (i32, f32)> = BTreeMap::new();
         let mut hp_of: BTreeMap<i32, f32> = BTreeMap::new();
+        // their walkers in sight by the clump of ground each stands in, and who walks behind each one aimed at (`walks_behind`): found
+        // once a look for all our guns, among those of the clumps round it alone
+        let mut walkers: crate::det::HashMap<(i32, i32, i32), Vec<(i32, Vec3)>> = Default::default();
+        for e in self.world.enemies.values().filter(|e| e.los && self.def(e.def).is_some_and(|d| d.mobile && !d.flies)) {
+            walkers.entry(clump(0, e.pos)).or_default().push((e.id, e.pos));
+        }
+        let mut next_of: BTreeMap<i32, Option<(i32, f32)>> = BTreeMap::new();
         let mut aims: Vec<(i32, i32, String)> = Vec::new();
         let mut seen: Vec<(i32, i32, i32, i32)> = Vec::new();
         // who changes between holding its fire and firing at will
@@ -7683,17 +7749,31 @@ impl Brain {
             // from every unit). Worth: threat x this unit's damage a second on it (flank side included, `World::flank_k`)
             // over the health left after the fire already given to it lands for one of this unit's reloads; one that dies
             // before this unit's next shot would land is ranked last (the shot is spent). Among equals (what deals us
-            // nothing: buildings, builders), its value killed a second; then the nearest
+            // nothing: buildings, builders), its value killed a second; then the nearest. What misses one that walks comes down where
+            // the next of its column walks (`lands_behind`), and that is worth what it does there: so the first of a column
             let reload_s = reload as f32 / FPS;
             let mut ranked: Vec<(f32, f32, f32, f32, &crate::world::Enemy, &crate::defs::Def)> = near
                 .iter()
-                .map(|&(_, e, ed)| {
+                .map(|&(dist, e, ed)| {
                     let hp = *hp_of.entry(e.id).or_insert_with(|| self.world.enemy_hp(e, ed));
                     let rate = self.defs.dps(d, ed) * self.world.flank_k(e.id, &ed.flank, e.pos, o.pos, g.frame);
                     let left = hp - given.get(&e.id).copied().unwrap_or(0.0) * reload_s;
                     let (w, v) = if left > 0.0 {
                         let k = rate / left;
-                        (threat.get(&e.id).copied().unwrap_or(0.0) * k, ed.value(self.defs.e_per_m) * k)
+                        let of = |id: i32, d: &crate::defs::Def, k: f32| (threat.get(&id).copied().unwrap_or(0.0) * k, d.value(self.defs.e_per_m) * k);
+                        let (w, v) = of(e.id, ed, k);
+                        let next = *next_of.entry(e.id).or_insert_with(|| {
+                            let c = clump(0, e.pos);
+                            let round = (-1..=1).flat_map(|x| (-1..=1).map(move |z| (c.0, c.1 + x, c.2 + z)));
+                            walks_behind(e.id, e.pos, e.vel, round.filter_map(|k| walkers.get(&k)).flatten().copied())
+                        });
+                        let behind = next.and_then(|(n, gap)| {
+                            let (ne, gun) = (self.world.enemies.get(&n)?, self.defs.can_hit(d, ed).next()?);
+                            let nd = self.def(ne.def)?;
+                            let missed = lands_behind(rate, self.defs.landed_share(gun, ed), gun, dist, e.vel.len2() * FPS, gap - nd.radius);
+                            Some(of(n, nd, missed / self.world.enemy_hp(ne, nd).max(1.0)))
+                        });
+                        behind.map_or((w, v), |b| (w + b.0, v + b.1))
                     } else {
                         (0.0, 0.0)
                     };

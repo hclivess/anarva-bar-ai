@@ -4,6 +4,7 @@
 """
 import contextlib
 import io
+import math
 import os
 import re
 import sqlite3
@@ -2925,6 +2926,28 @@ class Bases(unittest.TestCase):
                 f.write("18000\n" + "".join(row % t for t in range(8)) + "18460\n" + row % 0)
             us, teams = bases.ours(p)
         self.assertEqual((us[10][0]["Solars"], teams), (1.0, 8))
+
+
+class Ballistics(unittest.TestCase):
+    """The shells' arcs against the closed form, and the front-over-rear ratio of each gun against itself (v1a258-265)."""
+
+    def test_arcs(self):
+        import ballistics as b
+        low, high = b.arcs(300.0, 130.0, 400.0)
+        self.assertLess(low[0], high[0])
+        for t, deg in (low, high):
+            # level ground: it comes down as steeply as it went up, v cos(a) t = x and 2 v sin(a) = g t
+            self.assertAlmostEqual(300.0 * math.cos(math.radians(deg)) * t, 400.0, 3)
+            self.assertAlmostEqual(2 * 300.0 * math.sin(math.radians(deg)), 130.0 * t, 3)
+        self.assertIsNone(b.arcs(100.0, 130.0, 400.0))
+        self.assertGreater(b.behind(low[1], 20.0), b.behind(high[1], 20.0))
+
+    def test_ratio_is_within_a_kind(self):
+        import ballistics as b
+        # two guns that land alike front and rear; the better one is mostly set on the front: no gain may be read from that
+        rows = [("good", "front", 1.0)] * 9 + [("good", "rear", 1.0)] + [("bad", "front", 0.2)] + [("bad", "rear", 0.2)] * 9
+        self.assertAlmostEqual(b.ratio(rows, "front", "rear"), 1.0)
+        self.assertAlmostEqual(b.ratio([("g", "front", 0.6), ("g", "rear", 0.4)], "front", "rear"), 1.5)
 
 
 class ScaleClose(unittest.TestCase):
