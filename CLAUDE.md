@@ -40,6 +40,19 @@ practice games 4.4 h, against 1.6 h of real games. Where another rule here asks 
 - **While something compiles or plays, the next fix is written.**
 - What was not checked is said plainly, with the commit.
 
+## Worse play: ask why, never just reverse
+
+Owner, 2027-01-02: "you need to always ask yourself why it plays worse not jsut reverse it" (before, the same day: "you cant tell a good
+feature discovering underlaying issues from a bad patch... that is your greatest wekness").
+
+- A version that plays worse is a question, not a verdict. Before anything is taken out, the cause is found and written down: which
+  decision changed, in which game and minute, what it cost, and what in the code made it.
+- First ask whether the change is true and uncovers a fault elsewhere: something that was balanced by the old error. Then that fault is
+  the work, and the change stays in the work in progress until both are right.
+- Playing the versions between finds which change did it. It does not say why: the why comes from the games' logs and the map.
+- A change goes out only when what it claims is shown to be wrong, or when what replaces it is in. "It scored worse" is no reason by itself.
+- What plays worse is not installed meanwhile.
+
 ## CENTRAL THESIS: every forecast is validated or invalidated
 
 Owner, 2026-12-21: "make forecast validation/invalidation a central thesis in claude.md" (after "hyperfocus on
