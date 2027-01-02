@@ -292,3 +292,5 @@ empty when one team plays. The flags read from those lines are asked once a team
 builders' retreats and the map's marks are still the whole side's.
 
 **Player colours (2027-01-02).** Every unit, start and decision on the map is drawn in its player's colour, with no name labels (owner: "those Player 1 labels on the page map are horrid, use colors instead (for the army too and everything)"). They are the colours BAR itself gives in a game of two sides (`game_autocolors.lua`): cool ones for the first team's side, warm ones for the other. *Players* under the map says who is which; hovering names the player. Losses and the arrows of walking groups are added up a side, so they keep the side's colour.
+
+A 4v4 is read from the log of all our players (`live.log_path`): `infolog.txt` while it runs, `infolog_all.txt` once `swing.py` has split it by player.

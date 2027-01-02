@@ -171,8 +171,8 @@ really landed in Anarvā's own games. What is over 100 % hit several units at on
 | rocket | 6 | 1.9 s | 61% |
 | beam | 59 | - | 64% |
 | shell | 66 | 1.8 s | 65% |
-| lightning | 4 | - | 70% |
 | shell salvo | 23 | 1.2 s | 70% |
+| lightning | 4 | - | 71% |
 | bomb | 1 | - | 74% |
 | homing rocket salvo | 9 | 1.1 s | 76% |
 | homing climbing rocket | 3 | 2.7 s | 76% |
@@ -209,7 +209,7 @@ really landed in Anarvā's own games. What is over 100 % hit several units at on
 | Shiva | climbing rocket | 500 | 3.3 s | 900 | 121 | 38% | **46** |
 | Javelin | laser bolt salvo | 950 | 0.7 s | 700 | 150 | 38% | **57** |
 | Mangonel | climbing rocket | 400 | 4.3 s | 700 | 61 | 40% | **24** |
-| Recluse | rocket salvo | 80 to 450 | 3.1 s | 575 | 154 | 40% | **61** |
+| Recluse | rocket salvo | 80 to 450 | 3.1 s | 575 | 154 | 40% | **62** |
 | Karkinos | laser bolt salvo | 833 | 0.3 s | 251 | 100 | 41% | **41** |
 | Titan | laser bolt | 1072 | 0.4 s | 465 | 521 | 41% | **215** |
 | Starlight | beam | at once | - | 950 | 532 | 41% | **220** |
@@ -223,9 +223,9 @@ really landed in Anarvā's own games. What is over 100 % hit several units at on
 | Ambassador | climbing rocket | 550 | 7.1 s | 1300 | 111 | 48% | **53** |
 | Thor | lightning | at once | - | 540 | 968 | 48% | **464** |
 | Possum | climbing rocket | 400 | 4.3 s | 710 | 50 | 48% | **24** |
+| Shellshocker | shell | 600 | 1.2 s | 710 | 42 | 48% | **21** |
 | Legion Commander | beam | at once | - | 300 | 219 | 49% | **108** |
 | Razorback | beam | at once | - | 475 | 850 | 50% | **424** |
-| Shellshocker | shell | 600 | 1.2 s | 710 | 42 | 50% | **21** |
 | Cardea | laser bolt salvo | 960 | 0.3 s | 321 | 280 | 52% | **145** |
 | Karkinos | beam | at once | - | 360 | 89 | 52% | **47** |
 | Sheldon | shell | 450 | 1.9 s | 850 | 66 | 53% | **35** |
@@ -234,10 +234,10 @@ really landed in Anarvā's own games. What is over 100 % hit several units at on
 | Ballista | rocket | 230 | 2.0 s | 460 | 45 | 54% | **25** |
 | Gladiator | shell salvo | 360 | 1.7 s | 600 | 105 | 55% | **57** |
 | Helios | beam | at once | - | 320 | 104 | 55% | **57** |
+| Archangel | homing rocket | 300 to 900 | 1.6 s | 880 | 143 | 56% | **80** |
 | Dragon | flame | 500 | 0.9 s | 450 | 180 | 57% | **102** |
 | Demon | flame | 500 | 1.0 s | 500 | 1440 | 57% | **816** |
 | Incinerator | beam | at once | - | 725 | 990 | 57% | **566** |
-| Archangel | homing rocket | 300 to 900 | 1.6 s | 880 | 143 | 58% | **82** |
 | Aggravator | rocket | 190 | 2.5 s | 475 | 41 | 58% | **24** |
 | Skater | beam | at once | - | 300 | 65 | 58% | **38** |
 | Vanguard | shell | 500 | 2.9 s | 1450 | 162 | 58% | **94** |
@@ -251,14 +251,14 @@ really landed in Anarvā's own games. What is over 100 % hit several units at on
 | Javelin | laser bolt salvo | 964 | 0.5 s | 450 | 360 | 62% | **223** |
 | Quaker | shell | 349 | 2.3 s | 800 | 89 | 62% | **55** |
 | Tzar | shell | 310 | 2.1 s | 650 | 257 | 63% | **162** |
+| Rocketeer | rocket | 190 | 2.5 s | 475 | 41 | 63% | **26** |
 | Fatboy | shell | 307 | 2.3 s | 700 | 114 | 64% | **73** |
 | Cortex Commander | beam | at once | - | 300 | 188 | 65% | **122** |
 | Poison Arrow | shell | 300 | 1.9 s | 575 | 206 | 65% | **133** |
 | Sumo | beam | at once | - | 275 | 344 | 65% | **223** |
-| Rocketeer | rocket | 190 | 2.5 s | 475 | 41 | 65% | **27** |
 | Triton | laser bolt salvo | 950 | 0.4 s | 400 | 105 | 65% | **69** |
-| Armada Commander | beam | at once | - | 300 | 188 | 66% | **123** |
 | Glaucus | beam | at once | - | 260 | 60 | 66% | **39** |
+| Armada Commander | beam | at once | - | 300 | 188 | 66% | **123** |
 | Fiend | flame | 265 | 0.9 s | 230 | 240 | 67% | **161** |
 | Charon | shell salvo | 1900 | 0.4 s | 800 | 723 | 67% | **486** |
 | Salamander | beam | at once | - | 340 | 164 | 68% | **112** |
@@ -267,50 +267,50 @@ really landed in Anarvā's own games. What is over 100 % hit several units at on
 | Juggernaut | homing climbing rocket | 10 to 510 | 3.5 s | 1100 | 167 | 71% | **118** |
 | Rascal | beam | at once | - | 180 | 32 | 72% | **23** |
 | Whistler | rocket | 350 | 1.6 s | 550 | 26 | 72% | **19** |
-| Banshee | shell salvo | 1000 | 0.3 s | 350 | 39 | 72% | **28** |
 | Lunkhead | shell | 300 | 1.9 s | 575 | 206 | 73% | **149** |
+| Banshee | shell salvo | 1000 | 0.3 s | 350 | 39 | 73% | **28** |
 | Titan | homing climbing rocket | 10 to 510 | 3.3 s | 1000 | 129 | 73% | **94** |
 | Bull | shell | 300 | 1.5 s | 460 | 245 | 74% | **181** |
 | Hoplite | laser bolt salvo | 933 | 0.3 s | 280 | 240 | 75% | **181** |
 | Rover | beam | at once | - | 180 | 35 | 76% | **26** |
 | Incisor | beam | at once | - | 230 | 94 | 76% | **71** |
+| Hound | shell | 340 | 1.9 s | 650 | 74 | 77% | **57** |
 | Roughneck | shell salvo | 1000 | 0.4 s | 380 | 107 | 78% | **83** |
+| Centurion | beam | at once | - | 325 | 183 | 78% | **143** |
 | Sol Invictus | beam | at once | - | 800 | 990 | 78% | **772** |
-| Hound | shell | 340 | 1.9 s | 650 | 74 | 78% | **57** |
 | Sweeper | homing rocket salvo | 450 to 670 | 1.3 s | 700 | 85 | 79% | **66** |
 | Tyrannus | shell | 400 | 2.3 s | 915 | 98 | 79% | **77** |
-| Centurion | beam | at once | - | 325 | 183 | 79% | **144** |
 | Sprinter | shell salvo | 600 | 0.4 s | 230 | 120 | 80% | **96** |
 | Grunt | beam | at once | - | 215 | 74 | 80% | **60** |
 | Stronghold | laser bolt salvo | 960 | 0.5 s | 450 | 150 | 81% | **122** |
 | Keres | laser bolt salvo | 900 | 0.5 s | 481 | 150 | 83% | **124** |
 | Jaguar | lightning | at once | - | 300 | 147 | 83% | **122** |
 | Seeker | beam | at once | - | 230 | 60 | 83% | **50** |
+| Mace | shell | 286 | 1.3 s | 380 | 60 | 83% | **50** |
 | Stout | shell | 225 | 1.6 s | 350 | 81 | 84% | **68** |
 | Thug | shell | 286 | 1.3 s | 380 | 60 | 84% | **51** |
 | Nereus | shell | 260 | 1.4 s | 370 | 61 | 84% | **51** |
-| Mace | shell | 286 | 1.3 s | 380 | 60 | 85% | **51** |
 | Crocodile | shell | 260 | 1.4 s | 370 | 70 | 85% | **59** |
 | Toxotai | homing rocket salvo | 800 to 2500 | 0.8 s | 760 | 56 | 85% | **47** |
 | Tick | beam | at once | - | 140 | 40 | 85% | **34** |
 | Brute | shell | 225 | 1.6 s | 350 | 81 | 86% | **69** |
 | Wasp | homing rocket | 300 to 700 | 1.0 s | 410 | 111 | 87% | **96** |
-| Welder | lightning | at once | - | 280 | 129 | 87% | **113** |
 | Triton | shell | 550 | 1.0 s | 550 | 100 | 88% | **88** |
 | Pawn | shell salvo | 600 | 0.3 s | 180 | 90 | 88% | **79** |
+| Archangel | homing rocket | 590 to 1000 | 1.7 s | 1200 | 115 | 88% | **101** |
 | Tiger | shell | 330 | 1.2 s | 410 | 150 | 88% | **132** |
-| Archangel | homing rocket | 590 to 1000 | 1.7 s | 1200 | 115 | 88% | **102** |
+| Welder | lightning | at once | - | 280 | 129 | 88% | **114** |
 | Keres | shell | 650 | 0.7 s | 450 | 235 | 88% | **208** |
 | Blitz | shell salvo | 600 | 0.3 s | 180 | 90 | 89% | **80** |
 | Satyr | shell | 220 | 1.8 s | 400 | 30 | 89% | **27** |
 | Quickshot | shell salvo | 550 | 0.4 s | 240 | 120 | 90% | **108** |
-| Pincer | shell | 450 | 0.7 s | 305 | 77 | 91% | **71** |
+| Pincer | shell | 450 | 0.7 s | 305 | 77 | 91% | **70** |
 | Banisher | homing rocket | 240 to 720 | 1.9 s | 800 | 133 | 92% | **122** |
 | Alaris | laser bolt salvo | 700 | 0.3 s | 211 | 42 | 92% | **38** |
 | Cayman | shell | 260 | 1.4 s | 370 | 70 | 92% | **64** |
+| Turtle | shell | 600 | 0.8 s | 480 | 141 | 92% | **129** |
 | Tyrannus | homing climbing rocket | 175 to 1200 | 1.3 s | 840 | 95 | 92% | **87** |
 | Noctua | laser bolt salvo | 1500 | 0.4 s | 600 | 7 | 92% | **6** |
-| Turtle | shell | 600 | 0.8 s | 480 | 141 | 92% | **130** |
 | Goblin | laser bolt salvo | 975 | 0.3 s | 261 | 27 | 94% | **25** |
 | Pounder | shell | 540 | 0.6 s | 315 | 94 | 95% | **90** |
 | Phalanx | shell | 700 | 0.4 s | 280 | 105 | 95% | **100** |
@@ -319,21 +319,21 @@ really landed in Anarvā's own games. What is over 100 % hit several units at on
 | Trasher | homing rocket | 650 to 850 | 1.0 s | 760 | 55 | 100% | **55** |
 | Phobos | shell salvo | 550 | 0.3 s | 180 | 107 | 101% | **108** |
 | Crossbow | homing rocket | 650 to 850 | 1.0 s | 760 | 55 | 101% | **55** |
+| Turtle | homing rocket | 300 to 800 | 1.6 s | 765 | 35 | 101% | **36** |
 | Fury | shell | 1550 | 0.5 s | 775 | 250 | 101% | **254** |
-| Turtle | homing rocket | 300 to 800 | 1.6 s | 765 | 35 | 102% | **36** |
 | Marauder | homing rocket | 650 to 850 | 0.8 s | 600 | 43 | 102% | **44** |
 | Garpike | shell | 450 | 0.7 s | 305 | 77 | 103% | **80** |
 | Shredder | shell | 1550 | 0.5 s | 775 | 250 | 103% | **258** |
 | Valiant | homing rocket | 450 to 850 | 1.0 s | 680 | 13 | 103% | **14** |
 | Wheelie | laser bolt salvo | 720 | 0.2 s | 169 | 24 | 104% | **24** |
-| Legion Commander | homing rocket | 1 to 1000 | 0.7 s | 300 | 125 | 104% | **130** |
 | Falcon | homing rocket | 450 to 850 | 1.0 s | 680 | 13 | 104% | **14** |
+| Legion Commander | homing rocket | 1 to 1000 | 0.7 s | 300 | 125 | 104% | **130** |
 | Marauder | shell | 600 | 0.6 s | 350 | 336 | 105% | **351** |
 | Cetus | shell | 450 | 0.7 s | 305 | 77 | 105% | **81** |
 | Sol Invictus | shell | 750 | 0.7 s | 550 | 350 | 109% | **383** |
 | Karganeth | homing rocket | 180 to 600 | 1.6 s | 600 | 600 | 110% | **657** |
 | Daedalus | laser bolt | 2850 | 0.4 s | 1000 | 267 | 110% | **292** |
-| Janus | homing rocket | 100 to 230 | 2.1 s | 380 | 44 | 116% | **51** |
+| Janus | homing rocket | 100 to 230 | 2.1 s | 380 | 44 | 114% | **50** |
 | Manticore | homing rocket | 640 to 825 | 1.7 s | 1300 | 179 | 120% | **215** |
 | Mosquito | homing rocket | 300 to 400 | 1.0 s | 380 | 55 | 122% | **67** |
 | Dragon | beam | at once | - | 575 | 112 | 138% | **155** |
@@ -348,7 +348,7 @@ really landed in Anarvā's own games. What is over 100 % hit several units at on
 | Cacophony | laser bolt salvo | 958 | 0.6 s | 575 | 255 | 45% | **114** |
 | Persecutor | shell | 450 | 3.1 s | 1390 | 200 | 48% | **96** |
 | Pharos | beam | at once | - | 430 | 182 | 49% | **89** |
-| Chainsaw | homing rocket salvo | 250 to 1300 | 2.1 s | 1200 | 625 | 50% | **312** |
+| Chainsaw | homing rocket salvo | 250 to 1300 | 2.1 s | 1200 | 625 | 50% | **311** |
 | Basilisk | shell | 950 | 5.2 s | 4950 | 125 | 52% | **65** |
 | Rattlesnake | shell | 450 | 3.1 s | 1380 | 194 | 52% | **101** |
 | Dragon's Maw | flame | 300 | 1.4 s | 410 | 320 | 52% | **167** |
@@ -359,7 +359,7 @@ really landed in Anarvā's own games. What is over 100 % hit several units at on
 | Twin Guard | beam | at once | - | 400 | 161 | 63% | **102** |
 | Pluto | shell salvo | 2600 | 0.3 s | 875 | 1048 | 64% | **667** |
 | Guard | beam | at once | - | 435 | 161 | 64% | **103** |
-| Beamer | beam | at once | - | 490 | 266 | 66% | **174** |
+| Beamer | beam | at once | - | 490 | 266 | 65% | **174** |
 | Exploiter | beam | at once | - | 435 | 161 | 66% | **106** |
 | Advanced Exploiter | beam | at once | - | 650 | 403 | 66% | **265** |
 | Sentry | beam | at once | - | 430 | 161 | 67% | **107** |

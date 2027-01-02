@@ -7,6 +7,23 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: v1a275 LOST AT 34:30; A TRUE CHANGE UNCOVERED THAT OUR LABS HAVE NO TURRETS
+
+4v4, Salt Reef, Armada against BARb hard_aggressive as Cortex, +0 %, commit 58beff4 (the stack qt..rg). Report: [v1a275](docs/spectator/v1a275.md). Behind from about 9:00: 54,697 metal made by 14:00 against 68,902, 38 finished
+extractors lost by then, and two Construction Turrets against 51 at 28:00.
+
+- **The new attack rule is untested where it matters:** `enough=true` five times, for parties of 7 to 23 units; we were never clearly stronger. None of seven attacks won at its goal, and the army never went on after nine won fights.
+- **Fewer, dearer fighters, and why.** 57 made by 8:00 (6,851 metal) against 98 of theirs; v1a272 made 79 (7,823), 35 of them Pawns. Every version replayed on v1a272 to 8:00 (`decide`, two bot labs): up to `re` 30 Pawns and 6 Maces, from `rf`
+  on 4 and 30. So `rf`'s truer record (`trade_rel`) did it. At 5:03 the Pawn is still worth more for its metal (2.70 against 2.22), and the Mace more for its time in the lab (`pace` 17.9 against 14.9), the time being what holds the unit
+  back: that is true there. Player 4 of v1a272 had 1,063 metal at 5:00 and 1,642 at 8:00, a full store, beside one lab of 150 build power; Player 1 of v1a275 1,007 at 5:00. The old error hid it. **Kept; the fault is the missing build power.**
+  Shown for the choice of unit only: that it made the game worse is not.
+- **Construction Turrets done by 10:00, the whole team:** v1a272 1, v1a273 2, v1a275 1. The 14 winning 4v4 teams in our replays (other maps, skills apart) had built 4 by 6:00, 8 by 8:00, 11.5 by 10:00, 22 by 15:00 (medians).
+- **Traced so far, not yet to the end:** they are weighed and wanted. Player 1 priced one at 3,636 at 5:56 and 25,621 at 6:32 and had none standing at 8:00; between, the energy wait refuses it (`[ANV-EWAIT] armnanotc@42s:13`). Player 4 weighed one at 6:21 (worth
+  less than nothing) and next at 8:22, had it among its picks four times and began it at 9:41, with 637 to 1,132 metal unused from 7:00 to 10:00.
+- **Not every player has metal over:** Players 2 and 3 stood near empty from 6:00 to 15:00 while Player 4 held 1,132. Nothing of it was passed on.
+- **Corrected, page:** a finished 4v4 showed no roles and no decisions (owner: "i do not see any roles on v1a275"). At a game's end its log is split by player and the page went on reading Player 1's part. It reads the whole log now
+  (`live.log_path`, test `RolesOfAFinishedGame`, seen failing without); v1a275 shows 14 changes of role and 1,615 other decisions.
+
 ## 2027-01-02: THE DEAD STOOD ON THE BATTLEFIELD IN OUR TOOLS; THREE STEPS BY HAND ARE TOOLS NOW
 
 Owner: "Good approach, turn it into tooling."

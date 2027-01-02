@@ -246,6 +246,14 @@ def as_log(x):
     return x if isinstance(x, (Log, Own)) else Log(text=x or "")
 
 
+def log_path(g00):
+    """The log a game's pages are read from: that of all our players. While it runs they write into one, `infolog.txt`; at its end `swing.py` splits it, and
+    `infolog.txt` is player 0's alone, unsigned, the whole kept as `infolog_all.txt`. Read by the old name, every finished 4v4 lost its roles and its decisions
+    on the map (v1a272 to v1a275; owner, 2027-01-02: "i do not see any roles on v1a275")"""
+    whole = os.path.join(g00, "infolog_all.txt")
+    return whole if os.path.isfile(whole) else os.path.join(g00, "infolog.txt")
+
+
 class Game:
     """What is kept of one run between two looks: how far each of its files was read and what was found there."""
 
@@ -253,7 +261,8 @@ class Game:
         self.run, self.lock = run, threading.RLock()
         g00 = os.path.join(RUNS, *run.split("/"), "g00")
         self.cfg = os.path.join(g00, "LuaUI", "Config")
-        self.log = Log(os.path.join(g00, "infolog.txt"))
+        self.g00, self.at = g00, log_path(g00)
+        self.log = Log(self.at)
         self.files = {}     # path -> (Tail, state): the parsers of the other files, each its own state
         self.snap = {}      # what -> {frame: value}: per_snap()
         self.hist = threading.RLock()   # history() is asked by the page's own request too, not only by a working-out
@@ -269,11 +278,13 @@ GAMES = Kept(6)   # the runs lately looked at: a history is some 30 MB held, and
 
 
 def game(run):
+    # (a game whose log was split since is read anew: `log_path`)
+    split = lambda g: g is None or g.at != log_path(g.g00)  # noqa: E731
     g = GAMES.get(run)
-    if g is None:
+    if split(g):
         with _LOCK:
             g = GAMES.get(run)
-            if g is None:
+            if split(g):
                 g = GAMES[run] = Game(run)
     return g
 
@@ -654,8 +665,10 @@ def fallback(run, per, teams, n_anv):
             if not (tv.get("ai") or "").lower().startswith("anarv"):
                 continue
             log = game(run).log
-            if t:
-                path = os.path.join(base, f"infolog_t{t}.txt")
+            # (team 0's own too, where the log in hand is everybody's)
+            apart = t or game(run).at.endswith("infolog_all.txt")
+            if apart:
+                path = os.path.join(base, f"infolog_t{t}.txt" if t else "infolog.txt")
                 if not os.path.exists(path):
                     continue
                 log = game(run).files.setdefault(path, [Log(path)])[0]
@@ -667,7 +680,7 @@ def fallback(run, per, teams, n_anv):
                 if v is not None and "conv_cap" not in v:
                     v["conv_cap"] = max(0.0, float(c))
                     n += 1
-            if t:
+            if apart:
                 log.settle()
         if n:
             src["conv_cap"] = "[ANV-SIM] conv= (Anarva's own reading)"
@@ -1020,7 +1033,7 @@ _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and th
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
 WARM = 10            # the newest real games worked out ahead of the page (`warm`)
-FORM = "v19"          # the form of the kept copies: an older one is worked out again
+FORM = "v20"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):
@@ -3046,7 +3059,7 @@ def overview(run):
     base = os.path.join(RUNS, *(run or "-").split("/"))
     tags = {}
     # the counts of a log that hasn't grown since are kept: counted again after each start of the server, v1a268's took 60 s
-    at = _mark(os.path.join(base, "g00", "infolog.txt"))
+    at = _mark(log_path(os.path.join(base, "g00")))
     was = kept(run, "live_tags.pkl") if at else None
     if was and was["at"] == at:
         tags = was["tags"]
@@ -3093,7 +3106,7 @@ def overview(run):
 def loglines(run, tag):
     """Every line of one subsystem's log, by its tag with or without the `ANV-` (`/api` said `ARMY` and only `ANV-ARMY`
     answered)."""
-    log = os.path.join(RUNS, *(run or "-").split("/"), "g00", "infolog.txt")
+    log = log_path(os.path.join(RUNS, *(run or "-").split("/"), "g00"))
     if not os.path.exists(log) or not re.fullmatch(r"[A-Z0-9-]+", tag or ""):
         return {"lines": []}
     keys = ["[" + tag + "]"] + ([] if tag.startswith(("ANV", "HARNESS")) else ["[ANV-" + tag + "]"])

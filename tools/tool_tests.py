@@ -3252,6 +3252,36 @@ class Brief(unittest.TestCase):
         self.assertEqual(brief.model("v1a300", ["v1a299", "v1a298", "v1a301", "notes"]), "v1a299")
 
 
+class RolesOfAFinishedGame(unittest.TestCase):
+    """The page reads all our players' log also once the game is over and its log split (owner: "i do not see any roles on v1a275")"""
+
+    def test_the_roles_are_there_before_and_after_the_split(self):
+        import tempfile
+        import live
+        line = "[t=00:00:45.49][f=0000330] Skirmish AI <Anarva-stable>: [ANV-ROLE] f=330 grows secs=73 guards_h=0 margin=0 theirs=-0 army=0 can=0 power=0"
+        was = live.RUNS
+        with tempfile.TemporaryDirectory() as d:
+            live.RUNS = d
+            try:
+                g = os.path.join(d, "zz_roles", "g00")
+                os.makedirs(g)
+
+                def roles():
+                    log = live.game("zz_roles").log
+                    log.feed()
+                    return [(r[1], r[2]) for r in live.chosen(log) if r[2] == "grow"]
+                with open(f"{g}/infolog.txt", "w") as fh:
+                    fh.write(line + " @t2\n")
+                self.assertEqual(roles(), [(2, "grow")])
+                os.replace(f"{g}/infolog.txt", f"{g}/infolog_all.txt")
+                with open(f"{g}/infolog.txt", "w") as fh:
+                    fh.write(line + "\n")
+                self.assertEqual(roles(), [(2, "grow")])
+            finally:
+                live.GAMES.pop("zz_roles", None)
+                live.RUNS = was
+
+
 class Press(unittest.TestCase):
     """Ground won and what came of it (owner, 2027-01-02: "turn pressure into continous pressure advantage with the reclaims")"""
 
