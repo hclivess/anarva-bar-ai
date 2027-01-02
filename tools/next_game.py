@@ -151,6 +151,14 @@ def install(real, run):
         sys.exit("INSTALL FAILED: e2e")
 
 
+def swing_cmd(g):
+    """The game's own command. What follows a game (the checklist, the deep capture, every per-game tool) is never left out: `--no-post` stood here
+    from 2026-12-31 on, untold, and no game kept its deep capture or its tools' output (owner, 2027-01-02: "deep capture dropped? why :'(((")"""
+    n = g["format"][0]
+    return [sys.executable, "-I", "tools/swing.py", os.path.join(ROOT, "runs", g["run"]).replace("\\", "/"), "--map", g["map"],
+            "--side0", g["we"], "--side1", g["they"], "--n0", n, "--n1", n]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry", action="store_true")
@@ -183,9 +191,7 @@ def main():
         sys.exit("no checkout for real games (a worktree named bar_real)")
     if new:
         install(real, g["run"])
-    n = g["format"][0]
-    cmd = [sys.executable, "-I", "tools/swing.py", os.path.join(ROOT, "runs", g["run"]).replace("\\", "/"), "--map", g["map"],
-           "--side0", g["we"], "--side1", g["they"], "--n0", n, "--n1", n, "--no-post"]
+    cmd = swing_cmd(g)
     boxes = MAPS[g["format"]].get(g["map"])
     with open(os.path.join(ROOT, "runs", g["run"] + "_swing.txt"), "w") as f:
         subprocess.run(cmd + (["--boxes", boxes] if boxes else []), cwd=real, stdout=f, stderr=f)

@@ -3056,6 +3056,15 @@ class WhoseFault(unittest.TestCase):
         self.assertEqual(practice.whose_fault(0, err), "")
 
 
+class NothingLeftOutAfterAGame(unittest.TestCase):
+    """Every real game keeps its full record (owner, 2027-01-02: "deep capture dropped? why :'((("): it was skipped untold for 30 games."""
+
+    def test_the_next_game_skips_nothing(self):
+        import next_game
+        cmd = next_game.swing_cmd({"run": "v1a271", "format": "4v4", "map": "Salt Reef 1.1", "we": "Legion", "they": "Armada"})
+        self.assertFalse([x for x in cmd if x.startswith("--no-")])
+
+
 class AttackStories(unittest.TestCase):
     """Each attack told from its sending to its end (owner, 2027-01-02: "great analysis i hope you have all of that tooled")."""
 

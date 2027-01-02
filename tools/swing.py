@@ -383,8 +383,17 @@ def postgame(out, log, capture=True):
     print(keep.rstrip())
     with open(os.path.join(out, "check_game.txt"), "w", encoding="utf-8") as fh:
         fh.write(txt)
-    if not capture:
-        return
+    if capture:
+        deep_capture(out, run, game, py, tools)
+    # the run's complete overview for the live page: every per-game tool, its output kept in <out>/overview/. With or without the
+    # capture: it came after the capture alone, and with that left out to save time no tool ran on any game from v1a240 to v1a270
+    print(f"--- overview (tools/overview.py {run}):")
+    r = subprocess.run(py + [os.path.join(tools, "overview.py"), run], capture_output=True, text=True, encoding="utf-8", errors="replace")
+    print((r.stdout + r.stderr).rstrip())
+
+
+def deep_capture(out, run, game, py, tools):
+    """The demo played back with everything recorded (`tools/game_view.py`), and the blind view of our losses"""
     # game_view.py capture reads runs/<run>/g*/demos/*.sdfz; a 0-byte demo can't be captured
     demos = [os.path.join(d, f) for d, _, fs in os.walk(game) for f in fs if f.endswith(".sdfz")]
     if not any(os.path.getsize(f) > 0 for f in demos):
@@ -405,10 +414,6 @@ def postgame(out, log, capture=True):
     with open(os.path.join(out, "blind.txt"), "w", encoding="utf-8") as fh:
         fh.write(r.stdout + r.stderr)
     print("\n".join((r.stdout + r.stderr).rstrip().splitlines()[-15:]))
-    # the run's complete overview for the live page: every per-game tool, its output kept in <out>/overview/
-    print(f"--- overview (tools/overview.py {run}):")
-    r = subprocess.run(py + [os.path.join(tools, "overview.py"), run], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    print((r.stdout + r.stderr).rstrip())
 
 
 if __name__ == "__main__":
