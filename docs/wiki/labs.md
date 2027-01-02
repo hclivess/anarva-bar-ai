@@ -165,6 +165,10 @@ only where its own price pays (v1a112: three teams decided on one each at -4,075
 A Construction Turret in reach of a finished lab is valued like the lab's own extra build power: what the lab makes
 faster with it, less what the metal it draws would make in our best lab now, less its cost (rs106, rs206).
 
+**Scaling the army is build power, as scaling energy is** (owner, 2027-01-02: "mammoth build time is a little different from sheldons - same problem as with scaling energy is scaling the
+army"). A Mammoth holds a lab of 600 build power 108 s and turns 20 metal a second into army, a Sheldon 12 s and 34. Over 9 real 4v4s we had 6.7 Construction Turrets at 25:00 and BARb
+23.1; 21.2 and 53.8 at 35:00, when an advanced lab of ours had 1,200 build power and one of theirs 2,200. Known and not fixed yet; `tools/army_scale.py` tells it for every game.
+
 **A lab frame is built by whatever is spare.** `job_lab` weighs a new lab at the build power of every builder with no
 job and every turret in reach (`spare`), so that build power is put on the frame:
 - a finished turret in reach of a new lab frame (`on_created`, mod.rs) builds it, then goes back to guarding its lab

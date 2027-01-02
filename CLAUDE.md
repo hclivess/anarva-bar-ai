@@ -130,6 +130,16 @@ need to decide well when to go full eco and when to make units".
   player, and by when.
 - Roles are adaptive: weighed again when something changes, and never held by a fixed minute or size of economy.
 
+## Scaling the army is build power
+
+Owner, 2027-01-02: "mammoth build time is a little different from sheldons - same problem as with scaling energy is scaling the army" / "do you
+know this equation? resource_per_s = cost * buildpower / buildtime" / "note it down everywhere and turn it into a tool".
+
+- A unit is weighed with the time it holds the lab: the metal a second it turns into army at the build power there.
+- What the lab lacks is answered with Construction Turrets round it (owner, the same night: "HE IS MISSING CONSRUCTION TURRETS NOT MORE FUCKING LABS"),
+  worked out from the income and the equation, never from a fixed count.
+- After every game it is read from `tools/army_scale.py`.
+
 ## DOCTRINE: their energy first, then their build power
 
 Owner, 2027-01-01: "i need you to set priority 1 to destroyng energy production and priority 2 destruction of build power

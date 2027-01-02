@@ -7,6 +7,17 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: TWO TOOLS: `army_scale.py` AND `price_close.py`; THE PRICE RANKS UNITS WEAKLY, NOT BACKWARDS
+
+Owner: "note it down everywhere and turn it into a tool". Both run after every game (`overview.py`); tests ArmyScale (3), PriceClose (2). They replace the loose scripts `lab_power.py`, `when_big.py`,
+`class_by_minute.py` and `price_truth.py`. The owner's lesson is in CLAUDE.md (*Scaling the army is build power*), the README, labs.md and issue 156.
+
+- **Correction:** "the labs' fight forecast ranks our units backwards (-0.40)" does not hold. On the whole logs of v1a272 and v1a273 (56 kinds) the told fight agrees with the truth by +0.30, with the kind's record
+  +0.60, the value picked by +0.55 (chance: within 0.26); the metal cost alone +0.63. So it is better than chance and no better than the price tag. On the same tape (v1a273, players 0 and 1 to 36:00, 16 kinds)
+  the version installed then reads +0.13 and WIP `re` +0.28: too few kinds to tell them apart.
+- **New from the tool** (v1a268-273, 6 games): up to 30:00 MORE of our build power went into fighters than of BARb's (1,478 / 1,038 at 15-20 min, 2,268 / 1,417 at 20-25, 2,532 / 2,174 at 25-30), and still 0-2 % of
+  our fighters' metal was in units over 1,500, where BARb had 5, 25 and 24 %. So before 30:00 it is the choice; after it the build power too (2,785 / 4,456 at 30-35, 5,359 / 9,129 at 40-45).
+
 ## 2027-01-02: SCALING THE ARMY IS BUILD POWER: BARb HAS 3.4 TIMES OUR CONSTRUCTION TURRETS AT 25:00
 
 Owner: "yeah but mammoth build time is a little different from sheldons - same problem as with scaling energy is scaling the army". `runs/kept/lab_power.py`, 9 real 4v4s.
@@ -22,6 +33,7 @@ Owner: "yeah but mammoth build time is a little different from sheldons - same p
 
 Owner's goal: "keep optimizing trading (this includes unit composition and tier)".
 
+- **CORRECTED (entry at the top): the -0.40 below came from three short tapes. Two whole real games, 56 kinds: +0.30, and +0.55 for the value picked by.**
 - **Forecast invalidated** (`runs/kept/price_truth.py`; prices of WIP `re` on the tapes of v1a270, v1a273 and air2; truth: fighters killed for each metal lost over 75 real games, the geometric mean of a kind in our
   hands and in BARb's, so that who was winning cancels). Rank agreement of the told fight for its cost with the truth: -0.01 over 31 kinds, **-0.40 over the 26 without anti-air** (by chance within +-0.39). With
   the kind's record of the game -0.16, the whole value the lab picks by -0.03. The metal cost alone ranks them better: 0.44. Most overrated: Fiend (told 1.64, true 0.38), Wolverine (1.66, 0.29), Termite (1.15,

@@ -139,7 +139,11 @@ Good players know what is special about each unit, and play it that way. The Aca
 1. **Study.** [`tools/academy.py`](tools/academy.py) reads the game's own file of every unit, lists what is special about it, and says whether
    anything in Anarvā decides with it.
 2. **Understand why.** What makes it strong is worked out from those facts, and checked against recordings of players.
-3. **Practise.** It becomes a scenario that Anarvā has to play from both sides: against the unit, and with it.
+3. **Check the price.** What the labs believe a unit is worth in a fight is set against what it really did in our games
+   ([`tools/price_close.py`](tools/price_close.py)), and what it takes to build against the build power we have
+   ([`tools/army_scale.py`](tools/army_scale.py)): a Mammoth holds a lab nine times as long as a Sheldon, so an army grows with Construction Turrets as an
+   economy grows with energy.
+4. **Practise.** It becomes a scenario that Anarvā has to play from both sides: against the unit, and with it.
 
 **First lesson: Hit and Heal.** The Gunslinger repairs itself by 50 health a second, even in a fight, and reaches farther as it gains experience. It outranges
 and outruns a Commander. So it shoots from its longest reach, leaves before it dies, heals and comes back. Anarvā does not play this yet: its forecast of a fight
@@ -669,7 +673,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>The Academy: knowing the units</b> (27)</summary>
+<details><summary><b>The Academy: knowing the units</b> (28)</summary>
 
 - [`academy`](tools/academy.py): The Academy: what is special about every unit, read from the game's own unit files, and which of it our AI ...
 - [`ballistics`](tools/ballistics.py): The ballistics of a game: what each gun's shell does on its way, how much of its fire really lands, and whom ...
@@ -691,6 +695,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 - [`kind_worth`](tools/kind_worth.py): What each kind of ground fighter did for the players of 4v4 replays, finished between two minutes
 - [`local_mix`](tools/local_mix.py): Army composition in its local context, from the deep capture
 - [`mix`](tools/mix.py): What the winners of real players' 4v4s finished beside our own games, up to a minute
+- [`price_close`](tools/price_close.py): Does the labs' price of a fighter come true
 - [`range_use`](tools/range_use.py): Whether each side uses its longer guns, 2:00-14:00, every 2 s
 - [`real_fire`](tools/real_fire.py): What each weapon of ours really did in real games, by kind and weapon
 - [`shots`](tools/shots.py): How weapons really land: damage landed per shot fired against the def's damage, from the deep capture
@@ -758,8 +763,9 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>Economy and building</b> (24)</summary>
+<details><summary><b>Economy and building</b> (25)</summary>
 
+- [`army_scale`](tools/army_scale.py): How each side scales its army
 - [`bases`](tools/bases.py): Our base beside the winners'
 - [`clear_close`](tools/clear_close.py): Every clearing of old generators for a larger one closed with what came of it
 - [`com_close`](tools/com_close.py): The commander's risk as priced against what stood on the trip

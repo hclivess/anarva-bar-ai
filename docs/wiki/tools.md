@@ -84,6 +84,19 @@ climbing or homing rocket, bomb; one or a salvo), start and top speed, seconds i
 games (`[ANV-LAND]` of our own guns, each game read once into `runs/academy_landed.json`). `academy.py readme` writes them into the README's tables. Blind:
 the share is over what we happened to shoot at, and a salvo fired at a target that dies to its first rocket counts as missed.
 
+### `army_scale.py`: how the army is scaled
+
+`python -P -X utf8 tools/army_scale.py v1a272 [more]` (in `overview.py`; several games: their mean) tells every five minutes, ours beside BARb's: Construction Turrets, the advanced labs and
+the build power at one, the build power that went into fighters, their metal, its share in units over 1,500 metal, and what fighters killed for each metal lost. `army_scale.py units Mammoth
+Sheldon --power 600` tells what a unit takes, by the owner's equation: resource a second = cost x build power / build time. Owner, 2027-01-02: "same problem as with scaling energy is
+scaling the army". Blind: a turret counts for every lab it reaches, also while it builds something else.
+
+### `price_close.py`: does the labs' price of a fighter come true?
+
+`python -P -X utf8 tools/price_close.py v1a272 [more]` (in `overview.py`) sets what `[ANV-FAC]` told each kind is worth in a fight for its cost against what the kind truly killed for each
+metal lost over all our real games (the Academy's records, both hands together so that who was winning cancels), names the kinds over- and underrated by more than twice, and ends with the
+rank agreement: 1 the same order, 0 none. Read whole games, both tiers: on three short tapes it read -0.40 where two whole games read +0.30.
+
 ### `attacks.py`: each attack's story
 
 `python -P -X utf8 tools/attacks.py v1a270` (in `overview.py`): when each attack was sent, how many units, at what, our fighting strength against theirs there as

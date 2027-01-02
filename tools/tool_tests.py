@@ -3119,6 +3119,46 @@ class LiveGif(unittest.TestCase):
         self.assertEqual((int((got[0] > 0).any(axis=(1, 2)).sum()), int((got[1] > 0).any(axis=(1, 2)).sum())), (1, 2))
 
 
+class ArmyScale(unittest.TestCase):
+    """Scaling the army is build power (owner, 2027-01-02: "same problem as with scaling energy is scaling the army" / "turn it into a tool")"""
+
+    def test_a_mammoth_holds_the_lab_nine_times_as_long(self):
+        import army_scale
+        (ms, mm), (ss, sm) = army_scale.takes(2200, 65000, 600), army_scale.takes(400, 7000, 600)
+        self.assertEqual((round(ms), round(mm), round(ss), round(sm)), (108, 20, 12, 34))
+
+    def test_only_turrets_that_reach_the_lab_count(self):
+        import army_scale
+        self.assertEqual(army_scale.at_labs([(0, 0, "coralab")], [(300, 0), (0, 400), (401, 0)], {"coralab": 300, "turret": 200}), [700])
+
+    def test_a_row_tells_each_side_its_own(self):
+        import army_scale
+        C = {"big": (2000, 60000, 0, 1, 1, 0), "small": (100, 3000, 0, 1, 1, 0)}
+        r = army_scale.rows([(10, True, "big"), (9000, True, "small"), (20, False, "small")], [(30, True, "big"), (40, False, "small")],
+                            lambda f: {True: (3, [500]), False: (9, [])}, 9000, C)
+        self.assertEqual(len(r), 1)      # a fighter of the next row is not in this one
+        self.assertEqual({k: r[0][True][k] for k in ("turrets", "used", "metal", "big", "lost", "killed")}, dict(turrets=3, used=200.0, metal=2000, big=2000, lost=2000, killed=100))
+        self.assertEqual((r[0][False]["turrets"], r[0][False]["big"], r[0][False]["killed"]), (9, 0, 2000))
+        self.assertEqual(len(army_scale.table([r])), 2)
+
+
+class PriceClose(unittest.TestCase):
+    """The labs' price of a fighter is closed against what the kind did (CLAUDE.md, *every forecast is validated or invalidated*)"""
+
+    def test_told_and_true_are_read(self):
+        import price_close
+        got = price_close.told(["[ANV-FAC] f=1 next a fighter corsumo=1.84(n=2 r=0.9 did=1.50[x:1/2 of 3/4] dps=254 hp=15600 c=2000 cost=2803 fight=4000 raid=1 prey=0 siege=0)"])
+        self.assertEqual(got["corsumo"], [(1.0, 1.5, 1.84)])
+        # the kind kills twice its loss in one hand and half of it in the other: as good as any
+        g = {"g": {"ours": {"a": {"b": 20}, "b": {"a": 10}}, "theirs": {"a": {"b": 10}, "b": {"a": 20}}}}
+        self.assertAlmostEqual(price_close.true(g, {"a": 100, "b": 100})["a"], 1.0)
+
+    def test_agreement_runs_from_backwards_to_the_same(self):
+        import price_close
+        self.assertAlmostEqual(price_close.agree([1, 2, 3, 4], [10, 20, 30, 40]), 1.0)
+        self.assertAlmostEqual(price_close.agree([1, 2, 3, 4], [40, 30, 20, 10]), -1.0)
+
+
 class Academy(unittest.TestCase):
     """What is special about every unit, from its own file (owner, 2027-01-02: "you need to learn all of this about every unit" / "academy maybe")."""
 

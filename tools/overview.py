@@ -125,6 +125,10 @@ def steps(run):
          PY + [t("kept_close.py"), run], ROOT, None),
         ("mend_close", "how much of their fighters' lost health each side got back, and how our trips to a repairer ended",
          [sys.executable, "-P", "-X", "utf8", t("mend_close.py"), run], ROOT, None),
+        ("army_scale", "how each side scaled its army, five minutes a row: Construction Turrets, build power at an advanced lab and into fighters, the share in heavy "
+         "units, what they killed for each metal lost", PY + [t("army_scale.py"), run], ROOT, None),
+        ("price_close", "what the labs were told each fighter is worth in a fight against what the kind truly did over all our real games",
+         PY + [t("price_close.py"), run], ROOT, None),
         ("attacks", "each attack's story: sent when, with how many, at what, how it ended, and those given up while ahead; then what "
          "the parties took, by size", PY + [t("attacks.py"), run], ROOT, None),
         ("contacts", "every meeting of fighters: the odds on the spot, who walked in, how much of each side had a foe in range, what the others did",
