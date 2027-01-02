@@ -267,7 +267,7 @@ function widget:UnitDestroyed(u, def, team, _, byDef, byTeam)
 	local who = by and by.name or "none"
 	if team == SEAT then
 		say(string.format("lost f=%d kind=%s by=%s run=%d", Spring.GetGameFrame(), d.name, who, run))
-	elseif byTeam == SEAT then
+	elseif byTeam == SEAT and select(6, Spring.GetTeamInfo(team, false)) == PREY then -- (a blast takes BARb's own too)
 		say(string.format("hit f=%d kind=%s m=%d by=%s run=%d", Spring.GetGameFrame(), d.name, d.metalCost, who, run))
 	end
 end

@@ -7,6 +7,11 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: THE EIGHT SILOS, BASELINE OF THE INSTALLED VERSION (`qs`, runs/nuke2, 4v4 Salt Reef, Armada v Cortex)
+
+80 missiles in 16 salvos from 30:04: 216,794 metal of ours fell (776 units, by Armada kinds; BARb lost 7,644 of its own to the same blasts, which the report counted as ours until now). We had 1 to 3
+anti-nukes, none left from 37:04, and destroyed none of the silos. This is what WIP `ra`-`rc` (anti-nukes where the missiles fall, a launcher a goal at what it still kills) has to beat.
+
 ## 2027-01-02: DOES AN ARMY OF ONE KIND COST US FIGHTS? NOT MEASURABLY; AT EQUAL ARMIES BARb TRADES 2.3x BETTER
 
 Owner: "will zou work on the armz cmomposition or is having k metal in one unit type ok?"
