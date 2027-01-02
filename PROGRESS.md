@@ -17,6 +17,11 @@ what they cost. The price read them at 96-445 damage a second. Of 1,915 of their
   taken 0.9; within 110 2.4, taken 8.0; within 140 3.3, taken 13.6. The wider the blast, the more it was overpriced, on both sides.
 - **Fixed in WIP `re` (not installed):** the others round each unit are counted by distance (`defs::Crowd`, `Brain::group_crowd`) and each gun's blast reads its own radius. `[ANV-ARMY]` logs
   `crowd=` (others within 100) in place of `spacing=`.
+- **Not enough by itself:** replayed on player 1's tape of runs/air2 (15:00-36:00, choices only), the Fatboy reads 127-202 damage a second instead of 154-314 and is still the pick most
+  often: 21 of 63 lab choices, 27 of 97 before. The owner: "will zou work on the armz cmomposition or is having k metal in one unit type ok?": it is not, and it is the next fix. The price
+  sums the army into one damage and one health (`force_value_t`): nothing in it says who stands in front, who catches the fast ones or who can shoot what.
+- **Practice of `rb`** (4v4, 38 min, seeds 1, 3, 4; seed 5 left nothing to read, reason not looked into): score 51.4 v `ng` 50.3, can't tell. At 20:00 it killed 0.91 a metal lost (81,999 of 90,087), `ql` 0.59
+  (76,506 of 129,817) on the same starts. Few attacks go out: 1 to 3 parties a game.
 - **Still open from the same talk:** stunning weapons are worth 0 in every fight forecast ("emp launcher and stunbots still not in use"): no Webber and no Paralyzer built in v1a260-274; mines
   not looked into ("or mines").
 - **Scenario "20 snipers"** (owner): `scenarios.py snipers` puts 20 Sharpshooters on the map, but in its trial they hardly shot. Not usable yet.
