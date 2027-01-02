@@ -64,17 +64,32 @@ def film(a, url):
     """The game from its first second to its last, one picture of the page every a.film game seconds"""
     with open(os.path.join(ROOT, "runs", a.run, "g00", "LuaUI", "Config", "live_series.txt"), encoding="utf-8") as fh:
         end = int(fh.read().split("\n")[-2].split()[0]) // 30
+    end = min(end, a.to * 60) if a.to else end
     times = [*range(0, end, a.film), end]
     with tempfile.TemporaryDirectory() as tmp:
         def one(t):
             out = os.path.join(tmp, f"{t}.png")
-            shoot(f"{url}&film&t={t // 60}:{t % 60:02d}", a.width, a.height, out)
+            shoot(f"{url}&film&hide={a.hide}&t={t // 60}:{t % 60:02d}", a.width, a.height, out)
             with Image.open(out) as im:
                 return im.convert("RGB").resize((a.gif_width, round(a.height * a.gif_width / a.width)), Image.LANCZOS)
         with ThreadPoolExecutor(5) as pool:
             frames = list(pool.map(one, times))
+    frames = squeeze(frames)
     slim(a.out, frames, [170] * (len(frames) - 1) + [3000])
     print(f"{a.out}: {len(frames)} frames to {end // 60}:{end % 60:02d}, {os.path.getsize(a.out) // 1024} KB")
+
+
+def squeeze(frames, keep=14):
+    """The pictures without their empty bands: rows of one colour in every frame, all but `keep` of each run of them. The page's time bar stands at
+    the foot of a tall window, and a third of the filmed game was nothing (2027-01-02)"""
+    px = [np.asarray(f) for f in frames]
+    blank = np.all([(p == p[:, :1]).all(axis=(1, 2)) for p in px], axis=0)
+    rows, run = [], 0
+    for y, b in enumerate(blank):
+        run = run + 1 if b else 0
+        if run <= keep:
+            rows.append(y)
+    return [Image.fromarray(p[rows]) for p in px]
 
 
 def slim(path, frames, durations):
@@ -100,6 +115,8 @@ def main():
     ap.add_argument("--height", type=int, default=2560, help="the page with its sections closed; the time bar stands at its end")
     ap.add_argument("--view", type=int, default=860, help="viewport height of the camera, page pixels")
     ap.add_argument("--film", type=int, default=0, help="game seconds between two pictures of the whole game")
+    ap.add_argument("--to", type=int, default=0, help="film only the first so many minutes")
+    ap.add_argument("--hide", default="", help="layers of the map left out, by name: orders,... (a late 4v4 is all arrows with them)")
     ap.add_argument("--gif-width", type=int, default=960)
     a = ap.parse_args()
 

@@ -7,6 +7,24 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: NOTHING BUT FATBOYS: A WIDE BLAST WAS PRICED AS HITTING A CROWD; README PICTURES
+
+Owner: "now you have nothing but fatboys". In runs/air2 (installed `qs`, Armada) Fatboys were 35 % of our army's metal at 25:40 and 68 % at 35:40; over v1a260-274 they killed 0.94 of
+what they cost. The price read them at 96-445 damage a second. Of 1,915 of their shells that landed (v1a269, v1a272) each hit 1.62 units and dealt 1.04 of its paper damage
+(`runs/kept/splash_truth.py`; hits up to 10 frames after a shot's first are its own: the engine lands a blast later on those farther out, and without that it read 1.09 units).
+
+- **Cause:** `splash` took a blast's area over the square of the median gap to the nearest neighbour. By true places (`runs/kept/crowd_check.py`, v1a272): within 50 elmos 0.7 others stand,
+  taken 0.9; within 110 2.4, taken 8.0; within 140 3.3, taken 13.6. The wider the blast, the more it was overpriced, on both sides.
+- **Fixed in WIP `re` (not installed):** the others round each unit are counted by distance (`defs::Crowd`, `Brain::group_crowd`) and each gun's blast reads its own radius. `[ANV-ARMY]` logs
+  `crowd=` (others within 100) in place of `spacing=`.
+- **Still open from the same talk:** stunning weapons are worth 0 in every fight forecast ("emp launcher and stunbots still not in use"): no Webber and no Paralyzer built in v1a260-274; mines
+  not looked into ("or mines").
+- **Scenario "20 snipers"** (owner): `scenarios.py snipers` puts 20 Sharpshooters on the map, but in its trial they hardly shot. Not usable yet.
+- **Air raid, first whole game (`runs/air2`, `qs`, Armada):** one wave at 30:03 took a Fusion Reactor and five small things, 4,506 metal; all 310 planes were down by 32:03. Who shot them is not
+  known: a plane's crash names nobody. The recorder now keeps who last hit each. One wave only, as none is replaced.
+- **README pictures** ("why is the map not rendered for me here", "also readme needs updating, all of the graphics"): the live page's picture scrolled off the map after 3 s. All three are new:
+  v1a274's first hour with the map always in view, the win v1a261 filmed, the replay comparison with v1a261.
+
 ## 2027-01-02: WHAT SHOTS REALLY DO; THE NUKE SCENARIO; AN AIR RAID THAT HAD NO PLANES
 
 Owner: "are you miscalculating recluse damage again?" / "can you use the academy to revisit real damage of all units realistically?" / "maybe add shot types like rocket

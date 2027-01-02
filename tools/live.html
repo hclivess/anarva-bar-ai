@@ -100,7 +100,7 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
 .counts .k:hover,.counts .k.on{background:var(--grid)}
 .counts .k svg,.counts .k img{width:20px;height:20px;flex:none}.counts .k b{min-width:1.6em;text-align:right;font-family:var(--disp)}
 
-.film :is(.zoom,.layers,.mapsay,#moms,#probs,#unitsec,#mainc,#folds,#lead,button,select){display:none}
+.film :is(.zoom,.layers,.mapsay,#livenote,#moms,#probs,#unitsec,#mainc,#folds,#lead,button,select){display:none}
 .legend{display:flex;flex-wrap:wrap;gap:4px 16px;color:var(--mut);font-size:13px}
 .charts{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,350px),1fr));gap:14px}
 .charts.small{grid-template-columns:repeat(auto-fill,minmax(min(100%,270px),1fr))}
@@ -599,7 +599,7 @@ const WEAVE={radar:0,jam:1,anuke:2};
 function weave(g,kind,ink){const p=document.createElement('canvas'),n=9;p.width=p.height=n;const x=p.getContext('2d');x.fillStyle=x.strokeStyle=ink;
  if(kind===1){x.lineWidth=1.6;x.beginPath();for(const d of [-n,0,n]){x.moveTo(d-1,n+1);x.lineTo(d+n+1,-1)}x.stroke()}else{x.beginPath();x.arc(n/2,n/2,1.5,0,7);x.fill()}
  return g.createPattern(p,'repeat')}
-const layerOn=k=>{const s=store.get('layers',{});return k in s?s[k]:LAY.find(l=>l[0]===k)[2]};
+const layerOn=k=>{if((new URLSearchParams(location.search).get('hide')||'').split(',').includes(k))return 0;const s=store.get('layers',{});return k in s?s[k]:LAY.find(l=>l[0]===k)[2]};
 function layers(){put($('#layers'),LAY.map(([k,n,,w])=>`<button data-lay=${k} aria-pressed=${!!layerOn(k)} title="${w}">${WEAVE[k]!=null?`<i class="sw sw-${k}"></i>`:''}${n}</button>`).join(''))}
 $('#layers').onclick=e=>{const b=e.target.closest('[data-lay]');if(!b)return;const s=store.get('layers',{});s[b.dataset.lay]=layerOn(b.dataset.lay)?0:1;store.set('layers',s);layers();drawMap()};
 function drawMap(){if(!D||!MAP)return;ground();if(MAP.h)picture();const I=ink(),dpr=Math.min(3,devicePixelRatio||1),bw=$('#mapbox').clientWidth,bh=Math.min(bw*MAP.z/MAP.x,Math.max(300,innerHeight-300));

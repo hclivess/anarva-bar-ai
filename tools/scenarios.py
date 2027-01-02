@@ -32,6 +32,7 @@ Usage:
   python -I tools/scenarios.py report <cheese>                              each seed: result, what the swarm took
   python -I tools/scenarios.py air runs/<name> [--we Armada] [--they Cortex] [--map M] [--air 250,60,20,30,120] [--minutes 44]   play it, then tell it
   python -I tools/scenarios.py nukes runs/<name> [--we ...] [--nukes 8,20,30,30]   the same with silos
+  python -I tools/scenarios.py snipers runs/<name> [--we ...] [--snipers 20,15,180]   20 Sharpshooters from 15:00, whole again every 3 minutes (owner, 2027-01-02)
   python -I tools/scenarios.py air-report runs/<name>                       each run: who flew, what we shot down with what, what we lost
 """
 import argparse
@@ -190,9 +191,10 @@ def air_report(log):
             continue
         what, _, rest = line.split("[AIR] ", 1)[1].partition(" ")
         kv = dict(w.split("=", 1) for w in (what + " " + rest).split() if "=" in w)
-        if what.startswith("salvo="):
-            runs[kv["salvo"]] = {"go": kv, "lost": {}, "by": {}, "hit": {}, "m": 0}
-            order.append(kv["salvo"])
+        if what.startswith(("salvo=", "party=")):
+            k = kv.get("salvo") or kv["party"]
+            runs[k] = {"go": kv, "lost": {}, "by": {}, "hit": {}, "m": 0}
+            order.append(k)
         elif what.startswith("run="):
             runs[kv["run"]] = {"go": kv, "lost": {}, "by": {}, "hit": {}, "m": 0}
             order.append(kv["run"])
@@ -213,6 +215,10 @@ def air_report(log):
         rows.append(f"before the first run: planes lost {top(runs['0']['lost'])}")
     for k in order:
         r, s = runs[k], int(runs[k]["go"]["f"]) // 30
+        if "snipers" in r["go"]:
+            rows.append(f"party {k} at {s // 60}:{s % 60:02d}: {r['go']['snipers']} Sharpshooters | we killed {r['lost'].get('armsnipe', 0)} (by {top(r['by'])}) | "
+                        f"we lost {r['m']} metal: {top(r['hit'])}")
+            continue
         if "silos" in r["go"]:
             g = r["go"]
             rows.append(f"salvo {k} at {s // 60}:{s % 60:02d}: {g['silos']} silos, {g['loaded']} missiles v our {g['guards']} anti-nukes, {g['stock']} missiles | "
@@ -226,7 +232,7 @@ def air_report(log):
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["list", "make", "run", "report", "air", "nukes", "air-report"])
+    ap.add_argument("what", choices=["list", "make", "run", "report", "air", "nukes", "snipers", "air-report"])
     ap.add_argument("cheese", nargs="?")
     ap.add_argument("--tape", default=str(TAPE))
     ap.add_argument("--from", dest="run_from", default=str(FROM))
@@ -238,12 +244,13 @@ def main(argv):
     ap.add_argument("--map", default="Salt Reef 1.1")
     ap.add_argument("--air", default="250,60,20,30,120")
     ap.add_argument("--nukes", default="8,20,30,30")
+    ap.add_argument("--snipers", default="20,15,180")
     a = ap.parse_args(argv)
-    if a.what in ("air", "nukes", "air-report"):
+    if a.what in ("air", "nukes", "snipers", "air-report"):
         if not a.cheese:
             ap.error("air needs the game's folder, as runs/air1")
         if a.what != "air-report":
-            air(a.cheese, a.we, a.they, a.map, getattr(a, a.what), 44 if a.minutes == "20" else a.minutes, a.what)
+            air(a.cheese, a.we, a.they, a.map, getattr(a, a.what), (30 if a.what == "snipers" else 44) if a.minutes == "20" else a.minutes, a.what)
         else:
             print(air_report(Path(a.cheese) / "g00" / "infolog.txt"))
         return 0

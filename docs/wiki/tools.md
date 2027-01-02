@@ -1077,7 +1077,8 @@ opens the databases read-only.
 ### `make_live_gif.py`: the live page as a GIF
 Screenshots the live page in a throwaway headless browser and pans through its sections (`docs/live_page.gif`).
 `--film N` photographs its battlefield, legend and figures every N game seconds instead, a whole game in the page's own marks
-(`docs/our_game.gif`; the page's `?film` leaves the other sections out). It replaced `make_replay_gif.py`, a second drawing
+(`docs/our_game.gif`, `docs/live_page.gif`; `--to` films the first so many minutes, `--hide orders` leaves that layer of the map out, and empty bands
+are cut; the page's `?film` leaves the other sections out). It replaced `make_replay_gif.py`, a second drawing
 with marks and a legend of its own (owner, 2026-12-27: "the legend on the page is already proper").
 
 ### `map_picture.py`: a map as the game draws it

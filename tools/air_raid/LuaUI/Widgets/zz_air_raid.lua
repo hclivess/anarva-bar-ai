@@ -10,6 +10,9 @@
 -- hold once the last stands, then all of them fire every so many seconds, each at the place where its blast takes the most metal of ours that
 -- the others of the salvo leave:
 --   [AIR] salvo=1 f=54090 silos=8 loaded=80 guards=3 stock=12 aims=armafus@1234,5678:61000,...   guards: our anti-nukes, and their missiles
+-- The snipers (scenarios.py snipers) are the same seat with Sharpshooters: a party made whole again every so many seconds, that walks at our nearest
+-- unit, shoots the dearest it reaches, no more of them at one than it takes to kill it, and steps back from whoever comes near:
+--   [AIR] party=1 f=27000 snipers=20 new=20
 function widget:GetInfo()
 	return { name = "Air Raid", desc = "Gives a seat planes and flies them at us", layer = 1, enabled = true }
 end
@@ -20,6 +23,7 @@ local FIGHTERS, BOMBERS = cfg("AirFighters", 250), cfg("AirBombers", 60)
 local FROM, FULL, EVERY = cfg("AirFrom", 20) * 1800, cfg("AirFull", 30) * 1800, cfg("AirEvery", 120) * 30
 local FIGHTER, BOMBER = Spring.GetConfigString("AirFighter", "corvamp"), Spring.GetConfigString("AirBomber", "corhurc")
 local SILOS, SILO = cfg("AirSilos", 0), Spring.GetConfigString("AirSilo", "corsilo")
+local SNIPERS, SNIPER = cfg("AirSnipers", 0), "armsnipe"
 local PREYS = 5 -- the buildings one run is queued at
 local given, run, over, home = { f = 0, b = 0, s = 0 }, 0, false, nil
 
@@ -161,6 +165,62 @@ local function silo(i)
 	Spring.SendCommands(string.format("give 1 %s %d @%d,%d,%d", SILO, SEAT, x, math.max(0, Spring.GetGroundHeight(x, z)), z))
 end
 
+-- The snipers' orders, once a second. They are told where we are, as a team with scouts would be; each order is given once
+local told = {}
+local function order(u, key, cmd, params)
+	if told[u] == key then return end
+	told[u] = key
+	Spring.GiveOrderToUnit(u, cmd, params, 0)
+end
+local function snipe()
+	local wd = WeaponDefs[UnitDefNames[SNIPER].weapons[1].weaponDef]
+	local reach, hit, all, due = wd.range, wd.damages[0], {}, {}
+	for _, t in ipairs(Spring.GetTeamList(PREY)) do
+		for _, e in ipairs(Spring.GetTeamUnits(t)) do
+			local d = UnitDefs[Spring.GetUnitDefID(e) or 0]
+			local x, _, z = Spring.GetUnitPosition(e)
+			if d and x and not d.canFly then all[#all + 1] = { u = e, x = x, z = z, m = d.metalCost, hp = Spring.GetUnitHealth(e) or 0, runs = d.speed > 0 } end
+		end
+	end
+	for _, u in ipairs(planes(SNIPER)) do
+		local x, _, z = Spring.GetUnitPosition(u)
+		local near, nd, best = nil, math.huge, nil
+		for _, a in ipairs(all) do
+			local q = (a.x - x) ^ 2 + (a.z - z) ^ 2
+			if q < nd then near, nd = a, q end
+			if q < reach * reach and (due[a.u] or 0) < a.hp and (not best or a.m > best.m or a.m == best.m and a.u < best.u) then best = a end
+		end
+		nd = math.sqrt(nd)
+		if near and near.runs and nd < reach / 2 then
+			-- back along the line from who comes, a step past half its reach
+			local k = reach / 2 / math.max(nd, 1)
+			order(u, "back" .. math.floor(x / 200) .. ":" .. math.floor(z / 200), CMD.MOVE, { x + (x - near.x) * k, 0, z + (z - near.z) * k })
+		elseif best then
+			due[best.u] = (due[best.u] or 0) + hit
+			order(u, "at" .. best.u, CMD.ATTACK, { best.u })
+		elseif near then
+			order(u, "to" .. math.floor(near.x / 300) .. ":" .. math.floor(near.z / 300), CMD.MOVE, { near.x, 0, near.z })
+		end
+	end
+end
+local function party(f)
+	local n = #planes(SNIPER)
+	-- their cloaks' energy comes from two reactors at home
+	if run == 0 then Spring.SendCommands(string.format("give 2 armafus %d @%d,%d,%d", SEAT, home[1], math.max(0, Spring.GetGroundHeight(home[1], home[2])), home[2])) end
+	if n < SNIPERS then give(SNIPER, SNIPERS - n) end
+	run = run + 1
+	say(string.format("party=%d f=%d snipers=%d new=%d", run, f, SNIPERS, SNIPERS - n))
+end
+
+-- Who last hit each unit: a plane shot down crashes, and its death names nobody
+local hitter = {}
+function widget:UnitDamaged(u, _, _, _, _, _, _, byDef, byTeam)
+	if byDef then hitter[u] = { byDef, byTeam } end
+end
+function widget:UnitFinished(u, def, team)
+	if team == SEAT and UnitDefs[def].name == SNIPER then Spring.GiveOrderToUnit(u, 37382, { 1 }, 0) end -- cloak (BAR's CMD_WANT_CLOAK)
+end
+
 function widget:GameFrame(f)
 	if f == 30 then
 		Spring.SendCommands("cheat 1")
@@ -173,6 +233,11 @@ function widget:GameFrame(f)
 		local x, _, z = Spring.GetUnitPosition(u)
 		home = { x, z }
 		say(string.format("seat=%d at=%d,%d", SEAT, x, z))
+	end
+	if SNIPERS > 0 then
+		if f >= FROM and (f - FROM) % EVERY == 0 then party(f) end
+		if f > FROM and f % 30 == 0 then snipe() end
+		return
 	end
 	if SILOS > 0 then
 		local due = f < FROM and 0 or math.floor(SILOS * math.min(1, (f - FROM) / math.max(1, FULL - FROM)))
@@ -195,6 +260,8 @@ function widget:GameFrame(f)
 end
 
 function widget:UnitDestroyed(u, def, team, _, byDef, byTeam)
+	if not byDef and hitter[u] then byDef, byTeam = hitter[u][1], hitter[u][2] end
+	hitter[u], told[u] = nil, nil
 	local d, by = UnitDefs[def], byDef and UnitDefs[byDef]
 	if not d or Spring.GetUnitIsBeingBuilt(u) then return end
 	local who = by and by.name or "none"

@@ -8,8 +8,8 @@ What the page shows, how it is served and how its data is read by tools. Back to
 
 *`python tools/live.py`, then <http://localhost:8790> (`?run=<run>` for one game; the newest by default). It reads the
 game's log and the harness files, asks again every 5 s while a game is played, and never touches the game. Recorded from
-v1a95 (Angel Crossing, a 1v1 against BARb hard aggressive, won at 26:20). Regenerate with
-`python tools/make_live_gif.py --run <run>`.*
+v1a274 (Salt Reef, a 4v4 against BARb hard aggressive, its first hour). Regenerate with
+`python tools/make_live_gif.py --run <run> --film 75 --to 60 --hide orders --gif-width 900`.*
 
 The first screen says which game it is, how it stands or ended, who is ahead and since when, what decided it and what
 cost us most. The bar at the bottom is the whole game: drag it, or use the keys, and everything on the page shows that
@@ -45,7 +45,7 @@ A game worked out once is kept in its `overview/` folder. The ten newest real ga
 and held every other answer up. Sqlite is not what takes the time: 0.5 s of 19.7 (`runs/kept/fire_2026-12-31/page_cost.py`, v1a261); the gates reading the whole log are.
 
 - **Address**: `?run=<run>`, `?t=m:ss` opens at a moment, `?replay` plays from the start, `?theme=dark|light`,
-  `?film` leaves only the battlefield, its legend, the figures and the time bar (`make_live_gif.py --film`).
+  `?film` leaves only the battlefield, its legend, the figures and the time bar (`make_live_gif.py --film`). `?hide=orders` leaves a layer of the map out.
 - **Keys**: space plays and stops, left and right go 10 s, N and P the next and previous moment, G the list of games.
 - **Options**: `python tools/live.py 8791` serves a second page beside the running one; `--runs DIR` reads the games of
   another folder, `--cache DIR` keeps the worked-out views there instead of in each run's `overview/`.

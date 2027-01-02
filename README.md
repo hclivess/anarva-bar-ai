@@ -9,7 +9,8 @@ Every choice is worked out from the game in front of it.
 
 ![The live page during a game: who is ahead, the battlefield and what decided the game](docs/live_page.gif)
 
-*The live page, which shows what Anarvā sees and why it acts. This is a win on the map Angel Crossing, 25 December 2026.*
+*The live page, which shows what Anarvā sees and why it acts. This is the first hour of a 4v4 on Salt Reef on 2 January 2027: Anarvā (Legion, left) against
+BARb hard aggressive (Cortex, right). It was far ahead after three hours, but had not finished them off when it was stopped.*
 
 **On this page:** [How good is it?](#how-good-is-it) · [Install](#install) · [How it decides](#how-it-decides) ·
 [The Academy](#the-academy) · [The tools](#the-tools) · [Watch a game live](#watch-a-game-live) · [How it is developed](#how-it-is-developed) · [Read more](#read-more)
@@ -408,8 +409,8 @@ page only reads the game's log and never touches the game. Everything on it is e
 
 ![A whole game on the live page: the map with every unit of both sides, what each mark means, and the figures](docs/our_game.gif)
 
-*The live page playing through a whole game. Here Anarvā (Legion, blue) wins a 1v1 against BARb hard aggressive (Cortex,
-orange) on Hooked in 19:17, on 2026-12-27. Its 4v4s against the same opponent are still lost.*
+*The live page playing through a whole game. Here Anarvā (Armada, blue) wins a 1v1 against BARb hard aggressive (Legion,
+orange) on Forge in 24:59. Its 4v4s against the same opponent are still lost.*
 
 ### The deep capture
 
@@ -436,7 +437,7 @@ opponent.
 ![Metal, energy, army and extractors by minute: winning players compared with one game of Anarvā](docs/replay_research.gif)
 
 *Blue: what 109 winning top players had at each minute (the line is the middle player, the band the middle half).
-Orange: Anarvā in its win on Angel Crossing.*
+Orange: Anarvā in its win on Forge.*
 
 ### Every gate
 

@@ -185,15 +185,17 @@ class AirRaid(unittest.TestCase):
         import argparse
         import scenarios
         import run_match
-        a = argparse.Namespace(air="250,60,20,30,120", nukes="", n0=4, n1=4, side1="Cortex")
+        a = argparse.Namespace(air="250,60,20,30,120", nukes="", snipers="", n0=4, n1=4, side1="Cortex")
         self.assertIn("[team8]\n{\nallyteam=1;", run_match.air_seat(a))
         self.assertIn("AirBombers = 60\n", run_match.air_settings(a))
         self.assertIn("AirBomber = corhurc\n", run_match.air_settings(a))
-        self.assertEqual(run_match.air_seat(argparse.Namespace(air="", nukes="", n0=4, n1=4, side1="Cortex")), "")
-        n = argparse.Namespace(air="", nukes="8,20,30,30", n0=4, n1=4, side1="Legion")
+        self.assertEqual(run_match.air_seat(argparse.Namespace(air="", nukes="", snipers="", n0=4, n1=4, side1="Cortex")), "")
+        n = argparse.Namespace(air="", nukes="8,20,30,30", snipers="", n0=4, n1=4, side1="Legion")
         self.assertIn("[team8]", run_match.air_seat(n))
         self.assertIn("AirSilos = 8\n", run_match.air_settings(n))
         self.assertIn("AirSilo = legsilo\n", run_match.air_settings(n))
+        n = argparse.Namespace(air="", nukes="", snipers="20,15,180", n0=4, n1=4, side1="Cortex")
+        self.assertEqual(run_match.air_settings(n), "AirSnipers = 20\nAirFrom = 15\nAirEvery = 180\nAirSeat = 8\n")
         with tempfile.TemporaryDirectory() as d:
             log = os.path.join(d, "infolog.txt")
             with open(log, "w") as f:
@@ -215,6 +217,12 @@ class AirRaid(unittest.TestCase):
             got = scenarios.air_report(log)
         self.assertIn("salvo 1 at 30:04: 8 silos, 80 missiles v our 3 anti-nukes, 15 missiles | silos destroyed 0 | we lost 9700 metal: armafus 1", got)
         self.assertIn("their last missile fired by 35:04, 8 silos stand", got)
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "infolog.txt")
+            with open(log, "w") as f:
+                f.write("[x] [AIR] party=1 f=27000 snipers=20 new=20\n[x] [AIR] hit f=27900 kind=corthud m=140 by=armsnipe run=1\n[x] [AIR] lost f=28000 kind=armsnipe by=corak run=1\n")
+            got = scenarios.air_report(log)
+        self.assertIn("party 1 at 15:00: 20 Sharpshooters | we killed 1 (by corak 1) | we lost 140 metal: corthud 1", got)
 
 
 class TapeWrappers(unittest.TestCase):
@@ -3095,6 +3103,20 @@ class WhoseFault(unittest.TestCase):
         err = "skirmish\nFAULT 0xc0000005 at hosted AI +0x313a15, access [0, 6]\nFAULT stack +0x1\n"
         self.assertIn("hosted AI", practice.whose_fault(3221225477, err))
         self.assertEqual(practice.whose_fault(0, err), "")
+
+
+class LiveGif(unittest.TestCase):
+    def test_an_empty_band_is_cut_from_every_frame(self):
+        """Rows empty in all frames go, all but a few; a row drawn in one frame stays"""
+        import numpy as np
+        from PIL import Image
+        import make_live_gif
+        a, b = np.zeros((100, 8, 3), np.uint8), np.zeros((100, 8, 3), np.uint8)
+        a[5, 3], b[95, 4], b[50, 2] = 255, 255, 255
+        got = [np.asarray(f) for f in make_live_gif.squeeze([Image.fromarray(a), Image.fromarray(b)], keep=4)]
+        self.assertEqual(got[0].shape, got[1].shape)
+        self.assertEqual(got[0].shape[0], 4 + 1 + 4 + 1 + 4 + 1 + 4)
+        self.assertEqual((int((got[0] > 0).any(axis=(1, 2)).sum()), int((got[1] > 0).any(axis=(1, 2)).sum())), (1, 2))
 
 
 class Academy(unittest.TestCase):
