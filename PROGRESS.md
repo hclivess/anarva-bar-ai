@@ -183,6 +183,12 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **BELOW REAL TIME FROM 60:00, AND IT IS OUR THINKING (v1a274), not fixed yet** (2027-01-02):
+  - Speed by ten minutes of game: 50-60 1.00x, 60-70 0.82x, 80-90 0.71x, 100-110 0.55x. Owner: "it is not acceptable for a game to slow down below 1x real time speed in 4v4".
+  - One game minute (60 s) at 119:00 takes Player 1's brain 107 s of thinking, Player 3's 87, Player 2's 72, Player 4's 64. The four think side by side, so the slowest sets the pace.
+  - Largest part, all four: the builders' job search (`options`): Player 1 57.9 s in 203 searches, 0.29 s each; its look at the ground of sites (`site.ground`) 22.6 s in 9,374. At 54:00 it was 1.4 s in
+    17, and the hunts (`army.hunt`, 11.0 s) were the largest. Worst single frame so far 1,817 ms (our limit 33).
+  - Read with `python -I -X utf8 runs/kept/think_time.py <run> [minute]`. The parts overlap (one is asked inside another): never add them up.
 - **SIX TIMES THEIR ARMY AND NO END (v1a274, still playing at 91:00)** (2027-01-02):
   - Army 1,420,543 v 230,364 at 88:00, 511,839 metal unused, all four of their Commanders alive. At 88:38, 25 % of our army had moved under 200 in the last minute; 61 % of it is Astraeus.
   - From 66:00 a larger goal read `held=inf` at 348 of 474 looks with an attack out (100 to 170 fighters free, median by player); in 141 the one out was overdue. This is the danger of `qs`, in part: one
