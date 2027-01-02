@@ -1109,6 +1109,14 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 
 `python -P -X utf8 tools/mend_close.py <run> [<to minute>]`: the health each side's finished fighters lost and got back, how many that fell under half came back over 80%, and how our trips to a repairer (`[ANV-MEND]`) ended, their seconds against those told.
 
+## contacts.py
+
+`python -P -X utf8 tools/contacts.py <run>[,<run>] [from minute] [to minute]`: every meeting of mobile fighters, by the odds on the spot and by
+who walked into it: what both sides lost in the 40 s after, how much of each side's metal there has a foe in its own range 4 to 24 s in, what
+those of ours without one are doing (order, coming nearer or not), and what killed ours. A large group of which few have a foe in range
+stands beside its own fight (`into_fights`, `[ANV-FIGHT]`). Meetings near each other share losses and units, so compare shares, not sums with the game's.
+It sees mobile units only: a meeting beside towers reads too good for the side that attacks them.
+
 ## hunt_arrive.py
 
 `python -P -X utf8 tools/hunt_arrive.py <run> ...`: the share of a hunt's hunters that are there when its first meets the raider, own hunts beside those joined with allies. The odds count them all.

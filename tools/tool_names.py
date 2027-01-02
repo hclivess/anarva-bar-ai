@@ -17,7 +17,7 @@ GROUPS = [
     ("Roles and the team", "vs_grower share_close help_close lab_close scale_close calls_close home_close saved_close stay_close kept_close"),
     ("The Academy: knowing the units", "academy ballistics shots kind_worth kind_close unit_close did_close range_use tower_worth composition local_mix mix tiers hands hands_*"),
     ("Fights and attacks", "attacks trades trade fights fight_close join_close odds_close army_close army_moves outweighed when_strong where_rest bystand onway order_losses order_trades move_deaths "
-     "party_backtest players_fight fighters_where first_losses early_dead lost_where squads hunt_arrive hunt_close chase_close bomb_close tactics micro guard_rings mend_close"),
+     "party_backtest players_fight fighters_where first_losses early_dead lost_where squads contacts hunt_arrive hunt_close chase_close bomb_close tactics micro guard_rings mend_close"),
     ("Holding ground", "front_close line_manned line_leaks raid_cases raid_check raid_met raid_stop guard_at ext_guard ext_hazard ext_lost hold_check gone_close claim_close"),
     ("Economy and building", "eco bases habits spent early_spend estall ewait_close expand_close finish_close pick_close clear_close reclaim_close walk_close way_close com_close turrets_close "
      "mex_* map_metal sim_bias sim_parts"),

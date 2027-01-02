@@ -3179,5 +3179,17 @@ class PageWarm(unittest.TestCase):
         self.assertEqual(live.cold(names, lambda r: True), [])
 
 
+class WaitingHunters(unittest.TestCase):
+    """A unit that stands still writes no row: it is where its last one put it, until it dies (hunt_arrive.py left each one that waited out)."""
+
+    def test_one_that_stands_is_where_it_last_was(self):
+        import hunt_arrive
+        rows = {100: (5, 6, 100, 10, 0)}
+        seen = {7: (rows, "armpw", True, [100])}
+        self.assertEqual(hunt_arrive.where(seen, {}, 7, 900)[:2], (5, 6))
+        self.assertIsNone(hunt_arrive.where(seen, {7: 500}, 7, 900), "dead by then")
+        self.assertIsNone(hunt_arrive.where(seen, {}, 7, 50), "not yet made")
+
+
 if __name__ == "__main__":
     unittest.main()

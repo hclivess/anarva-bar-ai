@@ -437,7 +437,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>Fights and attacks</b> (32)</summary>
+<details><summary><b>Fights and attacks</b> (33)</summary>
 
 - [`army_close`](tools/army_close.py): The plan's army forecast closed with the fighters made
 - [`army_moves`](tools/army_moves.py): How a player's army moves, minute by minute, from the deep capture
@@ -445,6 +445,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 - [`bomb_close`](tools/bomb_close.py): Close every bomber run's forecast against what happened
 - [`bystand`](tools/bystand.py): Who stood by while a fighter died outnumbered
 - [`chase_close`](tools/chase_close.py): Our chases of raiders closed with what happened, 2:00-15:00, by the seconds foretold
+- [`contacts`](tools/contacts.py): Every meeting of fighters: at what odds on the spot it began, who walked into it, and what both sides lost in ...
 - [`early_dead`](tools/early_dead.py): What died early and to what, both sides
 - [`fight_close`](tools/fight_close.py): Each army fight's forecast closed with what happened
 - [`fighters_where`](tools/fighters_where.py): Where each side's ground fighters are, every 30 s from 5:00 to 15:00

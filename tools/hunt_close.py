@@ -38,7 +38,7 @@ def main():
     c = sqlite3.connect("file:runs/replays_deep.db?mode=ro", uri=True)
     cost = {n: m for n, m, s, b, a in c.execute("select name,cost_m,speed,builder,armed from unitdefs") if s and a and not b}
     reach = dict(c.execute("select name,range from unitdefs"))
-    X, D, _, _ = watch.track(run)
+    X, D, _, _ = watch.track(os.path.basename(run.rstrip("/")) if run.startswith("runs") and "sim" not in run else run.replace("runs/", ""))
     F = [v for v in X.values() if v[2] in cost]
     dead = [(f, i, o, x, z, cost[k]) for f, i, o, t, k, x, z, *_ in D if k in cost]
     R, sent, ends = [], [], collections.defaultdict(list)
