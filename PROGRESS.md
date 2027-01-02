@@ -183,6 +183,14 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **WHAT v1a274's SPECTATOR SAW, to 163:05, the game still on** (2027-01-02, docs/spectator/v1a274.md): 5,186,922 v 363,390 of army at 162:00 and no end.
+  - **Nukes:** 29 hits into our gathering heaps, 1,155,000 metal, 1,690 units. At the eleven measured the nearest Aegis stood 2,050 to 3,950 away. No attack was ever sent at either Apocalypse. This settles the
+    blast of 102:29 left open below.
+  - Each player's one attack bars the rest: to 150:00 the largest goal was barred at 3,082 of 3,158 looks that sent nothing, 2,214 would have paid, 874 behind an overdue one (`qt` frees only these).
+  - Player 3's 110 units sent at 90:45 were still out at 162:27: joined 13 times, and each time the whole met anew near home. To be fixed: joiners go to the attack, never it back to them.
+  - 1,641 units (2,523,581 metal) sent 131:45, called off 139:39 for a goal taken with 20 (11,843 metal). To be fixed: no larger attack given up for a smaller.
+  - 32:52: gathered 264 s under fire for the slowest walker (Player 2's Incinerators, 132 s), 119 units held standing, 117 of them lost. `qt` moves the place, not the wait.
+  - They raised 528 units, we 24. Energy felled: 2,434 metal in 112 minutes, against the doctrine.
 - **NO LEGION GAME COULD BE REPLAYED (since 9c1ad97), fixed in the code still in work** (2027-01-02): the question `getWeaponDefByName` (what a cluster shell's bomblets do) was never put in the replay's
   table: `tools/gen_tape.py` was not run after it came. `decide` on v1a274 panicked for every team. The test meant for this (`TapeWrappers`) read only names that begin with a capital and passed; it now
   reads all, and fails on main until the regenerated `tape_gen.rs` lands with `qv`. The games themselves were not touched by it: there the question goes straight to the engine.
