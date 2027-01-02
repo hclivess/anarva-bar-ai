@@ -187,8 +187,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Army 1,420,543 v 230,364 at 88:00, 511,839 metal unused, all four of their Commanders alive. At 88:38, 25 % of our army had moved under 200 in the last minute; 61 % of it is Astraeus.
   - From 66:00 a larger goal read `held=inf` at 348 of 474 looks with an attack out (100 to 170 fighters free, median by player); in 141 the one out was overdue. This is the danger of `qs`, in part: one
     over its time barred nearly all before `qs` too (its cost divided by next to nothing).
-  - In `qt`: an attack over its time costs nothing to call off (`goal_cost`). Test seen failing without it. NOT solved: one attack at a time for each player, sent by a hair (89 of 661 free at
-    36,279 v 35,924), while the whole front could walk.
+  - In `qt`: an attack over its time costs nothing to call off (`goal_cost`). Test seen failing without it. NOT solved: one attack at a time for each player, while the whole front
+    could walk.
+  - CORRECTED: "89 of 661 free at 36,279 v 35,924" was no choice of a small attack. A barred goal is worth the same at every size (`v=-inf`), and the smallest that wins is printed.
+  - Attacks are slow to start: Player 1's 190 (299,255 metal), sent 83:21, left its first stop at 90:03; its middle had come 1,048 nearer to the goal in the first 5:20.
+  - 98:00: army 2,181,972 v 154,128, their Commanders alive. 96:12: Player 4 sends 719 units.
 - **WHERE AN ATTACK GATHERS, `qt`, built, not installed, no practice game yet** (2027-01-02):
   - Cause, shown: a party gathered at the one of it nearest to the goal (`foremost`), in v1a274 at 32:52 where 2,070 metal of ours stood and 9,250 of theirs reached.
   - Now where most of it stands (`musters`). Over the 38 attacks of 20 and more of v1a271, 273, 274, at the two places: ours within 600 31 % (16 %), theirs in reach for 0.12 of our metal
