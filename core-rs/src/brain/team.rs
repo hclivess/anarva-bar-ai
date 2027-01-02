@@ -33,9 +33,8 @@ crate::books! {
     static CLAIMS: std::cell::RefCell<Vec<(i32, i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// Who of theirs hit a building of each side's, and what they took (`building_hit`)
     static HITTERS: std::cell::RefCell<Vec<(i32, army::Hitters)>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// Who of each side grows while the others protect it: ally side, team, frame last told, the seconds the enemy needs to its base,
-    /// whether it is the one, how long it plans ahead for itself, where its base is (`grows`)
-    static GROW: std::cell::RefCell<Vec<(i32, i32, i32, f32, bool, f32, [f32; 2])>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Each player's part in its side, and when each side last decided them: ally side, frame (`part`)
+    static PARTS: std::cell::RefCell<(Vec<Part>, Vec<(i32, i32)>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
     /// Which of our players leads its side's attack: ally side, team, frame it last said so (`leads_attack`)
     static ATTACK: std::cell::RefCell<Vec<(i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The last need of each of our AIs. The engine calls them all from its simulation thread
@@ -812,33 +811,106 @@ mod hitters_tests {
 /// none was 2,430 frames (practice game es_gr_1, T0 from 0:10; named anew at 1:42). Dropped after two rounds it lost the role meanwhile
 const SILENT: i32 = 10 * army::REDECIDE_FRAMES;
 
-/// Whether `team` is the one of its side that grows, the others its guard: the player the enemy needs longest to reach (`secs`), kept
-/// until it falls silent. Each tells its seconds and is named only a round later, when all have told. Looked up and taken in one hold
-/// of the book, as `claim`. One left alone has nobody to guard it and grows for nobody: it makes its own army.
-/// Owner, 2027-01-01: "make one anarva eco while the others protect it". The Fallendell 3v3 (`ours-bar`): one of the three who won put 5 %
-/// of its metal to 12:00 into fighters behind allies with 34 and 44, and made 471 metal a second at 28:00; our three each put in 51 to 56 %
-/// and made 25 to 33
-///
-/// Told with it: the seconds each plans ahead (`h`, `Brain::horizon`). The one named gets the longest of its guards': the enemy has to get
-/// through them first. A guard gets where the base it guards is, and how many guard it. As numbers, for the tape: `[1, seconds]`,
-/// `[0, x, z, guards]`, or nothing while nobody is named
-pub fn grows(ally: i32, team: i32, frame: i32, secs: f32, h: f32, home: [f32; 2]) -> Vec<f64> {
-    GROW.with(|r| {
-        let mut r = r.borrow_mut();
-        let was = r.iter().find(|a| (a.0, a.1) == (ally, team)).copied();
-        r.retain(|a| (0..=SILENT).contains(&(frame - a.2)) && (a.0, a.1) != (ally, team));
-        let others = || r.iter().filter(|a| a.0 == ally);
-        let farthest = others().all(|a| a.3 < secs || (a.3 == secs && a.1 > team));
-        let it = others().next().is_some() && was.is_some_and(|w| w.4 || (farthest && !others().any(|a| a.4)));
-        let guards = others().map(|a| a.5).fold(0.0, f32::max);
-        let count = others().count();
-        let guarded = others().find(|a| a.4).map(|a| a.6);
-        r.push((ally, team, frame, secs, it, h, home));
-        match guarded {
-            _ if it => vec![1.0, f64::from(guards)],
-            Some(at) => vec![0.0, f64::from(at[0]), f64::from(at[1]), count as f64],
-            None => Vec::new(),
+/// What a player tells its side to have its part decided (`part`): the seconds the enemy needs to its base, how long it plans ahead for itself,
+/// where its base is, the metal of its fighters and what it can still make of them before theirs are here (`can_make`)
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Told {
+    pub secs: f32,
+    pub h: f32,
+    pub home: [f32; 2],
+    pub army: f32,
+    pub can: f32,
+    /// the seconds `can` is counted over
+    pub warn: f32,
+    /// the part a teammate asked of it in chat (`Brain::on_message`)
+    pub asked: Option<bool>,
+}
+
+/// A part asked for, as the number it is told by (`part`'s key): 1 to grow, -1 to make units, 0 none
+pub fn asked(n: f32) -> Option<bool> {
+    (n != 0.0).then_some(n > 0.0)
+}
+
+/// A player's part in its side (`part`): who, when it last told and what, and whether it grows
+#[derive(Clone, Copy, Debug)]
+pub struct Part {
+    ally: i32,
+    team: i32,
+    frame: i32,
+    told: Told,
+    grows: bool,
+}
+
+/// What those of a side who make units must add in the time theirs needs to us (`secs`) to hold for all we plan ahead (`h`): as much as theirs adds
+/// in it (`pace`), and the same part of what we stand behind them (`theirs` over `ours`), less where we are ahead. Asked for this moment
+/// alone, an army a little ahead on paper sent all four to grow: practice games es_qp_1, 3, 4, 5 at 8:00 stood at 2,300-6,600 metal of
+/// fighters against 6,000-7,100 for the version before, with no more metal a second for it
+pub fn side_needs(theirs: f32, ours: f32, pace: f32, secs: f32, h: f32) -> f32 {
+    pace + (theirs - ours) * (secs / h.max(secs).max(1.0))
+}
+
+/// Who of a side makes units and who grows, all in one decision: `need` metal of fighters must be added to hold (`side_needs`), and those the
+/// enemy reaches soonest make it until what they can add in time covers it; the rest grow. All make units where all of it isn't enough.
+/// The safest grows as soon as the others keep up; each further one only where they also cover what theirs adds in as long again (`pace`): we
+/// see about half of what they make (es_qp_3 at 6:17: 15 metal a second of fighters believed, 27 made), and two or three growing at once
+/// brought no more metal. One that makes units goes back to growing only with as much again to spare, so that the next fighter of either
+/// side changes nobody's part. A part a teammate asked for stands, and the others decide round it. `side`:
+/// seconds to reach it, what it can make in time, whether it grows now, the part asked of it.
+/// Owner, 2027-01-02: "why are those other 3 player set on a static guard role wihtout switching?" / "conditions change, those roles must
+/// be adaptive". One named player alone grew or armed by the sign of the whole side's margin: v1a271 to 17:10 it changed eleven times and made
+/// 14 metal a second at 10:00 (v1a270: 56), and while it armed nobody grew
+pub fn who_grows(side: &[(f32, f32, bool, Option<bool>)], need: f32, pace: f32) -> Vec<bool> {
+    let mut order: Vec<usize> = (0..side.len()).collect();
+    order.sort_by(|&a, &b| side[a].0.total_cmp(&side[b].0).then(a.cmp(&b)));
+    let safest = order.iter().copied().rfind(|&i| side[i].3.is_none());
+    let asked = side.iter().filter(|p| p.3 == Some(false)).map(|p| p.1).sum::<f32>();
+    let (mut grows, mut covered) = (vec![false; side.len()], asked);
+    for i in order {
+        if let Some(part) = side[i].3 {
+            grows[i] = part;
+            continue;
         }
+        let still = pace * (f32::from(u8::from(Some(i) != safest)) + f32::from(u8::from(!side[i].2)));
+        grows[i] = covered >= need + still;
+        if !grows[i] {
+            covered += side[i].1;
+        }
+    }
+    grows
+}
+
+/// The part of `team` in its side (`who_grows`), decided for all of it by the first who asks in a round and read by the others, so there
+/// is one decision and no two of them. `theirs` is their army as it stands, `pace` what they add to it until it can be here.
+/// Told and decided in one hold of the book, as `claim`. One left alone has no side to grow for.
+///
+/// With it: whoever grows plans as far ahead as the longest of those who make units, the enemy has to get through them first; whoever makes
+/// units gets the nearest base that grows, and how many make units round it. As numbers, for the tape: `[1, seconds]`, `[0, x, z, number]`, or
+/// nothing while nobody grows
+pub fn part(ally: i32, team: i32, frame: i32, me: Told, theirs: f32, pace: f32) -> Vec<f64> {
+    PARTS.with(|r| {
+        let (rows, rounds) = &mut *r.borrow_mut();
+        let was = rows.iter().any(|p| (p.ally, p.team) == (ally, team) && p.grows);
+        rows.retain(|p| (0..=SILENT).contains(&(frame - p.frame)) && (p.ally, p.team) != (ally, team));
+        rows.push(Part { ally, team, frame, told: me, grows: was });
+        rows.sort_by_key(|p| (p.ally, p.team));
+        rounds.retain(|x| x.0 != ally || (0..army::REDECIDE_FRAMES).contains(&(frame - x.1)));
+        if !rounds.iter().any(|x| x.0 == ally) {
+            rounds.push((ally, frame));
+            let side: Vec<&mut Part> = rows.iter_mut().filter(|p| p.ally == ally).collect();
+            let now: Vec<_> = side.iter().map(|p| (p.told.secs, p.told.can, p.grows, p.told.asked)).collect();
+            let ours = side.iter().map(|p| p.told.army).sum::<f32>();
+            let need = side_needs(theirs, ours, pace, me.warn, me.h);
+            let parts = if side.len() > 1 { who_grows(&now, need, pace) } else { vec![now[0].3 == Some(true)] };
+            side.into_iter().zip(parts).for_each(|(p, g)| p.grows = g);
+        }
+        let side = || rows.iter().filter(|p| p.ally == ally);
+        let arms = || side().filter(|p| !p.grows);
+        if side().any(|p| p.team == team && p.grows) {
+            return vec![1.0, f64::from(arms().map(|p| p.told.h).fold(0.0, f32::max))];
+        }
+        let d2 = |p: &&Part| (p.told.home[0] - me.home[0]).hypot(p.told.home[1] - me.home[1]);
+        let near = side().filter(|p| p.grows).min_by(|a, b| d2(a).total_cmp(&d2(b)));
+        near.map_or(Vec::new(), |p| vec![0.0, f64::from(p.told.home[0]), f64::from(p.told.home[1]), arms().count() as f64])
     })
 }
 
@@ -881,7 +953,7 @@ pub fn unseen(ways: &[WayDeaths; 2], b: &Def, from: f32, to: f32, secs: f32) -> 
 
 #[cfg(test)]
 mod grows_tests {
-    use super::{guard_share, grower_eats, grower_makes, grows, SILENT};
+    use super::{guard_share, grower_eats, grower_makes, part, SILENT};
 
     /// es_gx_1 to 3: nobody made the army the grower left out. Its base is its guards', shared among them. The opposites: an ally's building nearer our
     /// own base is no more ours than before, and with nobody growing none is
@@ -916,27 +988,59 @@ mod grows_tests {
         assert!(grower_eats(500.0, 1600.0, 800.0, 700.0).is_infinite(), "we wouldn't hold without it");
     }
 
-    /// Fallendell 3v3, 2027-01-01: our three made the same army each and nobody grew. One does, the farthest from the enemy
+    /// Nearest to the enemy first make the units the side misses; the rest grow, several, one or none as it goes; and the opposite: no
+    /// change for a little more or less
     #[test]
-    fn one_of_a_side_grows_until_it_falls() {
-        let all = |f: i32, on: &[(i32, f32)]| on.iter().map(|&(t, s)| grows(95, t, f, s, 600.0 + t as f32, [t as f32; 2]).first() == Some(&1.0)).collect::<Vec<_>>();
-        let side = [(1, 60.0), (2, 90.0), (3, 70.0)];
-        assert_eq!(all(300, &side), [false; 3], "nobody before all have told");
-        assert_eq!(all(600, &side), [false, true, false]);
-        assert_eq!(all(900, &[(1, 99.0), (2, 90.0), (3, 70.0)]), [false, true, false], "kept, whatever moves");
-        assert_eq!(all(900 + 2430, &side), [false, true, false], "81 s without news, as es_gr_1's T0: still its own");
-        let guard = grows(95, 1, 900 + 2430, 60.0, 601.0, [1.0; 2]);
-        assert_eq!(guard, [0.0, 2.0, 2.0, 2.0], "a guard: whose base, and that two guard it");
-        assert_eq!(grows(95, 2, 900 + 2430, 90.0, 340.0, [2.0; 2]), [1.0, 603.0], "the longest of its guards' plans, not its own");
-        let after = 900 + 2430 + SILENT + 1;
-        all(after - SILENT, &[(1, 60.0), (3, 70.0)]);
-        assert_eq!(all(after, &[(1, 60.0), (3, 70.0)]), [false, true], "it fell: the next one");
+    fn as_many_grow_as_the_side_can_spare() {
+        let side = |g: [bool; 4]| [(60.0, 900.0, g[0], None), (90.0, 700.0, g[1], None), (70.0, 800.0, g[2], None), (80.0, 600.0, g[3], None)];
+        let none = [false; 4];
+        assert_eq!(super::who_grows(&side(none), 5_000.0, 300.0), none, "all of it isn't enough");
+        assert_eq!(super::who_grows(&side(none), 500.0, 300.0), [false, true, false, true], "the nearest two cover it twice over");
+        assert_eq!(super::who_grows(&side(none), 1_500.0, 300.0), [false, true, false, false], "a third for what theirs adds meanwhile");
+        let grow = [false, true, false, true];
+        assert_eq!(super::who_grows(&side(grow), 1_300.0, 300.0), grow, "and who grows goes on");
+        assert_eq!(super::who_grows(&side(grow), 1_380.0, 300.0), grow, "80 more of theirs change nobody");
+        assert_eq!(super::who_grows(&side(grow), 1_800.0, 300.0), [false, true, false, false], "until they don't cover it");
+        // asked in chat: the nearest grows though the side needs its units, and the others cover it; the farthest makes them unasked for
+        let mut told = side(none);
+        told[0].3 = Some(true);
+        assert_eq!(super::who_grows(&told, 500.0, 300.0), [true, true, false, false]);
+        told[1].3 = Some(false);
+        assert_eq!(super::who_grows(&told, 300.0, 300.0), [true, false, false, true], "what one asked to makes counts first");
+    }
+
+    /// es_qp_3 at 6:17: 875 of theirs standing, 918 more a minute, 1,300 of ours: read for that moment nobody had to make units; keeping up with
+    /// theirs takes three of the four (419, 346, 342 and 350 in time). And the opposite: one far behind theirs makes up for it over the plan, not at once
+    #[test]
+    fn holding_is_keeping_up() {
+        let need = super::side_needs(875.0, 1_300.0, 918.0, 62.0, 600.0);
+        let side = [(62.0, 419.0, true, None), (61.0, 350.0, true, None), (47.0, 346.0, true, None), (50.0, 342.0, true, None)];
+        assert_eq!(super::who_grows(&side, need, 918.0), [true, false, false, false]);
+        assert!((875.0 + 918.0 - 1_300.0) < 2.0 * 346.0, "read for the moment, two held");
+        assert!(super::side_needs(9_000.0, 3_000.0, 918.0, 62.0, 600.0) < 2_000.0);
+    }
+
+    /// Fallendell 3v3, 2027-01-01: our three made the same army each and nobody grew. Decided once a round for all of them; one that falls
+    /// silent is out, and what it covered is the others' to cover
+    #[test]
+    fn a_sides_parts_are_one_decision() {
+        let me = |t: i32, can: f32| super::Told { secs: 60.0 + t as f32, h: 600.0 + t as f32, home: [t as f32; 2], army: 1_000.0, can, warn: 60.0, asked: None };
+        let round = |f: i32, on: &[i32], theirs: f32| -> Vec<Vec<f64>> { on.iter().map(|&t| part(95, t, f, me(t, 500.0), theirs, 100.0)).collect() };
+        round(0, &[1, 2, 3], 3_400.0);
+        let got = round(300, &[1, 2, 3], 3_400.0);
+        assert_eq!(got, [vec![0.0, 2.0, 2.0, 1.0], vec![1.0, 601.0], vec![1.0, 601.0]], "the nearest makes units, two grow");
+        assert_eq!(part(95, 2, 310, me(2, 500.0), 90_000.0, 100.0), [1.0, 601.0], "no second decision in the round");
+        assert!(round(600, &[1, 2, 3], 90_000.0).iter().all(|p| p.is_empty()), "theirs outgrows us: all make units");
+        round(900, &[2, 3], 2_400.0);
+        let left = round(600 + SILENT + 1, &[2, 3], 2_400.0);
+        assert_eq!(left, [vec![0.0, 3.0, 3.0, 1.0], vec![1.0, 602.0]], "1 fell: the next one covers it");
     }
 
     /// The opposite: nobody grows without a guard, and the grower still makes builders, and fighters of what it would throw away
     #[test]
     fn alone_nobody_grows_and_spare_metal_arms() {
-        assert!(grows(96, 1, 300, 60.0, 600.0, [0.0; 2]).is_empty() && grows(96, 1, 600, 60.0, 600.0, [0.0; 2]).is_empty());
+        let me = super::Told { secs: 60.0, h: 600.0, army: 900.0, can: 900.0, ..Default::default() };
+        assert!(part(96, 1, 300, me, 0.0, 0.0).is_empty() && part(96, 1, 600, me, 0.0, 0.0).is_empty());
         assert!(!grower_makes(true, 130.0, 0.0, 900.0, 900.0) && grower_makes(true, 130.0, 400.0, 0.0, 0.0) && grower_makes(false, 130.0, 0.0, 0.0, 0.0));
     }
 }
@@ -1194,7 +1298,7 @@ pub fn trips(ally: i32, team: i32, frame: i32) -> Vec<f64> {
 pub fn forget() {
     NEEDS.with(|n| n.borrow_mut().clear());
     ATTACK.with(|a| a.borrow_mut().clear());
-    GROW.with(|a| a.borrow_mut().clear());
+    PARTS.with(|a| *a.borrow_mut() = Default::default());
     HITTERS.with(|h| h.borrow_mut().clear());
     HUNTS.with(|h| h.borrow_mut().clear());
     TRIPS.with(|t| t.borrow_mut().clear());
@@ -1335,13 +1439,6 @@ pub fn can_make(has: [f32; 2], power: f32, secs: f32, per: [f32; 2]) -> f32 {
 /// beside it, armed at 1:54 and changed its mind every ten seconds from 13:20 (practice game el_ql_1)
 fn in_time(cur: f32, inc: f32, upkeep: f32, secs: f32) -> f32 {
     (cur + (inc - upkeep) * secs).max(0.0)
-}
-
-/// The army they could bring in the `secs` theirs needs to us: what stands, and all they earn (`inc` a second) put into fighters, as ours is
-/// told (`can_make`). Told by the share of it they usually put there, 47 metal a second or so, against all we could make, our side read as
-/// holding from 17:08 to 36:19 of v1a270 while theirs outgrew ours from 31:00 (36:00: 44,900 against 84,643)
-fn could_bring(them: &army::EnemyCtx, inc: f32, secs: f32) -> f32 {
-    (them.standing_m + inc * secs).max(them.budget_m)
 }
 
 /// By how much our side holds their army (`theirs`): every player's fighters and what each can add before they are here. At 0 or more who
@@ -2175,10 +2272,14 @@ impl Brain {
         self.shared_at = Some(g.frame);
         self.read_labs(g);
         let (ally, team, frame) = (g.ally, g.team, g.frame);
-        // who of us grows, and who guards it
+        // our part in the side (`part`): told with our army and what it can still add
         let secs = self.meet_secs();
         let h = self.h - self.guard_h;
-        let told = crate::tape::shared(g.id, &format!("Anv_grows {secs} {h} {} {}", self.home.x, self.home.z), || grows(ally, team, frame, secs, h, [self.home.x, self.home.z]));
+        let them = self.enemy_ctx();
+        let (theirs, pace) = (them.standing_m, (them.budget_m - them.standing_m).max(0.0));
+        let me = Told { secs, h, home: [self.home.x, self.home.z], army, can: self.can_make, warn, asked: self.asked_part };
+        let key = format!("Anv_grows {secs} {h} {} {} {army} {} {theirs} {pace} {} {warn}", self.home.x, self.home.z, self.can_make, self.asked_part.map_or(0, |p| if p { 1 } else { -1 }));
+        let told = crate::tape::shared(g.id, &key, || part(ally, team, frame, me, theirs, pace));
         (self.guard_h, self.guarded) = match told[..] {
             [_, guards] => (guards as f32, None),
             [_, x, z, n] => (0.0, Some((Vec3 { x: x as f32, y: 0.0, z: z as f32 }, n as f32))),
@@ -2192,23 +2293,14 @@ impl Brain {
         };
         // the energy a second they miss, over the time we plan for: what overflows here goes to them (`outdated`)
         let rows = seen.as_chunks::<10>().0;
-        // it grows only while we hold, decided again each time its economy has news: units while we don't (`hold_margin`)
-        let named = told.first() == Some(&1.0);
-        let theirs = could_bring(&self.enemy_ctx(), self.their_m_inc, warn);
-        self.hold_margin = hold_margin(rows.iter().map(|c| c[8] as f32).chain([holds]), theirs);
+        self.hold_margin = hold_margin(rows.iter().map(|c| c[8] as f32).chain([holds]), theirs + pace);
         let ours_inc = rows.iter().map(|c| c[9] as f32).sum::<f32>() + eco.m_inc;
         self.hold_later = self.hold_margin + (ours_inc - self.their_m_inc).min(0.0) * (self.h - warn).max(0.0);
-        let role = match (named, self.hold_margin >= 0.0) {
-            (true, true) => "grows",
-            (true, false) => "arms",
-            _ => "guards",
-        };
-        if named {
-            g.log(&format!(
-                "[ANV-HOLD] f={frame} margin={:.0} later={:.0} theirs={theirs:.0} inc={ours_inc:.0}v{:.0} army={army:.0} can={:.0}",
-                self.hold_margin, self.hold_later, self.their_m_inc, self.can_make
-            ));
-        }
+        let role = if told.first() == Some(&1.0) { "grows" } else { "arms" };
+        g.log(&format!(
+            "[ANV-SIDE] f={frame} {role} margin={:.0} later={:.0} theirs={theirs:.0} pace={pace:.0} inc={ours_inc:.0}v{:.0} army={army:.0} can={:.0} secs={secs:.0}",
+            self.hold_margin, self.hold_later, self.their_m_inc, self.can_make
+        ));
         if role != self.role {
             self.role = role;
             self.grower = role == "grows";
@@ -2565,11 +2657,6 @@ mod team_tests {
     fn the_grower_arms_when_its_side_does_not_hold() {
         assert!(hold_margin([3_137.0, 0.0], 1_599.0) > 0.0);
         assert!(hold_margin([8_206.0, 0.0], 17_783.0) < 0.0);
-        // v1a270 about 33:00: 50,233 and 4,238 to come, against 43,000 read and 420 a second: not held, though their usual pace said so. At 24:00,
-        // 38,192 against 27,233 and 284 a second: held
-        let them = |stands: f32, usual: f32| army::EnemyCtx { standing_m: stands, budget_m: stands + usual * 42.0, ..Default::default() };
-        assert!(hold_margin([50_233.0, 4_238.0], could_bring(&them(43_000.0, 47.0), 420.0, 42.0)) < 0.0);
-        assert!(hold_margin([38_192.0, 1_673.0], could_bring(&them(25_300.0, 47.0), 284.0, 42.0)) > 0.0);
         let can = |power| can_make([41_597.0, 900_000.0], power, 70.0, [20.0, 12.0]);
         assert_eq!(can(0.0), 0.0, "a full store alone is no army");
         assert_eq!(can(3_000.0), 10_500.0);

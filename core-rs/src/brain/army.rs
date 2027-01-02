@@ -3004,7 +3004,8 @@ impl Brain {
     /// and goes on. In v1a270 and v1a268 to 21:00 (`tools/contacts.py`) 209 and 122 meetings of fighters, those begun at two to one and better
     /// with five to seven times their metal within 900: 24 s in 14 and 13 % of ours had a foe in range, 52 and 58 % of theirs, and we lost
     /// 14,168 metal for 11,385 in the first game's. Who stood by walked past to a raider 71 s away, or stood
-    /// - A fight is on where one of theirs and one of ours are in reach of each other; in it are all of theirs whose fire covers the place
+    /// - A fight is on where one of theirs and one of ours are in reach of each other; in it are all of theirs whose fire covers the place, and
+    ///   those in sight who reach it before it is over (`with_latecomers`)
     /// - Who comes: the soonest there until together they win it, and who arrives before it is over (`wave_of`), allies near counted as they
     ///   stand. Lost by all of them, or worth less than the time it takes them from the rest (`in_body`), it pulls nobody in
     /// - A raider that lost a hunter to it is weighed again, so those left don't walk at it alone
@@ -3031,7 +3032,13 @@ impl Brain {
                 continue;
             }
             let pack: Vec<&(i32, Vec3, &Def, f32)> = foes.iter().filter(|o| o.1.d2(&e.1) <= o.3).collect();
-            let them = super::econ::merge_kinds(&pack.iter().map(|o| (o.2.id, 1.0)).collect::<Vec<_>>());
+            // along: theirs come by the straight way, the soonest they can be here
+            let mut late: Vec<(f32, i32)> = (foes.iter().filter(|o| o.2.mobile && o.1.d2(&e.1) > o.3))
+                .map(|o| ((o.1.d2(&e.1) - o.3) / o.2.speed.max(1.0), o.2.id))
+                .collect();
+            late.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            let late_secs: Vec<f32> = late.iter().map(|l| l.0).collect();
+            let theirs = |n: usize| super::econ::merge_kinds(&pack.iter().map(|o| o.2.id).chain(late[..n].iter().map(|l| l.1)).map(|k| (k, 1.0)).collect::<Vec<_>>());
             let worth: f32 = pack.iter().filter(|o| o.2.mobile).map(|o| o.2.value(ev)).sum();
             // whom each would go for: the nearest of them it can hurt, and how soon it has that in range
             let mut coming: Vec<(f32, i32, f32, i32, i32)> = Vec::new();
@@ -3059,10 +3066,13 @@ impl Brain {
                 }
             }
             coming.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.3.cmp(&b.3)));
-            let fight = |us: &[(i32, f32)], _: f32| -> Option<f32> {
+            let fight = |us: &[(i32, f32)], at: f32| -> Option<f32> {
                 let us = super::econ::merge_kinds(us);
-                let (o, t) = (self.force_of(&us, &them), self.force_of(&them, &us));
-                (o.strength() > t.strength()).then(|| t.hp / o.dps.max(f32::EPSILON))
+                with_latecomers(&late_secs, at, &|n| {
+                    let them = theirs(n);
+                    let (o, t) = (self.force_of(&us, &them), self.force_of(&them, &us));
+                    (o.strength() > t.strength()).then(|| t.hp / o.dps.max(f32::EPSILON))
+                })
             };
             let by: Vec<(f32, i32, f32)> = coming.iter().map(|c| (c.0, c.1, c.2)).collect();
             let rate = |k: i32| self.def(k).map_or(0.0, |d| self.in_body(d));
@@ -7044,10 +7054,13 @@ impl Brain {
                 // 282 priced goals gained more than they lost and were refused, 131 fighters for 20 buildings at 29:00 among
                 // them, while two armies stood 24 minutes with no enemy in reach
                 let ids: Vec<i32> = cands[..k].iter().map(|p| p.0).collect();
+                // (a side's strength goes with its number: the part of it that isn't on the attack out already)
+                let on_it = |u: i32| self.army.out.as_ref().is_some_and(|p| p.has(u));
+                let fresh = cands[..k].iter().filter(|p| !on_it(p.0)).map(|p| p.4).sum::<f32>() / party_m.max(f32::EPSILON);
                 // - and what the hunts it calls off were told to gain (`hunts_cost`)
                 let held = fronts_lost(&fronts, &ids, |i, gone| self.front_without(fronts[i].0, &bodies[i], gone, &front_mix, &met, t))
                     + hunts_cost(&ids, &self.army.hunt, &self.army.hunt_gain)
-                    + goal_cost(&ids, self.army.out.as_ref(), t, f);
+                    + goal_cost(&ids, self.army.out.as_ref(), t, f, a * fresh > b);
                 (goal_pays(a > b, worth_b, loss_b, held, t), worth_b, loss_b, held, loss, gain)
             };
             // as many go as make the most of it, from the fewest that win up. The fewest alone win by a hair and are
@@ -12553,6 +12566,23 @@ fn wave_of(coming: &[(f32, i32, f32)], fight: &dyn Fn(&[(i32, f32)], f32) -> Opt
     (wave, reached, begins)
 }
 
+/// How long a fight begun in `at` seconds lasts with those of theirs who reach it before it is over (`late`: their seconds to it, soonest
+/// first; `fight`: how long it lasts with so many of them, None where we lose it). Theirs come to a fight as ours do: counted as only those
+/// whose fire covered the place already, a call in v1a271 at 34:00 to 36:00 reckoned with 6 where 36 stood within 1,200, and 3 of 30
+/// such fights came out ahead for us
+fn with_latecomers(late: &[f32], at: f32, fight: &dyn Fn(usize) -> Option<f32>) -> Option<f32> {
+    let by = |secs: f32| late.iter().take_while(|&&t| t <= secs).count();
+    let mut n = by(at);
+    loop {
+        let lasts = fight(n)?;
+        let more = by(at + lasts);
+        if more <= n {
+            return Some(lasts);
+        }
+        n = more;
+    }
+}
+
 /// Who of those near a fight that is on goes into it (`into_fights`): how many of `coming` (seconds, kind, how many; soonest first), the
 /// seconds until it is won, and what their time is worth elsewhere (`rate`, a kind's a second). None where all of them lose it, or where that
 /// time is worth more than the foes' `worth`
@@ -12563,7 +12593,7 @@ fn who_goes_in(
     fight: &dyn Fn(&[(i32, f32)], f32) -> Option<f32>,
 ) -> Option<(usize, f32, f32)> {
     let (wave, reached, begins) = wave_of(coming, fight);
-    let lasts = fight(&wave, 0.0)?;
+    let lasts = fight(&wave, coming.get(reached.wrapping_sub(1))?.0)?;
     let price = coming[..reached].iter().map(|c| c.2 * (c.0 + lasts) * rate(c.1)).sum();
     (price <= worth).then_some((reached, begins? + lasts, price))
 }
@@ -13572,12 +13602,13 @@ fn stands_for(hp: f32, health: f32) -> f32 {
 
 /// What the attack out (`out`) costs a new one of `t` seconds that takes its place: what it would still bring a second until it is
 /// done, for as long as the new one takes. So a new one pays only when it brings more a second, and one about to arrive is left
-/// alone (it can go after). One made up for the most part of the party out is that party on its way to another goal, no larger attack:
-/// it ends its own first. One unit more let it pass once: 145 parties were called off in v1a258, 120 of the 143 matched by a new one with
-/// half or more of the same units; T3's 80 became 82 and turned after 1 s at 29:10, with 65,851 of army against 31,688
-fn goal_cost(ids: &[i32], out: Option<&Party>, t: f32, f: i32) -> f32 {
+/// alone (it can go after). One that doesn't win without units of the party out (`alone`) is that party on its way to another goal, no
+/// larger attack: it ends its own first. 145 parties were called off in v1a258, T3's 80 for 82 after 1 s at 29:10. Told by whether most of the
+/// new one was the old, an army that doubled passed: in v1a271 from 21:02 to 29:51 eight attacks in a row, 25 to 80 strong, were called off for
+/// another with half of the same units, and none came within 2,700 of its goal; seven of the new ones won by 12 to 34 % with them, and not without
+fn goal_cost(ids: &[i32], out: Option<&Party>, t: f32, f: i32, alone: bool) -> f32 {
     let Some(p) = out else { return 0.0 };
-    if 2 * ids.iter().filter(|&&u| p.has(u)).count() > ids.len() {
+    if !alone && ids.iter().any(|&u| p.has(u)) {
         return f32::INFINITY;
     }
     p.raid_pays.0.max(0.0) * t / ((p.raid_pays.1 - f) as f32 / FPS).max(1.0 / FPS)
@@ -14354,6 +14385,16 @@ mod hunt_tests {
         assert!(super::who_goes_in(&near, 20.0, &|_| 1.0, &fight).is_none(), "not worth their time");
     }
 
+    /// Three of theirs in it and two a little way off: who beats three alone has five to beat, as its fight lasts long enough for them to come;
+    /// and the opposite: one over before they are there is fought against the three
+    #[test]
+    fn theirs_come_to_a_fight_too() {
+        let of = |us: f32| move |n: usize| (us > 3.0 + n as f32).then(|| 60.0 / us);
+        assert_eq!(super::with_latecomers(&[10.0, 12.0], 0.0, &of(4.0)), None);
+        assert_eq!(super::with_latecomers(&[10.0, 12.0], 0.0, &of(6.0)), Some(10.0), "four of them by then, and it is won");
+        assert_eq!(super::with_latecomers(&[30.0, 32.0], 0.0, &of(4.0)), Some(15.0));
+    }
+
     /// A hunter for `go_in_together`
     fn hunter(id: i32, left: f32, secs: f32, held: bool) -> Hunter {
         Hunter { id, left, secs, held }
@@ -14736,14 +14777,18 @@ mod hunt_tests {
         army.members.extend(1..=4);
         army.goal = p;
         assert!(army.may_go(&1));
-        let cost = |ids: &[i32], f| super::goal_cost(ids, Some(&army.goal), 400.0, f).round();
-        assert_eq!((cost(&[1, 2, 5, 9, 10, 11, 12], 0), cost(&[5, 9], 0), super::goal_cost(&[9], None, 400.0, 0)), (300.0, 300.0, 0.0));
+        let cost = |ids: &[i32], f| super::goal_cost(ids, Some(&army.goal), 400.0, f, true).round();
+        let needs = |ids: &[i32]| super::goal_cost(ids, Some(&army.goal), 400.0, 0, false);
+        assert_eq!((cost(&[1, 2, 5, 9, 10, 11, 12], 0), cost(&[5, 9], 0), super::goal_cost(&[9], None, 400.0, 0, false)), (300.0, 300.0, 0.0));
         assert_eq!(cost(&[1, 9], 11_880), 30_000.0);
         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 9], 0), 400.0) > 0.0);
         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 9], 11_880), 400.0) < 0.0);
         // v1a257: the same units with a farther goal are no larger attack, nor are they with one more (v1a258 29:10, 80 and 2)
-        assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 2, 5], 0), 400.0) < 0.0);
-        assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 2, 3, 4, 5, 9], 0), 400.0) < 0.0);
+        assert!(super::goal_pays(true, 9000.0, 1000.0, needs(&[1, 2, 5]), 400.0) < 0.0);
+        assert!(super::goal_pays(true, 9000.0, 1000.0, needs(&[1, 2, 3, 4, 5, 9]), 400.0) < 0.0);
+        // v1a271: nor twice as many that don't win without them; one that takes none of them is only charged what theirs brings
+        assert!(super::goal_pays(true, 9000.0, 1000.0, needs(&[1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14]), 400.0) < 0.0);
+        assert_eq!(needs(&[9, 10]), 300.0);
     }
 
     /// Forge, 2026-12-30: an army with nothing to walk to stays where it is, and one outgunned steps back out of their reach, not

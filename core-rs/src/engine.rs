@@ -171,6 +171,14 @@ pub unsafe fn numbers(topic: c_int, data: *const c_void) -> Option<Vec<f64>> {
         EVENT_WEAPON_FIRED => vec![(*(data as *const SWeaponFiredEvent)).unitId as f64],
         // a unit's order done: its queue changed (`Game::forget_orders`), and which kind of order it was
         // (`Game::own_order_done`); taped before 2026-12-13 with the unit alone
+        // a chat line said to us (`remarks::to_us`): who said it, then its bytes. Any other line is none of our business, and isn't kept on
+        // the tape either
+        EVENT_MESSAGE => {
+            let e = &*(data as *const SMessageEvent);
+            let said = if e.message.is_null() { String::new() } else { std::ffi::CStr::from_ptr(e.message).to_string_lossy().into_owned() };
+            crate::brain::remarks::to_us(&said)?;
+            std::iter::once(e.player as f64).chain(said.bytes().map(f64::from)).collect()
+        }
         EVENT_COMMAND_FINISHED => {
             let e = &*(data as *const SCommandFinishedEvent);
             vec![e.unitId as f64, e.commandId as f64, e.commandTopicId as f64]
@@ -245,6 +253,7 @@ pub fn topic_name(topic: c_int) -> &'static str {
         EVENT_ENEMY_ENTER_LOS | EVENT_ENEMY_LEAVE_LOS | EVENT_ENEMY_ENTER_RADAR | EVENT_ENEMY_LEAVE_RADAR => "ev.enemy_seen",
         EVENT_ENEMY_DAMAGED | EVENT_ENEMY_DESTROYED | EVENT_ENEMY_CREATED | EVENT_ENEMY_FINISHED => "ev.enemy",
         EVENT_COMMAND_FINISHED => "ev.cmd_done",
+        EVENT_MESSAGE => "ev.message",
         EVENT_INIT => "init",
         _ => "ev.other",
     }
@@ -428,6 +437,7 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
             b.on_finished(g, i(0))
         }
         EVENT_UNIT_IDLE => b.on_idle(g, i(0)),
+        EVENT_MESSAGE => b.on_message(g, i(0), &String::from_utf8_lossy(&n[1..].iter().map(|&c| c as u8).collect::<Vec<_>>())),
         EVENT_UNIT_DAMAGED => {
             let dir = (n.len() >= 7).then(|| crate::game::Vec3::new(n[4] as f32, n[5] as f32, n[6] as f32));
             b.on_damaged(g, i(0), i(1), n.get(2).copied().unwrap_or(0.0) as f32, i(3), dir)

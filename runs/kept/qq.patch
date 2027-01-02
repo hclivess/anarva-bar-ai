@@ -1,0 +1,755 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 5ac7417..16571b4 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -3004,7 +3004,8 @@ impl Brain {
+     /// and goes on. In v1a270 and v1a268 to 21:00 (`tools/contacts.py`) 209 and 122 meetings of fighters, those begun at two to one and better
+     /// with five to seven times their metal within 900: 24 s in 14 and 13 % of ours had a foe in range, 52 and 58 % of theirs, and we lost
+     /// 14,168 metal for 11,385 in the first game's. Who stood by walked past to a raider 71 s away, or stood
+-    /// - A fight is on where one of theirs and one of ours are in reach of each other; in it are all of theirs whose fire covers the place
++    /// - A fight is on where one of theirs and one of ours are in reach of each other; in it are all of theirs whose fire covers the place, and
++    ///   those in sight who reach it before it is over (`with_latecomers`)
+     /// - Who comes: the soonest there until together they win it, and who arrives before it is over (`wave_of`), allies near counted as they
+     ///   stand. Lost by all of them, or worth less than the time it takes them from the rest (`in_body`), it pulls nobody in
+     /// - A raider that lost a hunter to it is weighed again, so those left don't walk at it alone
+@@ -3031,7 +3032,13 @@ impl Brain {
+                 continue;
+             }
+             let pack: Vec<&(i32, Vec3, &Def, f32)> = foes.iter().filter(|o| o.1.d2(&e.1) <= o.3).collect();
+-            let them = super::econ::merge_kinds(&pack.iter().map(|o| (o.2.id, 1.0)).collect::<Vec<_>>());
++            // along: theirs come by the straight way, the soonest they can be here
++            let mut late: Vec<(f32, i32)> = (foes.iter().filter(|o| o.2.mobile && o.1.d2(&e.1) > o.3))
++                .map(|o| ((o.1.d2(&e.1) - o.3) / o.2.speed.max(1.0), o.2.id))
++                .collect();
++            late.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
++            let late_secs: Vec<f32> = late.iter().map(|l| l.0).collect();
++            let theirs = |n: usize| super::econ::merge_kinds(&pack.iter().map(|o| o.2.id).chain(late[..n].iter().map(|l| l.1)).map(|k| (k, 1.0)).collect::<Vec<_>>());
+             let worth: f32 = pack.iter().filter(|o| o.2.mobile).map(|o| o.2.value(ev)).sum();
+             // whom each would go for: the nearest of them it can hurt, and how soon it has that in range
+             let mut coming: Vec<(f32, i32, f32, i32, i32)> = Vec::new();
+@@ -3059,10 +3066,13 @@ impl Brain {
+                 }
+             }
+             coming.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.3.cmp(&b.3)));
+-            let fight = |us: &[(i32, f32)], _: f32| -> Option<f32> {
++            let fight = |us: &[(i32, f32)], at: f32| -> Option<f32> {
+                 let us = super::econ::merge_kinds(us);
+-                let (o, t) = (self.force_of(&us, &them), self.force_of(&them, &us));
+-                (o.strength() > t.strength()).then(|| t.hp / o.dps.max(f32::EPSILON))
++                with_latecomers(&late_secs, at, &|n| {
++                    let them = theirs(n);
++                    let (o, t) = (self.force_of(&us, &them), self.force_of(&them, &us));
++                    (o.strength() > t.strength()).then(|| t.hp / o.dps.max(f32::EPSILON))
++                })
+             };
+             let by: Vec<(f32, i32, f32)> = coming.iter().map(|c| (c.0, c.1, c.2)).collect();
+             let rate = |k: i32| self.def(k).map_or(0.0, |d| self.in_body(d));
+@@ -7044,10 +7054,13 @@ impl Brain {
+                 // 282 priced goals gained more than they lost and were refused, 131 fighters for 20 buildings at 29:00 among
+                 // them, while two armies stood 24 minutes with no enemy in reach
+                 let ids: Vec<i32> = cands[..k].iter().map(|p| p.0).collect();
++                // (a side's strength goes with its number: the part of it that isn't on the attack out already)
++                let on_it = |u: i32| self.army.out.as_ref().is_some_and(|p| p.has(u));
++                let fresh = cands[..k].iter().filter(|p| !on_it(p.0)).map(|p| p.4).sum::<f32>() / party_m.max(f32::EPSILON);
+                 // - and what the hunts it calls off were told to gain (`hunts_cost`)
+                 let held = fronts_lost(&fronts, &ids, |i, gone| self.front_without(fronts[i].0, &bodies[i], gone, &front_mix, &met, t))
+                     + hunts_cost(&ids, &self.army.hunt, &self.army.hunt_gain)
+-                    + goal_cost(&ids, self.army.out.as_ref(), t, f);
++                    + goal_cost(&ids, self.army.out.as_ref(), t, f, a * fresh > b);
+                 (goal_pays(a > b, worth_b, loss_b, held, t), worth_b, loss_b, held, loss, gain)
+             };
+             // as many go as make the most of it, from the fewest that win up. The fewest alone win by a hair and are
+@@ -12553,6 +12566,23 @@ fn wave_of(coming: &[(f32, i32, f32)], fight: &dyn Fn(&[(i32, f32)], f32) -> Opt
+     (wave, reached, begins)
+ }
+ 
++/// How long a fight begun in `at` seconds lasts with those of theirs who reach it before it is over (`late`: their seconds to it, soonest
++/// first; `fight`: how long it lasts with so many of them, None where we lose it). Theirs come to a fight as ours do: counted as only those
++/// whose fire covered the place already, a call in v1a271 at 34:00 to 36:00 reckoned with 6 where 36 stood within 1,200, and 3 of 30
++/// such fights came out ahead for us
++fn with_latecomers(late: &[f32], at: f32, fight: &dyn Fn(usize) -> Option<f32>) -> Option<f32> {
++    let by = |secs: f32| late.iter().take_while(|&&t| t <= secs).count();
++    let mut n = by(at);
++    loop {
++        let lasts = fight(n)?;
++        let more = by(at + lasts);
++        if more <= n {
++            return Some(lasts);
++        }
++        n = more;
++    }
++}
++
+ /// Who of those near a fight that is on goes into it (`into_fights`): how many of `coming` (seconds, kind, how many; soonest first), the
+ /// seconds until it is won, and what their time is worth elsewhere (`rate`, a kind's a second). None where all of them lose it, or where that
+ /// time is worth more than the foes' `worth`
+@@ -12563,7 +12593,7 @@ fn who_goes_in(
+     fight: &dyn Fn(&[(i32, f32)], f32) -> Option<f32>,
+ ) -> Option<(usize, f32, f32)> {
+     let (wave, reached, begins) = wave_of(coming, fight);
+-    let lasts = fight(&wave, 0.0)?;
++    let lasts = fight(&wave, coming.get(reached.wrapping_sub(1))?.0)?;
+     let price = coming[..reached].iter().map(|c| c.2 * (c.0 + lasts) * rate(c.1)).sum();
+     (price <= worth).then_some((reached, begins? + lasts, price))
+ }
+@@ -13572,12 +13602,13 @@ fn stands_for(hp: f32, health: f32) -> f32 {
+ 
+ /// What the attack out (`out`) costs a new one of `t` seconds that takes its place: what it would still bring a second until it is
+ /// done, for as long as the new one takes. So a new one pays only when it brings more a second, and one about to arrive is left
+-/// alone (it can go after). One made up for the most part of the party out is that party on its way to another goal, no larger attack:
+-/// it ends its own first. One unit more let it pass once: 145 parties were called off in v1a258, 120 of the 143 matched by a new one with
+-/// half or more of the same units; T3's 80 became 82 and turned after 1 s at 29:10, with 65,851 of army against 31,688
+-fn goal_cost(ids: &[i32], out: Option<&Party>, t: f32, f: i32) -> f32 {
++/// alone (it can go after). One that doesn't win without units of the party out (`alone`) is that party on its way to another goal, no
++/// larger attack: it ends its own first. 145 parties were called off in v1a258, T3's 80 for 82 after 1 s at 29:10. Told by whether most of the
++/// new one was the old, an army that doubled passed: in v1a271 from 21:02 to 29:51 eight attacks in a row, 25 to 80 strong, were called off for
++/// another with half of the same units, and none came within 2,700 of its goal; seven of the new ones won by 12 to 34 % with them, and not without
++fn goal_cost(ids: &[i32], out: Option<&Party>, t: f32, f: i32, alone: bool) -> f32 {
+     let Some(p) = out else { return 0.0 };
+-    if 2 * ids.iter().filter(|&&u| p.has(u)).count() > ids.len() {
++    if !alone && ids.iter().any(|&u| p.has(u)) {
+         return f32::INFINITY;
+     }
+     p.raid_pays.0.max(0.0) * t / ((p.raid_pays.1 - f) as f32 / FPS).max(1.0 / FPS)
+@@ -14354,6 +14385,16 @@ mod hunt_tests {
+         assert!(super::who_goes_in(&near, 20.0, &|_| 1.0, &fight).is_none(), "not worth their time");
+     }
+ 
++    /// Three of theirs in it and two a little way off: who beats three alone has five to beat, as its fight lasts long enough for them to come;
++    /// and the opposite: one over before they are there is fought against the three
++    #[test]
++    fn theirs_come_to_a_fight_too() {
++        let of = |us: f32| move |n: usize| (us > 3.0 + n as f32).then(|| 60.0 / us);
++        assert_eq!(super::with_latecomers(&[10.0, 12.0], 0.0, &of(4.0)), None);
++        assert_eq!(super::with_latecomers(&[10.0, 12.0], 0.0, &of(6.0)), Some(10.0), "four of them by then, and it is won");
++        assert_eq!(super::with_latecomers(&[30.0, 32.0], 0.0, &of(4.0)), Some(15.0));
++    }
++
+     /// A hunter for `go_in_together`
+     fn hunter(id: i32, left: f32, secs: f32, held: bool) -> Hunter {
+         Hunter { id, left, secs, held }
+@@ -14736,14 +14777,18 @@ mod hunt_tests {
+         army.members.extend(1..=4);
+         army.goal = p;
+         assert!(army.may_go(&1));
+-        let cost = |ids: &[i32], f| super::goal_cost(ids, Some(&army.goal), 400.0, f).round();
+-        assert_eq!((cost(&[1, 2, 5, 9, 10, 11, 12], 0), cost(&[5, 9], 0), super::goal_cost(&[9], None, 400.0, 0)), (300.0, 300.0, 0.0));
++        let cost = |ids: &[i32], f| super::goal_cost(ids, Some(&army.goal), 400.0, f, true).round();
++        let needs = |ids: &[i32]| super::goal_cost(ids, Some(&army.goal), 400.0, 0, false);
++        assert_eq!((cost(&[1, 2, 5, 9, 10, 11, 12], 0), cost(&[5, 9], 0), super::goal_cost(&[9], None, 400.0, 0, false)), (300.0, 300.0, 0.0));
+         assert_eq!(cost(&[1, 9], 11_880), 30_000.0);
+         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 9], 0), 400.0) > 0.0);
+         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 9], 11_880), 400.0) < 0.0);
+         // v1a257: the same units with a farther goal are no larger attack, nor are they with one more (v1a258 29:10, 80 and 2)
+-        assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 2, 5], 0), 400.0) < 0.0);
+-        assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 2, 3, 4, 5, 9], 0), 400.0) < 0.0);
++        assert!(super::goal_pays(true, 9000.0, 1000.0, needs(&[1, 2, 5]), 400.0) < 0.0);
++        assert!(super::goal_pays(true, 9000.0, 1000.0, needs(&[1, 2, 3, 4, 5, 9]), 400.0) < 0.0);
++        // v1a271: nor twice as many that don't win without them; one that takes none of them is only charged what theirs brings
++        assert!(super::goal_pays(true, 9000.0, 1000.0, needs(&[1, 2, 3, 4, 5, 9, 10, 11, 12, 13, 14]), 400.0) < 0.0);
++        assert_eq!(needs(&[9, 10]), 300.0);
+     }
+ 
+     /// Forge, 2026-12-30: an army with nothing to walk to stays where it is, and one outgunned steps back out of their reach, not
+diff --git a/core-rs/src/brain/mod.rs b/core-rs/src/brain/mod.rs
+index e824869..aca6893 100644
+--- a/core-rs/src/brain/mod.rs
++++ b/core-rs/src/brain/mod.rs
+@@ -1262,9 +1262,11 @@ pub struct Brain {
+     pub guarded: Option<(Vec3, f32)>,
+     /// the energy a second our allies' plans miss, as they last told (`team::needs`)
+     pub allies_lack_e: f32,
+-    /// Who we are for our side now: "grows", "arms" or "guards" (`share`); by how much our side holds their army, and the metal of fighters
++    /// Our part in our side now (`team::part`): "grows" or "arms", which makes units; by how much our side holds their army, and the metal of fighters
+     /// we can still make before it is here
+     pub role: &'static str,
++    /// The part a teammate asked of us in chat (`on_message`): to grow, to make units, or none: as the side decides
++    pub asked_part: Option<bool>,
+     pub hold_margin: f32,
+     /// the same at the end of all we plan for (`h`), both sides' whole income put into fighters till then
+     pub hold_later: f32,
+@@ -2453,7 +2455,8 @@ impl Brain {
+             guard_h: 0.0,
+             guarded: None,
+             allies_lack_e: 0.0,
+-            role: "guards",
++            role: "",
++            asked_part: None,
+             hold_margin: 0.0,
+             hold_later: 0.0,
+             can_make: 0.0,
+@@ -2714,6 +2717,25 @@ impl Brain {
+         b
+     }
+ 
++    /// A chat line that names us (`remarks::to_us`). A teammate's word on our part goes before what the side would decide (`team::part`), till
++    /// they say `auto`; an opponent's or a spectator's changes nothing. One of us answers for all
++    pub fn on_message(&mut self, g: &mut Game, player: i32, said: &str) {
++        let Some((part, whom)) = remarks::to_us(said).filter(|_| self.setup.plays_for(player, g.ally)) else { return };
++        let ours = self.setup.of_our_kind(g.team, g.ally);
++        // (where the game hides who is who we go by our number only)
++        let hidden = self.setup.modoption("teamcolors_anonymous_mode").is_some_and(|m| !m.is_empty() && m != "disabled");
++        let colour = if hidden { None } else { remarks::colour(g.team_color(g.team)) };
++        let number = ours.iter().position(|&t| t == g.team).map_or(0, |i| i + 1);
++        if !remarks::is_for(&whom, colour.as_deref(), number) {
++            return;
++        }
++        self.asked_part = part;
++        g.log(&format!("[ANV-ASKED] f={} player={player} part={} for={}", g.frame, part.map_or("auto", |p| if p { "grows" } else { "arms" }), if whom.is_empty() { "all" } else { &whom }));
++        if !whom.is_empty() || self.setup.greets(g.team, g.ally) {
++            self.chat(g, -1, Hear::Allies, &remarks::takes((!whom.is_empty()).then_some(whom.as_str()), part));
++        }
++    }
++
+     /// The unit def `id`, from the defs read once at the start; `None` for an unknown id
+     pub fn def(&self, id: i32) -> Option<&Def> {
+         self.defs.get(id)
+diff --git a/core-rs/src/brain/remarks.rs b/core-rs/src/brain/remarks.rs
+index 33f68c1..a99adce 100644
+--- a/core-rs/src/brain/remarks.rs
++++ b/core-rs/src/brain/remarks.rs
+@@ -229,6 +229,58 @@ pub fn greeting(ours: &[String]) -> String {
+     }
+ }
+ 
++/// What a chat line asks of us: the part it names (grow, make units, or as we see fit ourselves) and the words left, which say whom it is for.
++/// Only a line that begins with our name is meant for us. Owner, 2027-01-02: "can anarva take input from players at least for switching
++/// modes?"
++pub fn to_us(said: &str) -> Option<(Option<bool>, String)> {
++    let low = said.to_lowercase().replace('ā', "a");
++    let mut words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
++    if words.first() != Some(&"anarva") {
++        return None;
++    }
++    let part = |w: &str| match w {
++        "eco" | "grow" => Some(Some(true)),
++        "army" | "arm" | "units" | "front" => Some(Some(false)),
++        "auto" => Some(None),
++        _ => None,
++    };
++    let (at, what) = words.iter().enumerate().skip(1).find_map(|(i, w)| Some((i, part(w)?)))?;
++    words.remove(at);
++    Some((what, words[1..].join(" ")))
++}
++
++/// Whether a line for `whom` is for the one of us with this `colour` and `number`: nobody named is all of us
++pub fn is_for(whom: &str, colour: Option<&str>, number: usize) -> bool {
++    whom.is_empty() || Some(whom) == colour || whom == number.to_string()
++}
++
++/// Our answer to a part asked of us: who takes it (none named: all of us)
++pub fn takes(who: Option<&str>, part: Option<bool>) -> String {
++    let what = match part {
++        Some(true) => "on economy until you say auto",
++        Some(false) => "making units until you say auto",
++        None => "deciding on my own again",
++    };
++    format!("ok, {} {what}", who.map_or("all of us".to_string(), |w| w.to_string()))
++}
++
++#[cfg(test)]
++mod asked_tests {
++    use super::{is_for, to_us};
++
++    /// A teammate's word is read with whom it is for; and the opposite: talk that only names a part, or names us without one, asks nothing
++    #[test]
++    fn a_line_to_us_names_a_part() {
++        assert_eq!(to_us("Anarva eco"), Some((Some(true), String::new())));
++        assert_eq!(to_us("anarvā, dark blue: army!"), Some((Some(false), "dark blue".into())));
++        assert_eq!(to_us("anarva auto 2"), Some((None, "2".into())));
++        assert_eq!(to_us("go eco"), None);
++        assert_eq!(to_us("anarva is bad"), None);
++        assert!(is_for("", Some("blue"), 1) && is_for("blue", Some("blue"), 1) && is_for("2", None, 2));
++        assert!(!is_for("blue", Some("dark blue"), 1) && !is_for("red", Some("blue"), 1) && !is_for("2", Some("blue"), 1));
++    }
++}
++
+ /// A raid of ours as it goes: with whom and where to
+ pub fn raid(units: &str, place: &str) -> String {
+     format!("raiding {place} with {units}")
+diff --git a/core-rs/src/brain/team.rs b/core-rs/src/brain/team.rs
+index 77452af..6bb09db 100644
+--- a/core-rs/src/brain/team.rs
++++ b/core-rs/src/brain/team.rs
+@@ -33,9 +33,8 @@ crate::books! {
+     static CLAIMS: std::cell::RefCell<Vec<(i32, i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// Who of theirs hit a building of each side's, and what they took (`building_hit`)
+     static HITTERS: std::cell::RefCell<Vec<(i32, army::Hitters)>> = const { std::cell::RefCell::new(Vec::new()) };
+-    /// Who of each side grows while the others protect it: ally side, team, frame last told, the seconds the enemy needs to its base,
+-    /// whether it is the one, how long it plans ahead for itself, where its base is (`grows`)
+-    static GROW: std::cell::RefCell<Vec<(i32, i32, i32, f32, bool, f32, [f32; 2])>> = const { std::cell::RefCell::new(Vec::new()) };
++    /// Each player's part in its side, and when each side last decided them: ally side, frame (`part`)
++    static PARTS: std::cell::RefCell<(Vec<Part>, Vec<(i32, i32)>)> = const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+     /// Which of our players leads its side's attack: ally side, team, frame it last said so (`leads_attack`)
+     static ATTACK: std::cell::RefCell<Vec<(i32, i32, i32)>> = const { std::cell::RefCell::new(Vec::new()) };
+     /// The last need of each of our AIs. The engine calls them all from its simulation thread
+@@ -812,33 +811,106 @@ mod hitters_tests {
+ /// none was 2,430 frames (practice game es_gr_1, T0 from 0:10; named anew at 1:42). Dropped after two rounds it lost the role meanwhile
+ const SILENT: i32 = 10 * army::REDECIDE_FRAMES;
+ 
+-/// Whether `team` is the one of its side that grows, the others its guard: the player the enemy needs longest to reach (`secs`), kept
+-/// until it falls silent. Each tells its seconds and is named only a round later, when all have told. Looked up and taken in one hold
+-/// of the book, as `claim`. One left alone has nobody to guard it and grows for nobody: it makes its own army.
+-/// Owner, 2027-01-01: "make one anarva eco while the others protect it". The Fallendell 3v3 (`ours-bar`): one of the three who won put 5 %
+-/// of its metal to 12:00 into fighters behind allies with 34 and 44, and made 471 metal a second at 28:00; our three each put in 51 to 56 %
+-/// and made 25 to 33
++/// What a player tells its side to have its part decided (`part`): the seconds the enemy needs to its base, how long it plans ahead for itself,
++/// where its base is, the metal of its fighters and what it can still make of them before theirs are here (`can_make`)
++#[derive(Clone, Copy, Debug, Default)]
++pub struct Told {
++    pub secs: f32,
++    pub h: f32,
++    pub home: [f32; 2],
++    pub army: f32,
++    pub can: f32,
++    /// the seconds `can` is counted over
++    pub warn: f32,
++    /// the part a teammate asked of it in chat (`Brain::on_message`)
++    pub asked: Option<bool>,
++}
++
++/// A part asked for, as the number it is told by (`part`'s key): 1 to grow, -1 to make units, 0 none
++pub fn asked(n: f32) -> Option<bool> {
++    (n != 0.0).then_some(n > 0.0)
++}
++
++/// A player's part in its side (`part`): who, when it last told and what, and whether it grows
++#[derive(Clone, Copy, Debug)]
++pub struct Part {
++    ally: i32,
++    team: i32,
++    frame: i32,
++    told: Told,
++    grows: bool,
++}
++
++/// What those of a side who make units must add in the time theirs needs to us (`secs`) to hold for all we plan ahead (`h`): as much as theirs adds
++/// in it (`pace`), and the same part of what we stand behind them (`theirs` over `ours`), less where we are ahead. Asked for this moment
++/// alone, an army a little ahead on paper sent all four to grow: practice games es_qp_1, 3, 4, 5 at 8:00 stood at 2,300-6,600 metal of
++/// fighters against 6,000-7,100 for the version before, with no more metal a second for it
++pub fn side_needs(theirs: f32, ours: f32, pace: f32, secs: f32, h: f32) -> f32 {
++    pace + (theirs - ours) * (secs / h.max(secs).max(1.0))
++}
++
++/// Who of a side makes units and who grows, all in one decision: `need` metal of fighters must be added to hold (`side_needs`), and those the
++/// enemy reaches soonest make it until what they can add in time covers it; the rest grow. All make units where all of it isn't enough.
++/// The safest grows as soon as the others keep up; each further one only where they also cover what theirs adds in as long again (`pace`): we
++/// see about half of what they make (es_qp_3 at 6:17: 15 metal a second of fighters believed, 27 made), and two or three growing at once
++/// brought no more metal. One that makes units goes back to growing only with as much again to spare, so that the next fighter of either
++/// side changes nobody's part. A part a teammate asked for stands, and the others decide round it. `side`:
++/// seconds to reach it, what it can make in time, whether it grows now, the part asked of it.
++/// Owner, 2027-01-02: "why are those other 3 player set on a static guard role wihtout switching?" / "conditions change, those roles must
++/// be adaptive". One named player alone grew or armed by the sign of the whole side's margin: v1a271 to 17:10 it changed eleven times and made
++/// 14 metal a second at 10:00 (v1a270: 56), and while it armed nobody grew
++pub fn who_grows(side: &[(f32, f32, bool, Option<bool>)], need: f32, pace: f32) -> Vec<bool> {
++    let mut order: Vec<usize> = (0..side.len()).collect();
++    order.sort_by(|&a, &b| side[a].0.total_cmp(&side[b].0).then(a.cmp(&b)));
++    let safest = order.iter().copied().rfind(|&i| side[i].3.is_none());
++    let asked = side.iter().filter(|p| p.3 == Some(false)).map(|p| p.1).sum::<f32>();
++    let (mut grows, mut covered) = (vec![false; side.len()], asked);
++    for i in order {
++        if let Some(part) = side[i].3 {
++            grows[i] = part;
++            continue;
++        }
++        let still = pace * (f32::from(u8::from(Some(i) != safest)) + f32::from(u8::from(!side[i].2)));
++        grows[i] = covered >= need + still;
++        if !grows[i] {
++            covered += side[i].1;
++        }
++    }
++    grows
++}
++
++/// The part of `team` in its side (`who_grows`), decided for all of it by the first who asks in a round and read by the others, so there
++/// is one decision and no two of them. `theirs` is their army as it stands, `pace` what they add to it until it can be here.
++/// Told and decided in one hold of the book, as `claim`. One left alone has no side to grow for.
+ ///
+-/// Told with it: the seconds each plans ahead (`h`, `Brain::horizon`). The one named gets the longest of its guards': the enemy has to get
+-/// through them first. A guard gets where the base it guards is, and how many guard it. As numbers, for the tape: `[1, seconds]`,
+-/// `[0, x, z, guards]`, or nothing while nobody is named
+-pub fn grows(ally: i32, team: i32, frame: i32, secs: f32, h: f32, home: [f32; 2]) -> Vec<f64> {
+-    GROW.with(|r| {
+-        let mut r = r.borrow_mut();
+-        let was = r.iter().find(|a| (a.0, a.1) == (ally, team)).copied();
+-        r.retain(|a| (0..=SILENT).contains(&(frame - a.2)) && (a.0, a.1) != (ally, team));
+-        let others = || r.iter().filter(|a| a.0 == ally);
+-        let farthest = others().all(|a| a.3 < secs || (a.3 == secs && a.1 > team));
+-        let it = others().next().is_some() && was.is_some_and(|w| w.4 || (farthest && !others().any(|a| a.4)));
+-        let guards = others().map(|a| a.5).fold(0.0, f32::max);
+-        let count = others().count();
+-        let guarded = others().find(|a| a.4).map(|a| a.6);
+-        r.push((ally, team, frame, secs, it, h, home));
+-        match guarded {
+-            _ if it => vec![1.0, f64::from(guards)],
+-            Some(at) => vec![0.0, f64::from(at[0]), f64::from(at[1]), count as f64],
+-            None => Vec::new(),
++/// With it: whoever grows plans as far ahead as the longest of those who make units, the enemy has to get through them first; whoever makes
++/// units gets the nearest base that grows, and how many make units round it. As numbers, for the tape: `[1, seconds]`, `[0, x, z, number]`, or
++/// nothing while nobody grows
++pub fn part(ally: i32, team: i32, frame: i32, me: Told, theirs: f32, pace: f32) -> Vec<f64> {
++    PARTS.with(|r| {
++        let (rows, rounds) = &mut *r.borrow_mut();
++        let was = rows.iter().any(|p| (p.ally, p.team) == (ally, team) && p.grows);
++        rows.retain(|p| (0..=SILENT).contains(&(frame - p.frame)) && (p.ally, p.team) != (ally, team));
++        rows.push(Part { ally, team, frame, told: me, grows: was });
++        rows.sort_by_key(|p| (p.ally, p.team));
++        rounds.retain(|x| x.0 != ally || (0..army::REDECIDE_FRAMES).contains(&(frame - x.1)));
++        if !rounds.iter().any(|x| x.0 == ally) {
++            rounds.push((ally, frame));
++            let side: Vec<&mut Part> = rows.iter_mut().filter(|p| p.ally == ally).collect();
++            let now: Vec<_> = side.iter().map(|p| (p.told.secs, p.told.can, p.grows, p.told.asked)).collect();
++            let ours = side.iter().map(|p| p.told.army).sum::<f32>();
++            let need = side_needs(theirs, ours, pace, me.warn, me.h);
++            let parts = if side.len() > 1 { who_grows(&now, need, pace) } else { vec![now[0].3 == Some(true)] };
++            side.into_iter().zip(parts).for_each(|(p, g)| p.grows = g);
+         }
++        let side = || rows.iter().filter(|p| p.ally == ally);
++        let arms = || side().filter(|p| !p.grows);
++        if side().any(|p| p.team == team && p.grows) {
++            return vec![1.0, f64::from(arms().map(|p| p.told.h).fold(0.0, f32::max))];
++        }
++        let d2 = |p: &&Part| (p.told.home[0] - me.home[0]).hypot(p.told.home[1] - me.home[1]);
++        let near = side().filter(|p| p.grows).min_by(|a, b| d2(a).total_cmp(&d2(b)));
++        near.map_or(Vec::new(), |p| vec![0.0, f64::from(p.told.home[0]), f64::from(p.told.home[1]), arms().count() as f64])
+     })
+ }
+ 
+@@ -881,7 +953,7 @@ pub fn unseen(ways: &[WayDeaths; 2], b: &Def, from: f32, to: f32, secs: f32) ->
+ 
+ #[cfg(test)]
+ mod grows_tests {
+-    use super::{guard_share, grower_eats, grower_makes, grows, SILENT};
++    use super::{guard_share, grower_eats, grower_makes, part, SILENT};
+ 
+     /// es_gx_1 to 3: nobody made the army the grower left out. Its base is its guards', shared among them. The opposites: an ally's building nearer our
+     /// own base is no more ours than before, and with nobody growing none is
+@@ -916,27 +988,59 @@ mod grows_tests {
+         assert!(grower_eats(500.0, 1600.0, 800.0, 700.0).is_infinite(), "we wouldn't hold without it");
+     }
+ 
+-    /// Fallendell 3v3, 2027-01-01: our three made the same army each and nobody grew. One does, the farthest from the enemy
++    /// Nearest to the enemy first make the units the side misses; the rest grow, several, one or none as it goes; and the opposite: no
++    /// change for a little more or less
++    #[test]
++    fn as_many_grow_as_the_side_can_spare() {
++        let side = |g: [bool; 4]| [(60.0, 900.0, g[0], None), (90.0, 700.0, g[1], None), (70.0, 800.0, g[2], None), (80.0, 600.0, g[3], None)];
++        let none = [false; 4];
++        assert_eq!(super::who_grows(&side(none), 5_000.0, 300.0), none, "all of it isn't enough");
++        assert_eq!(super::who_grows(&side(none), 500.0, 300.0), [false, true, false, true], "the nearest two cover it twice over");
++        assert_eq!(super::who_grows(&side(none), 1_500.0, 300.0), [false, true, false, false], "a third for what theirs adds meanwhile");
++        let grow = [false, true, false, true];
++        assert_eq!(super::who_grows(&side(grow), 1_300.0, 300.0), grow, "and who grows goes on");
++        assert_eq!(super::who_grows(&side(grow), 1_380.0, 300.0), grow, "80 more of theirs change nobody");
++        assert_eq!(super::who_grows(&side(grow), 1_800.0, 300.0), [false, true, false, false], "until they don't cover it");
++        // asked in chat: the nearest grows though the side needs its units, and the others cover it; the farthest makes them unasked for
++        let mut told = side(none);
++        told[0].3 = Some(true);
++        assert_eq!(super::who_grows(&told, 500.0, 300.0), [true, true, false, false]);
++        told[1].3 = Some(false);
++        assert_eq!(super::who_grows(&told, 300.0, 300.0), [true, false, false, true], "what one asked to makes counts first");
++    }
++
++    /// es_qp_3 at 6:17: 875 of theirs standing, 918 more a minute, 1,300 of ours: read for that moment nobody had to make units; keeping up with
++    /// theirs takes three of the four (419, 346, 342 and 350 in time). And the opposite: one far behind theirs makes up for it over the plan, not at once
+     #[test]
+-    fn one_of_a_side_grows_until_it_falls() {
+-        let all = |f: i32, on: &[(i32, f32)]| on.iter().map(|&(t, s)| grows(95, t, f, s, 600.0 + t as f32, [t as f32; 2]).first() == Some(&1.0)).collect::<Vec<_>>();
+-        let side = [(1, 60.0), (2, 90.0), (3, 70.0)];
+-        assert_eq!(all(300, &side), [false; 3], "nobody before all have told");
+-        assert_eq!(all(600, &side), [false, true, false]);
+-        assert_eq!(all(900, &[(1, 99.0), (2, 90.0), (3, 70.0)]), [false, true, false], "kept, whatever moves");
+-        assert_eq!(all(900 + 2430, &side), [false, true, false], "81 s without news, as es_gr_1's T0: still its own");
+-        let guard = grows(95, 1, 900 + 2430, 60.0, 601.0, [1.0; 2]);
+-        assert_eq!(guard, [0.0, 2.0, 2.0, 2.0], "a guard: whose base, and that two guard it");
+-        assert_eq!(grows(95, 2, 900 + 2430, 90.0, 340.0, [2.0; 2]), [1.0, 603.0], "the longest of its guards' plans, not its own");
+-        let after = 900 + 2430 + SILENT + 1;
+-        all(after - SILENT, &[(1, 60.0), (3, 70.0)]);
+-        assert_eq!(all(after, &[(1, 60.0), (3, 70.0)]), [false, true], "it fell: the next one");
++    fn holding_is_keeping_up() {
++        let need = super::side_needs(875.0, 1_300.0, 918.0, 62.0, 600.0);
++        let side = [(62.0, 419.0, true, None), (61.0, 350.0, true, None), (47.0, 346.0, true, None), (50.0, 342.0, true, None)];
++        assert_eq!(super::who_grows(&side, need, 918.0), [true, false, false, false]);
++        assert!((875.0 + 918.0 - 1_300.0) < 2.0 * 346.0, "read for the moment, two held");
++        assert!(super::side_needs(9_000.0, 3_000.0, 918.0, 62.0, 600.0) < 2_000.0);
++    }
++
++    /// Fallendell 3v3, 2027-01-01: our three made the same army each and nobody grew. Decided once a round for all of them; one that falls
++    /// silent is out, and what it covered is the others' to cover
++    #[test]
++    fn a_sides_parts_are_one_decision() {
++        let me = |t: i32, can: f32| super::Told { secs: 60.0 + t as f32, h: 600.0 + t as f32, home: [t as f32; 2], army: 1_000.0, can, warn: 60.0, asked: None };
++        let round = |f: i32, on: &[i32], theirs: f32| -> Vec<Vec<f64>> { on.iter().map(|&t| part(95, t, f, me(t, 500.0), theirs, 100.0)).collect() };
++        round(0, &[1, 2, 3], 3_400.0);
++        let got = round(300, &[1, 2, 3], 3_400.0);
++        assert_eq!(got, [vec![0.0, 2.0, 2.0, 1.0], vec![1.0, 601.0], vec![1.0, 601.0]], "the nearest makes units, two grow");
++        assert_eq!(part(95, 2, 310, me(2, 500.0), 90_000.0, 100.0), [1.0, 601.0], "no second decision in the round");
++        assert!(round(600, &[1, 2, 3], 90_000.0).iter().all(|p| p.is_empty()), "theirs outgrows us: all make units");
++        round(900, &[2, 3], 2_400.0);
++        let left = round(600 + SILENT + 1, &[2, 3], 2_400.0);
++        assert_eq!(left, [vec![0.0, 3.0, 3.0, 1.0], vec![1.0, 602.0]], "1 fell: the next one covers it");
+     }
+ 
+     /// The opposite: nobody grows without a guard, and the grower still makes builders, and fighters of what it would throw away
+     #[test]
+     fn alone_nobody_grows_and_spare_metal_arms() {
+-        assert!(grows(96, 1, 300, 60.0, 600.0, [0.0; 2]).is_empty() && grows(96, 1, 600, 60.0, 600.0, [0.0; 2]).is_empty());
++        let me = super::Told { secs: 60.0, h: 600.0, army: 900.0, can: 900.0, ..Default::default() };
++        assert!(part(96, 1, 300, me, 0.0, 0.0).is_empty() && part(96, 1, 600, me, 0.0, 0.0).is_empty());
+         assert!(!grower_makes(true, 130.0, 0.0, 900.0, 900.0) && grower_makes(true, 130.0, 400.0, 0.0, 0.0) && grower_makes(false, 130.0, 0.0, 0.0, 0.0));
+     }
+ }
+@@ -1194,7 +1298,7 @@ pub fn trips(ally: i32, team: i32, frame: i32) -> Vec<f64> {
+ pub fn forget() {
+     NEEDS.with(|n| n.borrow_mut().clear());
+     ATTACK.with(|a| a.borrow_mut().clear());
+-    GROW.with(|a| a.borrow_mut().clear());
++    PARTS.with(|a| *a.borrow_mut() = Default::default());
+     HITTERS.with(|h| h.borrow_mut().clear());
+     HUNTS.with(|h| h.borrow_mut().clear());
+     TRIPS.with(|t| t.borrow_mut().clear());
+@@ -1337,13 +1441,6 @@ fn in_time(cur: f32, inc: f32, upkeep: f32, secs: f32) -> f32 {
+     (cur + (inc - upkeep) * secs).max(0.0)
+ }
+ 
+-/// The army they could bring in the `secs` theirs needs to us: what stands, and all they earn (`inc` a second) put into fighters, as ours is
+-/// told (`can_make`). Told by the share of it they usually put there, 47 metal a second or so, against all we could make, our side read as
+-/// holding from 17:08 to 36:19 of v1a270 while theirs outgrew ours from 31:00 (36:00: 44,900 against 84,643)
+-fn could_bring(them: &army::EnemyCtx, inc: f32, secs: f32) -> f32 {
+-    (them.standing_m + inc * secs).max(them.budget_m)
+-}
+-
+ /// By how much our side holds their army (`theirs`): every player's fighters and what each can add before they are here. At 0 or more who
+ /// grows puts all into its economy, which makes more units later; under 0 it makes units until the gap is closed. Owner, 2027-01-02:
+ /// "the economy is never big enough... but you need to decide well when to go full eco and when to make units". v1a269: the three
+@@ -2175,10 +2272,14 @@ impl Brain {
+         self.shared_at = Some(g.frame);
+         self.read_labs(g);
+         let (ally, team, frame) = (g.ally, g.team, g.frame);
+-        // who of us grows, and who guards it
++        // our part in the side (`part`): told with our army and what it can still add
+         let secs = self.meet_secs();
+         let h = self.h - self.guard_h;
+-        let told = crate::tape::shared(g.id, &format!("Anv_grows {secs} {h} {} {}", self.home.x, self.home.z), || grows(ally, team, frame, secs, h, [self.home.x, self.home.z]));
++        let them = self.enemy_ctx();
++        let (theirs, pace) = (them.standing_m, (them.budget_m - them.standing_m).max(0.0));
++        let me = Told { secs, h, home: [self.home.x, self.home.z], army, can: self.can_make, warn, asked: self.asked_part };
++        let key = format!("Anv_grows {secs} {h} {} {} {army} {} {theirs} {pace} {} {warn}", self.home.x, self.home.z, self.can_make, self.asked_part.map_or(0, |p| if p { 1 } else { -1 }));
++        let told = crate::tape::shared(g.id, &key, || part(ally, team, frame, me, theirs, pace));
+         (self.guard_h, self.guarded) = match told[..] {
+             [_, guards] => (guards as f32, None),
+             [_, x, z, n] => (0.0, Some((Vec3 { x: x as f32, y: 0.0, z: z as f32 }, n as f32))),
+@@ -2192,23 +2293,14 @@ impl Brain {
+         };
+         // the energy a second they miss, over the time we plan for: what overflows here goes to them (`outdated`)
+         let rows = seen.as_chunks::<10>().0;
+-        // it grows only while we hold, decided again each time its economy has news: units while we don't (`hold_margin`)
+-        let named = told.first() == Some(&1.0);
+-        let theirs = could_bring(&self.enemy_ctx(), self.their_m_inc, warn);
+-        self.hold_margin = hold_margin(rows.iter().map(|c| c[8] as f32).chain([holds]), theirs);
++        self.hold_margin = hold_margin(rows.iter().map(|c| c[8] as f32).chain([holds]), theirs + pace);
+         let ours_inc = rows.iter().map(|c| c[9] as f32).sum::<f32>() + eco.m_inc;
+         self.hold_later = self.hold_margin + (ours_inc - self.their_m_inc).min(0.0) * (self.h - warn).max(0.0);
+-        let role = match (named, self.hold_margin >= 0.0) {
+-            (true, true) => "grows",
+-            (true, false) => "arms",
+-            _ => "guards",
+-        };
+-        if named {
+-            g.log(&format!(
+-                "[ANV-HOLD] f={frame} margin={:.0} later={:.0} theirs={theirs:.0} inc={ours_inc:.0}v{:.0} army={army:.0} can={:.0}",
+-                self.hold_margin, self.hold_later, self.their_m_inc, self.can_make
+-            ));
+-        }
++        let role = if told.first() == Some(&1.0) { "grows" } else { "arms" };
++        g.log(&format!(
++            "[ANV-SIDE] f={frame} {role} margin={:.0} later={:.0} theirs={theirs:.0} pace={pace:.0} inc={ours_inc:.0}v{:.0} army={army:.0} can={:.0} secs={secs:.0}",
++            self.hold_margin, self.hold_later, self.their_m_inc, self.can_make
++        ));
+         if role != self.role {
+             self.role = role;
+             self.grower = role == "grows";
+@@ -2565,11 +2657,6 @@ mod team_tests {
+     fn the_grower_arms_when_its_side_does_not_hold() {
+         assert!(hold_margin([3_137.0, 0.0], 1_599.0) > 0.0);
+         assert!(hold_margin([8_206.0, 0.0], 17_783.0) < 0.0);
+-        // v1a270 about 33:00: 50,233 and 4,238 to come, against 43,000 read and 420 a second: not held, though their usual pace said so. At 24:00,
+-        // 38,192 against 27,233 and 284 a second: held
+-        let them = |stands: f32, usual: f32| army::EnemyCtx { standing_m: stands, budget_m: stands + usual * 42.0, ..Default::default() };
+-        assert!(hold_margin([50_233.0, 4_238.0], could_bring(&them(43_000.0, 47.0), 420.0, 42.0)) < 0.0);
+-        assert!(hold_margin([38_192.0, 1_673.0], could_bring(&them(25_300.0, 47.0), 284.0, 42.0)) > 0.0);
+         let can = |power| can_make([41_597.0, 900_000.0], power, 70.0, [20.0, 12.0]);
+         assert_eq!(can(0.0), 0.0, "a full store alone is no army");
+         assert_eq!(can(3_000.0), 10_500.0);
+diff --git a/core-rs/src/defs.rs b/core-rs/src/defs.rs
+index 76c3324..fd636b2 100644
+--- a/core-rs/src/defs.rs
++++ b/core-rs/src/defs.rs
+@@ -329,6 +329,49 @@ fn params(
+     (0..n2.min(n)).map(|i| (cstr(k[i]), cstr(v[i]))).collect()
+ }
+ 
++/// The beams of one sweep and the seconds from one sweep to the next. A sweeping heat ray's def says a beam each frame (`reload`), and its unit's
++/// script lets it burn for `fire` seconds of every `cycle` (legamph.bos: `cooldown` counts from the first beam, aiming is refused past
++/// `fireTime`, and it starts again past `reloadTime`); BAR's own stats window reads it so (gui_unit_stats.lua). Read as burning without
++/// end, a Telchine had three times its fire: the labs of v1a271 rated it 1.93 against 0.69 for the next best and made 101 of 167
++/// looks' units of it, which lost 70,200 metal for 29,335 from 20:00 on. Any other weapon stays as its def has it
++fn sweeps(reload: f32, fire: Option<f32>, cycle: Option<f32>) -> (f32, f32) {
++    match (fire, cycle) {
++        (Some(fire), Some(cycle)) if cycle > reload => ((fire.min(cycle) / reload.max(1.0 / 30.0)).max(1.0), cycle),
++        _ => (1.0, reload),
++    }
++}
++
++/// A hit with what it brings along, by armour type: its `bomblets`, thrown out round the target so that it takes the edge of each of their
++/// blasts, and `burnt`, what the ground under it burns until the gun's next shell or its end. On nothing the shell itself can't hurt.
++/// Left out, v1a271's Barrages had a quarter of their fire (burning ground was 77 % of what they did) and its Astraeuses 70 %
++/// (`tools/real_fire.py`). Not in it yet: lightning that jumps on, rockets that split
++fn with_extras(hit: &[f32], bomblets: &[f32], burnt: f32) -> Vec<f32> {
++    hit.iter().enumerate().map(|(i, &d)| if d > 0.0 { d + bomblets.get(i).copied().unwrap_or(0.0) + burnt } else { d }).collect()
++}
++
++#[cfg(test)]
++mod sweep_tests {
++    /// An Astraeus's shell with six bomblets of 100 at edge 0.3, a Barrage's with five seconds of burning ground; and the opposite: a shell
++    /// with neither, and a target it can't hurt
++    #[test]
++    fn a_shell_brings_its_bomblets_and_its_fire() {
++        assert_eq!(super::with_extras(&[600.0, 0.0], &[180.0, 180.0], 0.0), [780.0, 0.0]);
++        assert_eq!(super::with_extras(&[60.0], &[], 300.0), [360.0]);
++        assert_eq!(super::with_extras(&[170.0, 27.0], &[], 0.0), [170.0, 27.0]);
++    }
++
++    /// A Telchine burns one second in three: 33 a beam is 330 a second, not 990; and the opposite: a weapon that doesn't sweep, and one whose
++    /// def holds its burst already (the Phoenix), stay as they are
++    #[test]
++    fn a_sweeping_beam_pauses() {
++        let dps = |hit: f32, (beams, reload): (f32, f32)| hit * beams / reload;
++        assert!((dps(33.0, super::sweeps(0.033, Some(1.0), Some(3.0))) - 330.0).abs() < 1.0);
++        assert!((dps(25.0, super::sweeps(0.033, Some(1.8), Some(3.0))) - 450.0).abs() < 1.0);
++        assert_eq!(super::sweeps(8.0, Some(2.1667), None), (1.0, 8.0));
++        assert_eq!(super::sweeps(0.5, None, None), (1.0, 0.5));
++    }
++}
++
+ fn weapon(g: &Game, wd: i32) -> Weapon {
+     let kind = cstr(cb!(g, WeaponDef_getType, wd));
+     let n = cb!(g, WeaponDef_Damage_getTypes, wd, std::ptr::null_mut(), 0).max(0) as usize;
+@@ -365,6 +408,23 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
+     } else {
+         reload
+     };
++    let told = |k: &str| wp.get(k).and_then(|s| s.trim().parse::<f32>().ok());
++    // what the game's own gadgets add to a hit, which the engine's def doesn't hold: a shell's bomblets, and the ground it leaves burning
++    let bomblets = wp.get("cluster_def").map_or(Vec::new(), |name| {
++        let c = CString::new(name.as_str()).unwrap_or_default();
++        let b = cb!(g, getWeaponDefByName, c.as_ptr());
++        // (a tape from before we asked answers 0, which is another weapon: told by its name)
++        if b < 0 || cstr(cb!(g, WeaponDef_getName, b)) != *name {
++            return Vec::new();
++        }
++        let mut hit = vec![0f32; n];
++        cb!(g, WeaponDef_Damage_getTypes, b, hit.as_mut_ptr(), n as c_int);
++        let many = told("cluster_number").unwrap_or(0.0) * cb!(g, WeaponDef_getEdgeEffectiveness, b);
++        hit.iter().map(|d| d * many).collect()
++    });
++    let burnt = told("area_onhit_damage").unwrap_or(0.0) * told("area_onhit_time").unwrap_or(0.0).min(reload);
++    damages = with_extras(&damages, &bomblets, burnt);
++    let (beams, reload) = sweeps(reload, told("sweepfire_firetime"), told("sweepfire_reloadtime"));
+     let tracks = cb!(g, WeaponDef_isTracks, wd);
+     let my_g = cb!(g, WeaponDef_getMyGravity, wd);
+     Weapon {
+@@ -376,7 +436,7 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
+         // (Recoil Weapon.cpp `CWeapon::UpdateSalvo`). Read as the steps alone, a Prowler's 14 pellets counted as one, a
+         // Juggernaut's 10 and an Alaris's 5: 25 unit files of the game's, most of them Legion's, valued at a fraction of
+         // their fire (review 2026-12-27)
+-        salvo: salvo(cb!(g, WeaponDef_getSalvoSize, wd), cb!(g, WeaponDef_getProjectilesPerShot, wd)),
++        salvo: beams * salvo(cb!(g, WeaponDef_getSalvoSize, wd), cb!(g, WeaponDef_getProjectilesPerShot, wd)),
+         aoe: cb!(g, WeaponDef_getAreaOfEffect, wd),
+         edge: cb!(g, WeaponDef_getEdgeEffectiveness, wd),
+         speed: cb!(g, WeaponDef_getProjectileSpeed, wd) * 30.0, // elmos per frame -> per second
+@@ -384,7 +444,7 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
+         only_target: 0,
+         manual: cb!(g, WeaponDef_isManualFire, wd),
+         bogus: wp.contains_key("bogus"),
+-        cost_e: cb!(g, WeaponDef_getCost, wd, g.res_e),
++        cost_e: beams * cb!(g, WeaponDef_getCost, wd, g.res_e),
+         shield: cb!(g, WeaponDef_isShield, wd),
+         water: cb!(g, WeaponDef_isWaterWeapon, wd),
+         submersed: cb!(g, WeaponDef_isFireSubmersed, wd),
+diff --git a/core-rs/src/engine.rs b/core-rs/src/engine.rs
+index f7d0432..7a53f5e 100644
+--- a/core-rs/src/engine.rs
++++ b/core-rs/src/engine.rs
+@@ -171,6 +171,14 @@ pub unsafe fn numbers(topic: c_int, data: *const c_void) -> Option<Vec<f64>> {
+         EVENT_WEAPON_FIRED => vec![(*(data as *const SWeaponFiredEvent)).unitId as f64],
+         // a unit's order done: its queue changed (`Game::forget_orders`), and which kind of order it was
+         // (`Game::own_order_done`); taped before 2026-12-13 with the unit alone
++        // a chat line said to us (`remarks::to_us`): who said it, then its bytes. Any other line is none of our business, and isn't kept on
++        // the tape either
++        EVENT_MESSAGE => {
++            let e = &*(data as *const SMessageEvent);
++            let said = if e.message.is_null() { String::new() } else { std::ffi::CStr::from_ptr(e.message).to_string_lossy().into_owned() };
++            crate::brain::remarks::to_us(&said)?;
++            std::iter::once(e.player as f64).chain(said.bytes().map(f64::from)).collect()
++        }
+         EVENT_COMMAND_FINISHED => {
+             let e = &*(data as *const SCommandFinishedEvent);
+             vec![e.unitId as f64, e.commandId as f64, e.commandTopicId as f64]
+@@ -245,6 +253,7 @@ pub fn topic_name(topic: c_int) -> &'static str {
+         EVENT_ENEMY_ENTER_LOS | EVENT_ENEMY_LEAVE_LOS | EVENT_ENEMY_ENTER_RADAR | EVENT_ENEMY_LEAVE_RADAR => "ev.enemy_seen",
+         EVENT_ENEMY_DAMAGED | EVENT_ENEMY_DESTROYED | EVENT_ENEMY_CREATED | EVENT_ENEMY_FINISHED => "ev.enemy",
+         EVENT_COMMAND_FINISHED => "ev.cmd_done",
++        EVENT_MESSAGE => "ev.message",
+         EVENT_INIT => "init",
+         _ => "ev.other",
+     }
+@@ -428,6 +437,7 @@ fn dispatch_in(g: &mut Game, b: &mut Brain, topic: c_int, n: &[f64]) {
+             b.on_finished(g, i(0))
+         }
+         EVENT_UNIT_IDLE => b.on_idle(g, i(0)),
++        EVENT_MESSAGE => b.on_message(g, i(0), &String::from_utf8_lossy(&n[1..].iter().map(|&c| c as u8).collect::<Vec<_>>())),
+         EVENT_UNIT_DAMAGED => {
+             let dir = (n.len() >= 7).then(|| crate::game::Vec3::new(n[4] as f32, n[5] as f32, n[6] as f32));
+             b.on_damaged(g, i(0), i(1), n.get(2).copied().unwrap_or(0.0) as f32, i(3), dir)
+diff --git a/core-rs/src/play.rs b/core-rs/src/play.rs
+index 738d386..f453634 100644
+--- a/core-rs/src/play.rs
++++ b/core-rs/src/play.rs
+@@ -6410,10 +6410,16 @@ impl Play {
+                 let got = crate::brain::team::leads_attack(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, key.ends_with('1'));
+                 format!("{}\t{}", n(1.0), n(f64::from(got)))
+             }
+-            // who of the side grows while the others guard it
++            // a team's colour: the recorded worlds were taped before we asked it, and nothing is played by it; black is no colour we name
++            // (es_qp_1: unanswered, every practice game stopped in its first frame)
++            // a bomblet's def: the recorded worlds were taped before we asked it; none is found, and a shell counts alone as it did
++            "getWeaponDefByName" => n(-1.0),
++            "Game_getTeamColor" => a(&[0.0; 3]),
++            // each player's part in its side: who grows and who makes units
+             "shared" if key.starts_with("Anv_grows ") => {
+                 let told = |i: usize| key.split(' ').nth(i).and_then(|w| w.parse().ok()).unwrap_or(0.0f32);
+-                let got = crate::brain::team::grows(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, told(1), told(2), [told(3), told(4)]);
++                let me = crate::brain::team::Told { secs: told(1), h: told(2), home: [told(3), told(4)], army: told(5), can: told(6), asked: crate::brain::team::asked(told(9)), warn: told(10) };
++                let got = crate::brain::team::part(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, me, told(7), told(8));
+                 std::iter::once(n(got.len() as f64)).chain(got.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
+             }
+             // the fronts our allied AIs hold, and who holds them
+diff --git a/core-rs/src/setup.rs b/core-rs/src/setup.rs
+index 7a55d45..e51df9b 100644
+--- a/core-rs/src/setup.rs
++++ b/core-rs/src/setup.rs
+@@ -161,6 +161,13 @@ impl Setup {
+                     && num(p, "team").is_some_and(|t| self.team_ally.get(&t) == Some(&ally))
+             })
+     }
++    /// Whether `player` plays on side `ally`: no spectator, and no player of another side
++    pub fn plays_for(&self, player: i32, ally: i32) -> bool {
++        let num = |s: &Section, k: &str| s.get(k).and_then(|v| v.trim().parse::<i32>().ok());
++        self.game.sub.get(&format!("player{player}")).is_some_and(|p| {
++            num(p, "spectator").unwrap_or(0) == 0 && num(p, "team").is_some_and(|t| self.team_ally.get(&t) == Some(&ally))
++        })
++    }
+     /// Whether the AI of `team` speaks for all of its kind on side `ally`: the lowest team among the start script's `[aiN]`
+     /// of the same `shortname` there. Each works it out alone from the same script, so exactly one of them speaks. An AI the
+     /// script does not name speaks for itself

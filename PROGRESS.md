@@ -183,7 +183,15 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
-- **ONE DECISION FOR WHO GROWS, AND PARTS BY CHAT, not installed yet** (owner: "dont forget the mode switching for all players"). `team::part` replaces the one named player; first
+- **THE STEP AFTER v1a271 (`qq`), installed with v1a272:**
+  - Practice of its first half (`qp`: parts, parts by chat, sweeping beams, bomblets and fire), 4v4 to 20:00 at +0 %, seeds 1, 3, 4, 5, beside `ha`: score 50.2 v 50.0,
+    can't tell; metal of fighters lost for killed 138,000 for 120,000 (0.87) v 145,000 for 97,000 (0.67). Armada plays there, so the Telchine isn't in it.
+  - **Latecomers of theirs** (`with_latecomers`): who of theirs in sight reaches a fight before it is over counts in it, as ours do. v1a271 34:00-36:00: 6 counted, 36 there.
+  - **An attack isn't called off by itself** (`goal_cost`): a new attack takes units of the one under way only where it wins without them. v1a271 21:02-29:51: eight
+    called off in a row, each new one with half of the same units; seven won by 12-34 % with them and not without.
+  - Nuke (owner: "lets just hope you dont get nuked lol"): a silo stood finished at 38:00, our only Aegis covered 2-12 % of three players' buildings. Cover is still
+    decided by each player alone. OPEN.
+- **ONE DECISION FOR WHO GROWS, AND PARTS BY CHAT** (owner: "dont forget the mode switching for all players"). `team::part` replaces the one named player; first
   version asked only whether we hold at this moment, and all four grew: at 8:00 2,300-6,600 metal of fighters against 6,000-7,100 before, no more income.
   It asks now whether those who make units keep up with theirs. Chat: `anarva eco`, `anarva army`, `anarva auto`, with a colour or number for one player.
   - Found with it: since the colour greeting no practice game could start (the world model had no answer for a team's colour).

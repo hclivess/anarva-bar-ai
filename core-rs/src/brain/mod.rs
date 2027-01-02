@@ -1262,9 +1262,11 @@ pub struct Brain {
     pub guarded: Option<(Vec3, f32)>,
     /// the energy a second our allies' plans miss, as they last told (`team::needs`)
     pub allies_lack_e: f32,
-    /// Who we are for our side now: "grows", "arms" or "guards" (`share`); by how much our side holds their army, and the metal of fighters
+    /// Our part in our side now (`team::part`): "grows" or "arms", which makes units; by how much our side holds their army, and the metal of fighters
     /// we can still make before it is here
     pub role: &'static str,
+    /// The part a teammate asked of us in chat (`on_message`): to grow, to make units, or none: as the side decides
+    pub asked_part: Option<bool>,
     pub hold_margin: f32,
     /// the same at the end of all we plan for (`h`), both sides' whole income put into fighters till then
     pub hold_later: f32,
@@ -2453,7 +2455,8 @@ impl Brain {
             guard_h: 0.0,
             guarded: None,
             allies_lack_e: 0.0,
-            role: "guards",
+            role: "",
+            asked_part: None,
             hold_margin: 0.0,
             hold_later: 0.0,
             can_make: 0.0,
@@ -2712,6 +2715,25 @@ impl Brain {
             b.chat(g, -1, Hear::Allies, "I'll call out attacks, raids and where I need help");
         }
         b
+    }
+
+    /// A chat line that names us (`remarks::to_us`). A teammate's word on our part goes before what the side would decide (`team::part`), till
+    /// they say `auto`; an opponent's or a spectator's changes nothing. One of us answers for all
+    pub fn on_message(&mut self, g: &mut Game, player: i32, said: &str) {
+        let Some((part, whom)) = remarks::to_us(said).filter(|_| self.setup.plays_for(player, g.ally)) else { return };
+        let ours = self.setup.of_our_kind(g.team, g.ally);
+        // (where the game hides who is who we go by our number only)
+        let hidden = self.setup.modoption("teamcolors_anonymous_mode").is_some_and(|m| !m.is_empty() && m != "disabled");
+        let colour = if hidden { None } else { remarks::colour(g.team_color(g.team)) };
+        let number = ours.iter().position(|&t| t == g.team).map_or(0, |i| i + 1);
+        if !remarks::is_for(&whom, colour.as_deref(), number) {
+            return;
+        }
+        self.asked_part = part;
+        g.log(&format!("[ANV-ASKED] f={} player={player} part={} for={}", g.frame, part.map_or("auto", |p| if p { "grows" } else { "arms" }), if whom.is_empty() { "all" } else { &whom }));
+        if !whom.is_empty() || self.setup.greets(g.team, g.ally) {
+            self.chat(g, -1, Hear::Allies, &remarks::takes((!whom.is_empty()).then_some(whom.as_str()), part));
+        }
     }
 
     /// The unit def `id`, from the defs read once at the start; `None` for an unknown id

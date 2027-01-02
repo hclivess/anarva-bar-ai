@@ -161,6 +161,13 @@ impl Setup {
                     && num(p, "team").is_some_and(|t| self.team_ally.get(&t) == Some(&ally))
             })
     }
+    /// Whether `player` plays on side `ally`: no spectator, and no player of another side
+    pub fn plays_for(&self, player: i32, ally: i32) -> bool {
+        let num = |s: &Section, k: &str| s.get(k).and_then(|v| v.trim().parse::<i32>().ok());
+        self.game.sub.get(&format!("player{player}")).is_some_and(|p| {
+            num(p, "spectator").unwrap_or(0) == 0 && num(p, "team").is_some_and(|t| self.team_ally.get(&t) == Some(&ally))
+        })
+    }
     /// Whether the AI of `team` speaks for all of its kind on side `ally`: the lowest team among the start script's `[aiN]`
     /// of the same `shortname` there. Each works it out alone from the same script, so exactly one of them speaks. An AI the
     /// script does not name speaks for itself

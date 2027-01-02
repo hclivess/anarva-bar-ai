@@ -98,9 +98,20 @@ flowchart LR
 
 ### Roles
 
-A strategy is one aim for the whole team, with a role for each player and a time by which it is due. Today one of four Anarvās is the
-one that grows the economy, and the others guard. Roles change with the game: when the team can no longer hold what the enemy has, the growing player makes
-units too, and goes back to growing once it is safe. The live page shows who does what, and why.
+A strategy is one aim for the whole team, with a role for each player and a time by which it is due. All Anarvās of a team decide together who grows
+the economy and who makes units: those nearest the enemy make units until they keep up with what the enemy adds, and the safest grows. It is weighed again
+as the game goes, so the parts change hands.
+
+You can decide it for them in chat, as their teammate:
+
+| Say | and |
+|---|---|
+| `anarva eco` | all of them grow the economy |
+| `anarva army` | all of them make units |
+| `anarva auto` | they decide for themselves again |
+| `anarva blue eco`, `anarva 2 army` | only the one of that colour, or that number among them |
+
+They answer in ally chat. Opponents and spectators are not listened to.
 
 | Role | What the team gets from it | |
 |---|---|---|

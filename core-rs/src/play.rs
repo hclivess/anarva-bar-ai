@@ -6410,10 +6410,16 @@ impl Play {
                 let got = crate::brain::team::leads_attack(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, key.ends_with('1'));
                 format!("{}\t{}", n(1.0), n(f64::from(got)))
             }
-            // who of the side grows while the others guard it
+            // a team's colour: the recorded worlds were taped before we asked it, and nothing is played by it; black is no colour we name
+            // (es_qp_1: unanswered, every practice game stopped in its first frame)
+            // a bomblet's def: the recorded worlds were taped before we asked it; none is found, and a shell counts alone as it did
+            "getWeaponDefByName" => n(-1.0),
+            "Game_getTeamColor" => a(&[0.0; 3]),
+            // each player's part in its side: who grows and who makes units
             "shared" if key.starts_with("Anv_grows ") => {
                 let told = |i: usize| key.split(' ').nth(i).and_then(|w| w.parse().ok()).unwrap_or(0.0f32);
-                let got = crate::brain::team::grows(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, told(1), told(2), [told(3), told(4)]);
+                let me = crate::brain::team::Told { secs: told(1), h: told(2), home: [told(3), told(4)], army: told(5), can: told(6), asked: crate::brain::team::asked(told(9)), warn: told(10) };
+                let got = crate::brain::team::part(self.ally.get(t).copied().unwrap_or(-1), t as i32, self.frame, me, told(7), told(8));
                 std::iter::once(n(got.len() as f64)).chain(got.iter().map(|&x| n(x))).collect::<Vec<_>>().join("\t")
             }
             // the fronts our allied AIs hold, and who holds them

@@ -229,6 +229,58 @@ pub fn greeting(ours: &[String]) -> String {
     }
 }
 
+/// What a chat line asks of us: the part it names (grow, make units, or as we see fit ourselves) and the words left, which say whom it is for.
+/// Only a line that begins with our name is meant for us. Owner, 2027-01-02: "can anarva take input from players at least for switching
+/// modes?"
+pub fn to_us(said: &str) -> Option<(Option<bool>, String)> {
+    let low = said.to_lowercase().replace('ā', "a");
+    let mut words: Vec<&str> = low.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    if words.first() != Some(&"anarva") {
+        return None;
+    }
+    let part = |w: &str| match w {
+        "eco" | "grow" => Some(Some(true)),
+        "army" | "arm" | "units" | "front" => Some(Some(false)),
+        "auto" => Some(None),
+        _ => None,
+    };
+    let (at, what) = words.iter().enumerate().skip(1).find_map(|(i, w)| Some((i, part(w)?)))?;
+    words.remove(at);
+    Some((what, words[1..].join(" ")))
+}
+
+/// Whether a line for `whom` is for the one of us with this `colour` and `number`: nobody named is all of us
+pub fn is_for(whom: &str, colour: Option<&str>, number: usize) -> bool {
+    whom.is_empty() || Some(whom) == colour || whom == number.to_string()
+}
+
+/// Our answer to a part asked of us: who takes it (none named: all of us)
+pub fn takes(who: Option<&str>, part: Option<bool>) -> String {
+    let what = match part {
+        Some(true) => "on economy until you say auto",
+        Some(false) => "making units until you say auto",
+        None => "deciding on my own again",
+    };
+    format!("ok, {} {what}", who.map_or("all of us".to_string(), |w| w.to_string()))
+}
+
+#[cfg(test)]
+mod asked_tests {
+    use super::{is_for, to_us};
+
+    /// A teammate's word is read with whom it is for; and the opposite: talk that only names a part, or names us without one, asks nothing
+    #[test]
+    fn a_line_to_us_names_a_part() {
+        assert_eq!(to_us("Anarva eco"), Some((Some(true), String::new())));
+        assert_eq!(to_us("anarvā, dark blue: army!"), Some((Some(false), "dark blue".into())));
+        assert_eq!(to_us("anarva auto 2"), Some((None, "2".into())));
+        assert_eq!(to_us("go eco"), None);
+        assert_eq!(to_us("anarva is bad"), None);
+        assert!(is_for("", Some("blue"), 1) && is_for("blue", Some("blue"), 1) && is_for("2", None, 2));
+        assert!(!is_for("blue", Some("dark blue"), 1) && !is_for("red", Some("blue"), 1) && !is_for("2", Some("blue"), 1));
+    }
+}
+
 /// A raid of ours as it goes: with whom and where to
 pub fn raid(units: &str, place: &str) -> String {
     format!("raiding {place} with {units}")

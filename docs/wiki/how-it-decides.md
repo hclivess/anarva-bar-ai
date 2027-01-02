@@ -70,6 +70,11 @@ guess.
 
 ## Fights that are on, the grower's arms, and the silent (2027-01-02)
 
+- **Theirs come to a fight as ours do** (`with_latecomers`): a fight we call units into is reckoned with everyone of theirs in sight who reaches it before it is over.
+- **An attack under way is called off only by one that wins without its units** (`goal_cost`): otherwise it is the same army changing its mind.
+- **What a weapon really does** (`defs.rs`): a sweeping beam's pauses (`sweeps`), a shell's bomblets and the ground it leaves burning (`with_extras`) are read from the game's
+  own parameters, checked with `tools/real_fire.py`.
+
 - **A fight beside us** (`into_fights`, army.rs, `[ANV-FIGHT]`): each weighing of the hunts first looks for fights that are on, one of theirs and one of ours in reach of each other. Ours nearby go in, soonest first until together they win it, and who arrives before it is over (`wave_of`), where the foes are worth more than that time is elsewhere (`in_body`). A raider that lost a hunter to it is weighed again. Nobody waits for the last in a fight that is on.
 - **Who grows and who makes units**: since v1a272 one decision for the whole side (`team::part`; the table above). Whether a growing player may eat an idle lab is asked over the whole planning period (`hold_later`).
 - **Joiners of an attack** (`waits_out`, army.rs) are waited for out of the reach of their guns.

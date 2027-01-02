@@ -329,6 +329,49 @@ fn params(
     (0..n2.min(n)).map(|i| (cstr(k[i]), cstr(v[i]))).collect()
 }
 
+/// The beams of one sweep and the seconds from one sweep to the next. A sweeping heat ray's def says a beam each frame (`reload`), and its unit's
+/// script lets it burn for `fire` seconds of every `cycle` (legamph.bos: `cooldown` counts from the first beam, aiming is refused past
+/// `fireTime`, and it starts again past `reloadTime`); BAR's own stats window reads it so (gui_unit_stats.lua). Read as burning without
+/// end, a Telchine had three times its fire: the labs of v1a271 rated it 1.93 against 0.69 for the next best and made 101 of 167
+/// looks' units of it, which lost 70,200 metal for 29,335 from 20:00 on. Any other weapon stays as its def has it
+fn sweeps(reload: f32, fire: Option<f32>, cycle: Option<f32>) -> (f32, f32) {
+    match (fire, cycle) {
+        (Some(fire), Some(cycle)) if cycle > reload => ((fire.min(cycle) / reload.max(1.0 / 30.0)).max(1.0), cycle),
+        _ => (1.0, reload),
+    }
+}
+
+/// A hit with what it brings along, by armour type: its `bomblets`, thrown out round the target so that it takes the edge of each of their
+/// blasts, and `burnt`, what the ground under it burns until the gun's next shell or its end. On nothing the shell itself can't hurt.
+/// Left out, v1a271's Barrages had a quarter of their fire (burning ground was 77 % of what they did) and its Astraeuses 70 %
+/// (`tools/real_fire.py`). Not in it yet: lightning that jumps on, rockets that split
+fn with_extras(hit: &[f32], bomblets: &[f32], burnt: f32) -> Vec<f32> {
+    hit.iter().enumerate().map(|(i, &d)| if d > 0.0 { d + bomblets.get(i).copied().unwrap_or(0.0) + burnt } else { d }).collect()
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    /// An Astraeus's shell with six bomblets of 100 at edge 0.3, a Barrage's with five seconds of burning ground; and the opposite: a shell
+    /// with neither, and a target it can't hurt
+    #[test]
+    fn a_shell_brings_its_bomblets_and_its_fire() {
+        assert_eq!(super::with_extras(&[600.0, 0.0], &[180.0, 180.0], 0.0), [780.0, 0.0]);
+        assert_eq!(super::with_extras(&[60.0], &[], 300.0), [360.0]);
+        assert_eq!(super::with_extras(&[170.0, 27.0], &[], 0.0), [170.0, 27.0]);
+    }
+
+    /// A Telchine burns one second in three: 33 a beam is 330 a second, not 990; and the opposite: a weapon that doesn't sweep, and one whose
+    /// def holds its burst already (the Phoenix), stay as they are
+    #[test]
+    fn a_sweeping_beam_pauses() {
+        let dps = |hit: f32, (beams, reload): (f32, f32)| hit * beams / reload;
+        assert!((dps(33.0, super::sweeps(0.033, Some(1.0), Some(3.0))) - 330.0).abs() < 1.0);
+        assert!((dps(25.0, super::sweeps(0.033, Some(1.8), Some(3.0))) - 450.0).abs() < 1.0);
+        assert_eq!(super::sweeps(8.0, Some(2.1667), None), (1.0, 8.0));
+        assert_eq!(super::sweeps(0.5, None, None), (1.0, 0.5));
+    }
+}
+
 fn weapon(g: &Game, wd: i32) -> Weapon {
     let kind = cstr(cb!(g, WeaponDef_getType, wd));
     let n = cb!(g, WeaponDef_Damage_getTypes, wd, std::ptr::null_mut(), 0).max(0) as usize;
@@ -365,6 +408,23 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
     } else {
         reload
     };
+    let told = |k: &str| wp.get(k).and_then(|s| s.trim().parse::<f32>().ok());
+    // what the game's own gadgets add to a hit, which the engine's def doesn't hold: a shell's bomblets, and the ground it leaves burning
+    let bomblets = wp.get("cluster_def").map_or(Vec::new(), |name| {
+        let c = CString::new(name.as_str()).unwrap_or_default();
+        let b = cb!(g, getWeaponDefByName, c.as_ptr());
+        // (a tape from before we asked answers 0, which is another weapon: told by its name)
+        if b < 0 || cstr(cb!(g, WeaponDef_getName, b)) != *name {
+            return Vec::new();
+        }
+        let mut hit = vec![0f32; n];
+        cb!(g, WeaponDef_Damage_getTypes, b, hit.as_mut_ptr(), n as c_int);
+        let many = told("cluster_number").unwrap_or(0.0) * cb!(g, WeaponDef_getEdgeEffectiveness, b);
+        hit.iter().map(|d| d * many).collect()
+    });
+    let burnt = told("area_onhit_damage").unwrap_or(0.0) * told("area_onhit_time").unwrap_or(0.0).min(reload);
+    damages = with_extras(&damages, &bomblets, burnt);
+    let (beams, reload) = sweeps(reload, told("sweepfire_firetime"), told("sweepfire_reloadtime"));
     let tracks = cb!(g, WeaponDef_isTracks, wd);
     let my_g = cb!(g, WeaponDef_getMyGravity, wd);
     Weapon {
@@ -376,7 +436,7 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
         // (Recoil Weapon.cpp `CWeapon::UpdateSalvo`). Read as the steps alone, a Prowler's 14 pellets counted as one, a
         // Juggernaut's 10 and an Alaris's 5: 25 unit files of the game's, most of them Legion's, valued at a fraction of
         // their fire (review 2026-12-27)
-        salvo: salvo(cb!(g, WeaponDef_getSalvoSize, wd), cb!(g, WeaponDef_getProjectilesPerShot, wd)),
+        salvo: beams * salvo(cb!(g, WeaponDef_getSalvoSize, wd), cb!(g, WeaponDef_getProjectilesPerShot, wd)),
         aoe: cb!(g, WeaponDef_getAreaOfEffect, wd),
         edge: cb!(g, WeaponDef_getEdgeEffectiveness, wd),
         speed: cb!(g, WeaponDef_getProjectileSpeed, wd) * 30.0, // elmos per frame -> per second
@@ -384,7 +444,7 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
         only_target: 0,
         manual: cb!(g, WeaponDef_isManualFire, wd),
         bogus: wp.contains_key("bogus"),
-        cost_e: cb!(g, WeaponDef_getCost, wd, g.res_e),
+        cost_e: beams * cb!(g, WeaponDef_getCost, wd, g.res_e),
         shield: cb!(g, WeaponDef_isShield, wd),
         water: cb!(g, WeaponDef_isWaterWeapon, wd),
         submersed: cb!(g, WeaponDef_isFireSubmersed, wd),
