@@ -183,6 +183,13 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **AN ATTACK THAT NEVER CAME DUE, AND LARGE ONES GIVEN UP FOR SMALL (v1a271-274), `qz`, not installed, no practice game yet** (2027-01-02)
+  - Shown: each time units joined an attack, the time it was to be done by was put off by their walk (`party_joined`), so it kept its claim on the army. Player 3's of 90:45 was joined 18 times to 166:45.
+  - Counted (`runs/kept/off_size.py`): of 32 attacks "called off for a larger one" in v1a271, 273 and 274, 9 went for one with fewer units: 742 for 280, 534 for 426, 532 for 20, 36 for 21.
+  - Now the due time stays as told when it was sent (one line out), and while an attack is in its time none worth less than what is left of it takes its place (`goal_cost`). Overdue, it still bars nobody.
+    The log says "called off for another". Both tests PROVEN: `a_larger_goal_calls_off_a_small_one_but_not_one_about_to_arrive`, `an_attack_joined_is_due_when_it_was`.
+  - Not fixed by it: where the joined ones meet. Player 3's meeting place went from (4599,3197) back to (1624,3773); the cause is not measured (their guns' reach, `waits_out`, or the middle of a group that
+    counts the joiners still at home). Of 57 to 78 joined each time the group was 23 to 61 strong at the next: most left or died.
 - **WHAT v1a274's SPECTATOR SAW, to 163:05, the game still on** (2027-01-02, docs/spectator/v1a274.md): 5,186,922 v 363,390 of army at 162:00 and no end.
   - **Nukes:** 29 hits into our gathering heaps, 1,155,000 metal, 1,690 units. At the eleven measured the nearest Aegis stood 2,050 to 3,950 away. No attack was ever sent at either Apocalypse. This settles the
     blast of 102:29 left open below.
