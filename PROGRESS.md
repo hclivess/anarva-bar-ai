@@ -183,6 +183,12 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **v1a272, 4v4 Salt Reef, Armada v Cortex, +0 %: LOST 70:06** (docs/spectator/v1a272.md; v1a269 52:01, v1a271 46:39). Ahead to 26:00 (army 52,282 v 34,769), level at 36:00.
+  - The grower made 434,225 of our 1,004,223 metal to 49:00 and 26,391 of fighters to 50:00; 80,874 lay unspent at 52:00. Two bases blew up in a chain through reactors packed
+    together (101,246 and 72,623 metal). They raised 165 units (115,766), 26 of them our Fatboys, we 13. An attack of 72 stood still from 37:30 to 44:27 while the north fell.
+  - Attacks called off for a larger one: 5 of 17, none in a chain (v1a271: eight in a row); still only one reached its goal. Eight went at energy, none at build power.
+  - Units of 800 metal and more: 47-64 % of our fighters from 20:00 (v1a269: 0-13 %). The Fatboy is most of it: 197 made, 288,400 metal lost at 0.71 killed for each lost. Its fire is
+    read right (147 a second firing, believed 119-210); each fired 8 shots before it died. Damage for each metal over its life: Fatboy 5.7, Bull 6.1, Starlight 8.7, Sharpshooter 9.3, Vanguard 9.9.
 - **WHAT v1a272 SHOWED WHILE IT PLAYED, in `qr`, not installed yet** (Salt Reef, Armada v Cortex, +0 %):
   - To 44:00 the closest 4v4 so far: army 69,700 v 65,900 at 36:00, metal a second 931 v 468, lost for killed 131,000 for 113,000. Then 105,000 v 140,000 at 44:00 and
     117,900 v 208,700 at 49:00, though ours made more metal until 48:00. Player 1 grew on to 49:22 and had 54,800 metal unused at 52:00.
