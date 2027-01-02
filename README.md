@@ -146,6 +146,23 @@ does not count the healing. The scenario is being built.
 
 Stuns, burning ground, chain lightning, drones and units that radar can't see are known to nobody in Anarvā's decisions either. They are the next lessons.
 
+### Scenarios
+
+A scenario is one hard situation that Anarvā has to get through, again and again, until it does.
+
+| | What comes at Anarvā | Played in | |
+|---|---|---|---|
+| 1 | **Constant spam:** one cheap raider without end from the first minutes (Pawns, Grunts, Blitzes or Incisors), sent round our extractors and base | memory | can be played |
+| 2 | **Hit and Heal:** Gunslingers that shoot, leave, heal and come back | | being built |
+| 3 | **Air raid:** 250 fighters and 60 bombers that fly at our most valuable buildings every two minutes from 30:00, in a 4v4 | the real game | can be played |
+
+```
+python -I tools/scenarios.py run pawns --exe <play.exe>
+python -I tools/scenarios.py air runs/air1
+```
+
+What each run of them showed is in [PROGRESS.md](PROGRESS.md); how the air raid works is in [the tools](docs/wiki/tools.md).
+
 ## Watch a game live
 
 With [Python](https://www.python.org/) installed, run this in the project folder:
