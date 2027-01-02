@@ -3076,6 +3076,18 @@ class Academy(unittest.TestCase):
         self.assertEqual(academy.hunts(facts, "mav"), (["com"], ["rocket"]))      # the Pawn catches it: no free prey
 
 
+class EveryToolIsNamed(unittest.TestCase):
+    """The README names every tool (owner, 2027-01-02: "all the tools named")."""
+
+    def test_the_readme_lists_each_one_as_it_describes_itself(self):
+        import tool_names
+        with open(os.path.join(tool_names.ROOT, "README.md"), encoding="utf-8") as fh:
+            readme = fh.read()
+        got = readme.split(tool_names.START)[1].split(tool_names.END)[0].strip()
+        self.assertEqual(got, tool_names.listing(), "run tools/tool_names.py")
+        self.assertNotRegex(got, r"(?m): .{0,11}$")       # none without a description
+
+
 class NothingLeftOutAfterAGame(unittest.TestCase):
     """Every real game keeps its full record (owner, 2027-01-02: "deep capture dropped? why :'((("): it was skipped untold for 30 games."""
 

@@ -12,7 +12,7 @@ Every choice is worked out from the game in front of it.
 *The live page, which shows what Anarvā sees and why it acts. This is a win on the map Angel Crossing, 25 December 2026.*
 
 **On this page:** [How good is it?](#how-good-is-it) · [Install](#install) · [How it decides](#how-it-decides) ·
-[The Academy](#the-academy) · [Watch a game live](#watch-a-game-live) · [How it is developed](#how-it-is-developed) · [Read more](#read-more)
+[The Academy](#the-academy) · [The tools](#the-tools) · [Watch a game live](#watch-a-game-live) · [How it is developed](#how-it-is-developed) · [Read more](#read-more)
 
 ## How good is it?
 
@@ -102,7 +102,18 @@ A strategy is one aim for the whole team, with a role for each player and a time
 one that grows the economy, and the others guard. Roles change with the game: when the team can no longer hold what the enemy has, the growing player makes
 units too, and goes back to growing once it is safe. The live page shows who does what, and why.
 
-Next come the game's own roles: front, tech, air and sea. The Hunter, who wears down enemy armies and Commanders, is planned.
+| Role | What the team gets from it | |
+|---|---|---|
+| **Grower** | the economy that wins the later game | plays today |
+| **Guard** | keeps the grower and the line alive | plays today |
+| **Arms** | the grower, making units while the team can't hold | plays today |
+| **Front** | ground units and the Commander forward, a strong place in the middle | next |
+| **Tech** | advanced constructors and strong units for everyone | next |
+| **Air** | scouting, transport, bombing, help against raids | next |
+| **Sea** | the navy | next |
+| **Hunter** | wears down armies and Commanders by [Hit and Heal](#the-academy) | planned |
+
+Front, tech, air and sea are the game's own roles, as its maps give them to players.
 
 It is one library written in Rust, in [`core-rs/`](core-rs), and uses no code from BARb.
 The details are in [how it decides](docs/wiki/how-it-decides.md), and every single decision is in
@@ -140,6 +151,18 @@ page only reads the game's log and never touches the game. Everything on it is e
 
 *The live page playing through a whole game. Here Anarvā (Legion, blue) wins a 1v1 against BARb hard aggressive (Cortex,
 orange) on Hooked in 19:17, on 2026-12-27. Its 4v4s against the same opponent are still lost.*
+
+### The deep capture
+
+A game's log only says what Anarvā *believed*. So every real game is also played back from its recording with everything switched on: where each unit of both
+sides stood, its orders, its health, who shot whom and who killed it. That is the deep capture, and recordings of top players get the same one. It is what
+lets us set beliefs against the truth. In the game of 2 January the log said that 59 units of an attack of 79 were alive when it ended. The recorder showed 5.
+
+- [`game_view`](tools/game_view.py) captures one of our games and shows what we were blind to when we lost something.
+- [`replay_deep`](tools/replay_deep.py) does the same for players' games, and [`replay_view`](tools/replay_view.py) shows one of them.
+- [`watch`](tools/watch.py) shows a game fight by fight, and [`attacks`](tools/attacks.py) what truly became of each attack.
+
+The capture was skipped for a long time by mistake. From the next game on it is made again after every one.
 
 ## How it is developed
 
@@ -320,6 +343,269 @@ on. No gate ever ends a game. The exact rules and limits are in [the gates page]
 | walk rate | more than one path is asked for in 10 frames (blocked in the code) |
 
 </details>
+
+## The tools
+
+Every tool of the project, by what it is for. How to use each one is in [tools](docs/wiki/tools.md).
+
+<!-- tools: written by tools/tool_names.py -->
+<details><summary><b>Playing and practising</b> (17)</summary>
+
+- [`attack`](tools/attack.py): An attack that decided a top player's game, fought by Anarvā in the real engine
+- [`batch`](tools/batch.py): Run a batch of headless Anarva-vs-opponent matches in parallel and print a scoreboard
+- [`e2e`](tools/e2e.py): End to end on the headless engine
+- [`firing_range`](tools/firing_range.py): Firing range: every weapon against every target, measured in the engine
+- [`freeze`](tools/freeze.py): Where the brain froze, per player and 5 minutes
+- [`game_files`](tools/game_files.py): Extract a game's files from BAR's rapid store, for what runs outside the engine
+- [`mem_of`](tools/mem_of.py): The memory games of a real game's code
+- [`next_game`](tools/next_game.py): The next real game against BARb hard_aggressive, chosen, installed, played and entered by itself
+- [`night_suite`](tools/night_suite.py): The night's custom games as a suite
+- [`practice`](tools/practice.py): A version's practice games, played one after another and scored against a version before it
+- [`puppet`](tools/puppet.py): Puppet game: a recorded player's every order given again, in the real engine, against our AI
+- [`recorded_foe`](tools/recorded_foe.py): A real player's recorded game as our in-memory opponent
+- [`run_match`](tools/run_match.py): Run a headless AI-vs-AI BAR match and keep its infolog
+- [`scenarios`](tools/scenarios.py): Practice against the cheeses players use most: a scripted opponent in memory
+- [`speed1`](tools/speed1.py): The game as fast as a person plays it
+- [`swing`](tools/swing.py): Iterative method: "monitor every stat - energy, metal, army, damage taken vs dealt
+- [`walled`](tools/walled.py): Did our buildings wall our own units in
+
+</details>
+
+<details><summary><b>Watching a game</b> (16)</summary>
+
+- [`check_game`](tools/check_game.py): Per-game checklist: read a game's infolog and answer, minute by minute: - Am I wasting or stalling metal
+- [`game_view`](tools/game_view.py): One of our games: the truth joined with what Anarva logged it knew and decided
+- [`indicators`](tools/indicators.py): The indicators a game is judged by and the logic Anarva decides with, for the live page and its API. ...
+- [`issues`](tools/issues.py): The issues opened by hand with what one game did on each ask, as text
+- [`ledger`](tools/ledger.py): The ledger: every game we played, in order, each scored against the players who won 1v1 on the same map
+- [`live`](tools/live.py): The live page and its API: the game being played, or any finished one, at http://localhost:8790
+- [`logic`](tools/logic.py): The logic of the record: what the owner said, what was found, what was changed, its test, the game that ...
+- [`overview`](tools/overview.py): A run's complete overview: every per-game tool run on it, each output kept in runs/<run>/overview/<tool>.txt ...
+- [`owner_warnings`](tools/owner_warnings.py): Every gameplay remark of the owner, checked over one game's record and ranked by the metal it cost
+- [`question_counts`](tools/question_counts.py): Every question and distance check of a replayed game, kept for the live page
+- [`stances`](tools/stances.py): What each part of the AI was set to do over one game, as text
+- [`symbolize`](tools/symbolize.py): Resolve the engine's crash stacktrace frames in our library to Rust source lines
+- [`sync_check`](tools/sync_check.py): Did the computers of a recorded game stay in step
+- [`team_logs`](tools/team_logs.py): The whole of a run's logs as one text, for the tools that look at allied teams together
+- [`trace_replay`](tools/trace_replay.py): Every frame of chosen units in one of our games, from its demo played headless
+- [`watch`](tools/watch.py): Watch a finished game the way a person does: the map, minute by minute, and what stands out on it
+
+</details>
+
+<details><summary><b>Roles and the team</b> (10)</summary>
+
+- [`calls_close`](tools/calls_close.py): What a base's call for fighters told against what came
+- [`help_close`](tools/help_close.py): Closes the help our allied Anarvās give each other with what happened, and finds who was left to fall alone
+- [`home_close`](tools/home_close.py): Closes the calls home: do our fighters come to a base they are called to, or are said to be "at hand" for
+- [`kept_close`](tools/kept_close.py): How long do our extractors stand against what they were priced to, and what would have told it better
+- [`lab_close`](tools/lab_close.py): Closes the constructors our allied Anarvās buy of each other's advanced labs with what happened, and finds ...
+- [`saved_close`](tools/saved_close.py): Closes what a base's call says it saves
+- [`scale_close`](tools/scale_close.py): How each player of ours scales its energy, closed against the 201 recorded players who built a Fusion Reactor
+- [`share_close`](tools/share_close.py): Closes what our allied Anarvās send each other with what happened, and finds what they should have sent
+- [`stay_close`](tools/stay_close.py): Closes a base's "no call" against what happened
+- [`vs_grower`](tools/vs_grower.py): Our players' metal income beside Liduric's, minute by minute
+
+</details>
+
+<details><summary><b>The Academy: knowing the units</b> (25)</summary>
+
+- [`academy`](tools/academy.py): The Academy: what is special about every unit, read from the game's own unit files, and which of it our AI ...
+- [`ballistics`](tools/ballistics.py): The ballistics of a game: what each gun's shell does on its way, how much of its fire really lands, and whom ...
+- [`composition`](tools/composition.py): Unit composition: ours against the players who won 1v1 on the same map, window by window
+- [`did_close`](tools/did_close.py): Closes the record the labs weigh each kind of fighter by with who really killed whom
+- [`hands`](tools/hands.py): The same unit kind in our hands and in theirs: metal destroyed and lost per metal fielded, pooled over games
+- [`hands_chase`](tools/hands_chase.py): A ground fighter first under 75% health that turned away within 4 s: what follows it
+- [`hands_damage`](tools/hands_damage.py): Damage dealt per metal-minute with a target in reach, and kills by order held and by moving or standing
+- [`hands_focus`](tools/hands_focus.py): Whose guns reach a fighter when it first falls under 75% health, by the odds round it
+- [`hands_guns`](tools/hands_guns.py): Damage each kind deals a second with a target in reach, in our hands and in theirs, from the tapes' hits
+- [`hands_heal`](tools/hands_heal.py): Health taken off each side, how much of it was won back and how much ended in a death, by class
+- [`hands_mend`](tools/hands_mend.py): Who stood by when each side's fighters won health back, and what became of the hurt
+- [`hands_odds`](tools/hands_odds.py): At what odds each side's ground fighters fell, and what they destroyed there
+- [`hands_reach`](tools/hands_reach.py): Share of each side's life with a target in reach or under fire, and kills in it by the odds around the unit
+- [`hands_rounds`](tools/hands_rounds.py): A fighter's rounds in contact: how many, how each ends, health going in, own company round it
+- [`hands_track`](tools/hands_track.py): The record the `hands*.py` tools read: the track with every building added
+- [`hands_turn`](tools/hands_turn.py): A fighter's first fall under 75% health by the odds round it: who turns away, who is dead in 20 s
+- [`kind_close`](tools/kind_close.py): Closes what a lab said of each kind of fighter it made against what the kind did
+- [`kind_worth`](tools/kind_worth.py): What each kind of ground fighter did for the players of 4v4 replays, finished between two minutes
+- [`local_mix`](tools/local_mix.py): Army composition in its local context, from the deep capture
+- [`mix`](tools/mix.py): What the winners of real players' 4v4s finished beside our own games, up to a minute
+- [`range_use`](tools/range_use.py): Whether each side uses its longer guns, 2:00-14:00, every 2 s
+- [`shots`](tools/shots.py): How weapons really land: damage landed per shot fired against the def's damage, from the deep capture
+- [`tiers`](tools/tiers.py): What each side's new fighters are
+- [`tower_worth`](tools/tower_worth.py): What small towers bring: for each side the ground towers finished by the end minute by kind, their metal, the ...
+- [`unit_close`](tools/unit_close.py): The labs' forecast of each kind of fighter, closed with what the kind then did
+
+</details>
+
+<details><summary><b>Fights and attacks</b> (32)</summary>
+
+- [`army_close`](tools/army_close.py): The plan's army forecast closed with the fighters made
+- [`army_moves`](tools/army_moves.py): How a player's army moves, minute by minute, from the deep capture
+- [`attacks`](tools/attacks.py): What the attack parties took of what they were sent for, by their size
+- [`bomb_close`](tools/bomb_close.py): Close every bomber run's forecast against what happened
+- [`bystand`](tools/bystand.py): Who stood by while a fighter died outnumbered
+- [`chase_close`](tools/chase_close.py): Our chases of raiders closed with what happened, 2:00-15:00, by the seconds foretold
+- [`early_dead`](tools/early_dead.py): What died early and to what, both sides
+- [`fight_close`](tools/fight_close.py): Each army fight's forecast closed with what happened
+- [`fighters_where`](tools/fighters_where.py): Where each side's ground fighters are, every 30 s from 5:00 to 15:00
+- [`fights`](tools/fights.py): Every fight of a game, both sides measured alike
+- [`first_losses`](tools/first_losses.py): What does each side lose in its first ten minutes, to whom, and was it outnumbered
+- [`guard_rings`](tools/guard_rings.py): ]: our units told to follow each other in a ring, so that none of them goes anywhere
+- [`hunt_arrive`](tools/hunt_arrive.py): Are a hunt's hunters there together
+- [`hunt_close`](tools/hunt_close.py): Each hunt sent, closed: the foes it was told of beside those that really stood at its raider when it was sent ...
+- [`join_close`](tools/join_close.py): Micro's joins closed against what happened
+- [`lost_where`](tools/lost_where.py): What each side's lost metal was, 2:00-14:00
+- [`mend_close`](tools/mend_close.py): How much of their fighters' lost health does each side get back
+- [`micro`](tools/micro.py): Micro faults of one recorded game: how our units fought, beside the player's we met, from the deep capture
+- [`move_deaths`](tools/move_deaths.py): Where the fighters that fell on a move order were sent, and by whom: see docs/wiki/tools.md
+- [`odds_close`](tools/odds_close.py): Closes a large attack's odds
+- [`onway`](tools/onway.py): Where fighters called to a base die
+- [`order_losses`](tools/order_losses.py): Under which order our fighters died and what they killed, in memory games
+- [`order_trades`](tools/order_trades.py): What each side kills for the metal it loses, by the order the fighter held just then
+- [`outweighed`](tools/outweighed.py): In what fights do fighters fall
+- [`party_backtest`](tools/party_backtest.py): How near each way of reading the ended attack parties comes to what the next one took
+- [`players_fight`](tools/players_fight.py): How the winners of real players' games fight, beside our own games, by one yardstick, 2:00-14:00, every 2 s ...
+- [`squads`](tools/squads.py): What our hunting squads met
+- [`tactics`](tools/tactics.py): How a player's army fights, unit by unit, from a deep-captured replay
+- [`trade`](tools/trade.py): The game's trade, by metal: what each kind of ours lost and to what, and what each kind of ours killed
+- [`trades`](tools/trades.py): How each kind of fighter trades: both sides, all runs together
+- [`when_strong`](tools/when_strong.py): What each side's ground fighters do while they are clearly the stronger there, 2:00-14:00
+- [`where_rest`](tools/where_rest.py): Where the rest of the army was as each ground fighter died
+
+</details>
+
+<details><summary><b>Holding ground</b> (14)</summary>
+
+- [`claim_close`](tools/claim_close.py): Close the forecast of their extractors against where theirs stood
+- [`ext_guard`](tools/ext_guard.py): How many of each side's extractors stand in reach of an armed tower of their own at 5, 8, 10 and 15 minutes ...
+- [`ext_hazard`](tools/ext_hazard.py): Extractors lost for each 1,000 s they stood, with and without an armed tower of their side in reach, by how ...
+- [`ext_lost`](tools/ext_lost.py): Extractors and constructors each side lost by 15:00, by whom, and the extractors standing
+- [`front_close`](tools/front_close.py): The front's forecast against what fell
+- [`gone_close`](tools/gone_close.py): Close the forecast of how long an extractor a raid kills stays gone
+- [`guard_at`](tools/guard_at.py): Who stood at a raided extractor, how often it fell, and what the raiders of each side did and died to where ...
+- [`hold_check`](tools/hold_check.py): The spot's survival as the AI priced it, against what happened to the building put there
+- [`line_leaks`](tools/line_leaks.py): What a raider met on its way in before it took a finished extractor
+- [`line_manned`](tools/line_manned.py): Who stands on the front line the plan drew
+- [`raid_cases`](tools/raid_cases.py): Raid by raid, the open extractors of ours that fell though a stronger group of our fighters stood within 900
+- [`raid_check`](tools/raid_check.py): The raid forecast against the truth: what Anarva expected could stand on our half, and what did
+- [`raid_met`](tools/raid_met.py): What a guard at an extractor is worth
+- [`raid_stop`](tools/raid_stop.py): Raids stopped before they harm: does the defender meet the raider before it kills, or only after
+
+</details>
+
+<details><summary><b>Economy and building</b> (24)</summary>
+
+- [`bases`](tools/bases.py): Our base beside the winners'
+- [`clear_close`](tools/clear_close.py): Every clearing of old generators for a larger one closed with what came of it
+- [`com_close`](tools/com_close.py): The commander's risk as priced against what stood on the trip
+- [`early_spend`](tools/early_spend.py): Where each side's metal went early
+- [`eco`](tools/eco.py): Economy faults of one recorded game: ours beside the player's we met, minute by minute, from the deep capture
+- [`estall`](tools/estall.py): The run-up to an energy stall, from one game's infolog
+- [`ewait_close`](tools/ewait_close.py): The energy forecast a refusal rests on, closed against the store the game had
+- [`expand_close`](tools/expand_close.py): When the chosen order said our next extractors would stand, closed with when they stood
+- [`finish_close`](tools/finish_close.py): Close every builder job's forecast seconds against when it was really done
+- [`habits`](tools/habits.py): How our side builds beside the winners of recorded team games: habits a count of buildings doesn't show
+- [`map_metal`](tools/map_metal.py): The map's metal as a player sees it
+- [`mex_fate`](tools/mex_fate.py): What became of our extractors: built, lost and to what, builders lost, orders per spot
+- [`mex_held`](tools/mex_held.py): The extractor jobs our builders took
+- [`mex_jobs`](tools/mex_jobs.py): What became of each extractor job a constructor was given and then left, 3:00-15:00
+- [`mex_life`](tools/mex_life.py): How long extractors live with and without an armed building of their side near
+- [`mex_still`](tools/mex_still.py): Why extractors stand still: per player and 5 minutes, the extractors built, upgraded and lost, the ...
+- [`pick_close`](tools/pick_close.py): Close every job forecast against what happened
+- [`reclaim_close`](tools/reclaim_close.py): The death told of a builder sent to a wreck or a repair, closed against the builders that died at it
+- [`sim_bias`](tools/sim_bias.py): The 30 s economy forecast against what happened
+- [`sim_parts`](tools/sim_parts.py): The economy model, part by part, against the engine at the same frame
+- [`spent`](tools/spent.py): Where each side's metal went, by minute: what stands plus what died, at its price times how far it was built
+- [`turrets_close`](tools/turrets_close.py): Construction turrets, ours and theirs, by ten minutes
+- [`walk_close`](tools/walk_close.py): Close every builder's walk forecast against the walk it made
+- [`way_close`](tools/way_close.py): The danger told of a builder's way, closed against the builders that died on it
+
+</details>
+
+<details><summary><b>What we believe against what is true</b> (6)</summary>
+
+- [`belief`](tools/belief.py): What we believed about the enemy against what was true, minute by minute
+- [`diverge`](tools/diverge.py): Memory against the real game: where the in-memory world plays a different game from the real one
+- [`on_what`](tools/on_what.py): What a player's fighters are on, by 3 minutes, from the looks for an attack that found none
+- [`parity`](tools/parity.py): Parity: our models against the engine's own code
+- [`play_check`](tools/play_check.py): The in-memory world against the engine: one game's build timeline set against another's
+- [`unseen_close`](tools/unseen_close.py): Closes the reckoning of their army against what truly stood
+
+</details>
+
+<details><summary><b>Comparing versions</b> (7)</summary>
+
+- [`analyst`](tools/analyst.py): Offline analyst: which of our measured states predict losing ground in the next minute
+- [`replay_orders`](tools/replay_orders.py): What two or more versions order in the same recorded game of ours
+- [`same`](tools/same.py): Same decisions: a change of structure must leave every decision as it was
+- [`score`](tools/score.py): One score for a version, and a verdict on a change: better, worse or can't tell
+- [`versions`](tools/versions.py): Versions of Anarva side by side on the same starts, minute by minute, also while the games still run
+- [`vs_winners`](tools/vs_winners.py): Compare a batch of Anarva games with the 1v1 winners in replays.db, minute by minute, and rank the gaps
+- [`winprob`](tools/winprob.py): Win-probability model from the 1v1 replays
+
+</details>
+
+<details><summary><b>Learning from players</b> (19)</summary>
+
+- [`analyze_comm`](tools/analyze_comm.py): Commander study from replays played by tools/run_replay.py
+- [`analyze_groups`](tools/analyze_groups.py): How fighters move together, from the deep capture
+- [`analyze_maps`](tools/analyze_maps.py): Pre-match map analysis, like a player studying the map
+- [`analyze_replays`](tools/analyze_replays.py): Aggregate [REPLAY] logs into per-player development curves and milestone timings
+- [`analyze_vsbots`](tools/analyze_vsbots.py): How does one human beat several BARbs
+- [`build_library`](tools/build_library.py): Build the replay library from the games of the best players overall: the official BAR leaderboard
+- [`chat_study`](tools/chat_study.py): What players say in game, read from the demos' own chat packets: the source for Anarvā's chat
+- [`cluster_replays`](tools/cluster_replays.py): Discover gameplay categories in the replay library: no labels are written in advance
+- [`fetch_leaderboard`](tools/fetch_leaderboard.py): Fetch the official BAR leaderboard and save it as ref/leaderboard.json
+- [`fetch_replays`](tools/fetch_replays.py): Find and download high-skill public BAR replays that this install can play back
+- [`fetch_vsbots`](tools/fetch_vsbots.py): Find public replays where ONE human beats SEVERAL BARb bots, and download the playable ones
+- [`replay_db`](tools/replay_db.py): Replay database: play every downloaded replay once with the analyzer widget and keep the results in SQLite ...
+- [`replay_deep`](tools/replay_deep.py): Deep replay data: ingest the analyzer widget's LuaUI/Config/replay_deep.tsv into runs/replays_deep.db
+- [`replay_view`](tools/replay_view.py): Look at one replay in detail
+- [`replaylib`](tools/replaylib.py): Query library over the deep replay data joined with the replay index and the per-minute tables
+- [`run_replay`](tools/run_replay.py): Play BAR replays headless with the analyzer widget and keep their logs
+- [`strategy`](tools/strategy.py): What the best players decided above single fights, and what they had seen before each decision
+- [`viz_replays`](tools/viz_replays.py): Animated GIF of the replay research
+- [`viz_units`](tools/viz_units.py): Figures from the replay database, 1v1 games
+
+</details>
+
+<details><summary><b>Gates and tests</b> (14)</summary>
+
+- [`calls_gate`](tools/calls_gate.py): No part and no question 390 times a game minute, on a large late game, before anything else is played
+- [`comment_gate`](tools/comment_gate.py): The comment gate: every part of the Brain's decision tree carries a comment
+- [`decider_gate`](tools/decider_gate.py): The one-decider gate, in the source: each decision of the side is weighed in one function only
+- [`decision_gate`](tools/decision_gate.py): The decision gate: does the Brain carry out what it decides, and do its decisions agree with each other
+- [`gate`](tools/gate.py): The install gate: nothing is installed that has not passed every gate on this code
+- [`gates`](tools/gates.py): Every gate on one game, each fault told once
+- [`gates_back`](tools/gates_back.py): Every gate, run backwards on every finished game, real and in memory
+- [`issue_gates`](tools/issue_gates.py): A gate for every GitHub issue
+- [`line_gate`](tools/line_gate.py): The line gate, in the source: no trip in the Brain is timed along the straight line
+- [`perf_check`](tools/perf_check.py): The AI's time at scale, offline
+- [`prove_test`](tools/prove_test.py): Proves that a test catches its fault: takes the fix out, sees the test fail, puts the fix back, sees it pass
+- [`stop_gates`](tools/stop_gates.py): The owner's stop gates: each one alone fails the game and stops it at once
+- [`tool_tests`](tools/tool_tests.py): Tests of the analysis tools: a tool's fixed failure stays fixed
+- [`world_gate`](tools/world_gate.py): The world gate: a real game's recorded orders played into the in-memory world with no AI, and what came of ...
+
+</details>
+
+<details><summary><b>Keeping the project in order</b> (13)</summary>
+
+- [`gen_bindings`](tools/gen_bindings.py): Generate the Rust bindings of the engine's skirmish AI interface from its C headers
+- [`gen_tape`](tools/gen_tape.py): Generate core-rs/src/tape_gen.rs: a recording/replaying wrapper for every engine callback the core calls
+- [`make_live_gif`](tools/make_live_gif.py): Animated GIF of the live page for the README
+- [`make_sim_gif`](tools/make_sim_gif.py): Animated GIF of the economy simulator against one of our games
+- [`map_picture`](tools/map_picture.py): The map's own picture, for the live page
+- [`model_mids`](tools/model_mids.py): Write each unit model's middle, radius and height from its header into `ref/game/models.txt`, for the world ...
+- [`prune_sims`](tools/prune_sims.py): Keep the practice games in memory within a size, the oldest going first
+- [`push_main`](tools/push_main.py): Pushes the commit checked out here to main, once that commit itself is known to compile
+- [`rapid_extract`](tools/rapid_extract.py): Extract files from a Rapid package in the BAR data folder
+- [`remark`](tools/remark.py): Puts a remark of the owner's into the body of issue 156, at the top of its open list, word for word
+- [`tool_names`](tools/tool_names.py): Names every tool of this project in the README, by what it is for, in its own words
+- [`wiki_page`](tools/wiki_page.py): The wiki as one page to click through
+- [`wiki_refs`](tools/wiki_refs.py): The wiki's code references kept pointing at the code they were written for
+
+</details>
+<!-- /tools -->
 
 ## Read more
 

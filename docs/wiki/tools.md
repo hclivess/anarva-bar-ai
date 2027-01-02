@@ -66,6 +66,11 @@ player's roles one after another with their times (`spans`). It reads games stil
 
 Real games too, by their names: `tools/versions.py v1a269 v1a270`, every four minutes, with what each side has lost.
 
+### `tool_names.py`: the README's list of tools
+
+`python -I -X utf8 tools/tool_names.py` writes the list of every tool into the README, by group, each with the first sentence of its own description. A new tool needs a group in
+`GROUPS` and a description; a test (`EveryToolIsNamed`) fails until the list is written anew.
+
 ### `academy.py`: what is special about every unit
 
 `python -P -X utf8 tools/academy.py` lists each trait (healing in a fight, reach growing with experience, stuns, burning ground, chain lightning, drones, cloak, unseen by
