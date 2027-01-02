@@ -7,6 +7,25 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: THE LABS' FIGHT FORECAST DOES NOT RANK OUR UNITS; WE HAVE THE ADVANCED LAB FIRST AND HARDLY BUILD ITS HEAVY UNITS; THE SNIPERS
+
+Owner's goal: "keep optimizing trading (this includes unit composition and tier)".
+
+- **Forecast invalidated** (`runs/kept/price_truth.py`; prices of WIP `re` on the tapes of v1a270, v1a273 and air2; truth: fighters killed for each metal lost over 75 real games, the geometric mean of a kind in our
+  hands and in BARb's, so that who was winning cancels). Rank agreement of the told fight for its cost with the truth: -0.01 over 31 kinds, **-0.40 over the 26 without anti-air** (by chance within +-0.39). With
+  the kind's record of the game -0.16, the whole value the lab picks by -0.03. The metal cost alone ranks them better: 0.44. Most overrated: Fiend (told 1.64, true 0.38), Wolverine (1.66, 0.29), Termite (1.15,
+  0.21); most underrated: Sharpshooter (0.41, 1.24), Hound (0.50, 0.98), Fatboy (0.53, 1.02).
+- What goes with the truth: slow kinds (speed -0.67), health (0.45), cost (0.44), reach (0.36). Not causes: a fast unit is sent raiding and dies there, a dear one comes late. Blind: the last shot takes the whole
+  kill; the told prices come from three games, the truth from 75.
+- **Heavy units** (`runs/kept/class_by_minute.py`, `when_big.py`, 9 real 4v4s). At 20-30 min we finished MORE fighters than BARb (538,000 metal against 350,000), none of it over 1,500 metal where BARb had 23 %, and
+  killed 0.65 for each metal lost. At 30-45 min 19 % against 47 %. Our first advanced lab stood at 6:25-15:25, BARb's at 13:00-22:50: always before theirs. Yet of units over 1,500 metal we finished 9 at 20-35 min,
+  BARb 86 (24 Tzars, 23 Mammoths, 11 Razorbacks). Our labs took Sheldons (71 of 132 picks with a heavy on offer), Fiends and Sumos.
+- **Size is not all of it:** before 20 min neither side has heavy units and we already kill only 0.56-0.64 for each metal lost, at the same sizes. And whole armies side by side showed no clear effect of the dear
+  units' share (`one_kind.py`, +0.19 +-0.31).
+- Disproved on the way: that a Sheldon is charged 25 % of its cost and a Mammoth all of it. That is the log's `cost=` (one unit less the spill); the pick uses the batch's.
+- **20 snipers, baseline of `qs`** (runs/snipe2, 4v4 Salt Reef, Armada v Cortex): six parties of 20 Sharpshooters every 3 min from 15:00, 36 min. We lost 19,032 metal to them and killed 20 of 120, all of one party
+  (15 by Fatboys).
+
 ## 2027-01-02: THE SMALLER UNIT LOSES: 79 % OF WHAT WE LOSE TO FIGHTERS IS UNITS UNDER 1,500 METAL, 54 % OF BARb's
 
 Owner's goal: "keep optimizing trading (this includes unit composition and tier)". `runs/kept/class_duels.py`, `runs/kept/same_unit.py`: ground fighters killed by ground fighters, 75 real games, kills to the last shot.
