@@ -3056,6 +3056,21 @@ class WhoseFault(unittest.TestCase):
         self.assertEqual(practice.whose_fault(0, err), "")
 
 
+class DestroyedByType(unittest.TestCase):
+    """What each unit type destroyed (owner, 2027-01-02: "also no damage chart on the live page?")."""
+
+    def test_kills_go_to_the_kind_that_made_them(self):
+        import live
+        side = {0: "us", 4: "them"}
+        rows = [[300, 0, "armpw", 1, 1, 100, 4, "corak"], [600, 0, "armlab", 1, 1, 50, 4, "corak"],
+                [900, 4, "corak", 1, 1, 100, None, "~armpw"],            # its weapon named it: ours
+                [930, 4, "corak", 1, 1, 100, None, "~"],                 # killed, by whom isn't known: ours, unnamed
+                [960, 0, "armsolar", 1, 1, 100, None, ""],               # reclaimed: nobody's
+                [990, 0, "armlab", 1, 1, 100, 0, "armack"]]              # v1a269's Gantry: taken down by our own
+        got = [(r[1], r[2], r[4], r[5]) for r in live.destroyed(rows, side, lambda k: {"armpw": 50, "armlab": 500, "corak": 40}.get(k, 155))]
+        self.assertEqual(got, [(4, "corak", 1, 50), (4, "corak", 2, 300), (0, "armpw", 1, 40), (0, "-", 1, 40)])
+
+
 class RolesOnThePage(unittest.TestCase):
     """Each player's role, and why, on the page (owner, 2027-01-02: "yeah add roles to the live page too")."""
 

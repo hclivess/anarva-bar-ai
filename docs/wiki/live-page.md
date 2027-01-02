@@ -176,7 +176,9 @@ chart on tier advancement (t2, t3) and first unit popped of that type (same char
 on the same map (none when our library has no 1v1 there), a square where the first lab of tech 2 or 3 stood finished and a
 circle at the first finished unit of that tech, from the unit history (to within its 5 s) x the defs' tech level; a
 winner's lane ends at the minute it won, from the `built` table of `runs/replays.db`. `data.json` carries it as `tiers`
-and `wtiers`; `python -I tools/tiers.py <run>` prints the same as text, and `overview.py` runs it. Below it *Damage by unit
+and `wtiers`; `python -I tools/tiers.py <run>` prints the same as text, and `overview.py` runs it. Under the map, in the open: *Destroyed by unit type*
+(`kills`, `destroyed()`: the metal each type destroyed by its last shot, from the recorded deaths; owner, 2027-01-02: "also no damage chart on the
+live page?"), and where a game has no named killer, the older *Damage by unit
 type* (owner, 2026-12-09: "add a new chart: total damage per unit type" / "barchart"): one bar panel a side on one shared
 scale, each unit type's damage dealt ranked, the types past the twelfth folded into "other", up to the replay cursor.
 Damage is counted in the metal of what was hit (hp taken off, no overkill, x the hit unit's metal per hp), with the hp in

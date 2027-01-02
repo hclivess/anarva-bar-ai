@@ -1020,7 +1020,7 @@ _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and th
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
 WARM = 10            # the newest real games worked out ahead of the page (`warm`)
-FORM = "v18"          # the form of the kept copies: an older one is worked out again
+FORM = "v19"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):
@@ -1371,7 +1371,7 @@ def _data(run):
         status = result
     D = dict(none, status=status, result=result, notes={"spectator": "", "ours": ""}, swing=head, pts=rows, totals=totals,
              statsrc=statsrc, checks=checks, army=army, units=units, uframe=uframe, starts=starts, sides=sd, of=of, boxes=boxes(run),
-             anarvas=n_anv, hasmap=mapfile(run) is not None, tiers=tiers(run, sd), dmg=damage(run),
+             anarvas=n_anv, hasmap=mapfile(run) is not None, tiers=tiers(run, sd), dmg=damage(run), kills=destroyed(track_deaths(run), of, lambda k: (deffacts().get(k) or {}).get("cost", 0)),
              wtiers=winner_tiers(mapname(run)), topics=topics(run, sd), stances=stances(run, text, dec["names"]), tape=tape(run),
              issues=issue_view(run, text, rows, result, sd), map=mapname(run), version=None, winners=winners(run), **dec)
     D["own"] = owns(run, text, teams, dec["names"]) if n_anv > 1 else {}
@@ -1385,6 +1385,24 @@ def _data(run):
 
 
 _TL = {}
+
+
+def destroyed(rows, side, cost):
+    """What each unit type destroyed, as it ran up: [second, killer's team, code, name, how many, their metal], a row each time it grew. `rows`
+    the recorder's deaths (`track_deaths`), `side` each team's, `cost` a code's metal; one not finished counts as far as it was built. What
+    fell to its own side, or to nobody (reclaimed, blown up by its owner), is no one's. A kind told by its weapon alone ("~") has no team: it
+    counts for the other side, as "-" where not even the kind is known. Owner, 2027-01-02: "also no
+    damage chart on the live page?": since v1a29's shooters stopped being named, every bar of the damage chart was one unnamed shooter"""
+    run, out = {}, []
+    for f, t, code, _x, _z, built, kt, kind in rows or ():
+        if side.get(kt) == side.get(t) if kt is not None else not (kind or "").startswith("~"):
+            continue
+        who = (kt if kt is not None else next((o for o in side if side[o] != side.get(t)), None), (kind or "").lstrip("~") or "-")
+        m = run.setdefault(who, [0, 0.0])
+        m[0] += 1
+        m[1] += cost(code) * built / 100
+        out.append([f / 30, who[0], who[1], hum(who[1]) if who[1] != "-" else "-", m[0], round(m[1], 1)])
+    return out
 
 
 def techdefs():
