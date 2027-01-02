@@ -3056,6 +3056,19 @@ class WhoseFault(unittest.TestCase):
         self.assertEqual(practice.whose_fault(0, err), "")
 
 
+class AttackStories(unittest.TestCase):
+    """Each attack told from its sending to its end (owner, 2027-01-02: "great analysis i hope you have all of that tooled")."""
+
+    def test_an_attack_given_up_ahead_is_marked(self):
+        import attacks
+        sent = "[ANV-RAIDP] f=%d sent n=%d of 87 to (%s) v=0.2 %s worth=441/4639 fell=4588 loss=283/422 t=200 us=%d them=3317 hp=196 @t0"
+        got = attacks.course([sent % (46087, 79, "8136,5848", "armwin", 13547), sent % (53077, 23, "1904,7024", "armdrag", 4497),
+                              "[ANV-RAIDP] f=53077 end n=59 spot (8136,5848): called off for a larger one @t0",
+                              "[ANV-RAIDP] f=54000 end: the party is dead, razed=37 @t0"])
+        self.assertEqual([(r[2], r[3], r[8], r[9]) for r in got], [(79, "armwin", 59, "called off for a larger one"), (23, "armdrag", 0, "the party is dead, razed=37")])
+        self.assertEqual([attacks.given_up_ahead(r) for r in got], [True, False])
+
+
 class DestroyedByType(unittest.TestCase):
     """What each unit type destroyed (owner, 2027-01-02: "also no damage chart on the live page?")."""
 
@@ -3091,9 +3104,9 @@ class VersionsSideBySide(unittest.TestCase):
         import versions
         stats = {(0, 18): (100.0, 27.0, 500.0), (1, 18): (900.0, 65.0, 900.0), (2, 18): (4000.0, 50.0, 9.0), (3, 18): (1.0, 40.0, 9.0)}
         roles = [(0.2, 1, "grows"), (2.0, 1, "arms")]
-        self.assertEqual(versions.row(stats, roles, {(0, 18): 30, (1, 18): 12}, 18, 2), (1000.0, 4001.0, 65.0, 27.0, 42))
+        self.assertEqual(versions.row(stats, roles, {(0, 18): (30, 7), (1, 18): (12, 1), (3, 16): (0, 9)}, 18, 2), (1000.0, 4001.0, 65.0, 27.0, 42, 8, 9))
         del stats[0, 18]   # it fell: nothing of it, and it is the poorest
-        self.assertEqual(versions.row(stats, roles, {}, 18, 2), (900.0, 4001.0, 65.0, 0, 0))
+        self.assertEqual(versions.row(stats, roles, {}, 18, 2), (900.0, 4001.0, 65.0, 0, 0, 0, 0))
         self.assertIsNone(versions.row(stats, roles, {}, 24, 2), "the game isn't there yet")
 
     def test_roles_are_told_with_their_times(self):

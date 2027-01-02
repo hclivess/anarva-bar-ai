@@ -168,6 +168,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- v1a270, WHILE IT IS PLAYED (Salt Reef, Cortex v Armada, +0 %): our army 55,966 v 41,811 at 28:00 (v1a269: 15,144 v 49,052), 7,523 metal in store against 61,259. Found by
+  the tools made tonight (`versions.py` for real games, `attacks.py` with each attack's story, roles and *Destroyed by unit type* on the page): seven attacks in
+  31 minutes, three given up while ahead. The largest: 79 units sent at 25:36 at a Wind Turbine, strength 13,547 v 3,317, 59 alive when it was called off at
+  29:29 for 23 units sent at Dragon's Teeth by player 3's old base, which were beaten at 31:26. To fix next, with the outnumbered fights (to ~21:00 73 % of our fighters' lost metal
+  fell outnumbered, 41 % two to one or worse; in v1a269 to 22:00 79 % and 63 %).
 - STRATEGY IS A COORDINATION OF ROLES (owner, 2027-01-02: "for example communism 11 minute nuke launch"; in CLAUDE.md too). One aim for the side, each player's part,
   a time it is due. To look for in the replays: teams that pool their metal and energy for one player's nuke silo, when it was launched, who held meanwhile. Not
   looked up yet. After v1a270.

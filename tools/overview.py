@@ -125,6 +125,8 @@ def steps(run):
          PY + [t("kept_close.py"), run], ROOT, None),
         ("mend_close", "how much of their fighters' lost health each side got back, and how our trips to a repairer ended",
          [sys.executable, "-P", "-X", "utf8", t("mend_close.py"), run], ROOT, None),
+        ("attacks", "each attack's story: sent when, with how many, at what, how it ended, and those given up while ahead; then what "
+         "the parties took, by size", PY + [t("attacks.py"), run], ROOT, None),
         ("hunt_arrive", "are a hunt's hunters there together when the first meets the raider: own hunts, and those joined with allies",
          [sys.executable, "-P", "-X", "utf8", t("hunt_arrive.py"), run], ROOT, None),
         ("join_close", "each fight micro joined, closed unit by unit: the damage and loss forecast against what the fight's "

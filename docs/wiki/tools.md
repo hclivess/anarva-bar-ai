@@ -64,6 +64,14 @@ the first `n` that never were. `reclaimed for nothing` counts those whose ground
 theirs, the growing player's metal a second (Liduric's beside it), the poorest player's, the metal lying in our stores and the growing
 player's roles one after another with their times (`spans`). It reads games still running too and marks them `runs`; no verdict, that is `score.py`'s once all have ended.
 
+Real games too, by their names: `tools/versions.py v1a269 v1a270`, every four minutes, with what each side has lost.
+
+### `attacks.py`: each attack's story
+
+`python -P -X utf8 tools/attacks.py v1a270` (in `overview.py`): when each attack was sent, how many units, at what, our fighting strength against theirs there as
+forecast, when and why it ended and how many lived; one broken off while most of it lived and it was the stronger is marked `GIVEN UP AHEAD`. Below, what the
+parties took of what they were sent for, by size. In what fights fighters fall is `outweighed.py`'s.
+
 ### `vs_grower.py`: our players beside a winner who grew
 
 `python -I -X utf8 tools/vs_grower.py runs/sim/es_ha_1 [...]`: metal and energy a second of each of ours at 2:00 to 40:00 beside the player who grew behind two allies in the
