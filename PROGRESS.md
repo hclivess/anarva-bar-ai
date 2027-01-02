@@ -7,6 +7,15 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: `rf` PLAYS WORSE THAN `rb` IN PRACTICE; WHAT LOOKED LIKE 18,000 METAL LOST IN 20 s WAS MACES SHOT AS THEY WERE BEGUN
+
+- **Practice of `rf`** (38-minute 4v4s, starts 1, 3, 4; start 5 left no whole game): against `rb` from the same starts its army at 20:00 is 27,294 / 21,577 / 26,034 v 33,539 / 36,349 / 36,377 and it had lost
+  36,147 / 47,282 / 43,710 v 30,123 / 25,068 / 34,896 metal. Start 3 was lost. Not installed. Which of the four changes between them (rc, rd, re, rf) does it is being played: `rb`, `rf`, `rd`, 20 minutes, six starts.
+- **A measuring fault:** in start 3 at 19:30-19:50 the deaths read 18,005 metal lost in our top left base to foes of 900. 72 Maces were shot in their lab, each 1-3 frames after it was begun, the next begun at once; the games in
+  memory wrote every death as a whole unit. Mended (`rh`, work in progress; test `a_death_says_how_much_of_it_was_built`, seen failing without). Real games write it right. The scores and the table above
+  come from the harness's own sums, not from these rows.
+- **Tools of today's scripts** (owner: "everything tooled?"): `duel_told.py`, `mix_ab.py`, `base_fight.py`, `keeps_distance.py`.
+
 ## 2027-01-02: THE FIRING RANGE HAD TWO FAULTS; MENDED, IT SHOWS THE SUMO'S LASER IS TOLD TOO WEAK
 
 - **Fault 1:** it took no unit off the map between its bouts (the chat command "remove" does nothing; the duels had it too). The map filled to the limit of 2,000 units and 6,331 bouts of runs/range_t2 failed.
@@ -21,7 +30,7 @@ and [TACTICS.md](TACTICS.md).
 
 ## 2027-01-02: THE LABS' FIGHT SUM AGAINST THE DUELS: RIGHT SIDE IN 8 OF 11; THE SUMO IS TOLD TOO WEAK, THE FIEND'S FLAMES TOO STRONG
 
-Each two of six kinds at equal metal, as the labs' real code sums it (`decide --duel`, work in progress `rg`, not on main) beside the duels in the engine, marching at each other (`runs/kept/duel_forecast.py`).
+Each two of six kinds at equal metal, as the labs' real code sums it (`decide --duel`, work in progress `rg`, not on main) beside the duels in the engine, marching at each other (`tools/duel_told.py`).
 
 | | left in the engine | told |
 |---|---|---|
@@ -66,7 +75,7 @@ free energy. Share of its metal each side has left, the mean of the rounds (runs
 | 16 Sumos v 4 Tzars | 0 % v 97 % | 0 % v 100 % |
 
 - **Keeping the distance is worth more than any choice of unit here:** the same 22 Sheldons go from nothing left to 97 %. They reach 850 and walk 50, a Mammoth 650 and 23. In our
-  games ours mostly do so already (`runs/kept/keeps_distance.py`, 5 games, 2,695 looks at a slower foe of shorter reach within 850): inside that foe's reach in 12 %, BARb's in 19 %; once inside, 43 % go nearer
+  games ours mostly do so already (`tools/keeps_distance.py`, 5 games, 2,695 looks at a slower foe of shorter reach within 850): inside that foe's reach in 12 %, BARb's in 19 %; once inside, 43 % go nearer
   and 38 % back off. **So this is not what loses our Sheldons.** Of the 519 whose killer is known, 53 % fell to what outreaches them (Starlight 80, Thor, Ambassador, Sharpshooter), 20 % to faster units,
   12 % to towers, 13 % to slower ones of shorter reach they could have kept off. They kill 0.46 for each metal lost, BARb's 0.76.
 - **The Mammoth loses at equal metal to Fatboys, Sumos and, more narrowly, Tzars.** So "more heavy units" is not the aim. The Tzar and the Fatboy are strong, the Fiend loses to all four it met while the labs are told

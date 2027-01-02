@@ -98,6 +98,15 @@ side, in two styles: "march" (both walk at each other and shoot) and "kite" (a u
 metal each has left. Owner, 2027-01-02: "yes but you still get more sheldons per one mammoth". About a minute or two a run. A run that is not whole says so. Blind: flat open ground, all seen,
 free energy, no repairs, no terrain, no retreat; what a unit costs in build time is `army_scale.py units`.
 
+### `duel_told.py`, `mix_ab.py`, `base_fight.py`, `keeps_distance.py`: who wins, who was built, who came, who keeps off
+
+- `python -I -X utf8 tools/duel_told.py <told.txt> <duel.py's output>...`: the labs' own fight sum (`decide --duel a,b,c`) beside the duels in the engine, and where it tells the wrong side.
+- `python -P -X utf8 tools/mix_ab.py <until min> <runs of one version> <runs of the other>`: fighters built, lost and killed by kind, and what killed ours.
+- `python -P -X utf8 tools/base_fight.py <run> <x> <z> <from min> <to min>`: one fight each 20 s: who of ours was there, who was near, who stayed elsewhere.
+- `python -P -X utf8 tools/keeps_distance.py <unit code> <real run>...`: whether a unit that outreaches and outruns a foe keeps out of its reach.
+
+A kill goes to the last shot. In games in memory played before version `rh` every death reads as a whole unit, also one just begun in its lab.
+
 ### `price_close.py`: does the labs' price of a fighter come true?
 
 `python -P -X utf8 tools/price_close.py v1a272 [more]` (in `overview.py`) sets what `[ANV-FAC]` told each kind is worth in a fight for its cost against what the kind truly killed for each

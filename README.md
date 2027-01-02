@@ -675,13 +675,15 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>The Academy: knowing the units</b> (29)</summary>
+<details><summary><b>The Academy: knowing the units</b> (33)</summary>
 
 - [`academy`](tools/academy.py): The Academy: what is special about every unit, read from the game's own unit files, and which of it our AI ...
 - [`ballistics`](tools/ballistics.py): The ballistics of a game: what each gun's shell does on its way, how much of its fire really lands, and whom ...
+- [`base_fight`](tools/base_fight.py): One fight over time: our fighters' metal and theirs near a spot each 20 s, by player, what of ours is near it ...
 - [`composition`](tools/composition.py): Unit composition: ours against the players who won 1v1 on the same map, window by window
 - [`did_close`](tools/did_close.py): Closes the record the labs weigh each kind of fighter by with who really killed whom
 - [`duel`](tools/duel.py): Duels: groups of equal metal fight it out in the real engine, with no AI on either side: what a unit is worth ...
+- [`duel_told`](tools/duel_told.py): The labs' own fight sum beside the duels fought in the engine: what is told wrong shows here
 - [`hands`](tools/hands.py): The same unit kind in our hands and in theirs: metal destroyed and lost per metal fielded, pooled over games
 - [`hands_chase`](tools/hands_chase.py): A ground fighter first under 75% health that turned away within 4 s: what follows it
 - [`hands_damage`](tools/hands_damage.py): Damage dealt per metal-minute with a target in reach, and kills by order held and by moving or standing
@@ -694,10 +696,12 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 - [`hands_rounds`](tools/hands_rounds.py): A fighter's rounds in contact: how many, how each ends, health going in, own company round it
 - [`hands_track`](tools/hands_track.py): The record the `hands*.py` tools read: the track with every building added
 - [`hands_turn`](tools/hands_turn.py): A fighter's first fall under 75% health by the odds round it: who turns away, who is dead in 20 s
+- [`keeps_distance`](tools/keeps_distance.py): Does a kind keep its distance
 - [`kind_close`](tools/kind_close.py): Closes what a lab said of each kind of fighter it made against what the kind did
 - [`kind_worth`](tools/kind_worth.py): What each kind of ground fighter did for the players of 4v4 replays, finished between two minutes
 - [`local_mix`](tools/local_mix.py): Army composition in its local context, from the deep capture
 - [`mix`](tools/mix.py): What the winners of real players' 4v4s finished beside our own games, up to a minute
+- [`mix_ab`](tools/mix_ab.py): What the fighters of two versions were and how they fared, side by side
 - [`price_close`](tools/price_close.py): Does the labs' price of a fighter come true
 - [`range_use`](tools/range_use.py): Whether each side uses its longer guns, 2:00-14:00, every 2 s
 - [`real_fire`](tools/real_fire.py): What each weapon of ours really did in real games, by kind and weapon
