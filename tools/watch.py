@@ -123,6 +123,16 @@ def parse_track(lines, mine):
             u[3].append((f, int(c[4]), int(c[5]), int(c[6]), int(c[7]), c[8]))
         elif c[0] == "D" and len(c) == 11:
             deaths.append((int(c[1]), int(c[2]), int(c[3]) in mine, int(c[3]), c[4], int(c[5]), int(c[6]), int(c[7]), c[8], c[10].lstrip("~")))
+    # the recorder writes a dying unit's place once more, up to a second after its death: it stood there as alive for the rest of the game to whoever asked for its last
+    # row (v1a273 27:00: 6,334 metal of their fighters and 4,633 of ours). Such a row goes, unless more rows follow: then it is a new unit under the dead one's id
+    fell = {}
+    for d in deaths:
+        fell[d[1]] = max(d[0], fell.get(d[1], 0))
+    for u, t in fell.items():
+        rows = units[u][3] if u in units else []
+        if rows and t < rows[-1][0] <= t + 60:
+            while rows and rows[-1][0] > t:
+                rows.pop()
     return units, deaths, f
 
 

@@ -637,8 +637,9 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>Watching a game</b> (16)</summary>
+<details><summary><b>Watching a game</b> (17)</summary>
 
+- [`brief`](tools/brief.py): The spectator's brief for a real game, written out
 - [`check_game`](tools/check_game.py): Per-game checklist: read a game's infolog and answer, minute by minute: - Am I wasting or stalling metal
 - [`game_view`](tools/game_view.py): One of our games: the truth joined with what Anarva logged it knew and decided
 - [`indicators`](tools/indicators.py): The indicators a game is judged by and the logic Anarva decides with, for the live page and its API. ...
@@ -715,7 +716,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>Fights and attacks</b> (33)</summary>
+<details><summary><b>Fights and attacks</b> (34)</summary>
 
 - [`army_close`](tools/army_close.py): The plan's army forecast closed with the fighters made
 - [`army_moves`](tools/army_moves.py): How a player's army moves, minute by minute, from the deep capture
@@ -745,6 +746,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 - [`party_backtest`](tools/party_backtest.py): How near each way of reading the ended attack parties comes to what the next one took
 - [`players_fight`](tools/players_fight.py): How the winners of real players' games fight, beside our own games, by one yardstick, 2:00-14:00, every 2 s ...
 - [`squads`](tools/squads.py): What our hunting squads met
+- [`standing`](tools/standing.py): When does our army stand about though it is the stronger one
 - [`tactics`](tools/tactics.py): How a player's army fights, unit by unit, from a deep-captured replay
 - [`trade`](tools/trade.py): The game's trade, by metal: what each kind of ours lost and to what, and what each kind of ours killed
 - [`trades`](tools/trades.py): How each kind of fighter trades: both sides, all runs together
@@ -868,10 +870,11 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>Keeping the project in order</b> (13)</summary>
+<details><summary><b>Keeping the project in order</b> (14)</summary>
 
 - [`gen_bindings`](tools/gen_bindings.py): Generate the Rust bindings of the engine's skirmish AI interface from its C headers
 - [`gen_tape`](tools/gen_tape.py): Generate core-rs/src/tape_gen.rs: a recording/replaying wrapper for every engine callback the core calls
+- [`land`](tools/land.py): Brings a finished piece of work from the worktree where core-rs is written onto main
 - [`make_live_gif`](tools/make_live_gif.py): Animated GIF of the live page for the README
 - [`make_sim_gif`](tools/make_sim_gif.py): Animated GIF of the economy simulator against one of our games
 - [`map_picture`](tools/map_picture.py): The map's own picture, for the live page

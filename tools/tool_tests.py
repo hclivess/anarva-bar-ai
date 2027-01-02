@@ -3172,6 +3172,86 @@ class AttacksOfAll(unittest.TestCase):
                 os.chdir(was)
 
 
+class Ghosts(unittest.TestCase):
+    """A unit's place written once more after its death doesn't keep it alive (v1a273 27:00: 6,334 metal of theirs stood there dead)"""
+
+    def rows(self, *lines):
+        import watch
+        return watch.parse_track(["\t".join(map(str, ln)) for ln in lines], {0})[0]
+
+    def test_a_row_after_the_death_goes(self):
+        u = self.rows(("F", 300), ("U", 7, 4, "armpw", 10, 10, 100, 0, "-"), ("D", 310, 7, 4, "armpw", 10, 10, 100, "-", 0, ""), ("F", 330), ("U", 7, 4, "armpw", 12, 10, 0, 10, "-"))
+        self.assertEqual([r[0] for r in u[7][3]], [300])
+
+    def test_a_new_unit_under_the_id_stays(self):
+        u = self.rows(("F", 300), ("U", 7, 4, "armpw", 10, 10, 100, 0, "-"), ("D", 310, 7, 4, "armpw", 10, 10, 100, "-", 0, ""), ("F", 330), ("U", 7, 4, "armpw", 90, 10, 100, 0, "-"),
+                      ("F", 900), ("U", 7, 4, "armpw", 95, 10, 100, 10, "-"))
+        self.assertEqual([r[0] for r in u[7][3]], [300, 330, 900])
+
+
+class Standing(unittest.TestCase):
+    """Who stands about, and the reason our log gives (v1a273 27:30: 282 units stood with three times their army)"""
+    FACTS = {"a": dict(armed=True, builder=False, air=False, speed=50, sight=400, range=300, cost=100)}
+
+    def test_one_with_an_order_a_walk_or_a_foe_in_sight_does_not(self):
+        import standing
+        us = [(1, "a", 0, 0, 0, False), (2, "a", 0, 0, 10, False), (3, "a", 0, 0, 0, True), (4, "a", 2000, 0, 0, False)]
+        self.assertEqual([x[0] for x in standing.about(us, [("a", 2300, 0)], self.FACTS)], [1])
+
+    def test_the_dead_and_the_given_away_are_not_counted(self):
+        import standing
+        row = [(300, 0, 0, 100, "0", "-")]
+        units = {1: (True, 0, "a", row), 2: (True, 0, "a", row), (3, 400): (True, 0, "a", row)}
+        got = standing.minutes(units, [(900, 2)], 1800, self.FACTS)
+        self.assertEqual(got[1]["army"], [100, 0])
+        self.assertEqual(got[1]["about"], [100, 0])
+
+    def test_the_reason_is_the_logs(self):
+        import standing
+        w = standing.reasons(["[ANV-RAIDP] f=1800 none: v=-3 held=inf", "[ANV-RAIDP] f=1900 none: v=-3 held=2", "[ANV-GATHER] f=1900 n=3"])
+        self.assertEqual(dict(w[1]), {"barred by the attack out": 1, "none worth it": 1})
+
+
+class Land(unittest.TestCase):
+    """Work from the worktree goes to main in one command, and never over a change main has of its own"""
+
+    def test_the_newest_landing_mark_is_found(self):
+        import land
+        self.assertEqual(land.last_landing(["a1 WIP rh: a death says", "b2 WIP rg = main", "c3 WIP qs = main"]), "b2")
+        self.assertIsNone(land.last_landing(["a1 WIP rh: x = main thing"]))
+
+    def test_what_is_changed_and_what_git_does_not_track(self):
+        import land
+        self.assertEqual(land.changed([" M core-rs/src/a.rs", "?? core-rs/b", " M docs/c"], "core-rs"), ["core-rs/src/a.rs"])
+
+    def test_line_ends_are_no_difference(self):
+        import tempfile
+        import land
+        with tempfile.TemporaryDirectory() as d:
+            for side, x in (("a", b"1\r\n2\r\n"), ("b", b"1\n2\n")):
+                os.makedirs(f"{d}/{side}")
+                with open(f"{d}/{side}/f.rs", "wb") as fh:
+                    fh.write(x)
+            self.assertEqual(land.differ(f"{d}/a", f"{d}/b"), [])
+            with open(f"{d}/b/f.rs", "ab") as fh:
+                fh.write(b"3\n")
+            self.assertEqual(land.differ(f"{d}/a", f"{d}/b"), ["f.rs"])
+
+    def test_a_patchs_size(self):
+        import land
+        self.assertEqual(land.size("--- a\n+++ b\n+x\n+y\n-z\n"), (2, 1))
+
+
+class Brief(unittest.TestCase):
+    """The spectator is always asked what the new version claims, before what every game is watched for"""
+
+    def test_the_versions_question_comes_first(self):
+        import brief
+        t = brief.brief("v1a300", "M", "Legion", "Cortex", "0", ["do attacks go on?"], "v1a299")
+        self.assertLess(t.index("(THIS VERSION) do attacks go on?"), t.index("Pressure:"))
+        self.assertEqual(brief.model("v1a300", ["v1a299", "v1a298", "v1a301", "notes"]), "v1a299")
+
+
 class Press(unittest.TestCase):
     """Ground won and what came of it (owner, 2027-01-02: "turn pressure into continous pressure advantage with the reclaims")"""
 

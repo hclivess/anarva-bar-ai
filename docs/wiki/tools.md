@@ -98,6 +98,21 @@ side, in two styles: "march" (both walk at each other and shoot) and "kite" (a u
 metal each has left. Owner, 2027-01-02: "yes but you still get more sheldons per one mammoth". About a minute or two a run. A run that is not whole says so. Blind: flat open ground, all seen,
 free energy, no repairs, no terrain, no retreat; what a unit costs in build time is `army_scale.py units`.
 
+### `standing.py`: when does the stronger army stand about?
+
+`python -P -X utf8 tools/standing.py <run>... [--all]` goes through the minutes in which we had the larger army: both sides' fighters in metal, how much stood without an order, unmoved and with no foe in sight or reach, where
+most of it stood, and why our log says no attack was sent ("barred by the attack out" is `held=inf`). Theirs is told beside ours. Works on a running game. v1a273 29:00: 31 % of ours, 3 % of theirs.
+
+### `brief.py`: the spectator's brief
+
+`python -I -X utf8 tools/brief.py <run> --map "<map>" --we <faction> --they <faction> --ask "<what this version claims, as a question, with its log line>"` prints the whole prompt for the spectator of a real game: what every game is
+watched for, the rules of evidence, and first of all the questions the new version is judged by. `--ask` is required.
+
+### `land.py`: finished work onto main
+
+`python -I -X utf8 tools/land.py <name> -F <message file> [--docs <script>] [--dry]` takes core-rs from the worktree to main in one command: nothing uncommitted, main's core-rs as the last landing left it, all unit tests, the patch kept
+and applied, both the same, the comment gate, the docs' script, commit, push, and the mark for the next landing. The first step that fails stops it. It doesn't install: `next_game.py` does.
+
 ### `press.py`: is pressure kept up?
 
 `python -P -X utf8 tools/press.py <real run>...` takes every fight of 2,000 metal and more, gives its ground to the side with more fighters there a minute after, and tells for both sides what came of it in three

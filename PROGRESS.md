@@ -7,6 +7,16 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: THE DEAD STOOD ON THE BATTLEFIELD IN OUR TOOLS; THREE STEPS BY HAND ARE TOOLS NOW
+
+Owner: "Good approach, turn it into tooling."
+
+- **Fault in the tools:** the recorder writes a dying unit's place once more, up to a second after its death. Read from `watch.track`, such a unit stood there alive for the rest of the game: v1a273 at 27:00, 6,334 metal of their
+  fighters and 4,633 of ours. `parse_track` drops that row now, for every tool that reads the record (test `Ghosts`, seen failing without). Figures told earlier from the places of a long game (`press.py`, `attacks.py`, `why_worse.py`)
+  can be off by it; they were not worked out again.
+- **`standing.py`:** how much of the stronger army stands about, minute by minute, with the log's reason. v1a273: 31 % of ours at 29:00 against 3 % of theirs, barred by the attack out. Its first run told 3 %: that is how the fault came out.
+- **`land.py`:** work from the worktree onto main in one command. Its checks were run dry; no landing has gone through it yet. **`brief.py`:** the spectator's brief, with the question the new version is judged by required.
+
 ## 2027-01-02: `rg` ON MAIN: THE STACK qt..rg, FOR THE NEXT REAL 4v4
 
 763 lines added and 245 removed in core-rs since `qs`, tests and comments among them. 798 tests pass. What is in it:
