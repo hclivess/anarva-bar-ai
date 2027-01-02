@@ -185,16 +185,16 @@ class AirRaid(unittest.TestCase):
         import argparse
         import scenarios
         import run_match
-        a = argparse.Namespace(air="250,60,20,30,120", nukes="", snipers="", hills="", n0=4, n1=4, side1="Cortex")
+        a = argparse.Namespace(air="250,60,20,30,120", nukes="", snipers="", hills="", ridge="", n0=4, n1=4, side1="Cortex")
         self.assertIn("[team8]\n{\nallyteam=1;", run_match.air_seat(a))
         self.assertIn("AirBombers = 60\n", run_match.air_settings(a))
         self.assertIn("AirBomber = corhurc\n", run_match.air_settings(a))
-        self.assertEqual(run_match.air_seat(argparse.Namespace(air="", nukes="", snipers="", hills="", n0=4, n1=4, side1="Cortex")), "")
-        n = argparse.Namespace(air="", nukes="8,20,30,30", snipers="", hills="", n0=4, n1=4, side1="Legion")
+        self.assertEqual(run_match.air_seat(argparse.Namespace(air="", nukes="", snipers="", hills="", ridge="", n0=4, n1=4, side1="Cortex")), "")
+        n = argparse.Namespace(air="", nukes="8,20,30,30", snipers="", hills="", ridge="", n0=4, n1=4, side1="Legion")
         self.assertIn("[team8]", run_match.air_seat(n))
         self.assertIn("AirSilos = 8\n", run_match.air_settings(n))
         self.assertIn("AirSilo = legsilo\n", run_match.air_settings(n))
-        n = argparse.Namespace(air="", nukes="", snipers="20,15,180", hills="", n0=4, n1=4, side1="Cortex")
+        n = argparse.Namespace(air="", nukes="", snipers="20,15,180", hills="", ridge="", n0=4, n1=4, side1="Cortex")
         self.assertEqual(run_match.air_settings(n), "AirSnipers = 20\nAirFrom = 15\nAirEvery = 180\nAirSeat = 8\n")
         with tempfile.TemporaryDirectory() as d:
             log = os.path.join(d, "infolog.txt")
@@ -228,16 +228,18 @@ class AirRaid(unittest.TestCase):
         import argparse
         import run_match
         import scenarios
-        a = argparse.Namespace(air="", nukes="", snipers="", hills="6,3,20,180", n0=4, n1=4, side1="Cortex")
+        a = argparse.Namespace(air="", nukes="", snipers="", hills="6,3,20,180", ridge="", n0=4, n1=4, side1="Cortex")
         self.assertIn("[team8]", run_match.air_seat(a))
-        self.assertEqual(run_match.air_settings(a), "AirFatboys = 6\nAirVanguards = 3\nAirFrom = 20\nAirEvery = 180\nAirSeat = 8\n")
+        self.assertEqual(run_match.air_settings(a), "AirHeld = hills\nAirGuns = armfboy:6,armvang:3\nAirFrom = 20\nAirEvery = 180\nAirSeat = 8\n")
+        a.hills, a.ridge = "", "4,4,3,2,2,1,20,180"
+        self.assertIn("AirHeld = ridge\nAirGuns = corhrk:4,armmerl:4,corvroc:3,corcat:2,cortron:2,armemp:1\n", run_match.air_settings(a))
         with tempfile.TemporaryDirectory() as d:
             log = os.path.join(d, "infolog.txt")
             with open(log, "w") as f:
-                f.write("[x] [AIR] hills=1 f=36000 fatboys=0 vanguards=0 new=9 tops=80 at=armvang@1,2+90\n[x] [AIR] hit f=36900 kind=armfus m=3350 by=armvang run=1\n"
+                f.write("[x] [AIR] hills=1 f=36000 up=armfboy:0,armvang:0 new=9 at=armvang@1,2+90\n[x] [AIR] hit f=36900 kind=armfus m=3350 by=armvang run=1\n"
                         "[x] [AIR] lost f=37000 kind=armfboy by=corhurc run=1\n")
             got = scenarios.air_report(log)
-        self.assertIn("hills 1 at 20:00: 0 Fatboys and 0 Vanguards still up, 9 new | we killed armfboy 1 (by corhurc 1) | we lost 3350 metal: armfus 1", got)
+        self.assertIn("hills 1 at 20:00: 9 guns new, still up armfboy 0, armvang 0 | we killed armfboy 1 (by corhurc 1) | we lost 3350 metal: armfus 1", got)
 
 
 class TapeWrappers(unittest.TestCase):

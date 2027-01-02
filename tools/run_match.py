@@ -153,10 +153,13 @@ SILO = {"Armada": "armsilo", "Cortex": "corsilo", "Legion": "legsilo"}
 # a side's fighter and bomber of the second tier (`--air`)
 AIR = {"Armada": ("armhawk", "armpnix"), "Cortex": ("corvamp", "corhurc"), "Legion": ("legvenator", "legphoenix")}
 
+# the guns that hold their place, on hilltops (`--hills`) or behind a ridge we can't walk over (`--ridge`), in the order their numbers are given
+GUNS = {"hills": ("armfboy", "armvang"), "ridge": ("corhrk", "armmerl", "corvroc", "corcat", "cortron", "armemp")}
+
 
 def scenario(args):
     """Whether the game is one of the scenarios played by the seat without an AI"""
-    return bool(args.air or args.nukes or args.snipers or args.hills)
+    return bool(args.air or args.nukes or args.snipers or args.hills or args.ridge)
 
 
 def air_seat(args):
@@ -176,11 +179,13 @@ def air_settings(args):
         if len(n) != 3:
             raise SystemExit("--snipers how many,from minute,seconds between parties")
         return "".join(f"{k} = {v}\n" for k, v in zip(["AirSnipers", "AirFrom", "AirEvery", "AirSeat"], n + [args.n0 + args.n1]))
-    if args.hills:
-        n = args.hills.split(",")
-        if len(n) != 4:
-            raise SystemExit("--hills how many Fatboys,how many Vanguards,from minute,seconds until the lost come back")
-        return "".join(f"{k} = {v}\n" for k, v in zip(["AirFatboys", "AirVanguards", "AirFrom", "AirEvery", "AirSeat"], n + [args.n0 + args.n1]))
+    for where, guns in GUNS.items():
+        if spec := getattr(args, where):
+            n = spec.split(",")
+            if len(n) != len(guns) + 2:
+                raise SystemExit(f"--{where} how many of each of {', '.join(guns)},from minute,seconds until the lost come back")
+            held = ",".join(f"{k}:{c}" for k, c in zip(guns, n))
+            return "".join(f"{k} = {v}\n" for k, v in zip(["AirHeld", "AirGuns", "AirFrom", "AirEvery", "AirSeat"], [where, held] + n[-2:] + [args.n0 + args.n1]))
     if args.nukes:
         n = args.nukes.split(",")
         if len(n) != 4 or side not in SILO:
@@ -310,6 +315,7 @@ def main():
     ap.add_argument("--nukes", default="", help="the nuke scenario: silos,from minute,full at minute,seconds between salvos")
     ap.add_argument("--snipers", default="", help="the snipers: how many,from minute,seconds until the party is whole again")
     ap.add_argument("--hills", default="", help="Fatboys and Vanguards on hilltops: how many of each,from minute,seconds until the lost come back")
+    ap.add_argument("--ridge", default="", help="long-range guns behind an impassable ridge: how many of each of GUNS,from minute,seconds until the lost come back")
     args = ap.parse_args()
     args.out = os.path.abspath(args.out)  # the engine runs inside out/, so a relative script path breaks
 

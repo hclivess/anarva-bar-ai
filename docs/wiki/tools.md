@@ -1006,6 +1006,13 @@ one target first, where a player may split them.
 without an AI on their side gets Fatboys and Vanguards (how many of each, from which minute, after how many seconds the lost come back). A hilltop is a place with nothing higher within 200 that stands at least 40 over the land 400 round it; each gun takes the
 one we don't see whose reach holds the most of our buildings no other of its kind reaches. They stay there and shoot our dearest building in reach. Told by round: what we killed and with what, what we lost.
 
+### `scenarios.py ridge`: long-range guns behind a ridge
+
+`python -I -X utf8 tools/scenarios.py ridge runs/<name> [--map "Angel Crossing 1.5.1"] [--ridge 4,4,3,2,2,2,20,180]` (owner, 2027-01-02: "add another scenario - arbiters, ambassadors, negotiators, catapults, tactical launchers, emp launchers
+placed behind an impassable ridge like on the angels crossing behind mountains"): how many of each, in that order, from which minute, after how many seconds the lost come back. A place behind a ridge is one we don't see, with steep land on the
+straight line to its target, that is at least twice as far on foot as straight, or not to be walked to at all (`x99` in the log). Each gun takes our dearest building that has such a place in its reach and that no other of its kind reaches, and
+stands where the walk is longest. The launchers make their own missiles, from two reactors and converters at the seat's start.
+
 ### `firing_range.py`: every weapon against every target, in the engine
 A headless game with cheats where each attacker fires on each target (still and moving, near and far), and the damage
 landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range.py run runs/range1`, then `show`.

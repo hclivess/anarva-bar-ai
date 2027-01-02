@@ -394,6 +394,7 @@ A scenario is one hard situation that Anarvā has to get through, again and agai
 | 4 | **Eight nuclear silos, fully charged:** 80 missiles in all; from 30:00 the eight fire together every 30 seconds at our most valuable places, in a 4v4 | the real game | can be played |
 | 5 | **20 snipers:** cloaked Sharpshooters from 15:00 that shoot our dearest units, step back, and are made whole again every three minutes, in a 4v4 | the real game | can be played |
 | 6 | **Guns on the hills:** 6 Fatboys and 3 Vanguards, set sneakily on hilltops we don't see, from 20:00; they shoot our dearest buildings in reach, and the lost come back on other hills every three minutes, in a 4v4 | the real game | can be played |
+| 7 | **Guns behind the ridge:** 4 Arbiters, 4 Ambassadors, 3 Negotiators, 2 Catapults, 2 Catalysts and 2 Paralyzers from 20:00 behind mountains nobody can walk over, where we don't see them, in a 4v4 on Angel Crossing | the real game | can be played |
 
 ```
 python -I tools/scenarios.py run pawns --exe <play.exe>
