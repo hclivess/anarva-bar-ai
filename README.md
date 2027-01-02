@@ -116,8 +116,7 @@ They answer in ally chat. Opponents and spectators are not listened to.
 | Role | What the team gets from it | |
 |---|---|---|
 | **Grower** | the economy that wins the later game | plays today |
-| **Guard** | keeps the grower and the line alive | plays today |
-| **Arms** | the grower, making units while the team can't hold | plays today |
+| **Arms** | makes units: holds the line, keeps the grower alive, attacks | plays today |
 | **Front** | ground units and the Commander forward, a strong place in the middle | next |
 | **Tech** | advanced constructors and strong units for everyone | next |
 | **Air** | scouting, transport, bombing, help against raids | next |
