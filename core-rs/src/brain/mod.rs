@@ -693,6 +693,9 @@ pub struct Brain {
     pub prior_note: std::cell::RefCell<String>,
     /// their army as it stood after the last crossing's meetings: the next estimate goes on from it (`reckoned_on`)
     pub stood: std::cell::Cell<Option<army::Stood>>,
+    /// what we knew their labs to have made of fighters, (second, metal), once a crossing, back to half the time they have made them
+    /// (`army::made_pace`)
+    pub their_made: std::cell::RefCell<std::collections::VecDeque<(f32, f32)>>,
     /// milliseconds this minute inside the builders' job search, per part (`[ANV-TIME] jobs:`): the builders' total
     /// grew from 202 s to 1080 s per game minute 13:00-15:00 in rs106 with no way to say which part
     pub job_ms: std::cell::RefCell<BTreeMap<&'static str, (f64, u32)>>,
@@ -1403,10 +1406,7 @@ pub struct Brain {
     /// Their raiders that have hit a building or a constructor of ours on our side and live, by unit id -> def: what came
     /// behind our front, whatever the forecast says of it (`raid_aimed`: none behind the front). v1a32: Grunt #19409 hit
     /// 9 of ours 6:30-8:29 with every tower site at home weighed on `bare=0 held=1.000`
-    pub raiders_hit: std::collections::BTreeMap<i32, i32>,
-    /// (their raiders that hit ours on our side, those of them we killed): how often our units answer one, the share a
-    /// tower site's fighters are counted at (`job_tower`)
-    pub hit_book: (f32, f32),
+    pub raiders_hit: est::raid::RaidersHit,
     /// the kind of their last raider that hit ours on our side, living or dead: what the next one is taken to be at a
     /// tower site behind the front (`job_tower`). 98% of the raids before 6:00 were one raider alone (54 raids, sims
     /// cal18_1-16 and cal19_1-16)
@@ -2203,6 +2203,7 @@ impl Brain {
             aim_at: Default::default(),
             prior_note: Default::default(),
             stood: Default::default(),
+            their_made: Default::default(),
             job_ms: Default::default(),
             scope: Default::default(),
             asked_by: Default::default(),
@@ -2337,7 +2338,6 @@ impl Brain {
             tower_gen: 0,
             tower_fgen: 0,
             raiders_hit: Default::default(),
-            hit_book: (0.0, 0.0),
             raid_last: None,
             raid_visits: (BTreeSet::new(), 0.0),
             landed: Default::default(),
@@ -6552,6 +6552,7 @@ impl Brain {
         if let Some(d) = self.world.own.get(&u).and_then(|o| self.def(o.def)).filter(|d| !d.mobile || d.commander) {
             let v = d.value(self.defs.e_per_m);
             self.army.razes.razed(attacker, v);
+            self.raiders_hit.razed(attacker);
         }
         // (whoever killed it: a shell from past our sight has no name, and the kinds that die to those were never booked)
         let by = self.world.enemies.get(&attacker).map_or(-1, |e| e.def);
@@ -7196,25 +7197,24 @@ impl Brain {
             g.log(&format!("[ANV-NUKE] f={} weapon {weapon} landed on #{u}: a nuke of theirs known", g.frame));
         }
         // a raider of theirs hitting what does not fight back, on our side: counted once, until it dies (`hit_book`)
-        if !self.raiders_hit.contains_key(&attacker) {
+        if !self.raiders_hit.live.contains_key(&attacker) {
             let ours = self.world.own.get(&u).filter(|o| o.pos.d2(&self.home) < o.pos.d2(&self.enemy_home)).and_then(|o| {
                 self.def(o.def).filter(|d| !d.commander && (!d.mobile || d.builder)).map(|d| (d.name.clone(), o.pos))
             });
             let theirs = self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).filter(|d| d.mobile && d.is_armed()).map(|d| (d.id, d.name.clone()));
             if let (Some((victim, at)), Some((rd, rn))) = (ours, theirs) {
-                self.raiders_hit.insert(attacker, rd);
+                self.raiders_hit.hits(attacker, rd);
                 self.raid_last = Some(rd);
-                self.hit_book.0 += 1.0;
                 self.tower_gen += 1;
                 self.raid_gen += 1;
                 g.log(&format!(
-                    "[ANV-HITB] f={} {rn} #{attacker} hit {victim} at ({:.0},{:.0}): raiders that hit ours={:.0} killed={:.0} live={}",
-                    g.frame, at.x, at.z, self.hit_book.0, self.hit_book.1, self.raiders_hit.len()
+                    "[ANV-HITB] f={} {rn} #{attacker} hit {victim} at ({:.0},{:.0}): raiders that hit ours={:.0} stopped={:.0} live={}",
+                    g.frame, at.x, at.z, self.raiders_hit.came, self.raiders_hit.stopped, self.raiders_hit.live.len()
                 ));
             }
         }
         // each building a raider comes for, counted once a raider: how often ours are visited (`raid_visits`)
-        if self.raiders_hit.contains_key(&attacker)
+        if self.raiders_hit.live.contains_key(&attacker)
             && self.world.own.get(&u).is_some_and(|o| {
                 o.pos.d2(&self.home) < o.pos.d2(&self.enemy_home) && self.def(o.def).is_some_and(|d| !d.mobile && !d.is_armed())
             })
@@ -9075,14 +9075,13 @@ impl Brain {
                 }
             }
         }
-        if self.raiders_hit.remove(&e).is_some() {
+        if self.raiders_hit.killed(e) {
             self.raid_visits.0.retain(|x| x.0 != e);
-            self.hit_book.1 += 1.0;
             self.tower_gen += 1;
             self.raid_gen += 1;
             g.log(&format!(
-                "[ANV-HITB] f={} #{e} killed: raiders that hit ours={:.0} killed={:.0} live={}",
-                g.frame, self.hit_book.0, self.hit_book.1, self.raiders_hit.len()
+                "[ANV-HITB] f={} #{e} killed: raiders that hit ours={:.0} stopped={:.0} live={}",
+                g.frame, self.raiders_hit.came, self.raiders_hit.stopped, self.raiders_hit.live.len()
             ));
         }
         // the raiding party's extractor destroyed: what the party is for, told with how near its nearest member stood

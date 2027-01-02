@@ -5902,7 +5902,7 @@ impl Brain {
         let (foes, a, b) =
             if claims { (self.world.enemy_gen, a, b) } else { (self.world.armed_gen, u8::from(eco.p_m > 1.0), 0) };
         // and their raiders that hit ours behind the front: the raid every spot there is weighed against (`raid_aimed`)
-        let hit = (self.hit_book.0 as u64) << 32 | self.raiders_hit.len() as u64;
+        let hit = (self.raiders_hit.came as u64) << 32 | self.raiders_hit.live.len() as u64;
         // and the clock their raid comes by (`their_first` reads our plan's lab, `plan_lab`) and the army our plan forecasts
         // to meet it (`plan_held`), each set anew only when a plan is kept. Without the clock every spot's facts at 0:12
         // were those of frame 1, before any plan, when no raid could come (`arr=inf safe=1628`): the commander's opening

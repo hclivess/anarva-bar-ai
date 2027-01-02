@@ -62,6 +62,9 @@ pub struct Weapon {
     pub border: f32,
     /// instant-hit or tracking: can't be dodged by moving
     pub always_hits: bool,
+    /// lightning that jumps on from who it hits: to how many, how far, and the share of the hit each takes (unit_lightning_splash_dmg.lua,
+    /// `customParams.spark_*`); 0: it doesn't
+    pub jumps: [f32; 3],
     /// the mount's firing cone: the cosine of half its angle about `main_dir` (`UnitDef_WeaponMount_getMaxAngleDif`, the
     /// engine's `maxMainDirAngleDif = cos(maxAngleDif / 2)`, -1 for a gun that fires all round). A tape recorded before it
     /// was read answers 0, a half-circle cone, which still fires square to the unit's motion
@@ -458,6 +461,7 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
         proximity: cb!(g, WeaponDef_getProximityPriority, wd),
         boost: cb!(g, WeaponDef_getPredictBoost, wd),
         move_err: cb!(g, WeaponDef_getTargetMoveError, wd),
+        jumps: ["spark_maxunits", "spark_range", "spark_forkdamage"].map(|k| told(k).unwrap_or(0.0)),
         fade: kind == "BeamLaser",
         min_intensity: cb!(g, WeaponDef_getMinIntensity, wd),
         border: cb!(g, WeaponDef_getTargetBorder, wd),
@@ -1447,8 +1451,15 @@ struct Fires {
 }
 
 /// How many of `t` a blast of `w` has room for (0: it hits its target alone), and the share of its damage it lands on each
+/// Lightning that jumps (`Weapon::jumps`) reaches as many as stand in its jump, up to its number, and lands its share on each. A Welder's was
+/// 9 % of its damage in v1a269 (weapon -7, `tools/real_fire.py`); a Thor's goes to five
 fn blast(w: &Weapon, t: &Def, spacing: f32) -> (f32, f32) {
     const SQUARE: f32 = 8.0;
+    let [many, far, share] = w.jumps;
+    if many > 0.0 {
+        let near = blast(&Weapon { aoe: far, edge: 1.0, jumps: [0.0; 3], ..w.clone() }, t, spacing).0;
+        return (near.min(1.0 + many), share);
+    }
     if w.aoe <= 0.0 {
         return (0.0, 0.0);
     }
@@ -1590,6 +1601,16 @@ mod tests {
         assert!(blast_costs(&cannon, &pawn, 250.0, ours.into_iter()) < 40.0 / 370.0 * 54.0);
     }
 
+    /// Lightning jumps to two more at a third each, however many stand there; to nobody where they stand apart, and a gun that doesn't jump hits one
+    #[test]
+    fn lightning_jumps_to_a_few() {
+        let t = Def { xsize: 2, zsize: 2, ..Default::default() };
+        let welder = Weapon { aoe: 8.0, jumps: [2.0, 60.0, 0.33], ..Default::default() };
+        assert!((splash(&welder, &t, 10.0, 0.0) - 1.66).abs() < 1e-3);
+        assert_eq!(splash(&welder, &t, 1.0, 0.0), 1.0);
+        assert_eq!(splash(&welder, &t, 10.0, 90_000.0), 1.0);
+        assert_eq!(splash(&Weapon::default(), &t, 10.0, 0.0), 1.0);
+    }
     #[test]
     fn splash_falloff_means() {
         let t = Def {

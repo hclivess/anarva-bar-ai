@@ -786,11 +786,11 @@ impl Brain {
                     self.force_of(&raid, &vs).strength()
                 };
                 // our fighters, the commander and the lab's next units are there as often as they have been: of their
-                // raiders that hit ours on our side, the share we killed (`hit_book`), this forecast counted as one more
+                // raiders that hit ours on our side, the share we killed before they razed anything (`RaidersHit::stopped`), this forecast counted as one more
                 // that is answered (with none yet, the forecast as it is). The rest of the time the site has its towers
                 // alone: an expectation over the two cases. v1a32: 5 raiders had hit ours by 8:00, none killed, and
                 // every site read our 239 of army as `have=3076-11765`
-                let q = (self.hit_book.1 + 1.0) / (self.hit_book.0 + 1.0);
+                let q = (self.raiders_hit.stopped + 1.0) / (self.raiders_hit.came + 1.0);
                 let share = crate::brain::army::share;
                 let en_fixed = if stands.is_empty() { en } else { self.force_of(&raid, stands).strength() };
                 let held_fixed = share(fixed.strength(), en_fixed);

@@ -1,0 +1,372 @@
+diff --git a/core-rs/src/brain/army.rs b/core-rs/src/brain/army.rs
+index 16571b4..5f60113 100644
+--- a/core-rs/src/brain/army.rs
++++ b/core-rs/src/brain/army.rs
+@@ -2401,7 +2401,7 @@ impl Brain {
+         // read 1,998 at 2:43 against BARb's real 146 (memory bb6) and 2,857 against 258 at 3:06 (bb7), and the army
+         // held home while 4.2x the larger). The lab's output stays the ceiling: no lab turns out more
+         let rate = if shown + dead > 0.0 {
+-            ((shown + dead) / (self.now - up).max(1.0 / FPS)).max(mirror)
++            made_pace(&mut self.their_made.borrow_mut(), up, self.now, shown + dead, meet).max(mirror)
+         } else {
+             mirror
+         }
+@@ -13516,6 +13516,25 @@ pub struct Stood {
+     made: f32,
+ }
+ 
++/// The metal a second their labs put into fighters now, from what we know them to have made by `now` (`made`) since their lab stood at
++/// `up`: its mean since then, times how it grows. What grows as the p-th power of time is made at p times its mean, and p is read off
++/// what we knew at half the time; steady or slowing, it is the mean. `book` takes one look each `every` seconds and keeps no more than
++/// the half needs. The mean alone told v1a272 at 46:00 96 a second where they made 413: our grower grew on to 49:22 with 35,000 to 54,000
++/// metal unused, their army 95,000 at 40:00 and 209,000 at 49:00. Over 97 looks at nine 4v4s (v1a258-272, 8:00 to 68:00) 60 are within
++/// half to twice the truth so, 15 by the mean
++fn made_pace(book: &mut std::collections::VecDeque<(f32, f32)>, up: f32, now: f32, made: f32, every: f32) -> f32 {
++    if book.back().is_none_or(|b| now - b.0 >= every) {
++        book.push_back((now, made));
++    }
++    let half = (up + now) / 2.0;
++    while book.get(1).is_some_and(|b| b.0 <= half) {
++        book.pop_front();
++    }
++    let mean = made / (now - up).max(1.0 / FPS);
++    let then = book.front().filter(|b| b.0 <= half && b.1 > 0.0).map_or(made / 2.0, |b| b.1);
++    mean * (made / then).log2().max(1.0)
++}
++
+ /// Their army before this crossing's meetings: what stood after the last one, with what they made since and without what
+ /// died since, and no less than we know of. With no crossing behind us, all they made less all that died. Guessed anew
+ /// from all they earned each time, what we had met counted for one crossing and was forgotten: in v1a173 at 18:50 every
+@@ -14766,6 +14785,23 @@ mod hunt_tests {
+         assert_eq!(super::stands_for(0.0, 3700.0), 1.0);
+     }
+ 
++    /// An economy that snowballs makes more now than its mean: 8 times as much at twice the time is the third power, three times the mean. The
++    /// opposite: one that makes as much every minute, or stops, is read at its mean, and so is one we have no look at half the time of
++    #[test]
++    fn a_growing_army_is_made_faster_than_its_mean() {
++        let pace = |made: &dyn Fn(f32) -> f32| {
++            let mut book = std::collections::VecDeque::new();
++            let p = (1..=40).map(|i| super::made_pace(&mut book, 0.0, i as f32 * 60.0, made(i as f32 * 60.0), 60.0)).last().unwrap();
++            assert!(book.len() <= 22, "{}", book.len());
++            p
++        };
++        let near = |a: f32, b: f32| (a / b - 1.0).abs() < 0.01;
++        assert!(near(pace(&|t| 1.0e-5 * t.powi(3)), 3.0e-5 * 2400.0f32.powi(2)));
++        assert!(near(pace(&|t| 50.0 * t), 50.0));
++        assert!(near(pace(&|t| 50.0 * t.min(600.0)), 12.5));
++        assert!(near(super::made_pace(&mut Default::default(), 0.0, 600.0, 6000.0, 60.0), 10.0));
++    }
++
+     /// v1a256 30:00-42:00: a party of 5 with 400 s to walk for 300 gives way to a large goal of 9,000 in 400 s, and pays for it once
+     /// however many go. The opposite: with 4 s left it is worth 30,000 to them, so it is finished first; a goal none of them is on is free
+     #[test]
+diff --git a/core-rs/src/brain/econ.rs b/core-rs/src/brain/econ.rs
+index bed2a1f..98ee3f7 100644
+--- a/core-rs/src/brain/econ.rs
++++ b/core-rs/src/brain/econ.rs
+@@ -5902,7 +5902,7 @@ impl Brain {
+         let (foes, a, b) =
+             if claims { (self.world.enemy_gen, a, b) } else { (self.world.armed_gen, u8::from(eco.p_m > 1.0), 0) };
+         // and their raiders that hit ours behind the front: the raid every spot there is weighed against (`raid_aimed`)
+-        let hit = (self.hit_book.0 as u64) << 32 | self.raiders_hit.len() as u64;
++        let hit = (self.raiders_hit.came as u64) << 32 | self.raiders_hit.live.len() as u64;
+         // and the clock their raid comes by (`their_first` reads our plan's lab, `plan_lab`) and the army our plan forecasts
+         // to meet it (`plan_held`), each set anew only when a plan is kept. Without the clock every spot's facts at 0:12
+         // were those of frame 1, before any plan, when no raid could come (`arr=inf safe=1628`): the commander's opening
+diff --git a/core-rs/src/brain/est/raid.rs b/core-rs/src/brain/est/raid.rs
+index 869f0b8..e6843c6 100644
+--- a/core-rs/src/brain/est/raid.rs
++++ b/core-rs/src/brain/est/raid.rs
+@@ -35,6 +35,87 @@ pub(crate) fn stop_takes(b: &Def, (cost, v): (f32, f32), (start, kill, end): (f3
+     }
+ }
+ 
++/// Their raiders that have hit a building or a constructor of ours on our side (`Brain::behind_raid`), and how often ours answer one in time
++#[derive(Default)]
++pub struct RaidersHit {
++    /// those that live, by unit id: the kind, and whether it has razed anything of ours
++    pub live: std::collections::BTreeMap<i32, (i32, bool)>,
++    /// all that came
++    pub came: f32,
++    /// those we killed before they razed anything: the share of `came` our fighters are counted at where they could be in time
++    /// (`job_tower`). All we killed, however late, were counted until v1a272: 37-67 % to 20:00 in v1a266-272, where 17-44 % were stopped
++    pub stopped: f32,
++}
++
++impl RaidersHit {
++    /// One of them, of kind `def`, hits ours for the first time
++    pub fn hits(&mut self, id: i32, def: i32) {
++        self.live.insert(id, (def, false));
++        self.came += 1.0;
++    }
++
++    /// It has razed a building of ours: killed later, it was not stopped
++    pub fn razed(&mut self, id: i32) {
++        if let Some(r) = self.live.get_mut(&id) {
++            r.1 = true;
++        }
++    }
++
++    /// It is dead. Whether it was one of them
++    pub fn killed(&mut self, id: i32) -> bool {
++        let was = self.live.remove(&id);
++        self.stopped += if was.is_some_and(|r| !r.1) { 1.0 } else { 0.0 };
++        was.is_some()
++    }
++}
++
++/// How many packs raiders stand in, each told by where it is and how far it fires: two are of one pack when both can fire on what
++/// stands between them
++fn packs(at: &[(Vec3, f32)]) -> usize {
++    let mut of: Vec<usize> = (0..at.len()).collect();
++    for i in 0..at.len() {
++        for j in 0..i {
++            // along: two guns' reach, no walk
++            if of[i] != of[j] && at[i].0.d2(&at[j].0) <= at[i].1 + at[j].1 {
++                let (a, b) = (of[i], of[j]);
++                of.iter_mut().filter(|x| **x == a).for_each(|x| *x = b);
++            }
++        }
++    }
++    of.sort_unstable();
++    of.dedup();
++    of.len()
++}
++
++#[cfg(test)]
++mod raiders_tests {
++    use super::{packs, RaidersHit};
++    use crate::game::Vec3;
++
++    /// Three packs of Grunts over a base are three, and a file of them one behind another is one pack; the opposite: eight together
++    /// are one pack of eight, and nobody is none
++    #[test]
++    fn raiders_come_in_packs() {
++        let at = |x: f32, z: f32| (Vec3 { x, y: 0.0, z }, 200.0);
++        assert_eq!(packs(&[at(0.0, 0.0), at(100.0, 0.0), at(3000.0, 0.0), at(0.0, 2500.0), at(50.0, 2600.0)]), 3);
++        assert_eq!(packs(&[at(0.0, 0.0), at(900.0, 0.0), at(300.0, 0.0), at(600.0, 0.0)]), 1);
++        assert_eq!(packs(&(0..8).map(|i| at(i as f32 * 40.0, 0.0)).collect::<Vec<_>>()), 1);
++        assert_eq!(packs(&[]), 0);
++    }
++
++    /// A raider killed after it razed something was not stopped, one killed before was; one that never hit ours is none of them
++    #[test]
++    fn a_raider_killed_too_late_was_not_stopped() {
++        let mut r = RaidersHit::default();
++        r.hits(1, 7);
++        r.hits(2, 7);
++        r.razed(1);
++        r.razed(9);
++        assert!(r.killed(1) && r.killed(2) && !r.killed(9));
++        assert_eq!((r.came, r.stopped, r.live.len()), (2.0, 1.0, 0));
++    }
++}
++
+ #[cfg(test)]
+ mod stop_takes_tests {
+     use super::stop_takes;
+@@ -918,16 +999,23 @@ impl Brain {
+         raid.iter().map(|&(k, n)| format!("{n:.1}x{}", self.def(k).map_or("-", |d| d.name.as_str()))).collect::<Vec<_>>().join("+")
+     }
+ 
+-    /// The raid behind our front: their raiders that hit ours on our side and live, by kind (`raiders_hit`), the same at
+-    /// every place behind it
++    /// The raid behind our front: their raiders that hit ours on our side and live, by kind (`raiders_hit`), as large as they come: one pack
++    /// of them (`packs`), the same at every place behind it. All of them at once stood at every place before: v1a272 at 17:14 weighed the
++    /// extractor (1056,5712) against 8 raiders, where four Sentries were too dear, and three Grunts razed it. Of 403 extractors lost to
++    /// 20:00 in v1a266-272, half fell to packs of 4 or fewer, a quarter to one
+     pub(crate) fn behind_raid(&self) -> Vec<(i32, f32)> {
++        let here: Vec<(i32, Vec3, f32)> = self
++            .raiders_hit
++            .live
++            .iter()
++            .filter_map(|(id, &(k, _))| self.world.enemies.get(id).map(|e| (k, e.pos, self.def(k).map_or(0.0, |d| d.range_ground))))
++            .collect();
++        let part = 1.0 / packs(&here.iter().map(|x| (x.1, x.2)).collect::<Vec<_>>()).max(1) as f32;
+         let mut hit: Vec<(i32, f32)> = Vec::new();
+-        for (id, &k) in &self.raiders_hit {
+-            if self.world.enemies.contains_key(id) {
+-                match hit.iter_mut().find(|x| x.0 == k) {
+-                    Some(x) => x.1 += 1.0,
+-                    None => hit.push((k, 1.0)),
+-                }
++        for (k, ..) in here {
++            match hit.iter_mut().find(|x| x.0 == k) {
++                Some(x) => x.1 += part,
++                None => hit.push((k, part)),
+             }
+         }
+         hit
+diff --git a/core-rs/src/brain/jobs/tower.rs b/core-rs/src/brain/jobs/tower.rs
+index b34ac4d..7cc5bb2 100644
+--- a/core-rs/src/brain/jobs/tower.rs
++++ b/core-rs/src/brain/jobs/tower.rs
+@@ -786,11 +786,11 @@ impl Brain {
+                     self.force_of(&raid, &vs).strength()
+                 };
+                 // our fighters, the commander and the lab's next units are there as often as they have been: of their
+-                // raiders that hit ours on our side, the share we killed (`hit_book`), this forecast counted as one more
++                // raiders that hit ours on our side, the share we killed before they razed anything (`RaidersHit::stopped`), this forecast counted as one more
+                 // that is answered (with none yet, the forecast as it is). The rest of the time the site has its towers
+                 // alone: an expectation over the two cases. v1a32: 5 raiders had hit ours by 8:00, none killed, and
+                 // every site read our 239 of army as `have=3076-11765`
+-                let q = (self.hit_book.1 + 1.0) / (self.hit_book.0 + 1.0);
++                let q = (self.raiders_hit.stopped + 1.0) / (self.raiders_hit.came + 1.0);
+                 let share = crate::brain::army::share;
+                 let en_fixed = if stands.is_empty() { en } else { self.force_of(&raid, stands).strength() };
+                 let held_fixed = share(fixed.strength(), en_fixed);
+diff --git a/core-rs/src/brain/mod.rs b/core-rs/src/brain/mod.rs
+index aca6893..6d6a714 100644
+--- a/core-rs/src/brain/mod.rs
++++ b/core-rs/src/brain/mod.rs
+@@ -693,6 +693,9 @@ pub struct Brain {
+     pub prior_note: std::cell::RefCell<String>,
+     /// their army as it stood after the last crossing's meetings: the next estimate goes on from it (`reckoned_on`)
+     pub stood: std::cell::Cell<Option<army::Stood>>,
++    /// what we knew their labs to have made of fighters, (second, metal), once a crossing, back to half the time they have made them
++    /// (`army::made_pace`)
++    pub their_made: std::cell::RefCell<std::collections::VecDeque<(f32, f32)>>,
+     /// milliseconds this minute inside the builders' job search, per part (`[ANV-TIME] jobs:`): the builders' total
+     /// grew from 202 s to 1080 s per game minute 13:00-15:00 in rs106 with no way to say which part
+     pub job_ms: std::cell::RefCell<BTreeMap<&'static str, (f64, u32)>>,
+@@ -1403,10 +1406,7 @@ pub struct Brain {
+     /// Their raiders that have hit a building or a constructor of ours on our side and live, by unit id -> def: what came
+     /// behind our front, whatever the forecast says of it (`raid_aimed`: none behind the front). v1a32: Grunt #19409 hit
+     /// 9 of ours 6:30-8:29 with every tower site at home weighed on `bare=0 held=1.000`
+-    pub raiders_hit: std::collections::BTreeMap<i32, i32>,
+-    /// (their raiders that hit ours on our side, those of them we killed): how often our units answer one, the share a
+-    /// tower site's fighters are counted at (`job_tower`)
+-    pub hit_book: (f32, f32),
++    pub raiders_hit: est::raid::RaidersHit,
+     /// the kind of their last raider that hit ours on our side, living or dead: what the next one is taken to be at a
+     /// tower site behind the front (`job_tower`). 98% of the raids before 6:00 were one raider alone (54 raids, sims
+     /// cal18_1-16 and cal19_1-16)
+@@ -2203,6 +2203,7 @@ impl Brain {
+             aim_at: Default::default(),
+             prior_note: Default::default(),
+             stood: Default::default(),
++            their_made: Default::default(),
+             job_ms: Default::default(),
+             scope: Default::default(),
+             asked_by: Default::default(),
+@@ -2337,7 +2338,6 @@ impl Brain {
+             tower_gen: 0,
+             tower_fgen: 0,
+             raiders_hit: Default::default(),
+-            hit_book: (0.0, 0.0),
+             raid_last: None,
+             raid_visits: (BTreeSet::new(), 0.0),
+             landed: Default::default(),
+@@ -6552,6 +6552,7 @@ impl Brain {
+         if let Some(d) = self.world.own.get(&u).and_then(|o| self.def(o.def)).filter(|d| !d.mobile || d.commander) {
+             let v = d.value(self.defs.e_per_m);
+             self.army.razes.razed(attacker, v);
++            self.raiders_hit.razed(attacker);
+         }
+         // (whoever killed it: a shell from past our sight has no name, and the kinds that die to those were never booked)
+         let by = self.world.enemies.get(&attacker).map_or(-1, |e| e.def);
+@@ -7196,25 +7197,24 @@ impl Brain {
+             g.log(&format!("[ANV-NUKE] f={} weapon {weapon} landed on #{u}: a nuke of theirs known", g.frame));
+         }
+         // a raider of theirs hitting what does not fight back, on our side: counted once, until it dies (`hit_book`)
+-        if !self.raiders_hit.contains_key(&attacker) {
++        if !self.raiders_hit.live.contains_key(&attacker) {
+             let ours = self.world.own.get(&u).filter(|o| o.pos.d2(&self.home) < o.pos.d2(&self.enemy_home)).and_then(|o| {
+                 self.def(o.def).filter(|d| !d.commander && (!d.mobile || d.builder)).map(|d| (d.name.clone(), o.pos))
+             });
+             let theirs = self.world.enemies.get(&attacker).and_then(|e| self.def(e.def)).filter(|d| d.mobile && d.is_armed()).map(|d| (d.id, d.name.clone()));
+             if let (Some((victim, at)), Some((rd, rn))) = (ours, theirs) {
+-                self.raiders_hit.insert(attacker, rd);
++                self.raiders_hit.hits(attacker, rd);
+                 self.raid_last = Some(rd);
+-                self.hit_book.0 += 1.0;
+                 self.tower_gen += 1;
+                 self.raid_gen += 1;
+                 g.log(&format!(
+-                    "[ANV-HITB] f={} {rn} #{attacker} hit {victim} at ({:.0},{:.0}): raiders that hit ours={:.0} killed={:.0} live={}",
+-                    g.frame, at.x, at.z, self.hit_book.0, self.hit_book.1, self.raiders_hit.len()
++                    "[ANV-HITB] f={} {rn} #{attacker} hit {victim} at ({:.0},{:.0}): raiders that hit ours={:.0} stopped={:.0} live={}",
++                    g.frame, at.x, at.z, self.raiders_hit.came, self.raiders_hit.stopped, self.raiders_hit.live.len()
+                 ));
+             }
+         }
+         // each building a raider comes for, counted once a raider: how often ours are visited (`raid_visits`)
+-        if self.raiders_hit.contains_key(&attacker)
++        if self.raiders_hit.live.contains_key(&attacker)
+             && self.world.own.get(&u).is_some_and(|o| {
+                 o.pos.d2(&self.home) < o.pos.d2(&self.enemy_home) && self.def(o.def).is_some_and(|d| !d.mobile && !d.is_armed())
+             })
+@@ -9075,14 +9075,13 @@ impl Brain {
+                 }
+             }
+         }
+-        if self.raiders_hit.remove(&e).is_some() {
++        if self.raiders_hit.killed(e) {
+             self.raid_visits.0.retain(|x| x.0 != e);
+-            self.hit_book.1 += 1.0;
+             self.tower_gen += 1;
+             self.raid_gen += 1;
+             g.log(&format!(
+-                "[ANV-HITB] f={} #{e} killed: raiders that hit ours={:.0} killed={:.0} live={}",
+-                g.frame, self.hit_book.0, self.hit_book.1, self.raiders_hit.len()
++                "[ANV-HITB] f={} #{e} killed: raiders that hit ours={:.0} stopped={:.0} live={}",
++                g.frame, self.raiders_hit.came, self.raiders_hit.stopped, self.raiders_hit.live.len()
+             ));
+         }
+         // the raiding party's extractor destroyed: what the party is for, told with how near its nearest member stood
+diff --git a/core-rs/src/defs.rs b/core-rs/src/defs.rs
+index fd636b2..a66efca 100644
+--- a/core-rs/src/defs.rs
++++ b/core-rs/src/defs.rs
+@@ -62,6 +62,9 @@ pub struct Weapon {
+     pub border: f32,
+     /// instant-hit or tracking: can't be dodged by moving
+     pub always_hits: bool,
++    /// lightning that jumps on from who it hits: to how many, how far, and the share of the hit each takes (unit_lightning_splash_dmg.lua,
++    /// `customParams.spark_*`); 0: it doesn't
++    pub jumps: [f32; 3],
+     /// the mount's firing cone: the cosine of half its angle about `main_dir` (`UnitDef_WeaponMount_getMaxAngleDif`, the
+     /// engine's `maxMainDirAngleDif = cos(maxAngleDif / 2)`, -1 for a gun that fires all round). A tape recorded before it
+     /// was read answers 0, a half-circle cone, which still fires square to the unit's motion
+@@ -458,6 +461,7 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
+         proximity: cb!(g, WeaponDef_getProximityPriority, wd),
+         boost: cb!(g, WeaponDef_getPredictBoost, wd),
+         move_err: cb!(g, WeaponDef_getTargetMoveError, wd),
++        jumps: ["spark_maxunits", "spark_range", "spark_forkdamage"].map(|k| told(k).unwrap_or(0.0)),
+         fade: kind == "BeamLaser",
+         min_intensity: cb!(g, WeaponDef_getMinIntensity, wd),
+         border: cb!(g, WeaponDef_getTargetBorder, wd),
+@@ -1447,8 +1451,15 @@ struct Fires {
+ }
+ 
+ /// How many of `t` a blast of `w` has room for (0: it hits its target alone), and the share of its damage it lands on each
++/// Lightning that jumps (`Weapon::jumps`) reaches as many as stand in its jump, up to its number, and lands its share on each. A Welder's was
++/// 9 % of its damage in v1a269 (weapon -7, `tools/real_fire.py`); a Thor's goes to five
+ fn blast(w: &Weapon, t: &Def, spacing: f32) -> (f32, f32) {
+     const SQUARE: f32 = 8.0;
++    let [many, far, share] = w.jumps;
++    if many > 0.0 {
++        let near = blast(&Weapon { aoe: far, edge: 1.0, jumps: [0.0; 3], ..w.clone() }, t, spacing).0;
++        return (near.min(1.0 + many), share);
++    }
+     if w.aoe <= 0.0 {
+         return (0.0, 0.0);
+     }
+@@ -1590,6 +1601,16 @@ mod tests {
+         assert!(blast_costs(&cannon, &pawn, 250.0, ours.into_iter()) < 40.0 / 370.0 * 54.0);
+     }
+ 
++    /// Lightning jumps to two more at a third each, however many stand there; to nobody where they stand apart, and a gun that doesn't jump hits one
++    #[test]
++    fn lightning_jumps_to_a_few() {
++        let t = Def { xsize: 2, zsize: 2, ..Default::default() };
++        let welder = Weapon { aoe: 8.0, jumps: [2.0, 60.0, 0.33], ..Default::default() };
++        assert!((splash(&welder, &t, 10.0, 0.0) - 1.66).abs() < 1e-3);
++        assert_eq!(splash(&welder, &t, 1.0, 0.0), 1.0);
++        assert_eq!(splash(&welder, &t, 10.0, 90_000.0), 1.0);
++        assert_eq!(splash(&Weapon::default(), &t, 10.0, 0.0), 1.0);
++    }
+     #[test]
+     fn splash_falloff_means() {
+         let t = Def {

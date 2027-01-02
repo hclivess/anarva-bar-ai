@@ -35,6 +35,87 @@ pub(crate) fn stop_takes(b: &Def, (cost, v): (f32, f32), (start, kill, end): (f3
     }
 }
 
+/// Their raiders that have hit a building or a constructor of ours on our side (`Brain::behind_raid`), and how often ours answer one in time
+#[derive(Default)]
+pub struct RaidersHit {
+    /// those that live, by unit id: the kind, and whether it has razed anything of ours
+    pub live: std::collections::BTreeMap<i32, (i32, bool)>,
+    /// all that came
+    pub came: f32,
+    /// those we killed before they razed anything: the share of `came` our fighters are counted at where they could be in time
+    /// (`job_tower`). All we killed, however late, were counted until v1a272: 37-67 % to 20:00 in v1a266-272, where 17-44 % were stopped
+    pub stopped: f32,
+}
+
+impl RaidersHit {
+    /// One of them, of kind `def`, hits ours for the first time
+    pub fn hits(&mut self, id: i32, def: i32) {
+        self.live.insert(id, (def, false));
+        self.came += 1.0;
+    }
+
+    /// It has razed a building of ours: killed later, it was not stopped
+    pub fn razed(&mut self, id: i32) {
+        if let Some(r) = self.live.get_mut(&id) {
+            r.1 = true;
+        }
+    }
+
+    /// It is dead. Whether it was one of them
+    pub fn killed(&mut self, id: i32) -> bool {
+        let was = self.live.remove(&id);
+        self.stopped += if was.is_some_and(|r| !r.1) { 1.0 } else { 0.0 };
+        was.is_some()
+    }
+}
+
+/// How many packs raiders stand in, each told by where it is and how far it fires: two are of one pack when both can fire on what
+/// stands between them
+fn packs(at: &[(Vec3, f32)]) -> usize {
+    let mut of: Vec<usize> = (0..at.len()).collect();
+    for i in 0..at.len() {
+        for j in 0..i {
+            // along: two guns' reach, no walk
+            if of[i] != of[j] && at[i].0.d2(&at[j].0) <= at[i].1 + at[j].1 {
+                let (a, b) = (of[i], of[j]);
+                of.iter_mut().filter(|x| **x == a).for_each(|x| *x = b);
+            }
+        }
+    }
+    of.sort_unstable();
+    of.dedup();
+    of.len()
+}
+
+#[cfg(test)]
+mod raiders_tests {
+    use super::{packs, RaidersHit};
+    use crate::game::Vec3;
+
+    /// Three packs of Grunts over a base are three, and a file of them one behind another is one pack; the opposite: eight together
+    /// are one pack of eight, and nobody is none
+    #[test]
+    fn raiders_come_in_packs() {
+        let at = |x: f32, z: f32| (Vec3 { x, y: 0.0, z }, 200.0);
+        assert_eq!(packs(&[at(0.0, 0.0), at(100.0, 0.0), at(3000.0, 0.0), at(0.0, 2500.0), at(50.0, 2600.0)]), 3);
+        assert_eq!(packs(&[at(0.0, 0.0), at(900.0, 0.0), at(300.0, 0.0), at(600.0, 0.0)]), 1);
+        assert_eq!(packs(&(0..8).map(|i| at(i as f32 * 40.0, 0.0)).collect::<Vec<_>>()), 1);
+        assert_eq!(packs(&[]), 0);
+    }
+
+    /// A raider killed after it razed something was not stopped, one killed before was; one that never hit ours is none of them
+    #[test]
+    fn a_raider_killed_too_late_was_not_stopped() {
+        let mut r = RaidersHit::default();
+        r.hits(1, 7);
+        r.hits(2, 7);
+        r.razed(1);
+        r.razed(9);
+        assert!(r.killed(1) && r.killed(2) && !r.killed(9));
+        assert_eq!((r.came, r.stopped, r.live.len()), (2.0, 1.0, 0));
+    }
+}
+
 #[cfg(test)]
 mod stop_takes_tests {
     use super::stop_takes;
@@ -918,16 +999,23 @@ impl Brain {
         raid.iter().map(|&(k, n)| format!("{n:.1}x{}", self.def(k).map_or("-", |d| d.name.as_str()))).collect::<Vec<_>>().join("+")
     }
 
-    /// The raid behind our front: their raiders that hit ours on our side and live, by kind (`raiders_hit`), the same at
-    /// every place behind it
+    /// The raid behind our front: their raiders that hit ours on our side and live, by kind (`raiders_hit`), as large as they come: one pack
+    /// of them (`packs`), the same at every place behind it. All of them at once stood at every place before: v1a272 at 17:14 weighed the
+    /// extractor (1056,5712) against 8 raiders, where four Sentries were too dear, and three Grunts razed it. Of 403 extractors lost to
+    /// 20:00 in v1a266-272, half fell to packs of 4 or fewer, a quarter to one
     pub(crate) fn behind_raid(&self) -> Vec<(i32, f32)> {
+        let here: Vec<(i32, Vec3, f32)> = self
+            .raiders_hit
+            .live
+            .iter()
+            .filter_map(|(id, &(k, _))| self.world.enemies.get(id).map(|e| (k, e.pos, self.def(k).map_or(0.0, |d| d.range_ground))))
+            .collect();
+        let part = 1.0 / packs(&here.iter().map(|x| (x.1, x.2)).collect::<Vec<_>>()).max(1) as f32;
         let mut hit: Vec<(i32, f32)> = Vec::new();
-        for (id, &k) in &self.raiders_hit {
-            if self.world.enemies.contains_key(id) {
-                match hit.iter_mut().find(|x| x.0 == k) {
-                    Some(x) => x.1 += 1.0,
-                    None => hit.push((k, 1.0)),
-                }
+        for (k, ..) in here {
+            match hit.iter_mut().find(|x| x.0 == k) {
+                Some(x) => x.1 += part,
+                None => hit.push((k, part)),
             }
         }
         hit

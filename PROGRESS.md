@@ -189,7 +189,10 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Attacks called off for a larger one: 5 of 17, none in a chain (v1a271: eight in a row); still only one reached its goal. Eight went at energy, none at build power.
   - Units of 800 metal and more: 47-64 % of our fighters from 20:00 (v1a269: 0-13 %). The Fatboy is most of it: 197 made, 288,400 metal lost at 0.71 killed for each lost. Its fire is
     read right (147 a second firing, believed 119-210); each fired 8 shots before it died. Damage for each metal over its life: Fatboy 5.7, Bull 6.1, Starlight 8.7, Sharpshooter 9.3, Vanguard 9.9.
-- **WHAT v1a272 SHOWED WHILE IT PLAYED, in `qr`, not installed yet** (Salt Reef, Armada v Cortex, +0 %):
+- **WHAT v1a272 SHOWED WHILE IT PLAYED, and what came of it: `qr`, installed with v1a273** (Salt Reef, Armada v Cortex, +0 %):
+  - Practice, 4v4 to 20:00, seeds 1, 3, 4, 5: score 48.6 (`qq` 48.7, `ha` 50.0), can't tell. Their pace read at 12:00 at 0.97 to 1.39 of the truth. Army ahead at 20:00 in all four
+    (28,000-40,000 v 22,000-29,000).
+  - Lightning that jumps counts (`Weapon::jumps`): 9 % of a Welder's damage in v1a269; a Thor's goes to five.
   - To 44:00 the closest 4v4 so far: army 69,700 v 65,900 at 36:00, metal a second 931 v 468, lost for killed 131,000 for 113,000. Then 105,000 v 140,000 at 44:00 and
     117,900 v 208,700 at 49:00, though ours made more metal until 48:00. Player 1 grew on to 49:22 and had 54,800 metal unused at 52:00.
   - **Their pace was the mean of the whole game** (`rate`), 161 metal a second at 48:00 where they made 569 to 599. Now what we knew at half the time tells how it grows

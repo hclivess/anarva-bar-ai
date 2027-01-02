@@ -2401,7 +2401,7 @@ impl Brain {
         // read 1,998 at 2:43 against BARb's real 146 (memory bb6) and 2,857 against 258 at 3:06 (bb7), and the army
         // held home while 4.2x the larger). The lab's output stays the ceiling: no lab turns out more
         let rate = if shown + dead > 0.0 {
-            ((shown + dead) / (self.now - up).max(1.0 / FPS)).max(mirror)
+            made_pace(&mut self.their_made.borrow_mut(), up, self.now, shown + dead, meet).max(mirror)
         } else {
             mirror
         }
@@ -13516,6 +13516,25 @@ pub struct Stood {
     made: f32,
 }
 
+/// The metal a second their labs put into fighters now, from what we know them to have made by `now` (`made`) since their lab stood at
+/// `up`: its mean since then, times how it grows. What grows as the p-th power of time is made at p times its mean, and p is read off
+/// what we knew at half the time; steady or slowing, it is the mean. `book` takes one look each `every` seconds and keeps no more than
+/// the half needs. The mean alone told v1a272 at 46:00 96 a second where they made 413: our grower grew on to 49:22 with 35,000 to 54,000
+/// metal unused, their army 95,000 at 40:00 and 209,000 at 49:00. Over 97 looks at nine 4v4s (v1a258-272, 8:00 to 68:00) 60 are within
+/// half to twice the truth so, 15 by the mean
+fn made_pace(book: &mut std::collections::VecDeque<(f32, f32)>, up: f32, now: f32, made: f32, every: f32) -> f32 {
+    if book.back().is_none_or(|b| now - b.0 >= every) {
+        book.push_back((now, made));
+    }
+    let half = (up + now) / 2.0;
+    while book.get(1).is_some_and(|b| b.0 <= half) {
+        book.pop_front();
+    }
+    let mean = made / (now - up).max(1.0 / FPS);
+    let then = book.front().filter(|b| b.0 <= half && b.1 > 0.0).map_or(made / 2.0, |b| b.1);
+    mean * (made / then).log2().max(1.0)
+}
+
 /// Their army before this crossing's meetings: what stood after the last one, with what they made since and without what
 /// died since, and no less than we know of. With no crossing behind us, all they made less all that died. Guessed anew
 /// from all they earned each time, what we had met counted for one crossing and was forgotten: in v1a173 at 18:50 every
@@ -14764,6 +14783,23 @@ mod hunt_tests {
         assert!(us < them * super::stands_for(0.5 * 3700.0, 3700.0));
         assert!(us * super::stands_for(40.0, 1000.0) < them * super::stands_for(0.04 * 3700.0, 3700.0));
         assert_eq!(super::stands_for(0.0, 3700.0), 1.0);
+    }
+
+    /// An economy that snowballs makes more now than its mean: 8 times as much at twice the time is the third power, three times the mean. The
+    /// opposite: one that makes as much every minute, or stops, is read at its mean, and so is one we have no look at half the time of
+    #[test]
+    fn a_growing_army_is_made_faster_than_its_mean() {
+        let pace = |made: &dyn Fn(f32) -> f32| {
+            let mut book = std::collections::VecDeque::new();
+            let p = (1..=40).map(|i| super::made_pace(&mut book, 0.0, i as f32 * 60.0, made(i as f32 * 60.0), 60.0)).last().unwrap();
+            assert!(book.len() <= 22, "{}", book.len());
+            p
+        };
+        let near = |a: f32, b: f32| (a / b - 1.0).abs() < 0.01;
+        assert!(near(pace(&|t| 1.0e-5 * t.powi(3)), 3.0e-5 * 2400.0f32.powi(2)));
+        assert!(near(pace(&|t| 50.0 * t), 50.0));
+        assert!(near(pace(&|t| 50.0 * t.min(600.0)), 12.5));
+        assert!(near(super::made_pace(&mut Default::default(), 0.0, 600.0, 6000.0, 60.0), 10.0));
     }
 
     /// v1a256 30:00-42:00: a party of 5 with 400 s to walk for 300 gives way to a large goal of 9,000 in 400 s, and pays for it once
