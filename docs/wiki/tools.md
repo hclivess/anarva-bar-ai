@@ -98,6 +98,11 @@ side, in two styles: "march" (both walk at each other and shoot) and "kite" (a u
 metal each has left. Owner, 2027-01-02: "yes but you still get more sheldons per one mammoth". About a minute or two a run. A run that is not whole says so. Blind: flat open ground, all seen,
 free energy, no repairs, no terrain, no retreat; what a unit costs in build time is `army_scale.py units`.
 
+### `same_sum.py`: one calculation, one place
+
+`python -I -X utf8 tools/same_sum.py [--src <dir>] [--least 30] [--top 25] [--count]` finds calculations of the AI that are written in more than one function, whatever their variables are called, the most repeated words first. How many there may
+be stands in `tools/same_sum.txt` (copies, words) and only goes down: `tool_tests.py CopiesOnlyGetFewer` fails on more. It can't see one question answered by two different formulas.
+
 ### `standing.py`: when does the stronger army stand about?
 
 `python -P -X utf8 tools/standing.py <run>... [--all]` goes through the minutes in which we had the larger army: both sides' fighters in metal, how much stood without an order, unmoved and with no foe in sight or reach, where

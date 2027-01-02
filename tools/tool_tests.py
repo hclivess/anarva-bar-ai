@@ -3282,6 +3282,29 @@ class RolesOfAFinishedGame(unittest.TestCase):
                 live.RUNS = was
 
 
+class CopiesOnlyGetFewer(unittest.TestCase):
+    """No calculation of the AI's is written a second time (owner: "can you unify other functions too so there is no repetition and no room for error?")"""
+    A = "fn a(&self) {\n    let foot = self.def(id).map_or(0.0, |d| (d.xsize.max(d.zsize) * 8) as f32); // here\n}\n"
+
+    def test_one_sum_under_other_names_is_found(self):
+        import same_sum
+        b = self.A.replace("fn a", "fn b").replace("foot", "side").replace("|d| (d.", "|x| (x.").replace("max(d.", "max(x.").replace("(id)", "(kind)")
+        got = same_sum.copies({"x.rs": self.A + b}, 20)
+        self.assertEqual([[p[1] for p in v] for _, _, v in got], [["a", "b"]])
+
+    def test_another_sum_a_test_and_one_place_are_not(self):
+        import same_sum
+        other = self.A.replace("fn a", "fn b").replace("* 8", "* 4")
+        tests = "#[cfg(test)]\nmod t {\n" + self.A.replace("fn a", "fn c") + "}\n"
+        self.assertEqual(same_sum.copies({"x.rs": self.A + other + tests}, 20), [])
+
+    def test_there_are_no_more_than_there_were(self):
+        import same_sum
+        with open("tools/same_sum.txt", encoding="utf8") as fh:
+            most = [int(x) for x in fh.read().split()[:2]]
+        self.assertIsNone(same_sum.over(same_sum.copies(same_sum.read("core-rs/src"), 30), most))
+
+
 class Press(unittest.TestCase):
     """Ground won and what came of it (owner, 2027-01-02: "turn pressure into continous pressure advantage with the reclaims")"""
 

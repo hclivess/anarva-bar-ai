@@ -236,6 +236,22 @@ Owner, 2026-12-28: "so youre introducing bugs due to complexity of your game und
 - **Simpler wins a tie.** Of two versions that play alike, the one with less code is kept.
 - The lines removed and added are told in chat and in the commit with every change to a decision.
 
+## One function, one version
+
+Owner, 2027-01-02: "can you add a rule in claude.md to only keep one fucking iteration of a function?" (after "again you keep changing
+these formulas every other game, isnt there one central point where these caluclations are made?" and "27? disgusting amount of upkeep").
+That day "how much metal is free" had five sums, three of them with the same mistake, and a building's size was worked out in over 50 places.
+
+- **Every question has one function that answers it, and everybody calls that one.** Before a sum is written, the function that
+  answers it is looked for (`tools/same_sum.py`, a search by what is asked); only where there is none is one written.
+- **A mistake in a sum is mended in its one function.** Where it turns out to stand in several places, they are made one first, in the
+  same step, and never mended one by one.
+- **The old version goes when the new one comes.** No second version is kept beside it: not under another name, not for one caller, not
+  "for now". Git keeps the old one.
+- **Making them one changes no decision:** a recorded game replayed before and after (`decide`) decides the same, or what differs is told.
+- **Gate:** `tools/same_sum.txt` holds how many copies there are; it only goes down (`tool_tests.py CopiesOnlyGetFewer`, daily in
+  `gate.py`). What it can't see, one question answered by two different formulas, is looked for whenever a formula is touched.
+
 ## Only a few actions, every one of them seen
 
 Owner, 2026-12-13: "we need only a few actions so we can see and notice all of them and optimize them".

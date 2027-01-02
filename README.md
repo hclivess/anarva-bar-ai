@@ -851,7 +851,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>Gates and tests</b> (14)</summary>
+<details><summary><b>Gates and tests</b> (15)</summary>
 
 - [`calls_gate`](tools/calls_gate.py): No part and no question 390 times a game minute, on a large late game, before anything else is played
 - [`comment_gate`](tools/comment_gate.py): The comment gate: every part of the Brain's decision tree carries a comment
@@ -864,6 +864,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 - [`line_gate`](tools/line_gate.py): The line gate, in the source: no trip in the Brain is timed along the straight line
 - [`perf_check`](tools/perf_check.py): The AI's time at scale, offline
 - [`prove_test`](tools/prove_test.py): Proves that a test catches its fault: takes the fix out, sees the test fail, puts the fix back, sees it pass
+- [`same_sum`](tools/same_sum.py): The same calculation written in more than one place of the AI's code
 - [`stop_gates`](tools/stop_gates.py): The owner's stop gates: each one alone fails the game and stops it at once
 - [`tool_tests`](tools/tool_tests.py): Tests of the analysis tools: a tool's fixed failure stays fixed
 - [`world_gate`](tools/world_gate.py): The world gate: a real game's recorded orders played into the in-memory world with no AI, and what came of ...
