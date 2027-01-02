@@ -190,7 +190,9 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     at every later guess looked at around x=41,000. They stood at (10056,2760) and (10120,6088). A scout first saw one at 103:12, 20 minutes after the first hit.
   - Now only places on the map are looked at (`dark_cells`); each such search also went over some five million places (counted from the code, its time not measured). PROVEN:
     `a_launcher_in_the_dark_stands_on_the_map`.
-  - Open: why none was attacked after it was seen. From 103:00 the largest goal at looks that sent nothing was most often the field at (8280,584), 1,439 times; what an Apocalypse is worth as a goal isn't told in the log.
+  - **Why none was attacked after it was seen (`rc`, not installed, no practice game yet):** the code never made an armed building a goal ("counted as razed on the way"), and an Apocalypse is armed. Now a
+    launcher is one (`raid_goal`), worth what its missiles would still kill of ours past our anti-nukes over the horizon (`launcher_kills`, the same sum the anti-nuke is weighed by). Other armed buildings
+    stay as they were; long guns far back (Basilisk, Calamity) are no goal either, not looked into. PROVEN: `a_launcher_is_worth_what_it_still_kills`. Not replayed yet.
 - **22 AEGIS AT HOME, 29 NUKES ON OUR ARMIES (v1a274), `ra`, not installed, no practice game yet** (2027-01-02; owner: "oh yeah nuke is coming up", "lets just hope you dont get nuked lol")
   - Shown: an anti-nuke was weighed on what of ours the missiles kill, the army too, but always sited at the middle of our buildings; at 170:00 none of the 22 stood past x=2,368 (cover 2,000), the
     missiles fell at 3,905 to 6,005. And each player counted its own anti-nukes only.
