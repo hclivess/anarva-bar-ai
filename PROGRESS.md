@@ -183,6 +183,13 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **WHERE AN ATTACK GATHERS, `qt`, built, not installed, no practice game yet** (2027-01-02):
+  - Cause, shown: a party gathered at the one of it nearest to the goal (`foremost`), in v1a274 at 32:52 where 2,070 metal of ours stood and 9,250 of theirs reached.
+  - Now where most of it stands (`musters`). Over the 38 attacks of 20 and more of v1a271, 273, 274, at the two places: ours within 600 31 % (16 %), theirs in reach for 0.12 of our metal
+    (0.25), mean walk 1,823 (2,232). The cost: 15 % of the metal walks back 600 or more (0). That it wins more is not shown.
+  - TRIED, OUT: the foremost that the fewest known guns reach. v1a273 replayed: no stop changed. 85 of their 160 armed units known had no sure place, and none known reached the spot.
+  - 785 tests pass, the new one fails without the fix. 33 lines added, 12 removed, most of them comment and test.
+  - TOOL GAP: v1a274 can't be replayed for Player 2 (`getWeaponDefByName` has no answer on its tape).
 - **WHAT v1a274 SHOWS WHILE IT PLAYS, not fixed yet** (4v4 Salt Reef, Legion v Cortex, +0 %, version `qs`):
   - Army 113,043 v 42,705 at 32:00 (v1a271, same factions: 88,127 v 68,433), 70,604 v 54,456 at 36:00.
   - The attack of 284 sent at 32:52 (told 68,692 v 29,105) lost 74,058 metal before it left its first stop, (5039,4265), at 37:16, by then with 43 held back and a handful there. It was
