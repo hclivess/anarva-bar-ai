@@ -7,6 +7,17 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: SCALING THE ARMY IS BUILD POWER: BARb HAS 3.4 TIMES OUR CONSTRUCTION TURRETS AT 25:00
+
+Owner: "yeah but mammoth build time is a little different from sheldons - same problem as with scaling energy is scaling the army". `runs/kept/lab_power.py`, 9 real 4v4s.
+
+- A Mammoth takes 65,000 build time for 2,200 metal (29.5 a metal), a Sheldon 7,000 for 400 (17.5): with 600 build power one Mammoth holds the lab 108 s and turns 20 metal a second into army, Sheldons 34.
+- Construction Turrets a side, ours / BARb's: 15:00 4.8 / 14.3; 20:00 5.1 / 18.3; **25:00 6.7 / 23.1**; 30:00 13.4 / 38.9; 35:00 21.2 / 53.8.
+- Build power at one advanced lab (the lab and the turrets that reach it, median), ours / BARb's: 800 / 900 at 20:00-25:00, 1,000 / 1,200 at 30:00, **1,200 / 2,200 at 35:00**. So until 30:00 theirs at the lab is hardly
+  more than ours; where the rest of their turrets stand, and what they build, is not looked into.
+- Corrects the entry below: a lab short of build power has a reason to choose Sheldons over a Mammoth. The price of the unit and the build power have to be worked out together: what a turret more at the lab is
+  worth in army, against what the unit chosen is worth in the lab's time.
+
 ## 2027-01-02: THE LABS' FIGHT FORECAST DOES NOT RANK OUR UNITS; WE HAVE THE ADVANCED LAB FIRST AND HARDLY BUILD ITS HEAVY UNITS; THE SNIPERS
 
 Owner's goal: "keep optimizing trading (this includes unit composition and tier)".
