@@ -188,6 +188,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - One game minute (60 s) at 119:00 takes Player 1's brain 107 s of thinking, Player 3's 87, Player 2's 72, Player 4's 64. The four think side by side, so the slowest sets the pace.
   - Largest part, all four: the builders' job search (`options`): Player 1 57.9 s in 203 searches, 0.29 s each; its look at the ground of sites (`site.ground`) 22.6 s in 9,374. At 54:00 it was 1.4 s in
     17, and the hunts (`army.hunt`, 11.0 s) were the largest. Worst single frame so far 1,817 ms (our limit 33).
+  - First cut, `qu` (built on `qt`, not installed, no practice game yet): the ground a site is tested against (`site_ground`: all buildings of ours and our allies with their walls) was worked out anew
+    for every site, 189 times in one frame. Now once a frame for what it reads (`ground_key`). Replay of v1a273 T0 to 50:00: the same 3,320 build, lab and attack lines, `site.ground` 5.9 s -> 0.3 s,
+    `options` 161.4 s -> 152.8 s. So 5 % of the search there; at 119:00 of v1a274 it was 22.6 of Player 1's 107 s. Not yet shown in a game.
+  - Largest left: worst frames of v1a274 after 100:00 (mean of 132): `options` 896 ms, in it `lab` 537, `lab.out` 248, `site.ground` 206, `walls` 150, `tower` 144; the hunts 333. Replay of v1a273:
+    `tower.loop` 1,814,187 rounds, 53 s; `hunt.raider` 7,334,266 calls, 50 s.
   - Read with `python -I -X utf8 runs/kept/think_time.py <run> [minute]`. The parts overlap (one is asked inside another): never add them up.
 - **SIX TIMES THEIR ARMY AND NO END (v1a274, still playing at 91:00)** (2027-01-02):
   - Army 1,420,543 v 230,364 at 88:00, 511,839 metal unused, all four of their Commanders alive. At 88:38, 25 % of our army had moved under 200 in the last minute; 61 % of it is Astraeus.
