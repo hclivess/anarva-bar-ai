@@ -22,6 +22,8 @@ pub struct Need {
     e_sto: f32,
     /// the metal of its army, and of what it can still make before theirs is here (`can_make`)
     holds: f32,
+    /// its metal a second
+    m_inc: f32,
     /// the energy a second it sends each ally until it says otherwise (`streams`)
     gives: Vec<(i32, f32)>,
 }
@@ -857,9 +859,11 @@ pub fn lab_useless(refused_for_energy: bool) -> bool {
 
 /// What who grows loses by eating a lab of `cost` none of whose units is worth making: nothing where the store has `room` for all of
 /// it, else it is not eaten yet. What the lab would make fed in full isn't lost: that is fighters, and those are its guards' to make
-/// Nor while our side wouldn't hold without what the lab could make in time (`makes`, `margin`)
-pub fn grower_eats(cost: f32, room: f32, makes: f32, margin: f32) -> f32 {
-    if room >= cost && margin >= makes { 0.0 } else { f32::INFINITY }
+/// Nor while our side wouldn't hold without what the lab could make in time (`makes`), now or over all we plan for (`later`, `hold_later`): a lab is
+/// for later too. v1a270 27:43: the grower's only Advanced Bot Lab went while our side held for that moment, the next stood at 37:20, and the army
+/// between was 319 metal of its 95,000
+pub fn grower_eats(cost: f32, room: f32, makes: f32, later: f32) -> f32 {
+    if room >= cost && later >= makes { 0.0 } else { f32::INFINITY }
 }
 
 /// The part of an ally's building at `at` that one of the `n` guards of the base `grower` counts as its own to lose: an equal share of what stands
@@ -1286,11 +1290,12 @@ pub fn needs(ally: i32, team: i32, frame: i32) -> Vec<f64> {
     NEEDS.with(|n| {
         n.borrow()
             .iter()
-            .filter(|x| x.ally == ally && x.team != team && x.frame <= frame)
+            // (one that told nothing for so long has died: nothing comes from it, it wants nothing and its army is gone. v1a270 20:00 to
+            // 28:00: the grower's energy was promised to T2, dead since 14:46, and T2's last army still counted as holding for us)
+            .filter(|x| x.ally == ally && x.team != team && (0..=SILENT).contains(&(frame - x.frame)))
             .flat_map(|x| {
-                // (one that told nothing for so long has died, or has no more to say: nothing comes from it)
-                let gives = if frame - x.frame > SILENT { 0.0 } else { x.gives.iter().filter(|s| s.0 == team).map(|s| s.1).sum() };
-                [x.team as f32, x.price[0], x.lacks(0, frame), x.price[1], x.lacks(1, frame), x.wants_e, x.e_sto, gives, x.holds].map(|v| v as f64)
+                let gives = x.gives.iter().filter(|s| s.0 == team).map(|s| s.1).sum();
+                [x.team as f32, x.price[0], x.lacks(0, frame), x.price[1], x.lacks(1, frame), x.wants_e, x.e_sto, gives, x.holds, x.m_inc].map(|v| v as f64)
             })
             .collect()
     })
@@ -1330,6 +1335,13 @@ pub fn can_make(has: [f32; 2], power: f32, secs: f32, per: [f32; 2]) -> f32 {
 /// beside it, armed at 1:54 and changed its mind every ten seconds from 13:20 (practice game el_ql_1)
 fn in_time(cur: f32, inc: f32, upkeep: f32, secs: f32) -> f32 {
     (cur + (inc - upkeep) * secs).max(0.0)
+}
+
+/// The army they could bring in the `secs` theirs needs to us: what stands, and all they earn (`inc` a second) put into fighters, as ours is
+/// told (`can_make`). Told by the share of it they usually put there, 47 metal a second or so, against all we could make, our side read as
+/// holding from 17:08 to 36:19 of v1a270 while theirs outgrew ours from 31:00 (36:00: 44,900 against 84,643)
+fn could_bring(them: &army::EnemyCtx, inc: f32, secs: f32) -> f32 {
+    (them.standing_m + inc * secs).max(them.budget_m)
 }
 
 /// By how much our side holds their army (`theirs`): every player's fighters and what each can add before they are here. At 0 or more who
@@ -2145,6 +2157,7 @@ impl Brain {
             wants_e: wants_e.max(0.0),
             e_sto: eco.e_sto,
             holds,
+            m_inc: eco.m_inc,
             gives: self.giving.iter().map(|s| (s.0, s.1)).collect(),
         };
         NEEDS.with(|n| {
@@ -2178,16 +2191,24 @@ impl Brain {
             crate::tape::shared(g.id, &format!("Anv_allyNeeds {ally}"), || needs(ally, team, frame))
         };
         // the energy a second they miss, over the time we plan for: what overflows here goes to them (`outdated`)
-        let rows = seen.as_chunks::<9>().0;
+        let rows = seen.as_chunks::<10>().0;
         // it grows only while we hold, decided again each time its economy has news: units while we don't (`hold_margin`)
         let named = told.first() == Some(&1.0);
-        let theirs = self.enemy_ctx().budget_m;
+        let theirs = could_bring(&self.enemy_ctx(), self.their_m_inc, warn);
         self.hold_margin = hold_margin(rows.iter().map(|c| c[8] as f32).chain([holds]), theirs);
+        let ours_inc = rows.iter().map(|c| c[9] as f32).sum::<f32>() + eco.m_inc;
+        self.hold_later = self.hold_margin + (ours_inc - self.their_m_inc).min(0.0) * (self.h - warn).max(0.0);
         let role = match (named, self.hold_margin >= 0.0) {
             (true, true) => "grows",
             (true, false) => "arms",
             _ => "guards",
         };
+        if named {
+            g.log(&format!(
+                "[ANV-HOLD] f={frame} margin={:.0} later={:.0} theirs={theirs:.0} inc={ours_inc:.0}v{:.0} army={army:.0} can={:.0}",
+                self.hold_margin, self.hold_later, self.their_m_inc, self.can_make
+            ));
+        }
         if role != self.role {
             self.role = role;
             self.grower = role == "grows";
@@ -2225,7 +2246,7 @@ impl Brain {
         }
         for (r, (res, ours)) in [(g.res_m, eco.p_m), (g.res_e, eco.p_e)].into_iter().enumerate() {
             let allies: Vec<(i32, f32, f32)> = seen
-                .as_chunks::<9>()
+                .as_chunks::<10>()
                 .0
                 .iter()
                 .map(|c| (c[0] as i32, c[1 + 2 * r] as f32, c[2 + 2 * r] as f32))
@@ -2544,6 +2565,11 @@ mod team_tests {
     fn the_grower_arms_when_its_side_does_not_hold() {
         assert!(hold_margin([3_137.0, 0.0], 1_599.0) > 0.0);
         assert!(hold_margin([8_206.0, 0.0], 17_783.0) < 0.0);
+        // v1a270 about 33:00: 50,233 and 4,238 to come, against 43,000 read and 420 a second: not held, though their usual pace said so. At 24:00,
+        // 38,192 against 27,233 and 284 a second: held
+        let them = |stands: f32, usual: f32| army::EnemyCtx { standing_m: stands, budget_m: stands + usual * 42.0, ..Default::default() };
+        assert!(hold_margin([50_233.0, 4_238.0], could_bring(&them(43_000.0, 47.0), 420.0, 42.0)) < 0.0);
+        assert!(hold_margin([38_192.0, 1_673.0], could_bring(&them(25_300.0, 47.0), 284.0, 42.0)) > 0.0);
         let can = |power| can_make([41_597.0, 900_000.0], power, 70.0, [20.0, 12.0]);
         assert_eq!(can(0.0), 0.0, "a full store alone is no army");
         assert_eq!(can(3_000.0), 10_500.0);
@@ -2578,7 +2604,7 @@ mod team_tests {
         NEEDS.with(|n| n.borrow_mut().push(Need { ally: 0, team: 0, frame: 900, gives: vec![(1, 500.0)], ..Default::default() }));
         assert_eq!(needs(0, 1, 930)[7], 500.0);
         assert_eq!(needs(0, 2, 930)[7], 0.0);
-        assert_eq!(needs(0, 1, 901 + SILENT)[7], 0.0);
+        assert!(needs(0, 1, 901 + SILENT).is_empty(), "who is silent sends nothing, wants nothing and holds nothing");
         forget();
     }
 

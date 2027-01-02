@@ -67,3 +67,11 @@ where the other side starts from their box (`[ANV-THEIRSTART] ms`, each step's t
 commander alone (no fighters, no constructors), every place it did not walk to read as ours, and the search took 35 s
 before frame 0 (g7v7a replayed); with their fighters and constructors from the box's nearest point, 1.1 s, the same
 guess.
+
+## Fights that are on, the grower's arms, and the silent (2027-01-02)
+
+- **A fight beside us** (`into_fights`, army.rs, `[ANV-FIGHT]`): each weighing of the hunts first looks for fights that are on, one of theirs and one of ours in reach of each other. Ours nearby go in, soonest first until together they win it, and who arrives before it is over (`wave_of`), where the foes are worth more than that time is elsewhere (`in_body`). A raider that lost a hunter to it is weighed again. Nobody waits for the last in a fight that is on.
+- **When the growing player arms** (`hold_margin`, team.rs, `[ANV-HOLD]`): all we could field until their army can be here against all they could, not against their usual pace. Whether it may eat an idle lab is asked over the whole planning period (`hold_later`).
+- **Joiners of an attack** (`waits_out`, army.rs) are waited for out of the reach of their guns.
+- **A player that has told nothing for `SILENT`** drops out of the shares whole: no energy to it, and its army holds nothing.
+- **The greeting** names our colours (`remarks::greeting`), unless the game hides who is who.

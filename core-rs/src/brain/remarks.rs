@@ -189,6 +189,46 @@ pub fn place(p: Vec3, map: (f32, f32)) -> String {
     }
 }
 
+/// A colour as a player calls it; None for none told (0, 0, 0)
+pub fn colour([r, g, b]: [i32; 3]) -> Option<String> {
+    let (hi, lo) = (r.max(g).max(b) as f32, r.min(g).min(b) as f32);
+    if hi <= 0.0 {
+        return None;
+    }
+    let (r, g, b, d) = (r as f32, g as f32, b as f32, hi - lo);
+    if d < 0.12 * hi {
+        return Some(if hi > 200.0 { "white" } else if hi > 60.0 { "grey" } else { "black" }.to_string());
+    }
+    let hue = if hi == r { 60.0 * ((g - b) / d).rem_euclid(6.0) } else if hi == g { 60.0 * ((b - r) / d + 2.0) } else { 60.0 * ((r - g) / d + 4.0) };
+    let (dark, pale) = (hi < 150.0, d < 0.5 * hi);
+    let name = match hue {
+        h if !(15.0..340.0).contains(&h) => if pale && !dark { "pink" } else { "red" },
+        h if h < 45.0 => if dark { "brown" } else { "orange" },
+        h if h < 70.0 => "yellow",
+        h if h < 160.0 => "green",
+        h if h < 200.0 => "turquoise",
+        h if h < 255.0 => "blue",
+        h if h < 295.0 => "purple",
+        _ => "pink",
+    };
+    Some(match (dark, pale) {
+        _ if name == "brown" || name == "pink" => name.to_string(),
+        (true, _) => format!("dark {name}"),
+        (_, true) => format!("light {name}"),
+        _ => name.to_string(),
+    })
+}
+
+/// The greeting, with the colours we play, so everyone knows who is who before the game starts (owner, 2027-01-02: "can anarva please
+/// announce which color it is playing as before the match starts?")
+pub fn greeting(ours: &[String]) -> String {
+    match ours {
+        [] => "gl hf!".to_string(),
+        [one] => format!("gl hf! I'm playing {one}"),
+        [first @ .., last] => format!("gl hf! We're playing {} and {last}", first.join(", ")),
+    }
+}
+
 /// A raid of ours as it goes: with whom and where to
 pub fn raid(units: &str, place: &str) -> String {
     format!("raiding {place} with {units}")
@@ -292,6 +332,23 @@ mod tests {
     /// A kill of theirs: a building worth our commander, by us
     fn kill(value: f32) -> Kill<'static> {
         Kill { name: "Fusion Reactor", value, ours: true, commander: false, ends_at: Some(2), com_value: 3000.0 }
+    }
+
+    /// BAR's own team colours by their names, and the greeting with one, several and none of them
+    #[test]
+    fn the_greeting_says_our_colours() {
+        use super::{colour, greeting};
+        let name = |c: i32| colour([c >> 16, c >> 8 & 255, c & 255]).unwrap();
+        let named = [(0x004DFF, "blue"), (0xFF1005, "red"), (0x0CE908, "green"), (0xFFD200, "yellow"), (0xF80889, "pink"), (0x09F5F5, "turquoise"),
+            (0x097E1C, "dark green"), (0x773A01, "brown"), (0x6809A1, "purple"), (0xFF6B00, "orange"), (0xF190B3, "pink"), (0x7CA1FF, "blue")];
+        for (c, n) in named {
+            assert!(name(c).ends_with(n), "{c:06x}: {} for {n}", name(c));
+        }
+        assert_eq!(colour([0; 3]), None, "none told");
+        let all: Vec<String> = ["blue", "green", "pink"].map(String::from).to_vec();
+        assert_eq!(greeting(&all), "gl hf! We're playing blue, green and pink");
+        assert_eq!(greeting(&all[..1]), "gl hf! I'm playing blue");
+        assert_eq!(greeting(&[]), "gl hf!");
     }
 
     /// Only big kills of ours, each bigger than the last told of

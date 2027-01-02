@@ -1266,6 +1266,8 @@ pub struct Brain {
     /// we can still make before it is here
     pub role: &'static str,
     pub hold_margin: f32,
+    /// the same at the end of all we plan for (`h`), both sides' whole income put into fighters till then
+    pub hold_later: f32,
     pub can_make: f32,
     /// The energy a second our allies send us (`team::streams`): income in our forecast
     pub given_e: f32,
@@ -2453,6 +2455,7 @@ impl Brain {
             allies_lack_e: 0.0,
             role: "guards",
             hold_margin: 0.0,
+            hold_later: 0.0,
             can_make: 0.0,
             given_e: 0.0,
             giving: Vec::new(),
@@ -2701,7 +2704,11 @@ impl Brain {
         // sends its own messages about the AI over the same connection around this event (`CreateSkirmishAI`)
         // one of us says it for the side: three Anarvas greeted three times over (Angel Crossing, 2026-12-24)
         if b.setup.greets(g.team, g.ally) {
-            b.chat(g, -1, Hear::All, "gl hf!");
+            // (not where the game hides who is who: to name our colour would tell it)
+            let hidden = b.setup.modoption("teamcolors_anonymous_mode").is_some_and(|m| !m.is_empty() && m != "disabled");
+            let teams = if hidden { Vec::new() } else { b.setup.of_our_kind(g.team, g.ally) };
+            let ours: Vec<String> = teams.iter().filter_map(|&t| remarks::colour(g.team_color(t))).collect();
+            b.chat(g, -1, Hear::All, &remarks::greeting(&ours));
             b.chat(g, -1, Hear::Allies, "I'll call out attacks, raids and where I need help");
         }
         b

@@ -255,6 +255,8 @@ pub struct Army {
     /// sight on our side, and those it was weighed against in full, seen or remembered (`counted`, `hunt_stands`), and the
     /// seconds it was told to take
     pub hunt_saw: BTreeMap<i32, (i32, BTreeSet<i32>, f32)>,
+    /// their fighters in a fight that ours beside it were sent into at the last weighing of the hunts (`into_fights`)
+    pub fought: BTreeSet<i32>,
     /// the building of ours each hunter on a meeting guards there (unit -> building), until it is moved or the hunt ends
     pub hunt_guard: BTreeMap<i32, i32>,
     /// the raider each hunter's attack order names (`chase_unit`), until the hunter is moved or lost
@@ -597,7 +599,10 @@ impl Army {
 
 /// The part of the enemy force taken once a frame (`Brain::enemy_ctx`): their units seen, our buildings, and their
 /// budget spread over their mix.
+#[derive(Default)]
 pub struct EnemyCtx {
+    /// their army as it stands now, without what they make while it comes (`budget_m` has both)
+    pub standing_m: f32,
     pub seen: Vec<(i32, f32)>,
     pub base: Vec<(i32, f32)>,
     pub scaled: Vec<(i32, f32)>,
@@ -1323,6 +1328,16 @@ fn line_up(from: Vec3, to: Vec3, guns: &[(Vec3, f32)]) -> Option<Vec3> {
     first.is_finite().then(|| from.add(&to.sub(&from).scale(first / from.d2(&to).max(f32::EPSILON))))
 }
 
+/// Where a party standing `at` waits for those who join it from `from`: there, or where their `guns` reach it, at the edge of their reach on the
+/// joiners' way (no such edge where the joiners stand in reach too). v1a270 28:36: 53 of 79 were told to wait 122 s 1,120 to 1,430 from four
+/// Gauntlets and three Ambassadors; 6 were left 40 s later, 37 killed by Ambassadors, and 7 of the 74 joiners had come
+fn waits_out(at: Vec3, from: Vec3, guns: &[(Vec3, f32)]) -> Vec3 {
+    if guns.iter().all(|g| g.0.d2(&at) > g.1) {
+        return at;
+    }
+    line_up(from, at, guns).unwrap_or(at)
+}
+
 /// A party's line at its stop `leg` before what it goes for at `next`, as a player drags one: side by side across the way, the left ones
 /// on the left so no path crosses another, a body apart or as far as their `blast` reaches. A row holds as many as have `next` in
 /// their reach from a half circle round it, the short guns in the first; the next row stands behind. `us`: unit, place, reach, radius.
@@ -1396,6 +1411,10 @@ mod order_tests {
         // the opposite cases: nobody walks back to his place, and with no gun on the way, or in reach already, there is no stop
         assert_eq!(stands_off(at(1500.0), stop, 800.0).x, 1500.0);
         assert!(line_up(at(0.0), at(3000.0), &[(at(9000.0), 600.0)]).is_none());
+        // those who wait for joiners wait out of reach, toward them; out of reach already, they stand
+        let wait = super::waits_out(at(3000.0), at(0.0), &[(at(4200.0), 1400.0)]);
+        assert!((wait.x - 2800.0).abs() < 1.0, "{wait:?}");
+        assert_eq!(super::waits_out(at(3000.0), at(0.0), &[(at(4200.0), 1100.0)]).x, 3000.0);
         assert!(line_up(at(0.0), at(3000.0), &[(at(100.0), 600.0)]).is_none());
     }
 }
@@ -2644,6 +2663,7 @@ impl Brain {
             .sum();
         let unknown_m = (budget.max(seen_m) - now_m).max(0.0);
         let c = std::rc::Rc::new(EnemyCtx {
+            standing_m: standing,
             seen,
             base,
             scaled,
@@ -2978,6 +2998,106 @@ impl Brain {
         let idle = self.fighter_value(d).max(0.0) / self.h.max(1.0 / FPS);
         let (rate, m) = self.army.body_rate;
         idle.max(body_share(rate, m, d.value(self.defs.e_per_m)))
+    }
+
+    /// Our fighters beside a fight go into it, whatever raider they were on, as a player throws everyone near into the fight that is on, wins it
+    /// and goes on. In v1a270 and v1a268 to 21:00 (`tools/contacts.py`) 209 and 122 meetings of fighters, those begun at two to one and better
+    /// with five to seven times their metal within 900: 24 s in 14 and 13 % of ours had a foe in range, 52 and 58 % of theirs, and we lost
+    /// 14,168 metal for 11,385 in the first game's. Who stood by walked past to a raider 71 s away, or stood
+    /// - A fight is on where one of theirs and one of ours are in reach of each other; in it are all of theirs whose fire covers the place
+    /// - Who comes: the soonest there until together they win it, and who arrives before it is over (`wave_of`), allies near counted as they
+    ///   stand. Lost by all of them, or worth less than the time it takes them from the rest (`in_body`), it pulls nobody in
+    /// - A raider that lost a hunter to it is weighed again, so those left don't walk at it alone
+    fn into_fights(&mut self, g: &Game, seen_now: &BTreeSet<i32>) {
+        let (f, ev) = (g.frame, self.defs.e_per_m);
+        self.army.fought.clear();
+        // ours that may go: of the body and on hunts, not with a party, under repair, lent or on an escort
+        let ours: Vec<(i32, Vec3, &Def)> = (self.army.members.iter())
+            .filter(|u| self.army.hunt.contains_key(u) || !self.army.away(u))
+            .filter_map(|u| self.world.own.get(u))
+            .filter_map(|o| self.def(o.def).filter(|d| d.mobile && !d.flies && d.range_ground > 0.0).map(|d| (o.id, o.pos, d)))
+            .collect();
+        // theirs in sight: id, place, def, reach
+        let foes: Vec<(i32, Vec3, &Def, f32)> = (self.world.enemies.values())
+            .filter(|e| e.los || e.radar)
+            .filter_map(|e| self.def(e.def).filter(|d| d.is_armed() && !d.flies && d.range_ground > 0.0).map(|d| (e.id, e.pos, d, self.world.reach(e.id, d))))
+            .collect();
+        let mut sent: Vec<(i32, i32)> = Vec::new();
+        let mut saw: Vec<(i32, f32)> = Vec::new();
+        let mut told: BTreeSet<i32> = BTreeSet::new();
+        let mut fought: BTreeSet<i32> = BTreeSet::new();
+        for e in foes.iter().filter(|e| e.2.mobile) {
+            if fought.contains(&e.0) || !ours.iter().any(|u| u.1.d2(&e.1) <= u.2.range_ground.max(e.3)) {
+                continue;
+            }
+            let pack: Vec<&(i32, Vec3, &Def, f32)> = foes.iter().filter(|o| o.1.d2(&e.1) <= o.3).collect();
+            let them = super::econ::merge_kinds(&pack.iter().map(|o| (o.2.id, 1.0)).collect::<Vec<_>>());
+            let worth: f32 = pack.iter().filter(|o| o.2.mobile).map(|o| o.2.value(ev)).sum();
+            // whom each would go for: the nearest of them it can hurt, and how soon it has that in range
+            let mut coming: Vec<(f32, i32, f32, i32, i32)> = Vec::new();
+            for &(u, at, d) in ours.iter().filter(|u| !told.contains(&u.0)) {
+                let near = (pack.iter().filter(|o| o.2.mobile && self.defs.dps(d, o.2) > 0.0))
+                    .min_by(|a, b| a.1.d2(&at).total_cmp(&b.1.d2(&at)).then(a.0.cmp(&b.0)));
+                let Some(x) = near else { continue };
+                // along: no walk is shorter than the straight way, so one too far off by that is not walked out
+                let straight = (x.1.d2(&at) - d.range_ground).max(0.0) / d.speed.max(1.0);
+                if straight * self.in_body(d) > worth {
+                    continue;
+                }
+                let secs = if straight > 0.0 { self.walk_own(d, at, x.1, d.range_ground) } else { 0.0 };
+                if secs.is_finite() {
+                    coming.push((secs, d.id, 1.0, u, x.0));
+                }
+            }
+            for &(at, k, n) in &self.ally_clumps {
+                if let Some(d) = self.def(k).filter(|d| d.mobile && !d.flies && d.range_ground > 0.0) {
+                    // along: an ally's clump is known by its middle only, so the straight way to the fight is as near as it can be told
+                    let secs = (at.d2(&e.1) - d.range_ground).max(0.0) / d.speed.max(1.0);
+                    if secs * self.in_body(d) <= worth {
+                        coming.push((secs, k, n as f32, -1, -1));
+                    }
+                }
+            }
+            coming.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.3.cmp(&b.3)));
+            let fight = |us: &[(i32, f32)], _: f32| -> Option<f32> {
+                let us = super::econ::merge_kinds(us);
+                let (o, t) = (self.force_of(&us, &them), self.force_of(&them, &us));
+                (o.strength() > t.strength()).then(|| t.hp / o.dps.max(f32::EPSILON))
+            };
+            let by: Vec<(f32, i32, f32)> = coming.iter().map(|c| (c.0, c.1, c.2)).collect();
+            let rate = |k: i32| self.def(k).map_or(0.0, |d| self.in_body(d));
+            let Some((reached, secs, price)) = who_goes_in(&by, worth, &rate, &fight) else { continue };
+            let wave = &coming[..reached];
+            fought.extend(pack.iter().filter(|o| o.2.mobile).map(|o| o.0));
+            let mut moved = 0;
+            for &(_, _, _, u, x) in wave.iter().filter(|c| c.3 >= 0) {
+                told.insert(u);
+                // one on a foe of this fight already stays on it
+                if self.army.hunt.get(&u).is_some_and(|h| pack.iter().any(|o| o.0 == *h)) {
+                    continue;
+                }
+                moved += 1;
+                sent.push((u, x));
+                saw.push((x, secs));
+            }
+            if moved > 0 {
+                g.log(&format!(
+                    "[ANV-FIGHT] f={f} at ({:.0},{:.0}) foes={} worth={worth:.0} price={price:.0} secs={secs:.0} near={} in={reached} called={moved}",
+                    e.1.x, e.1.z, pack.len(), coming.len()
+                ));
+            }
+        }
+        self.army.fought = fought;
+        for (u, e) in sent {
+            if let Some(was) = self.army.hunt.insert(u, e).filter(|w| *w != e) {
+                self.army.hunt_saw.remove(&was);
+            }
+            self.army.joined.remove(&u);
+        }
+        for (e, secs) in saw {
+            let fight = self.army.fought.iter().chain(seen_now).copied().collect();
+            self.army.hunt_saw.insert(e, (f, fight, secs));
+        }
     }
 
     /// Whether the hunters `us` beat raider `e` with every foe of `foes` that is in its fight now (`in_pack`), each a whole
@@ -4311,6 +4431,8 @@ impl Brain {
             }
         }
         // our cheapest extractor: what an empty spot makes once built, and its build time
+        self.into_fights(g, &seen_now);
+        self.time_part("hunt.fights", &mut tp);
         let (mex_x, mex_time) = self
             .def(self.our_com)
             .map(|c| {
@@ -5383,7 +5505,8 @@ impl Brain {
             let shared = |e: i32| {
                 self.army.led.contains_key(&e) || self.army.joined.values().any(|&j| j == e) || self.army.ally_on.iter().any(|x| x.0 == e)
             };
-            for (e, us) in by_e.into_iter().filter(|x| x.1.len() > 1 || shared(x.0)) {
+            // (in a fight already going on nobody waits for the last: who came to it is who wins it, `into_fights`)
+            for (e, us) in by_e.into_iter().filter(|x| (x.1.len() > 1 || shared(x.0)) && !self.army.fought.contains(&x.0)) {
                 let Some(rp) = self.world.enemies.get(&e).filter(|x| x.los || x.radar).map(|x| x.pos) else { continue };
                 let company = self.world.enemies.values().any(|o| {
                     o.id != e
@@ -5666,8 +5789,20 @@ impl Brain {
         Some(went.into_iter().map(|((u, k, p), t)| (u, k, p, t)).collect())
     }
 
-    /// `more` join the party: claimed for its goal, told to gather where its member nearest to `c` stands, and the way goes on
-    /// from there together once they are there (`raid_gather`, `goal_allies`), as at its first stop. Where an ally's goal took
+    /// The guns of theirs we know the place of now: place and reach over the ground. One unseen for so long that it may have walked its own
+    /// reach isn't known
+    fn known_guns(&self, f: i32) -> Vec<(Vec3, f32)> {
+        self.world
+            .enemies
+            .values()
+            .filter_map(|e| self.def(e.def).filter(|d| d.is_armed() && d.range_ground > 0.0).map(|d| (e, d)))
+            .filter(|(e, d)| e.los || e.radar || e.uncertainty(&self.defs, f, d.speed) <= d.range_ground)
+            .map(|(e, d)| (e.pos, d.range_ground))
+            .collect()
+    }
+
+    /// `more` join the party: claimed for its goal, told to gather where its member nearest to `c` stands, or out of the reach of their
+    /// guns toward the joiners (`waits_out`), and the way goes on from there together once they are there (`raid_gather`, `goal_allies`), as at its first stop. Where an ally's goal took
     /// one of them first, nothing changes and the next look asks again with those left
     fn party_joined(&mut self, g: &mut Game, party: &[(i32, Vec3, i32, f32)], c: Vec3, more: &[(i32, i32, Vec3, f32)]) {
         let Some(at) = party.iter().map(|m| m.1).min_by(|a, b| a.d2(&c).total_cmp(&b.d2(&c))) else { return };
@@ -5682,6 +5817,12 @@ impl Brain {
             "[ANV-RAIDP] f={f} joined n={} allies={} to the party of {} at ({:.0},{:.0}) for ({:.0},{:.0}) wait={wait:.0} units={:?}",
             more.len(), allies.len(), party.len(), at.x, at.z, self.army.raid_at.x, self.army.raid_at.z, more.iter().map(|r| r.0).collect::<Vec<_>>()
         ));
+        let from = more.iter().fold(Vec3::new(0.0, 0.0, 0.0), |s, r| s.add(&r.2)).scale(1.0 / more.len().max(1) as f32);
+        let stop = waits_out(at, from, &self.known_guns(f));
+        if stop.d2(&at) > 0.0 {
+            g.log(&format!("[ANV-RAIDP] f={f} meets at ({:.0},{:.0}), {:.0} back: their guns reach ({:.0},{:.0})", stop.x, stop.z, stop.d2(&at), at.x, at.z));
+        }
+        let at = stop;
         let spot = self.army.raid_at;
         self.army.raid.extend(ours.iter().map(|r| (r.0, spot)));
         self.army.raid_allies.extend(allies.iter().map(|r| (r.0, (r.1, r.2))));
@@ -12412,6 +12553,21 @@ fn wave_of(coming: &[(f32, i32, f32)], fight: &dyn Fn(&[(i32, f32)], f32) -> Opt
     (wave, reached, begins)
 }
 
+/// Who of those near a fight that is on goes into it (`into_fights`): how many of `coming` (seconds, kind, how many; soonest first), the
+/// seconds until it is won, and what their time is worth elsewhere (`rate`, a kind's a second). None where all of them lose it, or where that
+/// time is worth more than the foes' `worth`
+fn who_goes_in(
+    coming: &[(f32, i32, f32)],
+    worth: f32,
+    rate: &dyn Fn(i32) -> f32,
+    fight: &dyn Fn(&[(i32, f32)], f32) -> Option<f32>,
+) -> Option<(usize, f32, f32)> {
+    let (wave, reached, begins) = wave_of(coming, fight);
+    let lasts = fight(&wave, 0.0)?;
+    let price = coming[..reached].iter().map(|c| c.2 * (c.0 + lasts) * rate(c.1)).sum();
+    (price <= worth).then_some((reached, begins? + lasts, price))
+}
+
 /// The wave of `ours` that starts a fight (`wave_of`), or, where all of ours together lose it, the one with the allies who
 /// `come` to it as well (asked only then); how many of ours it reached, and how many allies were counted. Where all lose it
 /// together too, the wave is ours alone
@@ -14179,6 +14335,23 @@ mod hunt_tests {
         assert!(!claimed(300.0, came_since(&push, &[1, 7, 8].into(), Some(&saw)), false));
         // still on their side it has not come
         assert!(claimed(300.0, came_since(&push, &[1].into(), Some(&saw)), false));
+    }
+
+    /// Those beside a fight go into it where together they win it in time worth it, the far ones only while it lasts; nobody into one that
+    /// all of them lose, nor many seconds for a foe worth little
+    #[test]
+    fn who_stands_beside_a_fight_goes_into_it() {
+        // three of theirs: won by more than three, the quicker the more there are
+        let fight = |us: &[(i32, f32)], _: f32| {
+            let n: f32 = us.iter().map(|u| u.1).sum();
+            (n > 3.0).then(|| 30.0 / n)
+        };
+        let near = [(0.0, 1, 1.0), (1.0, 1, 1.0), (2.0, 1, 1.0), (3.0, 1, 1.0), (5.0, 1, 1.0), (40.0, 1, 1.0)];
+        let (n, secs, _) = super::who_goes_in(&near, 400.0, &|_| 1.0, &fight).unwrap();
+        assert_eq!(n, 5, "one is in it, four come, the one 40 s away does not");
+        assert!((secs - 9.0).abs() < 0.01, "{secs}");
+        assert!(super::who_goes_in(&near[..3], 400.0, &|_| 1.0, &fight).is_none(), "lost by all of them");
+        assert!(super::who_goes_in(&near, 20.0, &|_| 1.0, &fight).is_none(), "not worth their time");
     }
 
     /// A hunter for `go_in_together`

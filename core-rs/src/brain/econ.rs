@@ -18489,7 +18489,7 @@ impl Brain {
             let least = least.filter(|_| !grows);
             let mut lost = 0.0;
             if grows {
-                lost = super::team::grower_eats(d.cost_m, room, self.can_make, self.hold_margin);
+                lost = super::team::grower_eats(d.cost_m, room, self.can_make, self.hold_later);
             } else if d.factory {
                 let (dm, _) = self.lab_draw(&d);
                 let e_free = eco.e_left(h);

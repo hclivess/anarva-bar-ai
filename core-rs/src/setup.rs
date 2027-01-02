@@ -165,6 +165,10 @@ impl Setup {
     /// of the same `shortname` there. Each works it out alone from the same script, so exactly one of them speaks. An AI the
     /// script does not name speaks for itself
     pub fn greets(&self, team: i32, ally: i32) -> bool {
+        self.of_our_kind(team, ally).first() == Some(&team)
+    }
+    /// The teams of side `ally` that the same AI as `team`'s plays, lowest first
+    pub fn of_our_kind(&self, team: i32, ally: i32) -> Vec<i32> {
         let ais: Vec<(i32, Option<&str>)> = self
             .game
             .sub
@@ -172,8 +176,10 @@ impl Setup {
             .filter(|(n, _)| n.strip_prefix("ai").is_some_and(|n| n.parse::<i32>().is_ok()))
             .filter_map(|(_, s)| Some((s.get("team")?.trim().parse().ok()?, s.get("shortname"))))
             .collect();
-        let Some(&(_, kind)) = ais.iter().find(|a| a.0 == team) else { return true };
-        !ais.iter().any(|&(t, k)| t < team && k == kind && self.team_ally.get(&t) == Some(&ally))
+        let Some(&(_, kind)) = ais.iter().find(|a| a.0 == team) else { return vec![team] };
+        let mut all: Vec<i32> = ais.iter().filter(|&&(t, k)| t == team || k == kind && self.team_ally.get(&t) == Some(&ally)).map(|a| a.0).collect();
+        all.sort_unstable();
+        all
     }
     pub fn modoption(&self, k: &str) -> Option<&str> {
         self.game.sub.get("modoptions")?.get(k)
