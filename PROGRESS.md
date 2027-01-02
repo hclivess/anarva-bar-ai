@@ -206,6 +206,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     `tower.loop` 1,814,187 rounds, 53 s; `hunt.raider` 7,334,266 calls, 50 s.
   - Where the rest goes (replays of v1a273 T0 to 50:00, 440 s of thinking): **what one more fighter of a kind is worth (`fighter_value`), 124.9 s in 43,470 workings, 2.9 ms each.** Kept for a frame, so it
     was booked on whoever asked first: 46.8 s of it read as `hunt.fights`, 23.5 s as a constructor's worth (`cv.head`).
+  - **Its cause, and the fix (`qy`, not installed, no practice game yet):** a fighter's worth counts the raid it could make (`our_raid_takes`), and for that every building of theirs was searched for whether its
+    guns get near enough (`start::gets_at`), anew for each weapon's reach whenever the forces changed: 95.3 of the tours' 97 s to 45:00. Now how near a move type's ground comes to a place is kept for the game
+    (`Coarse::part_off`, `ground_off`), and each reach is one comparison. Replay to 50:00: the same 52,871 decision lines, all thinking 505 s -> 291 s, of which 10 to 18 % is the machine (parts not touched
+    fell by as much); `lab` 69 -> 24 s, `hunt.fights` 67 -> 17 s. PROVEN: `the_nearest_ground_is_not_the_first_found` (the search's own early stop; no test fails on the repeat itself, `think_time.py` shows it).
+  - Left in that replay: `hunt.weigh` 59 s, `tower` 57 s (its loop 47), `hunt.raider` 42 s. Still unknown: what it gives in the late minutes of a real game.
   - Three causes of mine DISPROVED there, each built and replayed with the same 52,871 decision lines: the fights' list asked by kind (`wave_of`), `meet_secs` once a frame, `dps` once a pair of kinds. None
     made its part faster beyond the machine's own swing (8 to 14 % between two runs). The first two are still in the code in work, to be measured on v1a274's late minutes or taken out; the third is out.
   - A replay's times swing with what else runs: compare a part with the other parts of the same run, never with its own time in another.
