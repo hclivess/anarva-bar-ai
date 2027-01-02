@@ -196,6 +196,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
     `options` 161.4 s -> 152.8 s. So 5 % of the search there; at 119:00 of v1a274 it was 22.6 of Player 1's 107 s. Not yet shown in a game.
   - Largest left: worst frames of v1a274 after 100:00 (mean of 132): `options` 896 ms, in it `lab` 537, `lab.out` 248, `site.ground` 206, `walls` 150, `tower` 144; the hunts 333. Replay of v1a273:
     `tower.loop` 1,814,187 rounds, 53 s; `hunt.raider` 7,334,266 calls, 50 s.
+  - Where the rest goes (replays of v1a273 T0 to 50:00, 440 s of thinking): **what one more fighter of a kind is worth (`fighter_value`), 124.9 s in 43,470 workings, 2.9 ms each.** Kept for a frame, so it
+    was booked on whoever asked first: 46.8 s of it read as `hunt.fights`, 23.5 s as a constructor's worth (`cv.head`).
+  - Three causes of mine DISPROVED there, each built and replayed with the same 52,871 decision lines: the fights' list asked by kind (`wave_of`), `meet_secs` once a frame, `dps` once a pair of kinds. None
+    made its part faster beyond the machine's own swing (8 to 14 % between two runs). The first two are still in the code in work, to be measured on v1a274's late minutes or taken out; the third is out.
+  - A replay's times swing with what else runs: compare a part with the other parts of the same run, never with its own time in another.
   - Read with `python -I -X utf8 runs/kept/think_time.py <run> [minute]`. The parts overlap (one is asked inside another): never add them up.
 - **SIX TIMES THEIR ARMY AND NO END (v1a274, still playing at 91:00)** (2027-01-02):
   - Army 1,420,543 v 230,364 at 88:00, 511,839 metal unused, all four of their Commanders alive. At 88:38, 25 % of our army had moved under 200 in the last minute; 61 % of it is Astraeus.
