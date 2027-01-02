@@ -7,6 +7,14 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: CORRECTED: IT IS NOT SHOWN THAT `rf` PLAYS WORSE THAN `rb`
+
+Six starts each, 20-minute 4v4s on Salt Reef, +0 %: score at 20:00 `ng` 50.5 (5 games), `rb` 49.0, `rd` 49.4, `rf` 47.9: none to be told from luck. The three 38-minute starts that said so (entry below) were too few. Side by side
+(`why_worse.py`, the six summed): `rf` made 300,031 metal of fighters against `rb`'s 329,496, lost 143,905 against 129,043 and killed 105,382 against 113,490.
+
+- **"It attacks too readily" is disproved:** its 25 attacks were told to lose 22,226 (converted worth) and lost 24,208. That its four large ones were all beaten in six games is too little to go by.
+- Killed for each metal lost, mean of the games: `rb` 0.82, `rd` 0.71, `rf` 0.66, `ng` 0.73 (4 games). It may be a trend; single games run from 0.43 to 0.97.
+
 ## 2027-01-02: WHY THE WINNING ARMY STOOD: 282 UNITS WAITED FOR THEIR LAST ONES AND NEVER WENT (v1a273 25:30)
 
 Owner: "you aolso need to learn to turn pressure into continous pressure advantage with the reclaims". Traced from the ground won and not followed up (entry below).
