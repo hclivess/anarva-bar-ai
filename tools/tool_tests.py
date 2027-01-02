@@ -3068,6 +3068,19 @@ class AttackStories(unittest.TestCase):
         self.assertEqual([(r[2], r[3], r[8], r[9]) for r in got], [(79, "armwin", 59, "called off for a larger one"), (23, "armdrag", 0, "the party is dead, razed=37")])
         self.assertEqual([attacks.given_up_ahead(r) for r in got], [True, False])
 
+    def test_what_became_of_those_sent_is_read_from_the_recorder(self):
+        import attacks
+        row = lambda f, x, order: (f, x, 0, 100, order, "")  # noqa: E731
+        units = {1: (True, 0, "armpw", [row(0, 0, 10), row(300, 500, 0)]),      # stood from 300 on, no row since: alive
+                 2: (True, 0, "armpw", [row(0, 0, 10), row(300, 500, 0), row(1100, 9, 0)]),   # fell standing; its id a new unit's since
+                 3: (True, 0, "armham", [row(0, 0, 10), row(600, 900, 20)]),    # fell shooting
+                 9: (True, 0, "armham", [row(0, 0, 0)])}                        # not of the attack
+        deaths = [(900, 2, True, 0, "armpw", 500, 0, 100, "77", "armmerl"), (960, 3, True, 0, "armham", 900, 0, 100, "78", "armbull"),
+                  (960, 9, True, 0, "armham", 0, 0, 100, "78", "armbull")]
+        alive, near, lost, by, path = attacks.fate(units, deaths, {1, 2, 3}, (1000, 0), 0, 1200, lambda k: {"armpw": 50, "armham": 130}[k])
+        self.assertEqual((alive, near, lost, by), (1, 500, {"still": 50, "shooting": 130}, {"armmerl": 1}))
+        self.assertEqual([p[:3] for p in path], [[0, 3, 0], [600, 3, 2], [1200, 1, 1]])
+
 
 class DestroyedByType(unittest.TestCase):
     """What each unit type destroyed (owner, 2027-01-02: "also no damage chart on the live page?")."""

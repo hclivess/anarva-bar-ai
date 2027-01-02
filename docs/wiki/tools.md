@@ -70,7 +70,9 @@ Real games too, by their names: `tools/versions.py v1a269 v1a270`, every four mi
 
 `python -P -X utf8 tools/attacks.py v1a270` (in `overview.py`): when each attack was sent, how many units, at what, our fighting strength against theirs there as
 forecast, when and why it ended and how many lived; one broken off while most of it lived and it was the stronger is marked `GIVEN UP AHEAD`. Below, what the
-parties took of what they were sent for, by size. In what fights fighters fall is `outweighed.py`'s.
+parties took of what they were sent for, by size. Under each attack of five units or more, from the recorder (`live_track.txt`), what truly became of those sent: how
+many lived (the log's count has joiners in it), how near they came to the goal, the metal lost standing still, walking and shooting, and what killed those that
+stood; `--path` adds where they were every 20 s. Blind: a walking unit may be shooting too. In what fights fighters fall is `outweighed.py`'s.
 
 ### `vs_grower.py`: our players beside a winner who grew
 

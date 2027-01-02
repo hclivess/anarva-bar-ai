@@ -168,6 +168,12 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- HOW OUR ATTACKS REALLY END (owner: "very sharp again please add tooling for this too"): `attacks.py` reads from the recorder what became of those sent.
+  CORRECTION of the entry below: v1a270's attack of 25:36 was not called off with 59 of 79 alive. That log figure counts joiners; 5 of the 79 lived. It
+  stood about a minute and a half at home, walked from 27:36, and at 28:36 was told to wait 122 s at (3904,3400) for 74 more (`party_joined` has the party stop
+  where it stands). In that wait 48 fell, 37 to Ambassadors; 7 of the 74 had come by 29:16. The log called its foes there beaten; near the stop stood
+  2,700 metal of their mobile units at 28:36 and 12,355 at 29:16. The large attacks of v1a268 and v1a266 went otherwise: 78, 151 and 34 sent, 0, 8 and 0 alive at the
+  end, most of their metal lost under a walk order (a unit may shoot while it walks: not told apart). To fix: no wait where their guns reach or gather.
 - v1a270, WHILE IT IS PLAYED (Salt Reef, Cortex v Armada, +0 %): our army 55,966 v 41,811 at 28:00 (v1a269: 15,144 v 49,052), 7,523 metal in store against 61,259. Found by
   the tools made tonight (`versions.py` for real games, `attacks.py` with each attack's story, roles and *Destroyed by unit type* on the page): seven attacks in
   31 minutes, three given up while ahead. The largest: 79 units sent at 25:36 at a Wind Turbine, strength 13,547 v 3,317, 59 alive when it was called off at
