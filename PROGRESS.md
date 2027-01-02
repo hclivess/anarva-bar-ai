@@ -183,6 +183,8 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **v1a274 STOPPED AT 184:11, NO RESULT** (2027-01-02; 4v4 Salt Reef 1.1, Legion v Cortex, +0 %, da496f5; stopped with the owner's yes): at 174:00 5,349,000 metal of army against 409,000. No win: we
+  were far ahead for over an hour and never finished them. Practice of `rb` (all fixes since `qs`) began at once: four 4v4s of 38 minutes.
 - **THEIR APOCALYPSES, GUESSED OFF THE MAP (v1a274), `rb`, not installed, no practice game yet** (2027-01-02)
   - Shown: the launcher of a missile out of the dark is placed along the shot's line within its reach (`hear_shot`); an Apocalypse reaches 72,000, so its ghost stood at (33617,22821) on a map 12,288 wide, and
     at every later guess looked at around x=41,000. They stood at (10056,2760) and (10120,6088). A scout first saw one at 103:12, 20 minutes after the first hit.
