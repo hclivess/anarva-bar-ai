@@ -3171,6 +3171,14 @@ class RolesOnThePage(unittest.TestCase):
 class VersionsSideBySide(unittest.TestCase):
     """Practice games of several versions read by a tool, not by hand (owner, 2027-01-02: "great approach, do you have it tooled?")."""
 
+    def test_the_grower_is_who_makes_the_most(self):
+        """v1a272: parts changed hands and the one named first to grow was read, 74 metal a second where Player 1 made 709. The opposite:
+        an enemy who makes more is not ours"""
+        import versions
+        stats = {(t, 36): (100.0, inc, 0) for t, inc in enumerate((709.0, 84.0, 64.0, 74.0, 900.0, 1.0, 1.0, 1.0))}
+        got = versions.row(stats, [(600, 3, "grows"), (900, 0, "grows")], {}, 36, 4)
+        self.assertEqual((got[2], got[3]), (709.0, 64.0))
+
     def test_a_row_names_the_grower_the_poorest_and_who_fell(self):
         import versions
         stats = {(0, 18): (100.0, 27.0, 500.0), (1, 18): (900.0, 65.0, 900.0), (2, 18): (4000.0, 50.0, 9.0), (3, 18): (1.0, 40.0, 9.0)}

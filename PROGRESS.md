@@ -183,6 +183,20 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **WHAT v1a272 SHOWED WHILE IT PLAYED, in `qr`, not installed yet** (Salt Reef, Armada v Cortex, +0 %):
+  - To 44:00 the closest 4v4 so far: army 69,700 v 65,900 at 36:00, metal a second 931 v 468, lost for killed 131,000 for 113,000. Then 105,000 v 140,000 at 44:00 and
+    117,900 v 208,700 at 49:00, though ours made more metal until 48:00. Player 1 grew on to 49:22 and had 54,800 metal unused at 52:00.
+  - **Their pace was the mean of the whole game** (`rate`), 161 metal a second at 48:00 where they made 569 to 599. Now what we knew at half the time tells how it grows
+    (`made_pace`). Over 97 looks at nine 4v4s 60 are within half to twice the truth, 15 before. Replayed on v1a272: 92 (true 83) at 18:00, but 133 (413) at 42:00: late it
+    stays low, a third of what they made is never seen by us. OPEN, and no correction term for it.
+  - **Raiders come in packs** (`packs`): a place behind the front was weighed against all living raiders at once. 403 extractors lost in seven games: half to packs of 4 or
+    fewer, a quarter to one. And our fighters hold a place as often as raiders were killed before they razed anything (17-44 %), not ever (37-67 %).
+  - **DISPROVED: a tower beside every extractor.** It looked so (9.4 razed in 100 minutes without, 4.8 with one), but towers stand in the base. Among buildings that stand
+    nearly alone: 15.0 without a tower, 12.8 with one. Fighters who meet the raiders are what is missing: our hunts had caught 3 of 46, 1 of 73, 6 of 97, 7 of 88.
+  - Three Grunts (129 metal) came round the side at 16:30-18:10 and razed for a minute with 18,000 metal of ours within 2,500. OPEN.
+  - **Player 1 never built an Experimental Gantry**: what its units would earn read 75,636 at 39:40, 22 at 46:37, 1,507 at 48:27, 35,669 at 52:31. OPEN, next.
+  - My own errors on the way: `versions.py` names the wrong player as grower once parts change hands (Player 1 made 709 a second at 36:00, not 74); the four Advanced Metal
+    Extractors razed at 17:26-17:56 were frames of 4-8 %.
 - **THE STEP AFTER v1a271 (`qq`), installed with v1a272:**
   - Practice of its first half (`qp`: parts, parts by chat, sweeping beams, bomblets and fire), 4v4 to 20:00 at +0 %, seeds 1, 3, 4, 5, beside `ha`: score 50.2 v 50.0,
     can't tell; metal of fighters lost for killed 138,000 for 120,000 (0.87) v 145,000 for 97,000 (0.67). Armada plays there, so the Telchine isn't in it.

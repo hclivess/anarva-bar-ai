@@ -892,6 +892,16 @@ fired against all it landed; a rapid-fire gun, counted fewer shots than it fires
 No command of its own: `live.py` calls it for the page's *Indicators* and *How Anarva decides* and for `/api/view/ind` and `/api/logic`
 ([live-page.md](live-page.md)). A new indicator is a row in `DEFS` with its value in `values()`.
 
+### `pace_close.py`: how well we know what they make
+
+`python -I -X utf8 tools/pace_close.py <run>…`. Closes `pace` and `theirs` of `[ANV-SIDE]`, on which it is decided who grows, against the army they
+made and had. v1a272: 0.96 of the truth at 24:00, 0.27 at 48:00.
+
+### `where_raided.py`: which buildings are razed
+
+`python -P -X utf8 tools/where_raided.py <run>…`. Deaths of our finished buildings in 100 minutes stood, by how many of ours stand near and how many
+towers reach there. Compare towers only among places alike in the first: they stand in the base, where little is razed with or without them.
+
 ### `guard_rings.py`: units that follow each other in a ring, per game
 `python -P -X utf8 tools/guard_rings.py <run> [...]` (also in `overview.py`; exit 1 when a ring lasted over 10 s). From the recorder's
 orders, a look every 10 s: each ring of guards among our units, from when to when, who is in it and how many follow. Written after

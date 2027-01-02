@@ -61,8 +61,9 @@ have    = our towers behind it in reach, other frames of this tower in reach, ot
 guard   = with no fighter of ours but the commander: our lab's first fighters, if they arrive by raid arrival + t_kill
           (guards_by, econ.rs:1987; rs158, rs161, rs170)
 raid    behind the front (raid_aimed: their army goes where it has the most lead, the other sites get none of it): the
-          living raiders that have hit a building or constructor of ours on our side (raiders_hit), by kind   (v1a32)
-q       = (raiders that hit ours and we killed + 1) / (raiders that hit ours + 1)   (hit_book; 1 before any hit)
+          living raiders that have hit a building or constructor of ours on our side (raiders_hit), by kind   (v1a32),
+          as large as one pack of them (`packs`: two are of one when both can fire on what stands between them; v1a272)
+q       = (raiders that hit ours and we killed before they razed anything + 1) / (raiders that hit ours + 1)   (`RaidersHit`; 1 before any hit)
 fixed   = have without the fighters: the towers and armed frames in reach only
 held    = q x share(have, raid) + (1 - q) x share(fixed, raid)        (rs138, v1a32)
 gain    = max(q x share(have + tower, raid) + (1 - q) x share(fixed + tower, raid) - held, 0)   (rs185, v1a32)

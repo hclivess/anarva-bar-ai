@@ -402,18 +402,20 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>Roles and the team</b> (10)</summary>
+<details><summary><b>Roles and the team</b> (12)</summary>
 
 - [`calls_close`](tools/calls_close.py): What a base's call for fighters told against what came
 - [`help_close`](tools/help_close.py): Closes the help our allied Anarvās give each other with what happened, and finds who was left to fall alone
 - [`home_close`](tools/home_close.py): Closes the calls home: do our fighters come to a base they are called to, or are said to be "at hand" for
 - [`kept_close`](tools/kept_close.py): How long do our extractors stand against what they were priced to, and what would have told it better
 - [`lab_close`](tools/lab_close.py): Closes the constructors our allied Anarvās buy of each other's advanced labs with what happened, and finds ...
+- [`pace_close`](tools/pace_close.py): Closes what we believe of the enemy's army against what it was
 - [`saved_close`](tools/saved_close.py): Closes what a base's call says it saves
 - [`scale_close`](tools/scale_close.py): How each player of ours scales its energy, closed against the 201 recorded players who built a Fusion Reactor
 - [`share_close`](tools/share_close.py): Closes what our allied Anarvās send each other with what happened, and finds what they should have sent
 - [`stay_close`](tools/stay_close.py): Closes a base's "no call" against what happened
 - [`vs_grower`](tools/vs_grower.py): Our players' metal income beside Liduric's, minute by minute
+- [`where_raided`](tools/where_raided.py): How often our finished buildings are razed to 20:00, by how many of ours stand within 500 of them and how ...
 
 </details>
 

@@ -3,7 +3,7 @@
 python -P -X utf8 tools/versions.py ha qk ql [--late] [--seeds 1,3,4,5] [--at 8,12,18,24]
 python -P -X utf8 tools/versions.py v1a269 v1a270          real games, each by its own name
 
-For each start and minute: our side's army against theirs, what the player named to grow makes a second (Liduric's beside it), the poorest
+For each start and minute: our side's army against theirs, what the one of ours who makes the most makes a second (Liduric's beside it), the poorest
 of our players' income, the metal our side has lying in store, what each side has lost, and the roles of our players one after another. Practice games
 `runs/sim/es_<version>_<seed>` (20 minutes), with --late `el_...` (38 minutes). It gives no verdict: a game not at its end is marked
 `runs`, and versions are judged by `score.py` once all have ended.
@@ -31,7 +31,7 @@ def row(stats, roles, store, m, half):
     at = {t: stats[t, m] for t in range(2 * half) if (t, m) in stats}
     if not at:
         return None
-    grower = next((t for _, t, w in roles if w == "grows"), 0)
+    grower = max(range(half), key=lambda t: at.get(t, (0, 0, 0))[1])  # who makes the most: parts change hands (v1a272)
     ours = [at.get(t, (0, 0, 0)) for t in range(half)]
     return (sum(a[0] for a in ours), sum(at.get(t, (0, 0, 0))[0] for t in range(half, 2 * half)), ours[grower][1],
             min(a[1] for a in ours), sum(store.get((t, m), (0, 0))[0] for t in range(half)),
