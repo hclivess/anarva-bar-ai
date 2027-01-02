@@ -168,6 +168,25 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- **v1a271, 4v4 Salt Reef, Legion v BARb hard_aggressive Cortex, +0 %: LOST 46:39** (docs/spectator/v1a271.md). Ahead in army for ten minutes (88,127
+  metal v 68,433 at 32:00), then 161,900 lost for 36,400 killed from 32:00 to 38:00.
+  - Owner: "minute 33 you are getting eradicated - unit composition?" / "yeah the cheap unit majority choice will cost you everything". At 31:30 units of
+    800 metal and more were 1 % of our army and 49 % of theirs; of what was made from 20:00 to 36:00, 8 % and 65 %.
+  - **Why Telchines: we read three times their fire.** Their beam burns one second in three (`sweepfire_firetime`, `sweepfire_reloadtime`; legamph.bos), and we
+    read it as never pausing. Rated 1.93 against 0.69 for the next, 101 of 167 looks at 20:00-36:00 chose it. Fixed where weapons are read
+    (`defs.rs`, `sweeps`). Replayed on the same tape to 32:00, T0's Advanced Bot Lab chose it 23 of 38 times before, 3 of 19 after.
+  - **The opposite fault, on the same path:** damage the game adds by its own gadgets was never counted: burning ground (77 % of a Barrage's), bomblets
+    (30 % of an Astraeus's). Counted now (`with_extras`). Still not counted: lightning that jumps (Welder, Thor), rockets that split (Longbow, Messenger).
+  - Disproved: that we believe in too light an enemy. At 32:00-36:00 we had 39-56 % of their army down as heavy, 54-66 % was. And that our record of
+    pairings (`did`) is wrong: it agrees with the deaths, player by player.
+  - No heavy unit comes first yet on the replay (Incinerator 1.01 v Telchine 1.96), though it traded best of ours. OPEN.
+  - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
+    in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
+    the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **ONE DECISION FOR WHO GROWS, AND PARTS BY CHAT, not installed yet** (owner: "dont forget the mode switching for all players"). `team::part` replaces the one named player; first
+  version asked only whether we hold at this moment, and all four grew: at 8:00 2,300-6,600 metal of fighters against 6,000-7,100 before, no more income.
+  It asks now whether those who make units keep up with theirs. Chat: `anarva eco`, `anarva army`, `anarva auto`, with a colour or number for one player.
+  - Found with it: since the colour greeting no practice game could start (the world model had no answer for a team's colour).
 - ADAPTIVE ROLES, THE DESIGN (owner: "why are those other 3 player set on a static guard role wihtout switching?" / "yes build the adaptive roles after this game"). NOT BUILT YET.
   - Now: one player is named to grow and kept until it falls silent; only it can switch (`grows`, `arms`); `guards` is what everybody else is called, not a decision. v1a271 to 17:10: Player 3 switched 11 times and, while it armed, nobody grew.
   - One decision for the whole side, over the rows all players tell already (`needs`: army, what each can make in time, income, seconds until they reach it): which players grow. As many as the side can spare and still hold their army over the time planned for; of the sets that hold, the one that brings most metal over that time. None holds: all arm. It replaces `grows` and the two-way `arms`.

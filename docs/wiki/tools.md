@@ -1109,6 +1109,19 @@ defences on a map, minute by minute (`docs/units_timeline.png`, `top_killers.png
 
 `python -P -X utf8 tools/mend_close.py <run> [<to minute>]`: the health each side's finished fighters lost and got back, how many that fell under half came back over 80%, and how our trips to a repairer (`[ANV-MEND]`) ended, their seconds against those told.
 
+## unit_trades.py
+
+`python -P -X utf8 tools/unit_trades.py v1a253 v1a271 [kind ...]`: for each kind of unit, both sides together, the metal it killed for each metal of it
+lost, by last hit, over all real games between the two. The Academy's check on what we believe a unit is worth: v1a253-271 have the Incinerator at
+2.6, the Telchine, of which we made the most, at 0.63, the Pounder at 0.73. Long reach reads a little high (it strikes last), and a unit sent
+badly reads low whatever it is worth.
+
+## real_fire.py
+
+`python -P -X utf8 tools/real_fire.py v1a271 [kind ...]`: what each weapon of ours did in a real game, from the hits on its tapes: hits, damage a hit, its
+share of the kind's damage. It shows what the game's own gadgets add: a Barrage did 77 % of its damage by the ground it leaves burning (weapon
+-22), an Astraeus 30 % by its bomblets, and neither was counted before 2027-01-02 (`defs.rs`, `with_extras`, `sweeps`).
+
 ## contacts.py
 
 `python -P -X utf8 tools/contacts.py <run>[,<run>] [from minute] [to minute]`: every meeting of mobile fighters, by the odds on the spot and by

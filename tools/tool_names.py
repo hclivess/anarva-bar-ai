@@ -15,7 +15,7 @@ GROUPS = [
     ("Playing and practising", "next_game swing batch run_match e2e speed1 practice scenarios attack puppet recorded_foe night_suite firing_range walled mem_of game_files freeze"),
     ("Watching a game", "live overview watch game_view trace_replay team_logs stances indicators logic question_counts check_game owner_warnings issues ledger symbolize sync_check"),
     ("Roles and the team", "vs_grower share_close help_close lab_close scale_close calls_close home_close saved_close stay_close kept_close"),
-    ("The Academy: knowing the units", "academy ballistics shots kind_worth kind_close unit_close did_close range_use tower_worth composition local_mix mix tiers hands hands_*"),
+    ("The Academy: knowing the units", "academy unit_trades real_fire ballistics shots kind_worth kind_close unit_close did_close range_use tower_worth composition local_mix mix tiers hands hands_*"),
     ("Fights and attacks", "attacks trades trade fights fight_close join_close odds_close army_close army_moves outweighed when_strong where_rest bystand onway order_losses order_trades move_deaths "
      "party_backtest players_fight fighters_where first_losses early_dead lost_where squads contacts hunt_arrive hunt_close chase_close bomb_close tactics micro guard_rings mend_close"),
     ("Holding ground", "front_close line_manned line_leaks raid_cases raid_check raid_met raid_stop guard_at ext_guard ext_hazard ext_lost hold_check gone_close claim_close"),

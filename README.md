@@ -407,7 +407,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>The Academy: knowing the units</b> (25)</summary>
+<details><summary><b>The Academy: knowing the units</b> (27)</summary>
 
 - [`academy`](tools/academy.py): The Academy: what is special about every unit, read from the game's own unit files, and which of it our AI ...
 - [`ballistics`](tools/ballistics.py): The ballistics of a game: what each gun's shell does on its way, how much of its fire really lands, and whom ...
@@ -430,10 +430,12 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 - [`local_mix`](tools/local_mix.py): Army composition in its local context, from the deep capture
 - [`mix`](tools/mix.py): What the winners of real players' 4v4s finished beside our own games, up to a minute
 - [`range_use`](tools/range_use.py): Whether each side uses its longer guns, 2:00-14:00, every 2 s
+- [`real_fire`](tools/real_fire.py): What each weapon of ours really did in real games, by kind and weapon
 - [`shots`](tools/shots.py): How weapons really land: damage landed per shot fired against the def's damage, from the deep capture
 - [`tiers`](tools/tiers.py): What each side's new fighters are
 - [`tower_worth`](tools/tower_worth.py): What small towers bring: for each side the ground towers finished by the end minute by kind, their metal, the ...
 - [`unit_close`](tools/unit_close.py): The labs' forecast of each kind of fighter, closed with what the kind then did
+- [`unit_trades`](tools/unit_trades.py): What each kind of unit killed for what was lost of it, over many games and both sides, by metal and by last ...
 
 </details>
 

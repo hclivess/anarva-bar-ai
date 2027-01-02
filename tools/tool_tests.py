@@ -3076,6 +3076,23 @@ class Academy(unittest.TestCase):
         self.assertEqual(academy.hunts(facts, "mav"), (["com"], ["rocket"]))      # the Pawn catches it: no free prey
 
 
+class UnitsAsTheyTraded(unittest.TestCase):
+    """unit_trades.py and real_fire.py"""
+
+    def test_a_kill_goes_to_who_struck_last_and_a_frame_is_no_loss(self):
+        import unit_trades
+        defs = {"legamph": (600, True), "corgol": (2000, True), "cormex": (50, False)}
+        deaths = [(1, 0, "legamph", 0, 0, 100, 4, "corgol"), (2, 4, "corgol", 0, 0, 100, 0, "~legamph"), (3, 4, "corgol", 0, 0, 40, 0, "legamph"),
+                  (4, 4, "cormex", 0, 0, 100, 0, "legamph")]
+        lost, killed = unit_trades.trades(deaths, defs)
+        self.assertEqual((dict(lost), dict(killed)), ({"legamph": 600, "corgol": 2000}, {"corgol": 600, "legamph": 2050}))
+
+    def test_hits_are_read_with_their_weapons_name(self):
+        import real_fire
+        names, got = real_fire.hits(["D 9 WeaponDef_getName 7", "K 9 1 slegbar_clusternapalm", "E 3 120", "E 17 501 33 39.9 -22", "E 14 5"])
+        self.assertEqual((names, got), ({7: "slegbar_clusternapalm"}, [(120, 33, 39.9, -22)]))
+
+
 class EveryToolIsNamed(unittest.TestCase):
     """The README names every tool (owner, 2027-01-02: "all the tools named")."""
 
