@@ -1857,27 +1857,45 @@ impl Coarse {
     /// AcidicQuarry every bot and vehicle read as reaching 24 of 24 spots from a plateau joined to 3 (v1a84: 19,488 metal
     /// of ground army never left the start)
     pub fn gets_at(&self, w: usize, h: usize, from: Vec3, to: Vec3, reach: f32) -> bool {
-        let Some((q, _)) = self.snap(w, h, from, &|_| true) else { return false };
-        self.part_by(w, h, self.part[q as usize], to, reach)
+        self.start_part(w, h, from).is_some_and(|c| self.part_off(w, h, c, to) <= reach * reach)
     }
 
-    /// Whether part `c` of the ground comes within `reach` of `to` (`parts_by`, asked of one part): out of its bounds' reach at
-    /// once, else over the fewer of its own squares and those around `to`. A flagship's 2,450 is 94,000 squares around each target
-    fn part_by(&self, w: usize, h: usize, c: u32, to: Vec3, reach: f32) -> bool {
-        let Some((sq, (x0, z0, x1, z1))) = self.part_sq.get(&c) else { return false };
-        let off = |a: f32, lo: isize, hi: isize| a - a.clamp(lo as f32 * SQ, (hi + 1) as f32 * SQ);
-        let by = |x0, z0, x1, z1| off(to.x, x0, x1).powi(2) + off(to.z, z0, z1).powi(2) <= reach * reach;
-        if !by(*x0, *z0, *x1, *z1) {
-            return false;
+    /// The part of the ground a unit that starts at `from` is on: under it, or the nearest where nothing under it can be stood on
+    pub fn start_part(&self, w: usize, h: usize, from: Vec3) -> Option<u32> {
+        self.snap(w, h, from, &|_| true).map(|(q, _)| self.part[q as usize])
+    }
+
+    /// How near part `c` of the ground comes to `to`, squared (INFINITY: no such part): every reach is then one comparison (`gets_at`).
+    /// Looked for ring by ring round `to`, or over the part's own squares where those are fewer
+    pub fn part_off(&self, w: usize, h: usize, c: u32, to: Vec3) -> f32 {
+        let Some((sq, _)) = self.part_sq.get(&c) else { return f32::INFINITY };
+        let near = |a: f32, i: isize| a - a.clamp(i as f32 * SQ, (i + 1) as f32 * SQ);
+        let off = |x: isize, z: isize| near(to.x, x).powi(2) + near(to.z, z).powi(2);
+        let (fx, fz) = self.sq(w, h, to);
+        let mut best = f32::INFINITY;
+        // (what lies `r` squares away is at least `r - 1` whole squares off)
+        for r in 0..w.max(h) as isize {
+            if best <= (((r - 1).max(0)) as f32 * SQ).powi(2) {
+                return best;
+            }
+            if (2 * r + 1).pow(2) as usize > sq.len() {
+                break;
+            }
+            for z in (fz - r).max(0)..=(fz + r).min(h as isize - 1) {
+                let step = if (z - fz).abs() == r { 1 } else { (2 * r).max(1) };
+                let mut x = fx - r;
+                while x <= fx + r {
+                    if (0..w as isize).contains(&x) {
+                        let q = self.piece[z as usize * w + x as usize];
+                        if q != u32::MAX && self.part[q as usize] == c {
+                            best = best.min(off(x, z));
+                        }
+                    }
+                    x += step;
+                }
+            }
         }
-        let r = (reach / SQ).ceil() as usize;
-        if (2 * r + 1).pow(2) < sq.len() {
-            return self.parts_by(w, h, to, reach).contains(&c);
-        }
-        sq.iter().any(|&i| {
-            let (x, z) = ((i as usize % w) as isize, (i as usize / w) as isize);
-            by(x, z, x, z)
-        })
+        sq.iter().map(|&i| off((i as usize % w) as isize, (i as usize / w) as isize)).fold(best, f32::min)
     }
 
     /// Where a walk between `other` and the field's end `root` ends instead, when no ground joins the two: the nearest
@@ -2282,8 +2300,25 @@ mod walk_tests {
         for (x, reach) in [(300.0, 100.0), (1500.0, 150.0), (1500.0, 900.0), (2000.0, 150.0), (2000.0, 2450.0)] {
             let to = Vec3::new(x, 0.0, 1500.0);
             for &p in c.part_sq.keys() {
-                assert_eq!(c.part_by(g.w, g.h, p, to, reach), c.parts_by(g.w, g.h, to, reach).contains(&p), "{x} {reach}");
+                assert_eq!(c.part_off(g.w, g.h, p, to) <= reach * reach, c.parts_by(g.w, g.h, to, reach).contains(&p), "{x} {reach}");
             }
+        }
+    }
+
+    // The nearest ground is not the first ring's that holds any: round a closed square of 21 squares with one corner open at 20, the corner
+    // is 28 squares off and the edge at 22 nearer. The reach kept for every gun (`part_off`) must be the edge's
+    #[test]
+    fn the_nearest_ground_is_not_the_first_found() {
+        let (g, c) = land(&|x, z| {
+            let (dx, dz) = (x as i32 - 100, z as i32 - 100);
+            dx.abs().max(dz.abs()) <= 21 && !(dx >= 20 && dz >= 20)
+        });
+        let to = Vec3::new(100.5 * SQ, 0.0, 100.5 * SQ);
+        let part = c.start_part(g.w, g.h, Vec3::new(300.0, 0.0, 300.0)).unwrap();
+        let off = c.part_off(g.w, g.h, part, to).sqrt() / SQ;
+        assert!((21.0..23.0).contains(&off), "{off}");
+        for reach in [20.0 * SQ, 21.0 * SQ, 22.0 * SQ, 24.0 * SQ, 29.0 * SQ] {
+            assert_eq!(off * SQ <= reach, c.parts_by(g.w, g.h, to, reach).contains(&part), "{reach}");
         }
     }
 

@@ -17381,7 +17381,9 @@ impl Brain {
             drop(t_head);
             return std::rc::Rc::new(self.wreck_stream(g, eco, lab, cv, wait + cv.build_time / lab_bp.max(f32::EPSILON), h));
         }
+        let t_ask = TimeOnDrop::new(self, "cv.ask");
         let mut ask = self.spot_ask(g, eco, lab_def, lab, cv);
+        drop(t_ask);
         ask.build += wait;
         let build = ask.build;
         // builders free before the new one is out take the best jobs first: those standing spare (no job of ours, or

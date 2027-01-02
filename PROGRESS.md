@@ -7,6 +7,19 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: `rg` ON MAIN: THE STACK qt..rg, FOR THE NEXT REAL 4v4
+
+763 lines added and 245 removed in core-rs since `qs`, tests and comments among them. 798 tests pass. What is in it:
+
+- **Attacks:** go on once those there are enough (`enough_there`, entry below); gather where most of the party stands and few guns reach (`musters`); one done later, a smaller one or one of the same units takes no attack's place, one
+  over its time bars nothing (`goal_cost`); joining keeps the due time (`joined_by`).
+- **Price of a fight:** a rocket's true flight and a gun's scatter (`Weapon::flight`); those within a blast counted from where units stand (`Crowd`); what still stands of a kind counts in its record (`trade_rel`).
+- **Nukes:** the anti-nuke stands where the next missile falls and counts the allies'; a launcher of theirs is a goal for what it still kills, and one we can't see stands on the map in the dark.
+- **Work saved:** the ground of sites once a frame, how near the ground comes to a place once for every reach; fights asked by kind.
+
+Practice, 20-minute 4v4s on Salt Reef at +0 %, six starts: score 47.9 (`ng` 50.5, installed `qs` 48.9 in 4 games): can't tell. `enough=true` came once among six moves on of parties of ten and more. So it goes in to be judged by a real game,
+not as a proven gain. Not run: gate.py, perf_check, calls_gate, speed1.py, `rc`, `rd` and `re` at 38 minutes.
+
 ## 2027-01-02: CORRECTED: IT IS NOT SHOWN THAT `rf` PLAYS WORSE THAN `rb`
 
 Six starts each, 20-minute 4v4s on Salt Reef, +0 %: score at 20:00 `ng` 50.5 (5 games), `rb` 49.0, `rd` 49.4, `rf` 47.9: none to be told from luck. The three 38-minute starts that said so (entry below) were too few. Side by side

@@ -53,6 +53,13 @@ pub struct Weapon {
     /// `dodge`, as the world model aims (`play.rs` `fire`)
     pub boost: f32,
     pub move_err: f32,
+    /// how a rocket gets up to `speed` (`flight`): the speed it leaves at, what it gains a second (0: it flies at `speed` all the way) and
+    /// the seconds it climbs first (`WeaponDef_getStartVelocity`, `getWeaponAcceleration`, `getUpTime`; a starburst alone climbs)
+    pub start: f32,
+    pub accel: f32,
+    pub climb: f32,
+    /// how far off its line a shot goes for each elmo it flies, at most (`getAccuracy`, `getSprayAngle`, as the world model's `fire`)
+    pub scatter: f32,
     /// a beam laser's fade (Recoil `CBeamLaser::FireInternal`): it deals `max(min_intensity, 1 - length / (2 * (range +
     /// radius * border)))` of its damage, the length from its muzzle to the body struck (`WeaponDef_getMinIntensity`,
     /// `WeaponDef_getTargetBorder`; `fade` false for every other kind). Read whole, a Grunt's laser counted 1.0 of its
@@ -272,14 +279,14 @@ pub struct Defs {
     /// BAR 2). A jammer whose radius is under one cell jams nothing (BAR `unit_jammed_fix.lua`: "Jammers under one cell
     /// in radius, like claws and maws, have no coverage at all"). Read once; 8 on a tape from before it was read
     pub radar_cell: f32,
-    /// the ground one unit of a moving group takes, measured live (the median nearest-neighbour distance among the
-    /// mobile units of each side, squared); 0 until measured, when a group is read as packed footprint to footprint
-    pub spacing: f32,
-    /// the same by target def: the ground each unit of that def takes among its own side's mobile units. A blast lands
-    /// on the side it is fired at, so it is weighed by how that side stands: one median over both sides swung with the
-    /// enemy column in sight, a Leveler's dps on our army reading 268, 428, 529, 423, 269, 509 on six reads a second
-    /// apart and the defend point flipping between two posts 1,700 apart (gate04 f=22207-22447, enemy=9644-12407)
-    pub spacing_of: std::collections::BTreeMap<i32, f32>,
+    /// how many others stand round one unit of a moving group, measured live over the mobile units of each side (`Brain::group_crowd`);
+    /// none measured: packed footprint to footprint
+    pub crowd: Crowd,
+    /// the same by target def, among its own side's mobile units. A blast lands on the side it is fired at, so it is weighed by how that
+    /// side stands: one measure over both sides swung with the enemy column in sight, a Leveler's dps on our army reading 268, 428, 529,
+    /// 423, 269, 509 on six reads a second apart and the defend point flipping between two posts 1,700 apart (gate04 f=22207-22447,
+    /// enemy=9644-12407)
+    pub crowd_of: std::collections::BTreeMap<i32, Crowd>,
     /// energy income a manual-fire shot is paid from, measured live (ours; they earn as we do, as the enemy force
     /// assumes): 0 until measured
     pub e_inc: f32,
@@ -312,8 +319,8 @@ pub struct Defs {
     pub landed_def: HashMap<(i32, i32), (f32, f32)>,
     /// shots measured into `landed` so far: what a cache of the damage it shapes is stamped with
     pub landed_n: u64,
-    /// moved when the groups' spacing does (`Brain::group_spacing`)
-    pub spacing_n: u32,
+    /// moved when the groups stand otherwise (`Brain::group_crowd`)
+    pub crowd_n: u32,
     /// what each kind does to each other one, as last measured (`fire`)
     fires: std::cell::RefCell<Fires>,
     /// every weapon by its id, once (a hit names its weapon)
@@ -461,6 +468,15 @@ fn weapon(g: &Game, wd: i32) -> Weapon {
         proximity: cb!(g, WeaponDef_getProximityPriority, wd),
         boost: cb!(g, WeaponDef_getPredictBoost, wd),
         move_err: cb!(g, WeaponDef_getTargetMoveError, wd),
+        // (the engine gives both a frame and a frame squared)
+        start: cb!(g, WeaponDef_getStartVelocity, wd) * 30.0,
+        accel: if matches!(kind.as_str(), "MissileLauncher" | "StarburstLauncher" | "TorpedoLauncher") {
+            cb!(g, WeaponDef_getWeaponAcceleration, wd) * 900.0
+        } else {
+            0.0
+        },
+        climb: if kind == "StarburstLauncher" { cb!(g, WeaponDef_getUpTime, wd) } else { 0.0 },
+        scatter: cb!(g, WeaponDef_getAccuracy, wd).hypot(cb!(g, WeaponDef_getSprayAngle, wd)),
         jumps: ["spark_maxunits", "spark_range", "spark_forkdamage"].map(|k| told(k).unwrap_or(0.0)),
         fade: kind == "BeamLaser",
         min_intensity: cb!(g, WeaponDef_getMinIntensity, wd),
@@ -956,8 +972,8 @@ impl Defs {
             e_per_m,
             rez_e: cb!(g, Mod_getResurrectEnergyCostFactor),
             radar_cell: 8.0 * (1u32 << cb!(g, Mod_getRadarMipLevel).clamp(0, 6)) as f32,
-            spacing: 0.0,
-            spacing_of: Default::default(),
+            crowd: Default::default(),
+            crowd_of: Default::default(),
             e_inc: 0.0,
             e_ours: 0.0,
             e_sto_theirs: 0.0,
@@ -965,7 +981,7 @@ impl Defs {
             landed: HashMap::default(),
             landed_def: HashMap::default(),
             landed_n: 0,
-            spacing_n: 0,
+            crowd_n: 0,
             fires: Default::default(),
         }
     }
@@ -1027,9 +1043,9 @@ impl Defs {
 
     /// Sustained damage per second unit `a` deals to unit `t`, from a's weapons against t's armour type, counting only
     /// the weapons whose target categories include t (no averages over armour classes, no manual fire).
-    /// the ground a unit of `t` takes among its side (`spacing_of`), or the overall median while none of it is seen
-    pub fn spacing_for(&self, t: &Def) -> f32 {
-        self.spacing_of.get(&t.id).copied().unwrap_or(self.spacing)
+    /// how a unit of `t` stands among its side (`crowd_of`), or as units do on the whole while none of it is seen
+    pub fn crowd_for(&self, t: &Def) -> &Crowd {
+        self.crowd_of.get(&t.id).unwrap_or(&self.crowd)
     }
 
     pub fn dps(&self, a: &Def, t: &Def) -> f32 {
@@ -1142,7 +1158,7 @@ impl Defs {
                     let approach = (gun - w.range).max(0.0) / a.speed.max(f32::EPSILON);
                     let reached = if approach > 0.0 { (life / approach).min(1.0) } else { 1.0 };
                     let fight = life.max(approach).max(w.reload.max(1.0 / 30.0));
-                    hit * w.salvo * reached / fight * splash(w, t, n, self.spacing_for(t))
+                    hit * w.salvo * reached / fight * splash(w, t, n, self.crowd_for(t))
                 } else if w.manual {
                     // paid from the income, and from the store spread over the fight: the store holds store/cost shots
                     // once, and the fight lasts while the shooter lives under the fire of the n it fights (their plain
@@ -1172,14 +1188,14 @@ impl Defs {
                     } else {
                         f32::MAX
                     });
-                    hit.min(t.health) * w.salvo * rate * splash(w, t, n, self.spacing_for(t))
+                    hit.min(t.health) * w.salvo * rate * splash(w, t, n, self.crowd_for(t))
                 } else {
                     // a shot kills at most what it hits: the rest of a heavy shot is lost in a small target, and the
                     // gun waits out its reload all the same. Counted in full, a slow heavy gun read its whole shot
                     // into every Pawn, and the cheap many that soak one shot a reload read as losing to it (owner,
                     // 2026-12-10: "banishers have a high reload time and the most effective method against them is spam")
                     let landed = if t.health > 0.0 { hit.min(t.health) } else { hit };
-                    landed * w.salvo / w.reload.max(1.0 / 30.0) * splash(w, t, n, self.spacing_for(t))
+                    landed * w.salvo / w.reload.max(1.0 / 30.0) * splash(w, t, n, self.crowd_for(t))
                 }
             })
             .sum()
@@ -1193,11 +1209,11 @@ impl Defs {
         let shots = a.weapons.iter().filter(|w| {
             !w.shield && !w.paralyzer && !w.manual && (w.only_target & t.category) != 0 && hits_where(w, t) && !underwater_gun(a, w, t) && w.range >= 0.0
         });
-        let spacing = self.spacing_for(t);
+        let crowd = self.crowd_for(t);
         Some(Volley(shots.map(|w| {
             let hit = w.damages.get(t.armor).copied().unwrap_or(0.0) * self.landed_share(w, t);
             let landed = if t.health > 0.0 { hit.min(t.health) } else { hit };
-            let (room, mean) = blast(w, t, spacing);
+            let (room, mean) = blast(w, t, crowd);
             (landed * w.salvo / w.reload.max(1.0 / 30.0), room, mean)
         }).collect()))
     }
@@ -1258,7 +1274,7 @@ impl Defs {
         let k = place(a)? * self.all.len() + place(t)?;
         let mut fires = self.fires.borrow_mut();
         let Fires { stamp, at, kept } = &mut *fires;
-        let now = (self.landed_n, self.spacing_n, self.all.len());
+        let now = (self.landed_n, self.crowd_n, self.all.len());
         if *stamp != now {
             *stamp = now;
             at.resize(self.all.len() * self.all.len(), 0);
@@ -1361,7 +1377,7 @@ pub fn blast_costs(w: &Weapon, t: &Def, dist: f32, ours: impl Iterator<Item = (f
     if w.aoe <= 0.0 {
         return 0.0;
     }
-    let run = if w.always_hits || !t.mobile || w.speed <= 0.0 { 0.0 } else { t.speed * dist / w.speed };
+    let run = if w.always_hits || !t.mobile || w.speed <= 0.0 { 0.0 } else { t.speed * w.flight(dist) };
     let circle = w.aoe + run;
     let share = (w.aoe / circle).powi(2);
     ours.filter(|o| o.0 <= circle + o.1)
@@ -1373,13 +1389,38 @@ pub fn blast_costs(w: &Weapon, t: &Def, dist: f32, ours: impl Iterator<Item = (f
 }
 
 /// `dodge` before a beam's fade: the share of the run the shot covers
+///
+/// A rocket is longer on its way than the gun leads for: it leaves slowly and some climb first (`Weapon::flight`), the lead is for the
+/// whole way at full speed, and the target walks on in the seconds between. And a gun throws its shots off its own line (`scatter`).
+/// Both left out, a Recluse's three rockets were taken to land whole on whatever walks: 40 % of them did, over 14 real games. Over
+/// 3,242 guns and kinds in 75 real games the typical miss of this forecast fell from x2.8 to x2.0 for rocket salvos, x2.9 to x1.5 for
+/// those that climb, x1.42 to x1.19 for laser bolts in salvos (runs/kept/scatter_check.py; owner, 2027-01-02: "are you miscalculating
+/// recluse damage again?", "maybe add shot types like rocket salvo versus precise laser")
 fn dodge_run(w: &Weapon, t: &Def) -> f32 {
     if w.always_hits || !t.mobile || w.speed <= 0.0 || t.speed <= 0.0 {
         return 1.0;
     }
-    let run = t.speed * w.range / w.speed;
-    let miss = run * 0.5 * (1.0 - w.boost.clamp(0.0, 1.0)) + w.move_err * t.speed * 3.0 * std::f32::consts::PI / 16.0;
+    // the mean length across the ground of a random place in the unit ball
+    let ball = 3.0 * std::f32::consts::PI / 16.0;
+    let led = w.range / w.speed;
+    let run = t.speed * led * 0.5 * (1.0 - w.boost.clamp(0.0, 1.0)) + w.move_err * t.speed * ball;
+    let late = t.speed * (w.flight(w.range) - led).max(0.0);
+    let miss = (run + late).hypot(w.scatter * w.range * ball);
     ((t.radius + w.aoe) / miss.max(f32::EPSILON)).min(1.0)
+}
+
+impl Weapon {
+    /// The seconds a shot is on its way to a place `dist` off: a starburst's climb, then from the speed it has by then up to `speed`
+    pub fn flight(&self, dist: f32) -> f32 {
+        let full = self.speed.max(f32::EPSILON);
+        if self.accel <= 0.0 {
+            return self.climb + dist / full;
+        }
+        let v = (self.start + self.accel * self.climb).min(full);
+        let up = (full - v) / self.accel;
+        let ran = (v + full) / 2.0 * up;
+        self.climb + if ran >= dist { ((v * v + 2.0 * self.accel * dist).sqrt() - v) / self.accel } else { up + (dist - ran) / full }
+    }
 }
 
 /// Whether a shot of `w` can hurt `t` at all: no shield and nothing fired by hand, a kind of target the game lets it aim at
@@ -1403,15 +1444,70 @@ pub fn hits_where(w: &Weapon, t: &Def) -> bool {
     }
 }
 
+/// How many others stand round one unit, by how far they are: `at[i]` within 4 * i^2 elmos (to 1,024, a nuke's blast), none within `clear`.
+/// A blast's room was its area over the square of the median gap to the nearest neighbour, as if the whole group stood that tight all
+/// round. Groups are strings and clusters: within 50 elmos 0.7 others stood where it took 0.9, within 110 2.4 where it took 8.0, within 140
+/// 3.3 where it took 13.6 (true places, v1a272 and v1a273 10:00 on, runs/kept/crowd_check.py). So the wider a blast the more it was overpriced:
+/// a Fatboy read 96-445 damage a second where a shell of its that landed did 1.04 of its 114 in all (1,915 shells), and Fatboys were 68 % of
+/// our army's metal (runs/air2 35:40; owner, 2027-01-02: "now you have nothing but fatboys")
+#[derive(Clone, Debug, PartialEq)]
+pub struct Crowd {
+    pub clear: f32,
+    pub at: [f32; 17],
+}
+
+impl Default for Crowd {
+    /// not measured: as many as there is ground for
+    fn default() -> Self {
+        Crowd { clear: 0.0, at: [f32::INFINITY; 17] }
+    }
+}
+
+impl Crowd {
+    /// Each `gap` from the next all round: nobody nearer, and beyond it one to each square of the gap
+    pub fn apart(gap: f32) -> Self {
+        let cell = (gap * gap).max(f32::EPSILON);
+        Crowd { clear: gap, at: std::array::from_fn(|i| std::f32::consts::PI * (4 * i * i).pow(2) as f32 / cell) }
+    }
+
+    /// The mean over units that have others at these distances, `units` of them
+    pub fn of(dists: impl Iterator<Item = f32>, units: usize) -> Self {
+        let mut at = [0.0f32; 17];
+        for d in dists {
+            let i = (d.max(0.0).sqrt() / 2.0).ceil() as usize;
+            if let Some(x) = at.get_mut(i) {
+                *x += 1.0 / units.max(1) as f32;
+            }
+        }
+        for i in 1..at.len() {
+            at[i] += at[i - 1];
+        }
+        Crowd { clear: 0.0, at }
+    }
+
+    /// How many others stand within `r`
+    pub fn within(&self, r: f32) -> f32 {
+        if r <= self.clear {
+            return 0.0;
+        }
+        let i = ((r / 4.0).sqrt() as usize).min(self.at.len() - 2);
+        if self.at[i + 1].is_infinite() {
+            return f32::INFINITY;
+        }
+        let (a, b) = ((4 * i * i) as f32, (4 * (i + 1) * (i + 1)) as f32);
+        self.at[i] + (self.at[i + 1] - self.at[i]) * ((r - a) / (b - a)).clamp(0.0, 1.0)
+    }
+}
+
 /// Targets one shot of `w` damages, in whole-hit equivalents, among `n` of `t` packed footprint to footprint (a group
 /// that moves and fights together - the worst case a player sees): the one hit, plus the others whose footprints fit in
 /// the blast (an engine square is 8 elmos), each taking the engine's falloff averaged over the blast's disc.
-pub fn splash(w: &Weapon, t: &Def, n: f32, spacing: f32) -> f32 {
+pub fn splash(w: &Weapon, t: &Def, n: f32, crowd: &Crowd) -> f32 {
     // (one alone is hit alone: nothing to work out)
     if n <= 1.0 {
         return 1.0;
     }
-    let (room, mean) = blast(w, t, spacing);
+    let (room, mean) = blast(w, t, crowd);
     hits(room, mean, n)
 }
 
@@ -1453,11 +1549,11 @@ struct Fires {
 /// How many of `t` a blast of `w` has room for (0: it hits its target alone), and the share of its damage it lands on each
 /// Lightning that jumps (`Weapon::jumps`) reaches as many as stand in its jump, up to its number, and lands its share on each. A Welder's was
 /// 9 % of its damage in v1a269 (weapon -7, `tools/real_fire.py`); a Thor's goes to five
-fn blast(w: &Weapon, t: &Def, spacing: f32) -> (f32, f32) {
+fn blast(w: &Weapon, t: &Def, crowd: &Crowd) -> (f32, f32) {
     const SQUARE: f32 = 8.0;
     let [many, far, share] = w.jumps;
     if many > 0.0 {
-        let near = blast(&Weapon { aoe: far, edge: 1.0, jumps: [0.0; 3], ..w.clone() }, t, spacing).0;
+        let near = blast(&Weapon { aoe: far, edge: 1.0, jumps: [0.0; 3], ..w.clone() }, t, crowd).0;
         return (near.min(1.0 + many), share);
     }
     if w.aoe <= 0.0 {
@@ -1467,12 +1563,9 @@ fn blast(w: &Weapon, t: &Def, spacing: f32) -> (f32, f32) {
     // Pounder's shell (aoe 72) read as hitting 63 Pawns and one Pounder as dps=1037 against an Incisor's 93 (rs097:
     // `f=16200 [ANV-ARMY] defend kept ... enemy=18416 ... corlevlrx10.0(dps=1037 ...)` while their army was 2310 -
     // 572 defends, 1 raid, with the larger army from 2:00 to 8:00)
-    // the next one's body a blast or more away: no other is hit (Recoil's explosion reaches a unit by its body's edge)
-    if spacing.sqrt() - t.radius >= w.aoe {
-        return (0.0, 0.0);
-    }
-    let cell = ((t.xsize.max(1) * t.zsize.max(1)) as f32 * SQUARE * SQUARE).max(spacing);
-    let room = std::f32::consts::PI * w.aoe * w.aoe / cell;
+    // (Recoil's explosion reaches a unit by its body's edge), and never more than stand there footprint to footprint
+    let cell = (t.xsize.max(1) * t.zsize.max(1)) as f32 * SQUARE * SQUARE;
+    let room = (1.0 + crowd.within(w.aoe + t.radius)).min(std::f32::consts::PI * w.aoe * w.aoe / cell);
     if room <= 1.0 {
         return (room, 0.0);
     }
@@ -1606,10 +1699,10 @@ mod tests {
     fn lightning_jumps_to_a_few() {
         let t = Def { xsize: 2, zsize: 2, ..Default::default() };
         let welder = Weapon { aoe: 8.0, jumps: [2.0, 60.0, 0.33], ..Default::default() };
-        assert!((splash(&welder, &t, 10.0, 0.0) - 1.66).abs() < 1e-3);
-        assert_eq!(splash(&welder, &t, 1.0, 0.0), 1.0);
-        assert_eq!(splash(&welder, &t, 10.0, 90_000.0), 1.0);
-        assert_eq!(splash(&Weapon::default(), &t, 10.0, 0.0), 1.0);
+        assert!((splash(&welder, &t, 10.0, &Crowd::default()) - 1.66).abs() < 1e-3);
+        assert_eq!(splash(&welder, &t, 1.0, &Crowd::default()), 1.0);
+        assert_eq!(splash(&welder, &t, 10.0, &Crowd::apart(300.0)), 1.0);
+        assert_eq!(splash(&Weapon::default(), &t, 10.0, &Crowd::default()), 1.0);
     }
     #[test]
     fn splash_falloff_means() {
@@ -1622,13 +1715,52 @@ mod tests {
             aoe: 0.0,
             ..Default::default()
         };
-        assert_eq!(splash(&w, &t, 10.0, 0.0), 1.0);
+        assert_eq!(splash(&w, &t, 10.0, &Crowd::default()), 1.0);
         // a blast covering every one of 1000: 1 + 999 x the disc's mean falloff, 1/3 at edge 0, 1 at edge 1 (no falloff)
         w.aoe = 1000.0;
-        assert!(((splash(&w, &t, 1000.0, 0.0) - 1.0) / 999.0 - 1.0 / 3.0).abs() < 1e-3);
+        assert!(((splash(&w, &t, 1000.0, &Crowd::default()) - 1.0) / 999.0 - 1.0 / 3.0).abs() < 1e-3);
         w.edge = 1.0;
-        assert!(((splash(&w, &t, 1000.0, 0.0) - 1.0) / 999.0 - 1.0).abs() < 1e-3);
+        assert!(((splash(&w, &t, 1000.0, &Crowd::default()) - 1.0) / 999.0 - 1.0).abs() < 1e-3);
     }
+    /// A Fatboy's blast of 140 on a string of units 50 apart hits the few that stand in it, not the disc full of them the gap to the next
+    /// told of (24); a clump is hit as a clump, and a small blast reads as it did
+    #[test]
+    fn a_wide_blast_hits_who_stands_in_it() {
+        let t = Def { xsize: 2, zsize: 2, radius: 10.0, ..Default::default() };
+        let shell = |aoe| Weapon { aoe, edge: 1.0, ..Default::default() };
+        // twenty in a line, 50 apart
+        let line: Vec<f32> = (0..20i32).flat_map(|i| (0..20i32).filter(move |j| *j != i).map(move |j| ((i - j).abs() * 50) as f32)).collect();
+        let crowd = Crowd::of(line.into_iter(), 20);
+        let wide = splash(&shell(140.0), &t, 20.0, &crowd);
+        // (6.4 by the line itself; the steps of `Crowd::at` read a little under)
+        assert!((4.5..7.0).contains(&wide), "{wide}");
+        assert!(splash(&shell(20.0), &t, 20.0, &crowd) < 1.5);
+        // all of twenty within 30 of each other: all hit
+        let clump = Crowd::of((0..20 * 19).map(|_| 30.0), 20);
+        assert!(splash(&shell(140.0), &t, 20.0, &clump) > 19.9);
+        // where a line-up keeps them a blast and a body apart, one
+        assert_eq!(splash(&shell(140.0), &t, 20.0, &Crowd::apart(150.0)), 1.0);
+    }
+
+    /// A Recluse's rocket leaves at 80 and gains 70 a second: 3 s to its reach of 575, not the 1.3 its gun leads for, and a walking Grunt
+    /// is out of its blast by then (40 % of its shots landed, 14 real games). The same rocket takes a building whole, and one that tracks
+    /// or leaves at full speed is led as before; a gun's own scatter takes its part too
+    #[test]
+    fn a_slow_rocket_comes_where_its_target_was() {
+        let rocket = Weapon { range: 575.0, speed: 450.0, start: 80.0, accel: 70.0, aoe: 50.0, move_err: 0.2, ..Default::default() };
+        let grunt = Def { mobile: true, speed: 82.0, radius: 15.0, ..Default::default() };
+        assert!((rocket.flight(575.0) - 3.07).abs() < 0.02, "{}", rocket.flight(575.0));
+        let lands = dodge_run(&rocket, &grunt);
+        assert!((0.25..0.5).contains(&lands), "{lands}");
+        assert_eq!(dodge_run(&rocket, &Def { mobile: false, ..grunt.clone() }), 1.0);
+        assert_eq!(dodge_run(&Weapon { always_hits: true, ..rocket.clone() }, &grunt), 1.0);
+        let quick = Weapon { start: 0.0, accel: 0.0, ..rocket.clone() };
+        assert!(dodge_run(&quick, &grunt) > 0.95);
+        assert!(dodge_run(&Weapon { scatter: 0.3, ..quick }, &grunt) < 0.75);
+        // a climb of 2 s comes on top
+        assert!((Weapon { climb: 2.0, accel: 0.0, ..rocket }.flight(450.0) - 3.0).abs() < 1e-3);
+    }
+
     /// A Prowler's shot is its 14 pellets at once; a gun of one projectile, or a burst of three, is as before
     #[test]
     fn a_shotgun_counts_every_pellet() {
@@ -1681,8 +1813,8 @@ mod tests {
             e_per_m: 1.0,
             rez_e: 0.0,
             radar_cell: 8.0,
-            spacing: 0.0,
-            spacing_of: Default::default(),
+            crowd: Default::default(),
+            crowd_of: Default::default(),
             e_inc: 0.0,
             e_ours: 0.0,
             e_sto_theirs: 0.0,
@@ -1690,7 +1822,7 @@ mod tests {
             landed: Default::default(),
             landed_def: Default::default(),
             landed_n: 0,
-            spacing_n: 0,
+            crowd_n: 0,
             fires: Default::default(),
             weapon: Default::default(),
         };
@@ -1756,8 +1888,8 @@ mod tests {
             e_per_m: 1.0,
             rez_e: 0.0,
             radar_cell: 8.0,
-            spacing: 0.0,
-            spacing_of: Default::default(),
+            crowd: Default::default(),
+            crowd_of: Default::default(),
             e_inc: 150.0,
             e_ours: 0.0,
             e_sto_theirs: 500.0,
@@ -1765,7 +1897,7 @@ mod tests {
             landed: Default::default(),
             landed_def: Default::default(),
             landed_n: 0,
-            spacing_n: 0,
+            crowd_n: 0,
             fires: Default::default(),
             weapon: Default::default(),
         };
@@ -1824,8 +1956,8 @@ mod tests {
             e_per_m: 1.0,
             rez_e: 0.0,
             radar_cell: 8.0,
-            spacing: 0.0,
-            spacing_of: Default::default(),
+            crowd: Default::default(),
+            crowd_of: Default::default(),
             e_inc: 0.0,
             e_ours: 0.0,
             e_sto_theirs: 0.0,
@@ -1833,7 +1965,7 @@ mod tests {
             landed: Default::default(),
             landed_def: Default::default(),
             landed_n: 0,
-            spacing_n: 0,
+            crowd_n: 0,
             fires: Default::default(),
             weapon: Default::default(),
         };

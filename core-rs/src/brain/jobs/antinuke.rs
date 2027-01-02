@@ -29,17 +29,29 @@ fn is_nuke(w: &Weapon) -> bool {
     w.targetable != 0
 }
 
+/// The nuke a building carries, if any: a launcher
+pub(crate) fn launches(d: &Def) -> Option<&Weapon> {
+    d.weapons.iter().chain(d.dgun.iter()).find(|w| is_nuke(w))
+}
+
+/// When one launcher of `w` fires within `h` seconds, the first `from` seconds on: one each stock time (`Weapon::reload` holds the stock
+/// time of a stockpiled weapon)
+fn fires(w: &Weapon, from: f32, h: f32) -> impl Iterator<Item = (f32, &Weapon)> {
+    let every = w.reload.max(f32::EPSILON);
+    let n = ((h - from).max(0.0) / every).floor() as usize + 1;
+    (0..n).map(move |i| (from + i as f32 * every, w)).filter(move |b| b.0 < h)
+}
+
 /// One of ours a nuke can hit: where, metal, hp left, health, armour
 type Ours = (Vec3, f32, f32, f32, usize);
 
-/// What of ours `blasts` (seconds from now, each with its weapon, in time order) kill, as metal: each aimed where it
-/// kills the most of ours outside every guard (where, radius, ready from second) standing by then, as a player aims
-/// it at what the anti-nuke does not cover; ours hit lose the share of their health it takes, and the next blast
-/// aims at what is left. A blast with nothing unguarded to hit is held, and kills nothing.
-fn nuke_loss(mut ours: Vec<Ours>, blasts: &[(f32, &Weapon)], guards: &[(Vec3, f32, f32)]) -> f32 {
-    // the metal a blast of `w` at `c` takes from each of ours: the engine's falloff, (aoe - d) / (aoe - d x edge)
+/// Where a blast of `w` in `t` seconds is aimed: at the one of ours, outside every guard (where, radius, ready from second) standing by
+/// then, where it kills the most metal, as a player aims it at what the anti-nuke does not cover. That metal, the share of it by each
+/// hit, and the place; None with nothing unguarded to hit
+fn aim(ours: &[Ours], w: &Weapon, t: f32, guards: &[(Vec3, f32, f32)]) -> Option<(f32, Vec<(usize, f32)>, Vec3)> {
+    // the damage a blast at `c` does to each of ours: the engine's falloff, (aoe - d) / (aoe - d x edge)
     // (Recoil `CGameHelper::DoExplosionDamage`), against the hp it has left
-    let hits = |ours: &[Ours], w: &Weapon, c: Vec3| -> Vec<(usize, f32)> {
+    let hits = |c: Vec3| -> Vec<(usize, f32)> {
         ours.iter()
             .enumerate()
             .filter_map(|(i, u)| {
@@ -53,21 +65,25 @@ fn nuke_loss(mut ours: Vec<Ours>, blasts: &[(f32, &Weapon)], guards: &[(Vec3, f3
             })
             .collect()
     };
+    let guarded = |p: &Vec3| guards.iter().any(|g| g.2 <= t && g.0.d2(p) <= g.1);
+    ours.iter()
+        .map(|u| u.0)
+        .filter(|c| !guarded(c))
+        .map(|c| {
+            let h = hits(c);
+            let v: f32 = h.iter().map(|&(i, dmg)| ours[i].1 * dmg / ours[i].3).sum();
+            (v, h, c)
+        })
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+        .filter(|b| b.0 > 0.0)
+}
+
+/// What of ours `blasts` (seconds from now, each with its weapon, in time order) kill, as metal: ours hit lose the share of their health it
+/// takes, and the next blast aims at what is left (`aim`). A blast with nothing unguarded to hit is held, and kills nothing.
+fn nuke_loss(mut ours: Vec<Ours>, blasts: &[(f32, &Weapon)], guards: &[(Vec3, f32, f32)]) -> f32 {
     let mut lost = 0.0;
     for &(t, w) in blasts {
-        let guarded = |p: &Vec3| guards.iter().any(|g| g.2 <= t && g.0.d2(p) <= g.1);
-        // aimed at the place one of ours stands, each of ours unguarded a place it can be aimed at
-        let best = ours
-            .iter()
-            .map(|u| u.0)
-            .filter(|c| !guarded(c))
-            .map(|c| {
-                let h = hits(&ours, w, c);
-                let v: f32 = h.iter().map(|&(i, dmg)| ours[i].1 * dmg / ours[i].3).sum();
-                (v, h)
-            })
-            .max_by(|a, b| a.0.total_cmp(&b.0));
-        let Some((v, h)) = best.filter(|b| b.0 > 0.0) else { continue };
+        let Some((v, h, _)) = aim(&ours, w, t, guards) else { continue };
         lost += v;
         for (i, dmg) in h {
             ours[i].1 -= ours[i].1 * dmg / ours[i].3;
@@ -76,6 +92,14 @@ fn nuke_loss(mut ours: Vec<Ours>, blasts: &[(f32, &Weapon)], guards: &[(Vec3, f3
         ours.retain(|u| u.2 > 0.0 && u.1 > 0.0);
     }
     lost
+}
+
+/// Where an anti-nuke that covers `cover` is to stand against a blast of radius `aoe` aimed at `hit`: back from it toward the `middle` of our
+/// buildings by as much as still covers the whole blast, and no farther than that middle. At the middle alone stood all 22 Aegis of
+/// v1a274, none past 2,370 from our edge, and 29 nukes fell on our armies at 3,905 to 6,005: 1,690 units, 1,155,000 metal
+fn stands_back(hit: Vec3, middle: Vec3, cover: f32, aoe: f32) -> Vec3 {
+    let far = hit.d2(&middle);
+    hit.add(&middle.sub(&hit).scale(((cover - aoe).max(0.0) / far.max(f32::EPSILON)).min(1.0)))
 }
 
 /// The first nuke a side could have by the kinds of it seen (`seen`: def, the frame first known): of every builder of a unit that
@@ -145,6 +169,21 @@ impl Brain {
         found
     }
 
+    /// Our allies' anti-nukes: where, cover, ready
+    fn ally_guards(&self) -> impl Iterator<Item = (Vec3, f32, f32)> + '_ {
+        self.world.ally_bld.values().filter_map(|a| self.def(a.0).and_then(interceptor).map(|qw| (a.1, qw.coverage, 0.0)))
+    }
+
+    /// What a launcher `d` of theirs would still kill of ours over the horizon past the anti-nukes we have: what an attack on it keeps
+    /// (`raid_party`). 0 for what launches nothing
+    pub(crate) fn launcher_kills(&self, d: &Def) -> f32 {
+        let Some(w) = launches(d) else { return 0.0 };
+        let own = self.world.own.values().filter(|o| o.done);
+        let guards: Vec<(Vec3, f32, f32)> =
+            own.filter_map(|o| self.def(o.def).and_then(interceptor).map(|q| (o.pos, q.coverage, 0.0))).chain(self.ally_guards()).collect();
+        nuke_loss(self.nuke_marks(), &fires(w, 0.0, self.h).collect::<Vec<_>>(), &guards)
+    }
+
     /// What of ours their nukes can hit (`nuke_loss`): the metal built of each, its spent share for a frame
     fn nuke_marks(&self) -> Vec<Ours> {
         self.world
@@ -179,11 +218,8 @@ impl Brain {
             .iter()
             .flat_map(|&(nw, k, from)| {
                 let from = (from - g.frame).max(0) as f32 / FPS;
-                let every = nw.reload.max(f32::EPSILON);
-                let n = ((h - from).max(0.0) / every).floor() as usize + 1;
-                (0..k).flat_map(move |_| (0..n).map(move |i| (from + i as f32 * every, nw)))
+                (0..k).flat_map(move |_| fires(nw, from, h))
             })
-            .filter(|b| b.0 < h)
             .collect();
         blasts.sort_by(|a, b| a.0.total_cmp(&b.0));
         // the anti-nukes standing or going up, and those claimed by another builder: one done is stocked (the game fills
@@ -210,6 +246,8 @@ impl Brain {
                 let ready = if q.done { 0.0 } else { self.build_secs(eco, b.build_speed, qd) * (1.0 - q.progress) + qw.reload };
                 (q.pos, qw.coverage, ready)
             })
+            // our allies' guard ours too. Left out, the four players of v1a274 stood 22 of them over the same four bases
+            .chain(self.ally_guards())
             .collect();
         let claimed: Vec<(Vec3, f32)> = self
             .claims
@@ -221,7 +259,9 @@ impl Brain {
         // sought; at or under its cost it is weighed at that, where the builder stands (as `job_pulse`, gate perf
         // 2026-12-10: no site search for an option that cannot pay)
         let ours = self.nuke_marks();
+        let mut tq = std::time::Instant::now();
         let lost = nuke_loss(ours.clone(), &blasts, &guards);
+        self.time_part("nuke.loss", &mut tq);
         let (top, top_face) = eco.valued(|e| lost * e.p_m - e.cost(d));
         if top <= 0.0 {
             let known: Vec<String> =
@@ -249,8 +289,8 @@ impl Brain {
             // even all their blasts can kill does not pay its cost: logged at that value where the builder stands
             return Then::NextOption;
         }
-        // the site: as near the middle of our buildings' metal as stands open, within its own cover of that middle (a
-        // site farther off guards none of the middle)
+        // the site: where it covers the whole blast of the first missile, aimed past the anti-nukes there are and those on their way, as near
+        // our buildings' middle as that allows (`stands_back`); what stands open there, still within its cover of that place
         let (sum, wsum) = self
             .world
             .own
@@ -260,8 +300,14 @@ impl Brain {
                 (Vec3::new(s.x + p.x * v, s.y + p.y * v, s.z + p.z * v), n + v)
             });
         let centre = if wsum > 0.0 { Vec3::new(sum.x / wsum, sum.y / wsum, sum.z / wsum) } else { o.pos };
-        let Some(pos) = self.site(g, opt, centre, w.coverage) else {
-            // no buildable site within its cover of our middle: no job
+        let due: Vec<(Vec3, f32, f32)> = guards.iter().copied().chain(claimed.iter().map(|&(p, r)| (p, r, 0.0))).map(|g| (g.0, g.1, 0.0)).collect();
+        let Some((hit, aoe)) = blasts.first().and_then(|x| aim(&ours, x.1, x.0, &due).map(|a| (a.2, x.1.aoe))) else {
+            // all of ours is covered already: nothing for one more to keep
+            return Then::NextOption;
+        };
+        let centre = stands_back(hit, centre, w.coverage, aoe);
+        let Some(pos) = self.site(g, opt, centre, aoe.min(w.coverage)) else {
+            // no buildable site that covers it: no job
             return Then::NextOption;
         };
         let tt = self.travel_secs(g, b, o.pos, pos);
@@ -363,6 +409,37 @@ mod tests {
         assert!(without > 9_900.0, "{without}");
         let with = nuke_loss(base(), &[(120.0, &w)], &[(mid, 2000.0, 60.0)]);
         assert!((with - 1000.0).abs() < 1.0, "{with}");
+    }
+
+    /// A launcher is worth attacking for what it still fires at us: of v1a274's two, seen from 103:12, none was ever a goal and they took
+    /// 1,155,000 metal. The opposite: with all of ours under an anti-nuke it kills nothing, and a plain gun is no launcher
+    #[test]
+    fn a_launcher_is_worth_what_it_still_kills() {
+        let w = Weapon { reload: 180.0, ..nuke() };
+        let blasts: Vec<_> = super::fires(&w, 0.0, w.reload * 2.5).collect();
+        assert_eq!(blasts.iter().map(|b| b.0).collect::<Vec<_>>(), [0.0, w.reload, w.reload * 2.0]);
+        assert!(super::nuke_loss(base(), &blasts, &[]) > 0.0);
+        assert_eq!(super::nuke_loss(base(), &blasts, &[(Vec3::default(), 1.0e6, 0.0)]), 0.0);
+        let with = |w: Weapon| Def { weapons: vec![w], ..Default::default() };
+        assert!(crate::brain::army::raid_goal(&with(w)) && !crate::brain::army::raid_goal(&with(Weapon { damages: vec![100.0], ..Default::default() })));
+    }
+
+    /// v1a274: the army at the front is what the next missile hits, and the anti-nuke stands behind it with the whole blast in its cover. The
+    /// opposite: with the army at home it stands in the middle of the base, never past it
+    #[test]
+    fn an_anti_nuke_stands_where_the_missile_falls() {
+        let at = |x: f32| Vec3::new(x, 0.0, 5000.0);
+        let w = nuke();
+        let mut ours = base();
+        let n = ours.len();
+        ours.extend((0..40).map(|i| (at(5000.0 + i as f32), 4000.0, 1000.0, 1000.0, 0)));
+        let home = super::aim(&ours[..n], &w, 0.0, &[]).unwrap().2;
+        let guard = [(home, w.aoe * 2.0, 0.0)];
+        let hit = super::aim(&ours, &w, 0.0, &guard).unwrap().2;
+        assert!((5000.0..5040.0).contains(&hit.x), "{hit:?}");
+        let to = super::stands_back(hit, at(1000.0), 2000.0, 960.0);
+        assert!((to.d2(&hit) - 1040.0).abs() < 1.0 && to.x < hit.x, "{to:?}");
+        assert_eq!(super::stands_back(at(1500.0), at(1000.0), 2000.0, 960.0), at(1000.0));
     }
 
     /// The opposite: a guard whose first missile is ready only after the blast keeps nothing from it

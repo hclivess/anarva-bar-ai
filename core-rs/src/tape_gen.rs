@@ -9051,10 +9051,13 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Feature_getReclaimLeft = Some(w_Feature_getReclaimLeft);
     c.Feature_getPosition = Some(w_Feature_getPosition);
     c.Feature_getResurrectDef = Some(w_Feature_getResurrectDef);
+    c.getWeaponDefByName = Some(w_getWeaponDefByName);
     c.WeaponDef_getName = Some(w_WeaponDef_getName);
     c.WeaponDef_getType = Some(w_WeaponDef_getType);
     c.WeaponDef_getRange = Some(w_WeaponDef_getRange);
     c.WeaponDef_getHeightMod = Some(w_WeaponDef_getHeightMod);
+    c.WeaponDef_getAccuracy = Some(w_WeaponDef_getAccuracy);
+    c.WeaponDef_getSprayAngle = Some(w_WeaponDef_getSprayAngle);
     c.WeaponDef_getTargetMoveError = Some(w_WeaponDef_getTargetMoveError);
     c.WeaponDef_getPredictBoost = Some(w_WeaponDef_getPredictBoost);
     c.WeaponDef_Damage_getTypes = Some(w_WeaponDef_Damage_getTypes);
@@ -9062,6 +9065,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.WeaponDef_getEdgeEffectiveness = Some(w_WeaponDef_getEdgeEffectiveness);
     c.WeaponDef_getSalvoSize = Some(w_WeaponDef_getSalvoSize);
     c.WeaponDef_getReload = Some(w_WeaponDef_getReload);
+    c.WeaponDef_getUpTime = Some(w_WeaponDef_getUpTime);
     c.WeaponDef_getCost = Some(w_WeaponDef_getCost);
     c.WeaponDef_getProjectilesPerShot = Some(w_WeaponDef_getProjectilesPerShot);
     c.WeaponDef_isWaterWeapon = Some(w_WeaponDef_isWaterWeapon);
@@ -9075,6 +9079,8 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.WeaponDef_getCoverageRange = Some(w_WeaponDef_getCoverageRange);
     c.WeaponDef_getStockpileTime = Some(w_WeaponDef_getStockpileTime);
     c.WeaponDef_getMyGravity = Some(w_WeaponDef_getMyGravity);
+    c.WeaponDef_getStartVelocity = Some(w_WeaponDef_getStartVelocity);
+    c.WeaponDef_getWeaponAcceleration = Some(w_WeaponDef_getWeaponAcceleration);
     c.WeaponDef_getProjectileSpeed = Some(w_WeaponDef_getProjectileSpeed);
     c.WeaponDef_isShield = Some(w_WeaponDef_isShield);
     c.WeaponDef_getTargetBorder = Some(w_WeaponDef_getTargetBorder);

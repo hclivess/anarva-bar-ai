@@ -336,6 +336,7 @@ averaged in log by the metal they field of each now. What it lost to kinds it ca
 Until 2026-12-31 each player kept its own pairings against a forecast of each (`army_exchange`): a few units a cell, and nearly
 every kind read 0.92-1.0 with hundreds dead (v1a260). Known weakness, met in v1a37: where all do badly, one that does a little less
 badly reads above 1 and above a better kind not made yet.
+What still stands of a kind has not had its whole fight: it counts in the record as units that did what the average does, so a kind just built doesn't read as a wonder (a Sheldon kind with three kills and no loss read 14.70).
 
 **Log:** `[ANV-FAC] f= execute <name> kind v= face= pM= useM= over= room= raid= meet= lives= dead= held= en= <prior_note> |`
 (econ.rs:8013), then the top 4 and every constructor and scout candidate `name=v(n= r= did= dps= hp= c= fight= raid=)`, and

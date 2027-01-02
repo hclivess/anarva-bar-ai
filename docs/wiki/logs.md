@@ -173,6 +173,8 @@ flowchart LR
 | `yard=` on a turret's option of `[ANV-PICK]` | jobs/nano.rs `yard_worth` | what the turret is worth to the buildings in its reach, brought sooner; the larger of it and the lab's share counts | |
 | `crew=a/b` on an energy option of `[ANV-PICK]` | jobs/energy.rs, `crew_for` in jobs/nano.rs | the build power of the mobile builders that would come to help, and what their own jobs lose by it (in the price) | |
 | `line= wide= held= for=` on `[ANV-GATHER]` | army.rs `raid_gather` | the members with a place in the line at the next stop, its width, those that set off later so that all come at once, and the longest of those waits in seconds | [army.md](army.md) |
+| `enough= late=` on `[ANV-GATHER]` | army.rs `raid_gather` | whether it went on without those still coming (`enough_there`), and how many of ours those were | [army.md](army.md) |
+| `told=` on `[ANV-LAND]` | defs.rs `land` | the share of its damage a shot was told to land, beside what it landed | [army.md](army.md) |
 | `[ANV-RAIDP] f=… blind` | army.rs `raid_party` | no attack or base call can be weighed: their Commander's kind is not known. Any other three minutes without an `[ANV-RAIDP]` line fail the gate `silent` | [army.md](army.md) |
 | `[ANV-RAIDP] sent` note | army.rs | `t_c=` seconds the extractor is forecast to stay gone (their builder's walk and build time) | [raid-model.md](raid-model.md) |
 | `[ANV-RAIDP] end … called off for a larger one` | army.rs `raid_party` | `n=` of the attack a larger one replaced (`goal_cost`) | [army.md](army.md) |

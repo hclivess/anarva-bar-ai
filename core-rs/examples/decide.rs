@@ -112,6 +112,22 @@ fn main() {
     emit(tape::take_log(), &mut out);
     put_orders(&mut orders);
     // `--def a,b`: the unit facts as the AI read them from this tape (the game's defs, not a table), and the converter
+    // `--duel a,b,c [--metal 8800]`: each two kinds at equal metal by the labs' own sum (`dps_n` on that many, `in_reach`, health, the square
+    // law), for `runs/kept/duel_forecast.py` to close against the same duels fought in the engine (tools/duel.py)
+    if let Some(names) = opt("--duel") {
+        let metal: f32 = opt("--metal").and_then(|m| m.parse().ok()).unwrap_or(8800.0);
+        let ds: Vec<&SkirmishAI::defs::Def> = names.split(',').filter_map(|n| b.defs.all.iter().find(|d| d.name == n)).collect();
+        for (i, x) in ds.iter().enumerate() {
+            for y in &ds[i + 1..] {
+                let (n, m) = ((metal / x.cost_m).round(), (metal / y.cost_m).round());
+                let (fx, fy) = (b.defs.dps_n(x, y, m), b.defs.dps_n(y, x, n));
+                let (rx, ry) = (b.in_reach(x, y), b.in_reach(y, x));
+                let (px, py) = (n * n * fx * rx * x.health, m * m * fy * ry * y.health);
+                let left = |own: f32, other: f32| if own > other { (1.0 - other / own).sqrt() } else { 0.0 };
+                println!("[DUEL-TOLD] {} {n} v {} {m} left={:.2}/{:.2} dps={fx:.0}/{fy:.0} reach={rx:.2}/{ry:.2}", x.name, y.name, left(px, py), left(py, px));
+            }
+        }
+    }
     // rate everything's metal-equivalent rests on
     if let Some(names) = opt("--def") {
         println!("e_per_m={:.2}", b.defs.e_per_m);

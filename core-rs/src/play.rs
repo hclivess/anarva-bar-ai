@@ -5704,7 +5704,8 @@ impl Play {
                 // every game (CLAUDE.md, large issues first), and without it Shadows razing four labs at 13:21-15:11 read
                 // only as deaths (sim gateB, 2026-12-11)
                 let by_name = self.units.get(&by).and_then(|b| self.defs.get(&b.def)).map_or("-", |d| d.name.as_str()).to_string();
-                self.truth.push(format!("dead {} {t} {e} {name} {:.0} {:.0} {bt} {by} {by_name}", self.frame, xp[0], xp[2]));
+                let whole = if self.units[&e].built { 1.0 } else { self.units[&e].progress };
+                self.truth.push(format!("dead {} {t} {e} {name} {:.0} {:.0} {bt} {by} {by_name} {:.0}", self.frame, xp[0], xp[2], (100.0 * whole).floor()));
                 // the metal built into it, as the harness counts a death (`UnitDestroyed`: the cost times the progress): a
                 // frame counted whole before, and sim tw9 read 45,497 metal lost
                 // every team against it that holds it in sight or radar is told it died, whoever killed it (Recoil
@@ -7003,6 +7004,27 @@ fn raise_order(target: i32, lies: impl Fn(i32) -> bool) -> Order {
     }
 }
 
+/// A `dead` line of the truth as `live_track.txt` has it (`Play::track`), with how much of the unit was built; nothing for another line
+fn death_row(l: &str) -> String {
+    match l.split(' ').collect::<Vec<_>>()[..] {
+        ["dead", f, t, e, name, x, z, bt, by, kind, whole] => format!("D\t{f}\t{e}\t{t}\t{name}\t{x}\t{z}\t{whole}\t{}\t{bt}\t{kind}\n", if by == "-1" { "-" } else { by }),
+        _ => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod death_row_tests {
+    use super::death_row;
+
+    /// 72 Maces shot in their lab as each was begun read as 72 whole ones (sim el_rf_3 19:29-19:33); a whole one still reads whole
+    #[test]
+    fn a_death_says_how_much_of_it_was_built() {
+        assert_eq!(death_row("dead 35144 1 15577 armham 1536 784 5 13221 corak 2"), "D\t35144\t15577\t1\tarmham\t1536\t784\t2\t13221\t5\tcorak\n");
+        assert_eq!(death_row("dead 9 1 7 armham 1 2 5 -1 - 100"), "D\t9\t7\t1\tarmham\t1\t2\t100\t-\t5\t-\n");
+        assert_eq!(death_row("born 9 1 7 armham 1 2"), "");
+    }
+}
+
 /// The world as the tape layer sees it: one per process, the AIs' ids are their teams
 pub struct Shared(pub Rc<RefCell<Play>>);
 
@@ -7025,14 +7047,12 @@ impl Play {
 
     /// The game's movement and deaths since truth line `from`, as the harness widget writes `live_track.txt` every 2 s: `F frame`,
     /// `U id team kind x z health% order target`, `D frame id team kind x z built% killer its-team its-kind`. The `hands*.py` tools
-    /// read a memory game by it as they read a real one. A death's build progress is not in the truth: written as whole
+    /// read a memory game by it as they read a real one. A death says how much of it was built: written as whole, 72 Maces shot in
+    /// their lab as each was begun read as 9,360 metal lost in 4 s (sim el_rf_3 19:29-19:33)
     pub fn track(&self, frame: i32, from: usize) -> String {
         let mut o = format!("F\t{frame}\n");
         for l in &self.truth[from..] {
-            let c: Vec<&str> = l.split(' ').collect();
-            if let ["dead", f, t, e, name, x, z, bt, by, kind] = c[..] {
-                o += &format!("D\t{f}\t{e}\t{t}\t{name}\t{x}\t{z}\t100\t{}\t{bt}\t{kind}\n", if by == "-1" { "-" } else { by });
-            }
+            o += &death_row(l);
         }
         for u in self.units.values().filter(|u| u.built) {
             let Some(d) = self.def_loaded(u.def).filter(|d| d.mobile) else { continue };

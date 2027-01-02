@@ -718,11 +718,10 @@ came into sight asked nothing, as only their count was kept. g8v8b t0 replayed, 
 2,982, every order the same.
 
 Members walk the steps round the towers together: each is given the first leg only, and the next once every living member stands
-idle at this one (`raid_gather`, on the engine's idle event and on a member's death, nothing per tick): `[ANV-GATHER] f=
+idle at this one, or once those there are enough (`enough_there`, below; `raid_gather`, on the engine's idle event and on a member's death, nothing per tick): `[ANV-GATHER] f=
 n= at (x,z) -> <next leg|the spot> legs left=`. A player sends a party with a gather wait at each waypoint ("P" mode);
 the engine's gather wait reads the player's selection (Recoil `CWaitCommandsAI::GatherWait`), which an AI has none of,
-so the waiting is ours. One at the leg early guards the member with the longest walk left (`[ANV-REST] ... the last of
-the raid party`) and goes on with it without an order of its own; one whose order was held when the party left is told the
+so the waiting is ours. One whose order was held when the party left is told the
 leg once its hold is over (sim idle22: a Grunt stood at its old place while the other raider went alone). Given the whole way queued, each walked it at its own speed and they came strung out. Ctrl-move
 (group speed) is in `SelectedUnitsAI` too and is not open to an AI either. Members and, in reach of the extractor, get it as their target; never an attack-move
 (owner, 2026-12-07: "YOU STILL DONT SEEM TO AVOID SENTRIES WHEN RAIDING, THERE ARE A LOT OF OPEN SPOTS"). The party stays
@@ -894,6 +893,21 @@ Nobody leaves an attack of ours, an ally's attack or a call to a base for it (`A
 ## An attack is over when nobody is left on it
 
 The goal keeps its target itself (`Party::raid_at`), and lives while any unit of ours or of an ally's is on it (`Party::manned`). With none of the planner's own left, the allies' are still told where to go (`Army::calls`) and walk on leg by leg (`raid_gather`). Before, it ended with the planner's last own unit: v1a238 sent 106 allied units home so.
+
+## When an attack goes on from its stop, and what may take its place
+
+- **It goes once those there are enough** (`enough_there`): they win alone, and what they lose more than all of them together would (the square law) is less than the party's time until the last one comes is worth. The rest
+  go straight to the next stop. An even fight waits for everyone. Until then it waited for the last one: 282 units of four players stood for him until the attack was called off (v1a273 25:30-29:35).
+- **Where it gathers** (`musters`): at the spot on its way where most of it, by worth, stands already and the fewest known guns reach.
+- **What another attack must beat** (`goal_cost`): what the one out would still bring a second; one done later, a smaller one, and one that wins only with the same units never take its place. One over its time bars
+  nothing. Who joins an attack doesn't put off when it is due (`joined_by`).
+- **A nuke launcher of theirs** is a goal for what it still kills (`raid_goal`), and one we can't see but must be there stands on the map in the dark ground nearest their base (`dark_cells`).
+
+## What a shot lands
+
+- **Flight** (`Weapon::flight`): a rocket starts slow and speeds up; what its target walks meanwhile is what it can dodge by. A gun's scatter is counted beside it.
+- **Blast** (`Crowd`, `group_crowd`): how many stand within a blast is counted from where our units stand (each distance's own number), no longer guessed from the nearest gap, which overpriced wide blasts most.
+  `[ANV-ARMY] crowd=` tells it, `[ANV-LAND] told=` what a shot was told to land beside what it did.
 
 ## Hurt units in a fight's price
 

@@ -1704,10 +1704,21 @@ pub(super) fn works_at(b: &Brain, pt: i32, from: Vec3, to: Vec3, reach: f32) -> 
 }
 
 /// Whether a unit of move type `pt` starting at `from` gets within `reach` of `to` (`Coarse::gets_at`). A move type the
-/// ground doesn't know is left to the walk's own answer
+/// ground doesn't know is left to the walk's own answer. How near its ground comes to a place is a fact of the map, kept once
+/// for every reach: searched again for each weapon's reach whenever a side's forces changed, it was 95 of the 97 s the raids'
+/// tours took, a fifth of all our thinking (v1a273 T0 replayed to 45:00)
 pub(super) fn gets_at(b: &Brain, pt: i32, from: Vec3, to: Vec3, reach: f32) -> bool {
     let Some(ground) = b.ground.get().filter(|g| g.knows(pt)) else { return true };
-    pieces_of(b, ground, ground.canon(pt)).is_some_and(|c| c.gets_at(ground.w, ground.h, from, to, reach))
+    let pt = ground.canon(pt);
+    let Some(co) = pieces_of(b, ground, pt) else { return false };
+    let Some(part) = co.start_part(ground.w, ground.h, from) else { return false };
+    let key = (pt, part, to.x.to_bits(), to.z.to_bits());
+    let off = b.kept(&b.ground_off, &key).unwrap_or_else(|| {
+        let v = co.part_off(ground.w, ground.h, part, to);
+        b.ground_off.put(key, v);
+        v
+    });
+    off <= reach * reach
 }
 
 /// The walk's length for move type `pt` between `from` and `to` along the ground read once (no game at hand, no engine

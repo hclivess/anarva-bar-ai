@@ -27,6 +27,8 @@ pub type PathKey = (i32, i32, i32, i32, i32, i32);
 pub type Timed = (f64, u32);
 /// A build-site query: def, anchor x and z, radius, facing.
 pub type SiteKey = (i32, i32, i32, i32);
+/// what the ground a site is tested against was worked out from (`site::ground_key`)
+pub type GroundKey = ((u64, u64, i32), u64, i32, bool);
 /// `spot_held`'s inputs as bits: the spot, the extractor, the raid, its hp, the share held without it, the tower by it
 pub type HeldKey = (u32, u32, i32, Vec<(i32, u32)>, u32);
 /// a spot's hold before the tower we would put beside it (`spot_held_parts`): what of ours gets there in time, their
@@ -366,7 +368,7 @@ fn walks_behind(id: i32, at: Vec3, vel: Vec3, others: impl Iterator<Item = (i32,
 /// movement so it hits those walking behind it". Six lost 4v4s (`tools/ballistics.py`): guns set on the front third of a walking
 /// group landed 1.28 (two games) and 1.47 (four, looked at after) times what those on its rear third did
 fn lands_behind(rate: f32, share: f32, gun: &crate::defs::Weapon, dist: f32, speed: f32, gap: f32) -> f32 {
-    if gun.always_hits || gun.speed <= 0.0 || share <= 0.0 || gap > speed * dist / gun.speed + gun.aoe {
+    if gun.always_hits || gun.speed <= 0.0 || share <= 0.0 || gap > speed * gun.flight(dist) + gun.aoe {
         return 0.0;
     }
     rate * (1.0 / share - 1.0).max(0.0)
@@ -739,6 +741,8 @@ pub struct Brain {
     pub wall_seen: std::cell::RefCell<[(u64, Vec<site::Block>, crate::det::HashMap<(u64, site::BlockBits), (bool, site::Rect2, Option<site::WallRead>)>, site::Chains); 2]>,
     /// per (def, x, z, facing), with the radius it was searched to (`build_site`)
     pub site_cache: memo::Memo<SiteKey, (f32, Option<Vec3>)>,
+    /// the ground sites are tested against this frame (`Brain::site_ground`), one for each answer of `site::ground_key`
+    pub site_grounds: memo::Memo<GroundKey, std::rc::Rc<site::SiteGround>>,
     /// the engine's closest build sites kept past their frame, each with the frame it was found: valid while nothing
     /// immobile we know of has gone since (`static_gone`). The engine takes the first square, nearest out, that no
     /// immobile object blocks within the spacing, so a building or wreck added can only fail squares: a kept site the
@@ -770,6 +774,8 @@ pub struct Brain {
     /// each walk's length over the ground read once (`start::walk_len`), by (move type, from, to, goal): the ground model
     /// has no buildings, so a walk is a fact of the map, kept while in use
     pub ground_walks: memo::Memo<PathKey, Option<f32>>,
+    /// how near a move type's part of the ground comes to a place, squared (`start::gets_at`)
+    pub ground_off: memo::Memo<(i32, u32, u32, u32), f32>,
     /// each move type's largest walker half-diagonal (`pt_half`)
     pub pt_halves: memo::Memo<i32, f32>,
     /// each walk's course (its waypoints) and the update it was last asked in (`walk_route`): kept like the lengths,
@@ -963,10 +969,10 @@ pub struct Brain {
     pub dps_cache: memo::Memo<(i32, Vec<(i32, u32)>), f32>,
     /// the stamp `dps_cache` turns by: their energy income and store, the group spacing (bits), the shots measured
     pub dps_gen: memo::Gen<(u32, u32, u32, u64)>,
-    /// bumped when any side's spacing moves (`group_spacing`): the dps cache's stamp
-    pub spacing_gen: u32,
-    /// each kind's spacing from the look that saw the most of it, with how many it saw (`army_start`); one entry a kind
-    pub spacing_kept: BTreeMap<i32, (f32, usize)>,
+    /// bumped when either side stands otherwise (`group_crowd`): the dps cache's stamp
+    pub crowd_gen: u32,
+    /// how each kind stands (`Crowd`) from the look that saw the most of it, with how many it saw (`army_start`); one entry a kind
+    pub crowd_kept: BTreeMap<i32, (crate::defs::Crowd, usize)>,
     /// The way of each foe in sight through our buildings (`raid_tour`), one for all the spots weighed in an update
     pub tour_cache: memo::Memo<(u32, u32), std::rc::Rc<Vec<econ::Tour>>>,
     /// the way of each foe we see, or saw go, for those spots, each followed as far as a spot had to know (`FoeWay`)
@@ -1077,6 +1083,8 @@ pub struct Brain {
     pub ally_spots: std::cell::RefCell<(Vec<(i32, i32)>, std::rc::Rc<Vec<f32>>)>,
     /// per frame: one more of a fighter def, at its own cost, against the army as seen this frame (`fighter_value`)
     pub fighter_vals: memo::Memo<i32, f32>,
+    /// when the armies meet, this frame's (`Brain::meet_secs`)
+    pub meet_kept: memo::Memo<(), f32>,
     /// `lab_output_value`'s fighters of a metal and energy in a lab's kinds (lab def, metal, energy, metal price, store room, span:
     /// the lab builds no more than the span lets it).
     /// Held for the engine's update (`Forget::Update`), as every decision's weights are: forgotten each frame they were
@@ -2208,6 +2216,7 @@ impl Brain {
             scope: Default::default(),
             asked_by: Default::default(),
             site_cache: memo::Memo::new("site_cache", memo::Forget::Frame),
+            site_grounds: memo::Memo::new("site_grounds", memo::Forget::Frame),
             site_keep: Default::default(),
             site_none: Default::default(),
             statics: Default::default(),
@@ -2223,6 +2232,7 @@ impl Brain {
             path_cache: memo::Memo::new("path_cache", memo::Forget::Unused),
             ground_walks: memo::Memo::new("ground_walks", memo::Forget::Unused),
             pt_halves: memo::Memo::new("pt_halves", memo::Forget::Never),
+            ground_off: memo::Memo::new("ground_off", memo::Forget::Never),
             walk_routes: memo::Memo::new("walk_routes", memo::Forget::Unused),
             raid_path_cache: Default::default(),
             walk_last: std::cell::Cell::new(i32::MIN / 2),
@@ -2312,8 +2322,8 @@ impl Brain {
             en_cache: memo::Memo::new("en_cache", memo::Forget::Frame),
             dps_cache: memo::Memo::new("dps_cache", memo::Forget::Stamp),
             dps_gen: Default::default(),
-            spacing_gen: 0,
-            spacing_kept: BTreeMap::new(),
+            crowd_gen: 0,
+            crowd_kept: BTreeMap::new(),
             pick_queue: Default::default(),
             gathering: false,
             offers: Default::default(),
@@ -2381,6 +2391,7 @@ impl Brain {
             raids: Default::default(),
             walking: BTreeMap::new(),
             fighter_vals: memo::Memo::new("fighter_vals", memo::Forget::Frame),
+            meet_kept: memo::Memo::new("meet_secs", memo::Forget::Frame),
             fight_of_cache: memo::Memo::new("fight_of_cache", memo::Forget::Update),
             lab_kind: Default::default(),
             e_late: Default::default(),
@@ -6983,13 +6994,14 @@ impl Brain {
     }
 
     /// `salvos` shots of `weapon` at the kind `vd` measured, `dmg` landed of them (`Defs::land`), logged when first measured and at each
-    /// doubling: the share as it settles
+    /// doubling: the share as it settles, and what the shot's flight and scatter told of it before any was measured (`told`, `defs::dodge`)
     fn shots_measured(&mut self, g: &Game, weapon: i32, vd: i32, dmg: f32, salvos: f32) {
         let Some((n, share, was)) = self.defs.land(weapon, vd, dmg, salvos) else { return };
         if was == 0.0 || (n.max(1.0) as u64).ilog2() != (was.max(1.0) as u64).ilog2() {
             let w = self.defs.weapon.get(&weapon).map_or("", |x| x.name.as_str());
             let v = self.def(vd).map_or("", |d| d.name.as_str());
-            g.log(&format!("[ANV-LAND] f={} {w} on {v} shots={n:.0} share={share:.2} of {salvos:.1} shots {dmg:.0}", g.frame));
+            let told = self.defs.weapon.get(&weapon).zip(self.def(vd)).map_or(1.0, |(w, t)| crate::defs::dodge(w, t));
+            g.log(&format!("[ANV-LAND] f={} {w} on {v} shots={n:.0} share={share:.2} told={told:.2} of {salvos:.1} shots {dmg:.0}", g.frame));
         }
     }
 
@@ -7949,7 +7961,7 @@ impl Brain {
                         let mut guns = self.defs.can_hit(ed, d).peekable();
                         guns.peek().is_some()
                             && guns.all(|w| {
-                                !w.always_hits && w.speed > 0.0 && d.speed * dist / w.speed > d.radius + w.aoe // along: how far it moves while a shot flies, no walk
+                                !w.always_hits && w.speed > 0.0 && d.speed * w.flight(dist) > d.radius + w.aoe // along: how far it moves while a shot flies, no walk
                             })
                     })
                 });
@@ -8866,16 +8878,7 @@ impl Brain {
                 // a building stands on its footprint's grid: the cells are that far apart (8 elmos a footprint square,
                 // engine fact)
                 let step = (size * 8) as f32;
-                let n = (range / step).ceil() as i32;
-                let mut cells = Vec::new();
-                for ix in -n..=n {
-                    for iz in -n..=n {
-                        let c = Vec3::new(q.x + ix as f32 * step, 0.0, q.z + iz as f32 * step);
-                        if c.d2(&q) <= range && free(&c) && on_ray(&c) && !eyes.iter().any(|(p, los)| p.d2(&c) <= *los) {
-                            cells.push(c);
-                        }
-                    }
-                }
+                let cells = dark_cells(q, range, step, self.map, |c| free(c) && on_ray(c) && !eyes.iter().any(|(p, los)| p.d2(c) <= *los));
                 if cells.is_empty() {
                     // nowhere left for a second one to stand: the known one fired
                     return;
@@ -9158,6 +9161,17 @@ impl FrameDark {
     pub fn holds(&self, pos: &Vec3, half: f32) -> bool {
         self.at.d2(pos) <= half || self.places.iter().all(|p| p.d2(pos) <= self.reach + half)
     }
+}
+
+/// The places a building that fired at `q` from within `range` can stand, `step` apart, on the map (`map`, its width and depth) and by `ok`.
+/// An Apocalypse reaches 72,000: looked for past the edge too, its ghost stood at (33617,22821) on a map of 12,288 by 8,192 (v1a274 83:52), at
+/// (38467,-3615) in v1a66, and the army had nothing to go for; and each such search went over some five million places
+fn dark_cells(q: Vec3, range: f32, step: f32, map: (f32, f32), ok: impl Fn(&Vec3) -> bool) -> Vec<Vec3> {
+    let span = |at: f32, end: f32| ((-range).max(-at) / step).ceil() as i32..=(range.min(end - at) / step).floor() as i32;
+    span(q.x, map.0)
+        .flat_map(|ix| span(q.z, map.1).map(move |iz| Vec3::new(q.x + ix as f32 * step, 0.0, q.z + iz as f32 * step)))
+        .filter(|c| c.d2(&q) <= range && ok(c))
+        .collect()
 }
 
 /// Where a ghost stands as one point: the cell of its set nearest the set's middle (the middle itself can lie in ground
@@ -9902,5 +9916,22 @@ mod near_base_tests {
         let one = [(4, at(1000.0, 7000.0)), (4, at(1200.0, 7000.0))];
         assert_eq!(near_base(&one, &home).map(|p| (p.x, p.z)), Some((1100.0, 7000.0)));
         assert!(near_base(&[], &home).is_none());
+    }
+}
+
+#[cfg(test)]
+mod dark_tests {
+    use super::{dark_cells, Vec3};
+
+    /// v1a274 83:52: a missile from the east is fired from a place on the map. The opposite: a short gun's places are those in its reach,
+    /// all of them where the edge is far
+    #[test]
+    fn a_launcher_in_the_dark_stands_on_the_map() {
+        let (q, map) = (Vec3::new(3489.0, 0.0, 1541.0), (12288.0, 8192.0));
+        let far = dark_cells(q, 72_000.0, 64.0, map, |c| c.x > q.x);
+        assert!(!far.is_empty() && far.iter().all(|c| (0.0..=map.0).contains(&c.x) && (0.0..=map.1).contains(&c.z)));
+        assert!(far.iter().any(|c| c.d2(&Vec3::new(10056.0, 0.0, 2760.0)) <= 64.0), "where it stood");
+        let near = dark_cells(q, 640.0, 64.0, map, |_| true);
+        assert_eq!(near.len(), 317, "the whole disc of ten steps");
     }
 }

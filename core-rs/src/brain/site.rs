@@ -1021,6 +1021,18 @@ pub struct SiteGround {
     pub lands: std::cell::RefCell<std::collections::BTreeMap<usize, bool>>,
 }
 
+/// What `Brain::site_ground` reads that can change inside a frame: our base, the claims and the lab planned (`gens`), the lab sites kept
+/// and how the labs face. Of the building asked for only two things count: which lab it is (its units walk there too), and whether it is
+/// an extractor (it may stand on a metal spot)
+pub fn ground_key(gens: (u64, u64, i32), sites: &[(i32, f32, Vec3, i32, String, i32)], faces: &[(Vec3, i32)], d: &Def) -> super::GroundKey {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (def, at, face) in sites.iter().map(|e| (e.0, e.2, e.3)).chain(faces.iter().map(|e| (-1, e.0, e.1))) {
+        (def, at.x.to_bits(), at.z.to_bits(), face).hash(&mut h);
+    }
+    (gens, h.finish(), if d.factory { d.id } else { -1 }, d.is_mex())
+}
+
 /// The ground our buildings take (`Brain::own_bodies`): what stands first, ours and our allies', then what is only
 /// planned (held lab sites and claims), each part with the key `walls_kept` keeps its answers under
 pub struct Grounds {
@@ -1548,6 +1560,7 @@ impl Brain {
             let mut books = self.wall_seen.borrow_mut();
             let seen = &mut books[book];
             if seen.0 != key {
+                let _tn = super::econ::TimeOnDrop::new(self, "walls.news");
                 let old: crate::det::HashSet<BlockBits> = seen.1.iter().map(Block::bits).collect();
                 let now: crate::det::HashSet<BlockBits> = blocks.iter().map(Block::bits).collect();
                 seen.3 = Chains::new(blocks, w);
@@ -1780,9 +1793,23 @@ impl Brain {
             .collect()
     }
 
+    /// The ground a site for `d` is tested against (`site_ground_now`), worked out once a frame for what it reads (`ground_key`): our
+    /// builders walk, so never kept past it. Worked out anew for each site, one job search of a grown base did it 189 times in a frame,
+    /// 518 ms of 1,411 (v1a274 T0 129:00; 22.6 s of the 60 s minute at 119:00, the game at 0.55x)
+    fn site_ground(&self, g: &Game, def: i32, d: &Def) -> std::rc::Rc<SiteGround> {
+        let gens = (self.base_gen, self.claims_ground(), self.lab_kind.get().map_or(-1, |k| k.0));
+        let key = ground_key(gens, &self.lab_sites.borrow(), &self.lab_facing.borrow(), d);
+        if let Some(sg) = self.kept(&self.site_grounds, &key) {
+            return sg;
+        }
+        let sg = std::rc::Rc::new(self.site_ground_now(g, def, d));
+        self.keep(&self.site_grounds, key, sg.clone());
+        sg
+    }
+
     /// The ground a site for `d` is tested against (`site_in` and the kept site's check, `site`): the lanes, builders,
     /// lab sites and metal spots it must stay off, and our buildings with their wall groups, its walkers' widths
-    fn site_ground(&self, g: &Game, def: i32, d: &Def) -> SiteGround {
+    fn site_ground_now(&self, g: &Game, def: i32, d: &Def) -> SiteGround {
         let mut lanes = self.lanes(g);
         // and off our builders' own ground: the site search passes a square a mobile unit stands on, as the engine does (Recoil
         // `CGameHelper::ClosestBuildPos` tests the ground and the buildings), so a site searched from a builder lands under
@@ -2819,6 +2846,35 @@ mod door_tests {
         };
         assert!(taken(6016.0, 6544.0) && taken(5968.0, 6608.0));
         assert!(!taken(6080.0, 6728.0) && !taken(5960.0, 6848.0));
+    }
+}
+
+#[cfg(test)]
+mod ground_key_tests {
+    use super::*;
+
+    // one ground for every building asked in a frame (v1a274 T0 129:00: worked out 189 times in one), and a new one as soon as a claim,
+    // a lab site, its facing or the lab asked for changes it
+    #[test]
+    fn a_site_ground_is_shared_until_what_it_reads_changes() {
+        let (solar, wind) = (Def { id: 1, ..Default::default() }, Def { id: 2, ..Default::default() });
+        let lab = |id| Def { id, factory: true, ..Default::default() };
+        let site = |face| (9, 0.0, Vec3::new(64.0, 0.0, 64.0), face, String::new(), 0);
+        let gens = (4, 7, -1);
+        let k = ground_key(gens, &[site(0)], &[], &solar);
+        assert_eq!(k, ground_key(gens, &[site(0)], &[], &wind));
+        for other in [
+            ground_key((5, 7, -1), &[site(0)], &[], &solar),
+            ground_key((4, 8, -1), &[site(0)], &[], &solar),
+            ground_key((4, 7, 3), &[site(0)], &[], &solar),
+            ground_key(gens, &[], &[], &solar),
+            ground_key(gens, &[site(1)], &[], &solar),
+            ground_key(gens, &[site(0)], &[(Vec3::default(), 2)], &solar),
+            ground_key(gens, &[site(0)], &[], &lab(3)),
+        ] {
+            assert_ne!(k, other);
+        }
+        assert_ne!(ground_key(gens, &[], &[], &lab(3)), ground_key(gens, &[], &[], &lab(4)));
     }
 }
 
