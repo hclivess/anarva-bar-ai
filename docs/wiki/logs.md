@@ -125,7 +125,7 @@ flowchart LR
 | `[ANV-GONE]` | world.rs:443 | `#id def= at (x,z) no event`: an enemy that vanished from sight with no destroy event | [sight.md](sight.md) |
 | `[ANV-CAPTURED]` | engine.rs:305, world.rs:431 | `#id to team`; `#id def= at now team`: a unit that changed team | [sight.md](sight.md) |
 | `[ANV-CAPTURE]` | mod.rs:3388 | `#id at (x,z) taken=p (+d) by #by`: capture progress on one of ours, counted as damage | [sight.md](sight.md) |
-| `[ANV-LAND]` | mod.rs:3432 | `<weapon> on <armour> shots= share=`: the share of a weapon's damage that lands, logged at each doubling of shots: our fighters' counted as they are fired (`Stint`), towers' and theirs by the hits | [valuation.md](valuation.md) |
+| `[ANV-LAND]` | mod.rs:3432 | `<weapon> on <kind> shots= share= told=`: `told` what its flight and scatter say lands before any is measured (`defs::dodge`), the share of a weapon's damage that lands, logged at each doubling of shots: our fighters' counted as they are fired (`Stint`), towers' and theirs by the hits | [valuation.md](valuation.md) |
 
 ## Unit micro
 

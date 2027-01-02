@@ -17,6 +17,8 @@ And one in the real engine, as memory plays air badly: `air`, 250 fighters and 6
 you to add a third scenario: 250 fighters + 60 bomber runs. you are supposed to defend against that"). A 4v4 v BARb hard_aggressive with a fifth seat on
 their side whose planes come evenly from 20:00 to 30:00, where a scout can see them, and fly a run every 120 s until no bomber is left
 (tools/air_raid). Theirs are Cortex's second tier by default: some 55,000 metal.
+And `nukes` on the same seat (owner, 2027-01-02: "another scenario is 8 nuclear silos fully charged"): 8 silos put up one by one from 20:00 to 30:00, all full at
+30:00 (10 missiles each), then a salvo of all every 30 s, each at the place where its blast takes the most of ours.
 
 The opponent's play, as those players open: the commander takes its nearest extractors, begins the lab, puts down
 solars, then helps the lab. The lab makes only the raider, rallied into our base. Every living raider is sent on to the
@@ -29,6 +31,7 @@ Usage:
   python -I tools/scenarios.py run <cheese> --exe PLAY_EXE [--seeds 0-3] [--minutes 20]
   python -I tools/scenarios.py report <cheese>                              each seed: result, what the swarm took
   python -I tools/scenarios.py air runs/<name> [--we Armada] [--they Cortex] [--map M] [--air 250,60,20,30,120] [--minutes 44]   play it, then tell it
+  python -I tools/scenarios.py nukes runs/<name> [--we ...] [--nukes 8,20,30,30]   the same with silos
   python -I tools/scenarios.py air-report runs/<name>                       each run: who flew, what we shot down with what, what we lost
 """
 import argparse
@@ -171,11 +174,11 @@ def report(cheese, spec):
         print(f"{cheese} seed {s}: {over.strip()} | their {raider}: {born} made, {killed} killed | ours lost by 10:00: {by10} ({top})")
 
 
-def air(out, we, they, map_name, spec, minutes):
-    """Plays the air raid in the engine with the installed Anarva and tells it."""
+def air(out, we, they, map_name, spec, minutes, what="air"):
+    """Plays the air raid, or the nukes, in the engine with the installed Anarva and tells it."""
     g = Path(out).resolve() / "g00"
     subprocess.run([sys.executable, "-I", "-X", "utf8", str(ROOT / "tools" / "run_match.py"), str(g), "--n0", "4", "--n1", "4", "--side0", we, "--side1", they,
-                    "--map", map_name, "--air", spec, "--game-minutes", str(minutes), "--minutes", "0", "--tape-teams", "0"], check=False)
+                    "--map", map_name, "--" + what, spec, "--game-minutes", str(minutes), "--minutes", "0", "--tape-teams", "0"], check=False)
     print(air_report(g / "infolog.txt"))
 
 
@@ -187,12 +190,16 @@ def air_report(log):
             continue
         what, _, rest = line.split("[AIR] ", 1)[1].partition(" ")
         kv = dict(w.split("=", 1) for w in (what + " " + rest).split() if "=" in w)
-        if what.startswith("run="):
+        if what.startswith("salvo="):
+            runs[kv["salvo"]] = {"go": kv, "lost": {}, "by": {}, "hit": {}, "m": 0}
+            order.append(kv["salvo"])
+        elif what.startswith("run="):
             runs[kv["run"]] = {"go": kv, "lost": {}, "by": {}, "hit": {}, "m": 0}
             order.append(kv["run"])
         elif what == "over":
             s = int(kv["f"]) // 30
-            end = f"no bomber left at {s // 60}:{s % 60:02d}, {kv['fighters']} fighters"
+            end = f"no bomber left at {s // 60}:{s % 60:02d}, {kv['fighters']} fighters" if "fighters" in kv else \
+                f"their last missile fired by {s // 60}:{s % 60:02d}, {kv['silos']} silos stand"
         elif what in ("lost", "hit"):
             r = runs.setdefault(kv["run"], {"go": {}, "lost": {}, "by": {}, "hit": {}, "m": 0})
             r["lost" if what == "lost" else "hit"][kv["kind"]] = r["lost" if what == "lost" else "hit"].get(kv["kind"], 0) + 1
@@ -206,15 +213,20 @@ def air_report(log):
         rows.append(f"before the first run: planes lost {top(runs['0']['lost'])}")
     for k in order:
         r, s = runs[k], int(runs[k]["go"]["f"]) // 30
+        if "silos" in r["go"]:
+            g = r["go"]
+            rows.append(f"salvo {k} at {s // 60}:{s % 60:02d}: {g['silos']} silos, {g['loaded']} missiles v our {g['guards']} anti-nukes, {g['stock']} missiles | "
+                        f"silos destroyed {sum(r['lost'].values())} | we lost {r['m']} metal: {top(r['hit'])}")
+            continue
         rows.append(f"run {k} at {s // 60}:{s % 60:02d}: {r['go']['fighters']} fighters, {r['go']['bombers']} bombers at {r['go']['first']} | shot down {top(r['lost'])} "
                     f"(by {top(r['by'])}) | we lost {r['m']} metal: {top(r['hit'])}")
-    rows.append(f"in all we lost {sum(r['m'] for r in runs.values())} metal to them; {end or 'bombers were left at the end'}")
+    rows.append(f"in all we lost {sum(r['m'] for r in runs.values())} metal to them; {end or 'they had more at the end'}")
     return "\n".join(rows)
 
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("what", choices=["list", "make", "run", "report", "air", "air-report"])
+    ap.add_argument("what", choices=["list", "make", "run", "report", "air", "nukes", "air-report"])
     ap.add_argument("cheese", nargs="?")
     ap.add_argument("--tape", default=str(TAPE))
     ap.add_argument("--from", dest="run_from", default=str(FROM))
@@ -225,12 +237,13 @@ def main(argv):
     ap.add_argument("--they", default="Cortex")
     ap.add_argument("--map", default="Salt Reef 1.1")
     ap.add_argument("--air", default="250,60,20,30,120")
+    ap.add_argument("--nukes", default="8,20,30,30")
     a = ap.parse_args(argv)
-    if a.what.startswith("air"):
+    if a.what in ("air", "nukes", "air-report"):
         if not a.cheese:
             ap.error("air needs the game's folder, as runs/air1")
-        if a.what == "air":
-            air(a.cheese, a.we, a.they, a.map, a.air, 44 if a.minutes == "20" else a.minutes)
+        if a.what != "air-report":
+            air(a.cheese, a.we, a.they, a.map, getattr(a, a.what), 44 if a.minutes == "20" else a.minutes, a.what)
         else:
             print(air_report(Path(a.cheese) / "g00" / "infolog.txt"))
         return 0

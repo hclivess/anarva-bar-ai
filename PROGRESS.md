@@ -7,6 +7,25 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: WHAT SHOTS REALLY DO; THE NUKE SCENARIO; AN AIR RAID THAT HAD NO PLANES
+
+Owner: "are you miscalculating recluse damage again?" / "can you use the academy to revisit real damage of all units realistically?" / "maybe add shot types like rocket
+salvo versus precise laser" / "yeah projectile speeds and types need to be tracked in the academy" / "add a table in readme for those weapons". Yes: 154 damage a second by its file, 40 %
+of it landed over 3,242 shots in 14 real games. Once its shots at a kind are measured in a game the share is right; before that it was told to land whole.
+
+- **Measured** (`academy.py shots`, our own guns in 75 real games): bomb salvos land 26 %, rocket salvos 29 %, climbing rockets 37 %, beams 64 %, shells 65 %, homing rockets 106 % (they
+  hit several).
+- **Why the forecast missed** (`runs/kept/scatter_check.py`, 3,242 guns and kinds): `dodge` let a rocket fly at its top speed all the way, where a Recluse's leaves at 80 and is 3.1 s
+  on its way, not 1.3; the guns lead for the 1.3. And the gun's own scatter was not in it. With both, the typical error falls for rocket salvos x2.78 to x1.97, climbing rockets x2.86
+  to x1.54, laser bolts in salvos x1.42 to x1.19; shells in salvos x1.19 to x1.21; the rest as before.
+- **Fixed in WIP `rd` (not installed)**: `Weapon::flight`, read by `dodge`, `blast_costs`, `lands_behind` and the dodging of shots; `[ANV-LAND]` logs `told=` beside `share=`, so the
+  forecast closes in every game. 793 tests pass, the new one fails without the fix. Practice games flew rockets right already. Still open: rocket salvos land less than told yet
+  (a salvo at a target that dies to its first rocket, the rocket's wobble), flames told 1.00 and land 0.61.
+- **Fourth scenario** (owner: "another scenario is 8 nuclear silos fully charged"): `scenarios.py nukes`, 8 Apocalypses with 10 missiles each, all firing every 30 s from 30:00. Tried small
+  (1v1, from 3:00): they fire and land. Its "fill the silos" command fills our anti-nukes too. Not yet played whole.
+- **The air raid's first whole game (`runs/air1`) had no planes**: each game takes its list of widgets from the games before it, and a game played in between had turned the raid's off.
+  Ours are always on now, with a test. Nothing is known from that game.
+
 ## 2026-12-30: the brain freeze against real players: at normal speed each switch from deciding to asking waits for the next frame
 
 Owner: "resolve the brain freeze you get in matches against real players" / "it is the same pc you play headless on". `tools/freeze.py` (new), `[ANV-SEAT] behind=`, seat.rs.

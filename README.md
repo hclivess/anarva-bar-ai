@@ -146,6 +146,235 @@ does not count the healing. The scenario is being built.
 
 Stuns, burning ground, chain lightning, drones and units that radar can't see are known to nobody in Anarvā's decisions either. They are the next lessons.
 
+### What shots really do
+
+A weapon's damage on paper counts every shot as a hit. In real games many miss: a slow rocket comes down where its target stood three seconds ago, and a salvo
+spreads. So the Academy tracks every weapon's type of shot, its speed, how long it is in the air and how far it scatters, and measures how much of its damage
+really landed in Anarvā's own games. What is over 100 % hit several units at once.
+
+<!-- academy shots: written by tools/academy.py readme -->
+| Type of shot | Weapons | In the air at full reach | Lands |
+|---|---|---|---|
+| bomb salvo | 7 | - | 26% |
+| rocket salvo | 6 | 2.4 s | 29% |
+| climbing rocket | 8 | 5.5 s | 37% |
+| homing climbing rocket salvo | 1 | 2.5 s | 44% |
+| flame | 4 | 1.0 s | 59% |
+| laser bolt salvo | 20 | 0.4 s | 61% |
+| rocket | 6 | 1.9 s | 61% |
+| beam | 59 | - | 64% |
+| shell | 66 | 1.8 s | 65% |
+| lightning | 4 | - | 70% |
+| shell salvo | 23 | 1.2 s | 70% |
+| bomb | 1 | - | 74% |
+| homing rocket salvo | 9 | 1.1 s | 76% |
+| homing climbing rocket | 3 | 2.7 s | 76% |
+| laser bolt | 5 | 0.3 s | 77% |
+| torpedo | 3 | 1.9 s | 99% |
+| homing torpedo | 8 | 2.5 s | 99% |
+| homing laser bolt | 1 | 0.4 s | 100% |
+| homing rocket | 36 | 1.2 s | 106% |
+| D-gun | 1 | 1.1 s | 146% |
+
+<details><summary><b>All 150 weapons of units measured so far</b></summary>
+
+| | Shot | Speed | In the air | Reach | Damage a second on paper | Lands | Really |
+|---|---|---|---|---|---|---|---|
+| Inferno | shell salvo | 400 | 3.0 s | 1200 | 51 | 2% | **1** |
+| Vanguard | shell | 500 | 2.9 s | 1450 | 162 | 10% | **16** |
+| Catapult | rocket salvo | 185 to 530 | 3.7 s | 1350 | 600 | 10% | **59** |
+| Boreas | climbing rocket | 550 | 7.1 s | 1300 | 111 | 19% | **21** |
+| Belcher | shell salvo | 300 | 2.1 s | 625 | 30 | 20% | **6** |
+| Juggernaut | shell salvo | 900 | 0.7 s | 590 | 1179 | 21% | **246** |
+| Astraeus | shell salvo | 800 | 3.9 s | 3100 | 167 | 22% | **37** |
+| Manticore | shell | 1550 | 0.5 s | 775 | 55 | 23% | **12** |
+| Whirlwind | bomb salvo | dropped | - | 1280 | 93 | 25% | **24** |
+| Praetorian | rocket salvo | 235 to 650 | 1.9 s | 700 | 300 | 27% | **82** |
+| Tremor | shell | 460 | 3.2 s | 1470 | 400 | 28% | **113** |
+| Arbiter | climbing rocket | 560 | 6.6 s | 1210 | 106 | 29% | **31** |
+| Stormbringer | bomb salvo | dropped | - | 1280 | 92 | 29% | **27** |
+| Juggernaut | beam | at once | - | 900 | 1375 | 29% | **405** |
+| Titan | beam | at once | - | 800 | 800 | 32% | **254** |
+| Aquilon | shell salvo | 1900 | 0.4 s | 700 | 300 | 32% | **97** |
+| Thanatos | rocket salvo | 250 to 600 | 2.7 s | 1200 | 112 | 34% | **38** |
+| Barrage | shell | 250 | 2.1 s | 535 | 12 | 35% | **4** |
+| Alpheus | laser bolt salvo | 950 | 0.7 s | 700 | 75 | 37% | **28** |
+| Shiva | climbing rocket | 500 | 3.3 s | 900 | 121 | 38% | **46** |
+| Javelin | laser bolt salvo | 950 | 0.7 s | 700 | 150 | 38% | **57** |
+| Mangonel | climbing rocket | 400 | 4.3 s | 700 | 61 | 40% | **24** |
+| Recluse | rocket salvo | 80 to 450 | 3.1 s | 575 | 154 | 40% | **61** |
+| Karkinos | laser bolt salvo | 833 | 0.3 s | 251 | 100 | 41% | **41** |
+| Titan | laser bolt | 1072 | 0.4 s | 465 | 521 | 41% | **215** |
+| Starlight | beam | at once | - | 950 | 532 | 41% | **220** |
+| Thor | beam | at once | - | 350 | 1200 | 43% | **514** |
+| Negotiator | climbing rocket | 570 | 6.8 s | 1310 | 113 | 43% | **49** |
+| Medusa | homing climbing rocket salvo | 80 to 550 | 2.5 s | 1000 | 250 | 44% | **110** |
+| Praetorian | laser bolt salvo | 969 | 0.4 s | 420 | 933 | 46% | **433** |
+| Wolverine | shell | 580 | 1.2 s | 710 | 42 | 47% | **20** |
+| Cleaver | shell | 345 | 2.7 s | 930 | 42 | 47% | **20** |
+| Termite | beam | at once | - | 340 | 331 | 47% | **157** |
+| Ambassador | climbing rocket | 550 | 7.1 s | 1300 | 111 | 48% | **53** |
+| Thor | lightning | at once | - | 540 | 968 | 48% | **464** |
+| Possum | climbing rocket | 400 | 4.3 s | 710 | 50 | 48% | **24** |
+| Legion Commander | beam | at once | - | 300 | 219 | 49% | **108** |
+| Razorback | beam | at once | - | 475 | 850 | 50% | **424** |
+| Shellshocker | shell | 600 | 1.2 s | 710 | 42 | 50% | **21** |
+| Cardea | laser bolt salvo | 960 | 0.3 s | 321 | 280 | 52% | **145** |
+| Karkinos | beam | at once | - | 360 | 89 | 52% | **47** |
+| Sheldon | shell | 450 | 1.9 s | 850 | 66 | 53% | **35** |
+| Dolphin | shell salvo | 500 | 0.6 s | 280 | 68 | 53% | **36** |
+| Decurion | laser bolt salvo | 900 | 0.4 s | 361 | 180 | 54% | **98** |
+| Ballista | rocket | 230 | 2.0 s | 460 | 45 | 54% | **25** |
+| Gladiator | shell salvo | 360 | 1.7 s | 600 | 105 | 55% | **57** |
+| Helios | beam | at once | - | 320 | 104 | 55% | **57** |
+| Dragon | flame | 500 | 0.9 s | 450 | 180 | 57% | **102** |
+| Demon | flame | 500 | 1.0 s | 500 | 1440 | 57% | **816** |
+| Incinerator | beam | at once | - | 725 | 990 | 57% | **566** |
+| Archangel | homing rocket | 300 to 900 | 1.6 s | 880 | 143 | 58% | **82** |
+| Aggravator | rocket | 190 | 2.5 s | 475 | 41 | 58% | **24** |
+| Skater | beam | at once | - | 300 | 65 | 58% | **38** |
+| Vanguard | shell | 500 | 2.9 s | 1450 | 162 | 58% | **94** |
+| Shiva | shell | 310 | 2.1 s | 650 | 273 | 58% | **159** |
+| Mammoth | beam | at once | - | 650 | 503 | 61% | **305** |
+| Tyrannus | laser bolt salvo | 970 | 0.7 s | 650 | 120 | 61% | **73** |
+| Mauser | shell | 355 | 2.3 s | 820 | 90 | 61% | **55** |
+| Prometheus | beam | at once | - | 450 | 750 | 61% | **458** |
+| Lasher | rocket | 350 | 1.6 s | 575 | 25 | 62% | **16** |
+| Telchine | beam | at once | - | 450 | 990 | 62% | **615** |
+| Javelin | laser bolt salvo | 964 | 0.5 s | 450 | 360 | 62% | **223** |
+| Quaker | shell | 349 | 2.3 s | 800 | 89 | 62% | **55** |
+| Tzar | shell | 310 | 2.1 s | 650 | 257 | 63% | **162** |
+| Fatboy | shell | 307 | 2.3 s | 700 | 114 | 64% | **73** |
+| Cortex Commander | beam | at once | - | 300 | 188 | 65% | **122** |
+| Poison Arrow | shell | 300 | 1.9 s | 575 | 206 | 65% | **133** |
+| Sumo | beam | at once | - | 275 | 344 | 65% | **223** |
+| Rocketeer | rocket | 190 | 2.5 s | 475 | 41 | 65% | **27** |
+| Triton | laser bolt salvo | 950 | 0.4 s | 400 | 105 | 65% | **69** |
+| Armada Commander | beam | at once | - | 300 | 188 | 66% | **123** |
+| Glaucus | beam | at once | - | 260 | 60 | 66% | **39** |
+| Fiend | flame | 265 | 0.9 s | 230 | 240 | 67% | **161** |
+| Charon | shell salvo | 1900 | 0.4 s | 800 | 723 | 67% | **486** |
+| Salamander | beam | at once | - | 340 | 164 | 68% | **112** |
+| Praetorian | shell salvo | 1900 | 0.4 s | 800 | 380 | 70% | **264** |
+| Halberd | beam | at once | - | 300 | 344 | 71% | **244** |
+| Juggernaut | homing climbing rocket | 10 to 510 | 3.5 s | 1100 | 167 | 71% | **118** |
+| Rascal | beam | at once | - | 180 | 32 | 72% | **23** |
+| Whistler | rocket | 350 | 1.6 s | 550 | 26 | 72% | **19** |
+| Banshee | shell salvo | 1000 | 0.3 s | 350 | 39 | 72% | **28** |
+| Lunkhead | shell | 300 | 1.9 s | 575 | 206 | 73% | **149** |
+| Titan | homing climbing rocket | 10 to 510 | 3.3 s | 1000 | 129 | 73% | **94** |
+| Bull | shell | 300 | 1.5 s | 460 | 245 | 74% | **181** |
+| Hoplite | laser bolt salvo | 933 | 0.3 s | 280 | 240 | 75% | **181** |
+| Rover | beam | at once | - | 180 | 35 | 76% | **26** |
+| Incisor | beam | at once | - | 230 | 94 | 76% | **71** |
+| Roughneck | shell salvo | 1000 | 0.4 s | 380 | 107 | 78% | **83** |
+| Sol Invictus | beam | at once | - | 800 | 990 | 78% | **772** |
+| Hound | shell | 340 | 1.9 s | 650 | 74 | 78% | **57** |
+| Sweeper | homing rocket salvo | 450 to 670 | 1.3 s | 700 | 85 | 79% | **66** |
+| Tyrannus | shell | 400 | 2.3 s | 915 | 98 | 79% | **77** |
+| Centurion | beam | at once | - | 325 | 183 | 79% | **144** |
+| Sprinter | shell salvo | 600 | 0.4 s | 230 | 120 | 80% | **96** |
+| Grunt | beam | at once | - | 215 | 74 | 80% | **60** |
+| Stronghold | laser bolt salvo | 960 | 0.5 s | 450 | 150 | 81% | **122** |
+| Keres | laser bolt salvo | 900 | 0.5 s | 481 | 150 | 83% | **124** |
+| Jaguar | lightning | at once | - | 300 | 147 | 83% | **122** |
+| Seeker | beam | at once | - | 230 | 60 | 83% | **50** |
+| Stout | shell | 225 | 1.6 s | 350 | 81 | 84% | **68** |
+| Thug | shell | 286 | 1.3 s | 380 | 60 | 84% | **51** |
+| Nereus | shell | 260 | 1.4 s | 370 | 61 | 84% | **51** |
+| Mace | shell | 286 | 1.3 s | 380 | 60 | 85% | **51** |
+| Crocodile | shell | 260 | 1.4 s | 370 | 70 | 85% | **59** |
+| Toxotai | homing rocket salvo | 800 to 2500 | 0.8 s | 760 | 56 | 85% | **47** |
+| Tick | beam | at once | - | 140 | 40 | 85% | **34** |
+| Brute | shell | 225 | 1.6 s | 350 | 81 | 86% | **69** |
+| Wasp | homing rocket | 300 to 700 | 1.0 s | 410 | 111 | 87% | **96** |
+| Welder | lightning | at once | - | 280 | 129 | 87% | **113** |
+| Triton | shell | 550 | 1.0 s | 550 | 100 | 88% | **88** |
+| Pawn | shell salvo | 600 | 0.3 s | 180 | 90 | 88% | **79** |
+| Tiger | shell | 330 | 1.2 s | 410 | 150 | 88% | **132** |
+| Archangel | homing rocket | 590 to 1000 | 1.7 s | 1200 | 115 | 88% | **102** |
+| Keres | shell | 650 | 0.7 s | 450 | 235 | 88% | **208** |
+| Blitz | shell salvo | 600 | 0.3 s | 180 | 90 | 89% | **80** |
+| Satyr | shell | 220 | 1.8 s | 400 | 30 | 89% | **27** |
+| Quickshot | shell salvo | 550 | 0.4 s | 240 | 120 | 90% | **108** |
+| Pincer | shell | 450 | 0.7 s | 305 | 77 | 91% | **71** |
+| Banisher | homing rocket | 240 to 720 | 1.9 s | 800 | 133 | 92% | **122** |
+| Alaris | laser bolt salvo | 700 | 0.3 s | 211 | 42 | 92% | **38** |
+| Cayman | shell | 260 | 1.4 s | 370 | 70 | 92% | **64** |
+| Tyrannus | homing climbing rocket | 175 to 1200 | 1.3 s | 840 | 95 | 92% | **87** |
+| Noctua | laser bolt salvo | 1500 | 0.4 s | 600 | 7 | 92% | **6** |
+| Turtle | shell | 600 | 0.8 s | 480 | 141 | 92% | **130** |
+| Goblin | laser bolt salvo | 975 | 0.3 s | 261 | 27 | 94% | **25** |
+| Pounder | shell | 540 | 0.6 s | 315 | 94 | 95% | **90** |
+| Phalanx | shell | 700 | 0.4 s | 280 | 105 | 95% | **100** |
+| Sharpshooter | shell | 3000 | 0.3 s | 900 | 250 | 98% | **245** |
+| Lance | laser bolt | 3240 | 0.2 s | 650 | 27 | 100% | **27** |
+| Trasher | homing rocket | 650 to 850 | 1.0 s | 760 | 55 | 100% | **55** |
+| Phobos | shell salvo | 550 | 0.3 s | 180 | 107 | 101% | **108** |
+| Crossbow | homing rocket | 650 to 850 | 1.0 s | 760 | 55 | 101% | **55** |
+| Fury | shell | 1550 | 0.5 s | 775 | 250 | 101% | **254** |
+| Turtle | homing rocket | 300 to 800 | 1.6 s | 765 | 35 | 102% | **36** |
+| Marauder | homing rocket | 650 to 850 | 0.8 s | 600 | 43 | 102% | **44** |
+| Garpike | shell | 450 | 0.7 s | 305 | 77 | 103% | **80** |
+| Shredder | shell | 1550 | 0.5 s | 775 | 250 | 103% | **258** |
+| Valiant | homing rocket | 450 to 850 | 1.0 s | 680 | 13 | 103% | **14** |
+| Wheelie | laser bolt salvo | 720 | 0.2 s | 169 | 24 | 104% | **24** |
+| Legion Commander | homing rocket | 1 to 1000 | 0.7 s | 300 | 125 | 104% | **130** |
+| Falcon | homing rocket | 450 to 850 | 1.0 s | 680 | 13 | 104% | **14** |
+| Marauder | shell | 600 | 0.6 s | 350 | 336 | 105% | **351** |
+| Cetus | shell | 450 | 0.7 s | 305 | 77 | 105% | **81** |
+| Sol Invictus | shell | 750 | 0.7 s | 550 | 350 | 109% | **383** |
+| Karganeth | homing rocket | 180 to 600 | 1.6 s | 600 | 600 | 110% | **657** |
+| Daedalus | laser bolt | 2850 | 0.4 s | 1000 | 267 | 110% | **292** |
+| Janus | homing rocket | 100 to 230 | 2.1 s | 380 | 44 | 116% | **51** |
+| Manticore | homing rocket | 640 to 825 | 1.7 s | 1300 | 179 | 120% | **215** |
+| Mosquito | homing rocket | 300 to 400 | 1.0 s | 380 | 55 | 122% | **67** |
+| Dragon | beam | at once | - | 575 | 112 | 138% | **155** |
+
+</details>
+
+<details><summary><b>All 34 weapons of towers measured so far</b></summary>
+
+| | Shot | Speed | In the air | Reach | Damage a second on paper | Lands | Really |
+|---|---|---|---|---|---|---|---|
+| Olympus | shell salvo | 900 | 5.3 s | 4800 | 100 | 25% | **25** |
+| Cacophony | laser bolt salvo | 958 | 0.6 s | 575 | 255 | 45% | **114** |
+| Persecutor | shell | 450 | 3.1 s | 1390 | 200 | 48% | **96** |
+| Pharos | beam | at once | - | 430 | 182 | 49% | **89** |
+| Chainsaw | homing rocket salvo | 250 to 1300 | 2.1 s | 1200 | 625 | 50% | **312** |
+| Basilisk | shell | 950 | 5.2 s | 4950 | 125 | 52% | **65** |
+| Rattlesnake | shell | 450 | 3.1 s | 1380 | 194 | 52% | **101** |
+| Dragon's Maw | flame | 300 | 1.4 s | 410 | 320 | 52% | **167** |
+| Persecutor | shell | 450 | 3.1 s | 1390 | 200 | 53% | **105** |
+| Rattlesnake | shell | 450 | 3.1 s | 1380 | 194 | 60% | **117** |
+| Basilica | shell | 900 | 5.2 s | 4650 | 123 | 61% | **76** |
+| Twin Guard | beam | at once | - | 490 | 161 | 62% | **100** |
+| Twin Guard | beam | at once | - | 400 | 161 | 63% | **102** |
+| Pluto | shell salvo | 2600 | 0.3 s | 875 | 1048 | 64% | **667** |
+| Guard | beam | at once | - | 435 | 161 | 64% | **103** |
+| Beamer | beam | at once | - | 490 | 266 | 66% | **174** |
+| Exploiter | beam | at once | - | 435 | 161 | 66% | **106** |
+| Advanced Exploiter | beam | at once | - | 650 | 403 | 66% | **265** |
+| Sentry | beam | at once | - | 430 | 161 | 67% | **107** |
+| Gauntlet | shell | 430 | 2.8 s | 1220 | 103 | 72% | **75** |
+| Lupara | shell salvo | 1600 | 0.8 s | 1200 | 283 | 86% | **244** |
+| Mercury | homing rocket | 1400 to 1850 | 1.4 s | 2400 | 417 | 87% | **364** |
+| Rhapsis | homing rocket salvo | 800 to 2500 | 1.0 s | 950 | 180 | 89% | **161** |
+| Chimera | shell | 850 | 0.9 s | 730 | 165 | 95% | **156** |
+| Pit Bull | shell | 800 | 0.9 s | 730 | 422 | 97% | **411** |
+| Dragon's Jaw | shell | 600 | 0.7 s | 400 | 120 | 99% | **119** |
+| Thistle | homing rocket | 400 to 750 | 1.5 s | 765 | 68 | 104% | **70** |
+| Scorpion | homing rocket | 570 to 950 | 1.0 s | 730 | 412 | 105% | **432** |
+| Nettle | homing rocket | 300 to 800 | 1.6 s | 765 | 68 | 105% | **71** |
+| Ferret | homing rocket | 1 to 1200 | 1.2 s | 950 | 208 | 106% | **222** |
+| Polybolos | homing rocket | 400 to 750 | 1.5 s | 765 | 68 | 107% | **72** |
+| Bramble | homing rocket | 400 to 750 | 1.5 s | 765 | 68 | 109% | **74** |
+| SAM | homing rocket | 800 to 1250 | 1.1 s | 950 | 225 | 109% | **245** |
+| Chimera | laser bolt salvo | 1100 | 0.5 s | 600 | 150 | 117% | **175** |
+
+</details>
+<!-- /academy shots -->
+
 ### Scenarios
 
 A scenario is one hard situation that Anarvā has to get through, again and again, until it does.
@@ -155,6 +384,7 @@ A scenario is one hard situation that Anarvā has to get through, again and agai
 | 1 | **Constant spam:** one cheap raider without end from the first minutes (Pawns, Grunts, Blitzes or Incisors), sent round our extractors and base | memory | can be played |
 | 2 | **Hit and Heal:** Gunslingers that shoot, leave, heal and come back | | being built |
 | 3 | **Air raid:** 250 fighters and 60 bombers that fly at our most valuable buildings every two minutes from 30:00, in a 4v4 | the real game | can be played |
+| 4 | **Eight nuclear silos, fully charged:** 80 missiles in all; from 30:00 the eight fire together every 30 seconds at our most valuable places, in a 4v4 | the real game | can be played |
 
 ```
 python -I tools/scenarios.py run pawns --exe <play.exe>

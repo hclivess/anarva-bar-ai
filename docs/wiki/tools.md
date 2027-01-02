@@ -78,6 +78,11 @@ radar, ...), who has it, which files of the Brain decide with it and whether mem
 (reaching farther and faster) and who hits it so. It reads the game's own unit files under `runs/game_units`, taken from the installed game by `rapid_extract.py` (the command stands at
 the top of the tool). "Decides with it" is a search of our source for the trait's names: a hit says it is read somewhere, not that it is used well.
 
+`academy.py shots [codes]` tells every weapon's shot (owner, 2027-01-02: "projectile speeds and types need to be tracked in the academy"): its type (beam, laser bolt, shell, rocket,
+climbing or homing rocket, bomb; one or a salvo), start and top speed, seconds in the air at full reach, scatter, damage a second by the file, and the share that landed in our real
+games (`[ANV-LAND]` of our own guns, each game read once into `runs/academy_landed.json`). `academy.py readme` writes them into the README's tables; run it after new real games. Blind:
+the share is over what we happened to shoot at, and a salvo fired at a target that dies to its first rocket counts as missed.
+
 ### `attacks.py`: each attack's story
 
 `python -P -X utf8 tools/attacks.py v1a270` (in `overview.py`): when each attack was sent, how many units, at what, our fighting strength against theirs there as

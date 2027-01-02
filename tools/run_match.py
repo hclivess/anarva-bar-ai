@@ -148,22 +148,31 @@ def ffa_sides(args, starts):
     return "".join(f"[allyteam{k}]\n{{\nnumallies=0;\n}}\n" for k in range(1 + args.n1)), "".join(players)
 
 
+# a side's nuke silo (`--nukes`)
+SILO = {"Armada": "armsilo", "Cortex": "corsilo", "Legion": "legsilo"}
 # a side's fighter and bomber of the second tier (`--air`)
 AIR = {"Armada": ("armhawk", "armpnix"), "Cortex": ("corvamp", "corhurc"), "Legion": ("legvenator", "legphoenix")}
 
 
 def air_seat(args):
     """A seat of its own on their side that no AI plays: the air raid's widget gives it planes and flies them (`--air`, tools/air_raid)"""
-    if not args.air:
+    if not (args.air or args.nukes):
         return ""
     k = args.n0 + args.n1
     return f"[team{k}]\n{{\nallyteam=1;\nteamleader=0;\nside={args.side1.split(',')[0]};\nhandicap=0;\n}}\n"
 
 
 def air_settings(args):
-    """The widget's settings, lines for springsettings.cfg: `--air fighters,bombers,from,full,every` (minutes, minutes, seconds)"""
-    n = args.air.split(",")
+    """The widget's settings, lines for springsettings.cfg: `--air fighters,bombers,from,full,every` (minutes, minutes, seconds), or
+    `--nukes silos,from,full,every`"""
     side = args.side1.split(",")[0]
+    if args.nukes:
+        n = args.nukes.split(",")
+        if len(n) != 4 or side not in SILO:
+            raise SystemExit("--nukes silos,from minute,full at minute,seconds between salvos; and --side1 a named faction")
+        keys = ["AirSilos", "AirFrom", "AirFull", "AirEvery", "AirSeat", "AirSilo"]
+        return "".join(f"{k} = {v}\n" for k, v in zip(keys, n + [args.n0 + args.n1, SILO[side]]))
+    n = args.air.split(",")
     if len(n) != 5 or side not in AIR:
         raise SystemExit("--air fighters,bombers,from minute,full at minute,seconds between runs; and --side1 a named faction")
     keys = ["AirFighters", "AirBombers", "AirFrom", "AirFull", "AirEvery", "AirSeat", "AirFighter", "AirBomber"]
@@ -241,10 +250,11 @@ def seed_widgets(out):
             names |= set(re.findall(r'\["(.+?)"\] = -?\d+', m.group(1)))
     if not names:
         print("no game before this one lists BAR's widgets: all of them load, and LuaUI fills up in a long game")
-    names.discard("AI Test Harness")
+    # ours, which must load: the list is from the games before, and the air raid's second game had its planes turned off by the first's
+    names -= {"AI Test Harness", "Air Raid"}
     os.makedirs(os.path.dirname(cfg), exist_ok=True)
     with open(cfg, "w", encoding="utf-8") as f:
-        f.write('return {\n\tallowUserWidgets = true,\n\tdata = {},\n\torder = {\n\t\t["AI Test Harness"] = 1,\n')
+        f.write('return {\n\tallowUserWidgets = true,\n\tdata = {},\n\torder = {\n\t\t["AI Test Harness"] = 1,\n\t\t["Air Raid"] = 2,\n')
         for n in sorted(names):
             f.write("\t\t[%s] = 0,\n" % json.dumps(n, ensure_ascii=False))
         f.write("\t},\n}\n")
@@ -282,16 +292,17 @@ def main():
     ap.add_argument("--bonus1", type=int, default=None, help="the lobby's bonus for ai1 in percent, 0-100; left out: `bonus_of`")
     ap.add_argument("--startpostype", type=int, default=2, help="0 fixed, 2 choose in game (every 1v1 replay)")
     ap.add_argument("--air", default="", help="the air raid scenario: fighters,bombers,from minute,full at minute,seconds between runs")
+    ap.add_argument("--nukes", default="", help="the nuke scenario: silos,from minute,full at minute,seconds between salvos")
     args = ap.parse_args()
     args.out = os.path.abspath(args.out)  # the engine runs inside out/, so a relative script path breaks
 
     os.makedirs(args.out, exist_ok=True)
     harness = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness")
     shutil.copytree(harness, args.out, dirs_exist_ok=True)
-    if args.air:
+    if args.air or args.nukes:
         shutil.copytree(os.path.join(os.path.dirname(harness), "air_raid"), args.out, dirs_exist_ok=True)
     with open(os.path.join(args.out, "springsettings.cfg"), "a") as f:
-        f.write(air_settings(args) if args.air else "")
+        f.write(air_settings(args) if args.air or args.nukes else "")
         f.write("HarnessMaxFrames = %d\n" % int(args.game_minutes * 60 * 30))
         f.write("HarnessSpeed = %g\n" % args.speed)
         # BAR turns off "the user widget most likely to blame" at 80% of LuaUI's memory, and only user widgets can be

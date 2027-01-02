@@ -185,11 +185,15 @@ class AirRaid(unittest.TestCase):
         import argparse
         import scenarios
         import run_match
-        a = argparse.Namespace(air="250,60,20,30,120", n0=4, n1=4, side1="Cortex")
+        a = argparse.Namespace(air="250,60,20,30,120", nukes="", n0=4, n1=4, side1="Cortex")
         self.assertIn("[team8]\n{\nallyteam=1;", run_match.air_seat(a))
         self.assertIn("AirBombers = 60\n", run_match.air_settings(a))
         self.assertIn("AirBomber = corhurc\n", run_match.air_settings(a))
-        self.assertEqual(run_match.air_seat(argparse.Namespace(air="", n0=4, n1=4, side1="Cortex")), "")
+        self.assertEqual(run_match.air_seat(argparse.Namespace(air="", nukes="", n0=4, n1=4, side1="Cortex")), "")
+        n = argparse.Namespace(air="", nukes="8,20,30,30", n0=4, n1=4, side1="Legion")
+        self.assertIn("[team8]", run_match.air_seat(n))
+        self.assertIn("AirSilos = 8\n", run_match.air_settings(n))
+        self.assertIn("AirSilo = legsilo\n", run_match.air_settings(n))
         with tempfile.TemporaryDirectory() as d:
             log = os.path.join(d, "infolog.txt")
             with open(log, "w") as f:
@@ -198,6 +202,19 @@ class AirRaid(unittest.TestCase):
             got = scenarios.air_report(log)
         self.assertIn("run 1 at 30:03: 250 fighters, 60 bombers at armafus | shot down corhurc 1 (by armmercury 1) | we lost 9700 metal: armafus 1", got)
         self.assertIn("no bomber left at 32:00", got)
+        # its widget loads in every game, also where one before it listed it (runs/air1 played to 23:00 with no plane)
+        with tempfile.TemporaryDirectory() as d:
+            run_match.seed_widgets(d)
+            with open(os.path.join(d, "LuaUI", "Config", "BYAR.lua"), encoding="utf-8") as f:
+                self.assertEqual([l.strip() for l in f if "Air Raid" in l], ['["Air Raid"] = 2,'])
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "infolog.txt")
+            with open(log, "w") as f:
+                f.write("[x] [AIR] salvo=1 f=54120 silos=8 loaded=80 guards=3 stock=15 aims=armafus@1,2:9000\n[x] [AIR] hit f=54500 kind=armafus m=9700 by=corsilo run=1\n"
+                        "[x] [AIR] over f=63120 silos=8 loaded=0 guards=1 stock=0\n")
+            got = scenarios.air_report(log)
+        self.assertIn("salvo 1 at 30:04: 8 silos, 80 missiles v our 3 anti-nukes, 15 missiles | silos destroyed 0 | we lost 9700 metal: armafus 1", got)
+        self.assertIn("their last missile fired by 35:04, 8 silos stand", got)
 
 
 class TapeWrappers(unittest.TestCase):
@@ -3093,6 +3110,32 @@ class Academy(unittest.TestCase):
         self.assertEqual(got["heals itself in a fight"], "50 a second, whole again in 36 s")
         self.assertEqual((got["reach grows with experience"], got["stuns"]), ("up to 60 % farther", "5 s"))
         self.assertNotIn("shoots missiles down", got)      # a weapon in the file it doesn't carry
+
+    def test_a_shot_is_told_by_type_and_speed(self):
+        """A Recluse's three rockets start at 80: 3.1 s to their reach, not the 1.3 of their top speed, and 40 % of them landed (owner, 2027-01-02:
+        "projectile speeds and types need to be tracked in the academy")"""
+        import academy
+        rocket = dict(weapontype="MissileLauncher", burst=3, range=575, weaponvelocity=450, startvelocity=80, weaponacceleration=70, reloadtime=3.9, damage={"default": 200})
+        s = academy.shot(rocket)
+        self.assertEqual((s["type"], round(s["secs"], 1), round(s["dps"])), ("rocket salvo", 3.1, 154))
+        beam = academy.shot(dict(weapontype="BeamLaser", range=300, weaponvelocity=900, reloadtime=1, damage={"default": 50}))
+        self.assertEqual((beam["type"], beam["secs"]), ("beam", 0.0))
+        self.assertEqual(academy.shot_type(dict(weapontype="MissileLauncher", tracks=True, turnrate=100)), "homing rocket")
+        self.assertEqual(academy.shot_type(dict(weapontype="Cannon")), "shell")
+        u = dict(weapondefs={"r": rocket}, weapons={1: {"def": "R"}})
+        self.assertIn("speed 80 to 450, 3.1 s in the air at reach 575; paper 154 a second, lands 40% = 62 (90 shots, 2 games)",
+                      academy.shot_rows("armx", u, {"armx_r": (90, 0.4, 2)})[0][2])
+        t = academy.shot_tables({"armx": dict(u, speed=40)}, str.upper, {"armx_r": (900, 0.4, 2)})
+        self.assertIn("| rocket salvo | 1 | 3.1 s | 40% |", t)
+        self.assertIn("| ARMX | rocket salvo | 80 to 450 | 3.1 s | 575 | 154 | 40% | **62** |", t)
+        text = f"a\n{academy.MARK[0]}\nold\n{academy.MARK[1]}\nb"
+        self.assertEqual(academy.into_readme(text, "new"), f"a\n{academy.MARK[0]}\nnew\n{academy.MARK[1]}\nb")
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "l.txt")
+            with open(log, "w") as f:       # the last count of each player's pair; their own guns are not counted as fired
+                f.write("[ANV-LAND] f=1 armx_r on corak shots=8 share=0.50 of 1 @t0\n[ANV-LAND] f=2 armx_r on corak shots=16 share=0.25 of 1 @t0\n"
+                        "[ANV-LAND] f=2 armx_r on corak shots=4 share=1.00 of 1 @t1\n[ANV-LAND] f=3 corak_g on armx shots=9 share=1.00 of 1 @t0\n")
+            self.assertEqual(academy.landed_in(log, "arm"), {"armx_r": [20, 8.0]})
 
     def test_free_hits_need_both_reach_and_speed(self):
         import academy
