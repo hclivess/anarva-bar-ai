@@ -1262,6 +1262,17 @@ pub struct Brain {
     pub guarded: Option<(Vec3, f32)>,
     /// the energy a second our allies' plans miss, as they last told (`team::needs`)
     pub allies_lack_e: f32,
+    /// Who we are for our side now: "grows", "arms" or "guards" (`share`); by how much our side holds their army, and the metal of fighters
+    /// we can still make before it is here
+    pub role: &'static str,
+    pub hold_margin: f32,
+    pub can_make: f32,
+    /// The energy a second our allies send us (`team::streams`): income in our forecast
+    pub given_e: f32,
+    /// What we send a second: ally, energy, its store (`stream_on`); down to this much of ours, last sent at this frame
+    pub giving: Vec<(i32, f32, f32)>,
+    pub give_floor: f32,
+    pub streamed_at: Option<i32>,
     /// when the side's energy decision last turned something down (`e_decide`)
     pub(crate) e_short_at: std::cell::Cell<Option<i32>>,
     /// Our allies' labs and what they ask of ours, as last read (`Brain::read_labs`)
@@ -2440,6 +2451,13 @@ impl Brain {
             guard_h: 0.0,
             guarded: None,
             allies_lack_e: 0.0,
+            role: "guards",
+            hold_margin: 0.0,
+            can_make: 0.0,
+            given_e: 0.0,
+            giving: Vec::new(),
+            give_floor: 0.0,
+            streamed_at: None,
             e_short_at: Default::default(),
             ally_labs: Vec::new(),
             told_coming: Vec::new(),
@@ -4198,6 +4216,8 @@ impl Brain {
         }
         // an ally's lab is paid as it builds, not once a round
         self.pay_on(g);
+        // and so is the energy an ally's idle metal waits for
+        self.stream_on(g);
         // what the pass's events changed for a new constructor's spots starts their next set now, not at the next pick
         // (`spot_news_read`)
         self.spot_news_read(g);

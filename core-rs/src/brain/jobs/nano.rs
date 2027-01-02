@@ -877,8 +877,19 @@ impl Brain {
         // are the same for the rest of this weighing (`crew_with`)
         let walks = Walks::default();
         let with = std::cell::OnceCell::new();
+        // Begun now, the lead only waits for the metal the works before it take (`metal_wait`): a help over by then puts nothing off. Read as
+        // paid from its first second, every builder began an upgrade of its own beside a metal store at 0: 2-4 under way at most looks, up to
+        // 8, 70-128 s each, where Liduric has one at a time in 32 (ten practice games; owner: "upgrading more mexes at once?")
+        let begun = self.work_begun(bid, |d| d.cost_m);
+        let idle = lead.map_or(0.0, |l| {
+            self.def(l.def).filter(|d| d.cost_m > 0.0 && d.build_time > 0.0).map_or(0.0, |d| {
+                let key = crate::brain::command::rank(self.per_metal(d, l.face), 1.0, false);
+                crate::brain::command::metal_wait(&begun, key, d.cost_m * b.build_speed / d.build_time, eco.m_cur, eco.m_inc)
+            })
+        });
         let puts_off_by = |secs: f32| {
-            lead.map_or((0.0, None), |l| {
+            let secs = (secs - idle).max(0.0);
+            lead.filter(|_| secs > 0.0).map_or((0.0, None), |l| {
                 self.side_loss(with.get_or_init(|| self.crew_with(g, bid, l, mine, &walks)), &walks, secs)
             })
         };
@@ -913,7 +924,12 @@ impl Brain {
                 .sum();
             let per = ldef.cost_m / ldef.build_time;
             let left = ldef.cost_m * (1.0 - q.progress.clamp(0.0, 1.0));
-            let others = (eco.spend_m - crew * per - o.spend).max(0.0);
+            // (the works ranked behind it give way to it: our priority switch pays the best first, `priorities`. Shared out evenly, a helper
+            // on the best building was told to save little, the more so the more stood begun beside it)
+            let vpm = self.world.own.values().filter(|u| holds(u)).map(|u| u.vpm).fold(0.0, f32::max);
+            let key = crate::brain::command::rank(vpm, (1.0 - q.progress.clamp(0.0, 1.0)).max(f32::EPSILON), false);
+            let behind: f32 = begun.iter().filter(|w| w.0 < key).map(|w| w.1).sum();
+            let others = (eco.spend_m - crew * per - o.spend - behind).max(0.0);
             // the store is spent over the seconds the frame still takes its crew
             let inc = eco.m_inc + eco.m_cur * crew * per / left.max(f32::EPSILON);
             let at = |tt: f32| sooner(left, crew * per, b.build_speed * per, others, o.spend, inc, tt);
@@ -935,7 +951,7 @@ impl Brain {
             let ue = ldef.cost_e / ldef.build_time * b.build_speed;
             let short = self.e_decide(g, bid, q.def, tt, 0.0, with, ue * with, 0.0, false).map_or(0.0, |x| x.1);
             let (side, taker) = puts_off_by(tt + with);
-            let puts_off = lead.map_or(0.0, |l| (l.value.max(0.0) / h * (tt + with)).min(side));
+            let puts_off = lead.map_or(0.0, |l| (l.value.max(0.0) / h * (tt + with - idle).max(0.0)).min(side));
             let help = LabHelp {
                 lab: q.id,
                 unit: Some(q.id),
@@ -946,7 +962,7 @@ impl Brain {
                 secs: tt + with,
                 taker: taker.map(|(u, _)| u).filter(|u| *u != bid),
                 note: format!(
-                    "[frame={}#{} at={:.2} worth={worth:.0} bp={:.0}+{crew:.0} t={tt:.0}+{with:.0} saved={saved:.1} off={puts_off:.0} short={short:.0}]",
+                    "[frame={}#{} at={:.2} worth={worth:.0} bp={:.0}+{crew:.0} t={tt:.0}+{with:.0} saved={saved:.1} off={puts_off:.0} idle={idle:.0} short={short:.0}]",
                     ldef.name, q.id, q.progress, b.build_speed
                 ),
             };
@@ -1076,7 +1092,7 @@ impl Brain {
                     // boosted one while an extractor was open
                     // - and who the side counts on to take the lead meanwhile (`taker=`, as the lab help's note has it)
                     let (side, taker) = puts_off_by(tt + with);
-                    let puts_off = lead.map_or(0.0, |l| (l.value.max(0.0) / h * (tt + with)).min(side));
+                    let puts_off = lead.map_or(0.0, |l| (l.value.max(0.0) / h * (tt + with - idle).max(0.0)).min(side));
                     let counts_on = taker.map(|(u, _)| u).filter(|u| *u != bid);
                     let taker = taker.map_or("none".to_string(), |(u, t)| format!("#{u}@{t:.0}"));
                     Some(LabHelp {

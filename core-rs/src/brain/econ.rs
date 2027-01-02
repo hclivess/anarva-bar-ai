@@ -178,13 +178,15 @@ struct CrewJob {
     v: f32,
     brings: f32,
     secs: f32,
+    /// of them, those of the build itself by one new constructor: what others help with
+    build: f32,
     opt: Option<i32>,
     spot: bool,
     price: f32,
 }
 
 /// Which jobs a crew takes until the horizon `h`: (builder, job, its gain, when it is begun). Our builders are free at `frees` (with
-/// whether it takes no spot and its kind) and take what their kind can do (`able`), `new` constructors come one a lab's build time after another, each at its price; the jobs,
+/// whether it takes no spot, its kind and its build power against a new one's) and take what their kind can do (`able`), `new` constructors come one a lab's build time after another, each at its price; the jobs,
 /// best first, go to the next one free.
 /// A job is done no sooner than the purse (what is stored, what comes in a second, our builders' share of it) has paid for it and all before it; what is done
 /// pays in. Only the constructors were counted as paid: at 1:51 of v1a235 (Angel Crossing 4v4) T2, with some 8 metal a second,
@@ -196,7 +198,7 @@ struct CrewJob {
 /// winners of ten recorded team games 5 for 17 (`runs/kept/space_2026-12-31/adv_con.py`)
 fn crew_takes(
     jobs: &[CrewJob],
-    frees: &[(f32, bool, i32)],
+    frees: &[(f32, bool, i32, f32)],
     able: impl Fn(i32, Option<i32>) -> bool,
     new: (usize, f32, f32),
     purse: (f32, f32, f32),
@@ -209,15 +211,33 @@ fn crew_takes(
     }
     let mut out = Vec::new();
     for (j, x) in jobs.iter().enumerate() {
-        let can = |i: usize| frees.get(i).is_none_or(|&(_, no_spot, kind)| !(x.spot && no_spot) && able(kind, x.opt));
+        let can = |i: usize| frees.get(i).is_none_or(|&(_, no_spot, kind, _)| !(x.spot && no_spot) && able(kind, x.opt));
         let Some(i) = (0..free.len()).filter(|&i| can(i)).min_by(|&a, &b| free[a].total_cmp(&free[b])) else { continue };
         let mut t = till.clone();
-        let at = free[i].max(t.pay(x.price) - x.secs);
+        let paid = t.pay(x.price);
+        // - and those there by then that can't begin it help it, as many as it takes to spend the metal as it comes (two that both can are
+        // each on a job of their own sooner than on one together, for the walks). Each built alone, 7-9 Advanced Construction Bots were bought by 12:00 on an empty metal store, the price
+        // of 5-6 upgrades, beside 8-12 Construction Bots that could have helped; Liduric has 4 at 15:00 (ten practice games)
+        let there = free[i] + (x.secs - x.build);
+        let mut idle: Vec<usize> = (0..frees.len()).filter(|&k| k != i && x.build > 0.0 && free[k] <= there && !able(frees[k].2, x.opt)).collect();
+        idle.sort_by(|&a, &b| free[a].total_cmp(&free[b]));
+        let (mut power, mut with) = (1.0, vec![i]);
+        for k in idle {
+            if there + x.build / power <= paid {
+                break;
+            }
+            power += frees[k].3;
+            with.push(k);
+        }
+        let secs = x.secs - x.build + x.build / power;
+        let at = free[i].max(paid - secs);
         let got = x.v * (-at / h.max(f32::EPSILON)).exp();
         if got <= 0.0 || at >= h {
             continue;
         }
-        free[i] = at + x.secs.max(1.0 / FPS);
+        for &k in &with {
+            free[k] = at + secs.max(1.0 / FPS);
+        }
         t.coming.push((free[i], x.brings.max(0.0) * purse.2));
         till = t;
         out.push((i, j, got, at));
@@ -308,7 +328,7 @@ mod crew_tests {
     /// and an extractor (60) is not held up by its price
     #[test]
     fn a_crew_does_no_more_than_is_paid_for() {
-        let job = |v: f32, brings: f32, secs: f32, price: f32| CrewJob { v, brings, secs, opt: Some(7), spot: true, price };
+        let job = |v: f32, brings: f32, secs: f32, price: f32| CrewJob { v, brings, secs, build: 0.0, opt: Some(7), spot: true, price };
         let ups = vec![job(4000.0, 6.0, 90.0, 780.0); 50];
         let poor = crew_takes(&ups, &[], |_, _| true, (4, 40.0, 700.0), (100.0, 8.0, 1.0), 870.0);
         let rich = crew_takes(&ups, &[], |_, _| true, (4, 40.0, 700.0), (20000.0, 200.0, 1.0), 870.0);
@@ -324,11 +344,11 @@ mod crew_tests {
     /// repaid by upgrades nothing pays for. The opposite: with the plant idle there is work for it
     #[test]
     fn a_plants_draw_leaves_less_for_the_crew() {
-        let job = |v: f32| CrewJob { v, brings: 6.0, secs: 90.0, opt: Some(7), spot: true, price: 780.0 };
+        let job = |v: f32| CrewJob { v, brings: 6.0, secs: 90.0, build: 0.0, opt: Some(7), spot: true, price: 780.0 };
         let ups = [job(1500.0); 20];
         let brings = |labs: f32| {
             let of = |n: usize| -> f32 {
-                crew_takes(&ups, &[(0.0, false, 2); 3], |_, _| true, (n, 40.0, 700.0), (100.0, 42.0, super::builders_share(42.0, labs)), 700.0).iter().map(|t| t.2).sum()
+                crew_takes(&ups, &[(0.0, false, 2, 1.0); 3], |_, _| true, (n, 40.0, 700.0), (100.0, 42.0, super::builders_share(42.0, labs)), 700.0).iter().map(|t| t.2).sum()
             };
             of(1) - of(0)
         };
@@ -346,13 +366,28 @@ mod crew_tests {
     /// opposite: with a plain one alone (kind 1), which upgrades nothing, both upgrades are the new one's
     #[test]
     fn an_upgrade_waits_for_the_advanced_constructor_we_have() {
-        let job = |v: f32| CrewJob { v, brings: 6.0, secs: 90.0, opt: Some(7), spot: true, price: 780.0 };
-        let worth = |frees: &[(f32, bool, i32)], new: usize| -> f32 {
+        let job = |v: f32| CrewJob { v, brings: 6.0, secs: 90.0, build: 0.0, opt: Some(7), spot: true, price: 780.0 };
+        let worth = |frees: &[(f32, bool, i32, f32)], new: usize| -> f32 {
             crew_takes(&[job(1000.0), job(900.0)], frees, |kind, _| kind == 2, (new, 40.0, 700.0), (100.0, 20.0, 1.0), 700.0).iter().map(|t| t.2).sum()
         };
-        let brings = |frees: &[(f32, bool, i32)]| worth(frees, 1) - worth(frees, 0);
-        assert!(brings(&[(20.0, false, 2)]) * 4.0 < brings(&[(20.0, false, 1)]), "{} {}", brings(&[(20.0, false, 2)]), brings(&[(20.0, false, 1)]));
-        assert_eq!(worth(&[(20.0, true, 2)], 0), 0.0);
+        let brings = |frees: &[(f32, bool, i32, f32)]| worth(frees, 1) - worth(frees, 0);
+        let (ours, plain) = ([(20.0, false, 2, 1.0)], [(20.0, false, 1, 0.4)]);
+        assert!(brings(&ours) * 4.0 < brings(&plain), "{} {}", brings(&ours), brings(&plain));
+        assert_eq!(worth(&[(20.0, true, 2, 1.0)], 0), 0.0);
+    }
+
+    /// Ten practice games, 10:00: two advanced constructors, 40 metal a second, upgrades of 90 s of which 70 are work: eight plain ones
+    /// beside them (kind 1, 0.4 of the power) that can help leave little for a third. The opposite: with nobody to help, it is worth much more
+    #[test]
+    fn the_cheap_ones_help_before_another_dear_one_is_bought() {
+        let ups = [CrewJob { v: 3000.0, brings: 5.0, secs: 90.0, build: 70.0, opt: Some(7), spot: true, price: 780.0 }; 20];
+        let brings = |plain: usize| {
+            let mut frees = vec![(0.0, false, 2, 1.0); 2];
+            frees.extend(vec![(0.0, false, 1, 0.4); plain]);
+            let of = |n: usize| -> f32 { crew_takes(&ups, &frees, |kind, _| kind == 2, (n, 60.0, 536.0), (0.0, 40.0, 1.0), 900.0).iter().map(|t| t.2).sum() };
+            of(1) - of(0)
+        };
+        assert!(brings(8) * 2.0 < brings(0), "{} {}", brings(8), brings(0));
     }
 }
 
@@ -3856,6 +3891,8 @@ impl Brain {
         } else {
             self.world.own.values().filter(|o| o.done).filter_map(|o| self.def(o.def)).map(|d| energy_rate(d, g)).sum()
         };
+        // with what allies send (`team::streams`): the engine counts no gift as income
+        let e_inc = e_inc + self.given_e;
         // surplus energy is metal only through a converter we own; without one it overflows the store
         // - or one we can put up: a builder of ours that has a converter among its options makes surplus metal of it at
         // the converter's rate once it stands, and that is what a player builds energy for where metal spots are few
@@ -4688,7 +4725,7 @@ impl Brain {
         // start, a stall was cut twice and converting counted twice (2026-12-04). Energy: the engine's measure (wind and
         // tidal as they blow), the facts before it has measured anything
         let m_make = eco.m_full;
-        let e_make = if g.income(g.res_e) > 0.0 { g.income(g.res_e) } else { e_full };
+        let e_make = if g.income(g.res_e) > 0.0 { g.income(g.res_e) } else { e_full } + self.given_e;
         (super::sim::State {
             gaps: false,
             help,
@@ -17408,7 +17445,8 @@ impl Brain {
         // end for one building, at the lab's build time for one being made (the shared jobs go to the first free)
         // (with whether its own job list holds no extractor: the open spots are not its, `no_spot`; and its kind)
         let no_spot = self.no_spot.borrow();
-        let frees: Vec<(f32, bool, i32)> = self
+        let power = |k: i32| self.def(k).map_or(0.0, |x| x.build_speed / cv.build_speed.max(f32::EPSILON));
+        let frees: Vec<(f32, bool, i32, f32)> = self
             .world
             .own
             .values()
@@ -17435,7 +17473,7 @@ impl Brain {
                     0.0
                 },
                 |p| booked(p.jobs.iter().map(|(j, _)| (j.busy, pooled(j.def)))),
-            ), no_spot.contains(&o.id), o.def))
+            ), no_spot.contains(&o.id), o.def, power(o.def)))
             .chain(
                 self.fac_order
                     .iter()
@@ -17445,7 +17483,7 @@ impl Brain {
                             && self.lab_queued(g, lab)
                             && self.def(u).is_some_and(|d| d.builder && d.mobile)
                     })
-                    .map(|(_, &(_, u, _))| (build, false, u)),
+                    .map(|(_, &(_, u, _))| (build, false, u, power(u))),
             )
             .collect();
         drop(no_spot);
@@ -17592,7 +17630,7 @@ impl Brain {
         let mut jobs: Vec<CrewJob> = jobs
             .into_iter()
             .enumerate()
-            .map(|(i, j)| CrewJob { v: j.0, brings: j.1, secs: j.2, opt: j.3, spot: i >= spots_from, price: j.4 })
+            .map(|(i, j)| CrewJob { v: j.0, brings: j.1, secs: j.2, build: j.3.and_then(|o| self.def(o)).map_or(0.0, |d| d.build_time / cv.build_speed.max(f32::EPSILON)).min(j.2), opt: j.3, spot: i >= spots_from, price: j.4 })
             .collect();
         jobs.sort_by(|a, b| b.v.total_cmp(&a.v));
         // `k` new constructors from this lab, one a lab build time after another (as the lab makes them): the jobs only
@@ -17991,7 +18029,9 @@ impl Brain {
         // who grows for the side leaves the army to its guards, but for metal it would throw away (`team::grows`)
         if self.grower {
             let cost = |u: i32| self.def(u).map_or(0.0, |d| d.cost_m);
-            picks.retain(|p| super::team::grower_makes(p.2 == "fighter", cost(p.1), eco.spill_m));
+            let frames = self.world.own.values().filter(|q| !q.done);
+            let owed: f32 = frames.filter_map(|q| self.def(q.def).map(|d| d.cost_m * (1.0 - q.progress.clamp(0.0, 1.0)))).sum();
+            picks.retain(|p| super::team::grower_makes(p.2 == "fighter", cost(p.1), eco.spill_m, eco.m_cur, owed));
         }
         // which first: the most gained a second of what holds the unit back, the plant's time, the metal or the energy,
         // whichever it waits for longest. A unit holds the plant for its build time at the plant's power, its helpers'
@@ -18445,10 +18485,11 @@ impl Brain {
             // es_gr_1, T0 3:40 to 14:00: 30 Construction Bots at `v=-0.3` to `-1.0`, 3,300 metal, the Advanced Bot Lab at 13:00.
             // Its lab is eaten whole once the store takes it, or waits: `grower_eats`)
             let grows = self.grower && d.factory;
+            let waits = d.factory && !super::team::lab_useless(least.as_ref().is_some_and(|l| l.2 == "unpaid"));
             let least = least.filter(|_| !grows);
             let mut lost = 0.0;
             if grows {
-                lost = super::team::grower_eats(d.cost_m, room);
+                lost = super::team::grower_eats(d.cost_m, room, self.can_make, self.hold_margin);
             } else if d.factory {
                 let (dm, _) = self.lab_draw(&d);
                 let e_free = eco.e_left(h);
@@ -18481,6 +18522,9 @@ impl Brain {
                 && (self.claims.iter().any(|c| c.0 == ldef)
                     || self.world.own.values().any(|q| q.def == ldef && !q.done))
             {
+                lost = f32::INFINITY;
+            }
+            if waits {
                 lost = f32::INFINITY;
             }
             let eaten = least.is_none_or(|l| lost < l.0) && lost.is_finite() && self.eat(g, lid, lpos, &d, eco.p_m, again, h, d.factory && least.is_some());

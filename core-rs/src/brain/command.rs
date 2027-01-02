@@ -109,8 +109,46 @@ pub struct SidePlan {
 /// what the lab is given goes on bringing that. Ranked by what was left of each, small units were always nearly done and stood
 /// before every large frame: v1a247's Advanced Metal Extractors (3.6 a metal, a Janus beside them at 9.6) were low for 824 of 1,363
 /// seconds and took 3 to 4 minutes each where one builder needs 51 s, 8 advanced constructors with 1 of them standing at 14:00
-fn rank(vpm: f32, left: f32, unit: bool) -> f32 {
+pub(super) fn rank(vpm: f32, left: f32, unit: bool) -> f32 {
     if unit { vpm } else { vpm / left }
+}
+
+/// The seconds a building begun now, drawing `draw` a second and ranked `key`, stands waiting for metal: the works `begun` (`work_begun`:
+/// rank, draw, still to go in, whether a lab's) ranked before it are paid first (`priorities`), out of `held` and `inc` a second. A
+/// lab goes on drawing, a building is over once paid. None while what comes in pays them all
+pub(super) fn metal_wait(begun: &[(f32, f32, f32, bool)], key: f32, draw: f32, held: f32, inc: f32) -> f32 {
+    let before = |w: &&(f32, f32, f32, bool)| w.0 > key;
+    let labs: f32 = begun.iter().filter(before).filter(|w| w.3).map(|w| w.1).sum();
+    let inc = (inc - labs).max(0.0);
+    let (on, left) = begun.iter().filter(before).filter(|w| !w.3).fold((0.0, 0.0), |a, w| (a.0 + w.1, a.1 + w.2));
+    let over = (inc - on).clamp(0.0, draw);
+    if draw <= 0.0 || over >= draw || held >= left + draw && inc > 0.0 {
+        return 0.0;
+    }
+    (left - held).max(0.0) / on.min(inc).max(f32::EPSILON) * (1.0 - over / draw)
+}
+
+#[cfg(test)]
+mod metal_wait_tests {
+    use super::metal_wait;
+
+    /// `qh` start 7, 10:00: 28 metal a second and an empty store; an upgrade (640 metal) takes 9 a second from one builder. Beside three that
+    /// stand before it the fourth waits; the opposites: beside one it doesn't, nor with a store that pays for all, nor for the best of them
+    #[test]
+    fn a_fourth_upgrade_only_waits() {
+        let up = |key: f32| (key, 9.0, 600.0, false);
+        let three = [up(3.0), up(4.0), up(5.0)];
+        assert!(metal_wait(&three, 2.0, 9.0, 0.0, 28.0) > 50.0);
+        assert_eq!(metal_wait(&three[..1], 2.0, 9.0, 0.0, 28.0), 0.0);
+        assert_eq!(metal_wait(&three, 2.0, 9.0, 3000.0, 28.0), 0.0);
+        assert_eq!(metal_wait(&three, 6.0, 9.0, 0.0, 28.0), 0.0);
+    }
+
+    /// One building many work on takes the income as three do
+    #[test]
+    fn one_building_with_a_crew_takes_it_all() {
+        assert!(metal_wait(&[(3.0, 28.0, 600.0, false)], 2.0, 9.0, 0.0, 28.0) > 20.0);
+    }
 }
 
 #[cfg(test)]
@@ -355,8 +393,13 @@ impl Brain {
     /// The work of our builders and labs that has begun, but for `who`'s own and that of those helping it, for `gives_way`: of each frame its
     /// worth per metal, its draw on energy a second and the energy it still takes
     fn energy_work(&self, who: i32) -> Vec<(f32, f32, f32)> {
+        self.work_begun(who, |d| d.cost_e).into_iter().map(|w| (w.0, w.1, w.2)).collect()
+    }
+
+    /// The same of either resource (`cost`), with whether it is a lab's unit: the lab goes on with the next
+    pub(super) fn work_begun(&self, who: i32, cost: impl Fn(&crate::defs::Def) -> f32) -> Vec<(f32, f32, f32, bool)> {
         // one row a frame: its builders' draws together against what it still takes
-        let mut work: BTreeMap<(i32, u32), (f32, f32, f32)> = BTreeMap::new();
+        let mut work: BTreeMap<(i32, u32), (f32, f32, f32, bool)> = BTreeMap::new();
         for o in self.world.own.values().filter(|o| o.done && o.id != who && !matches!(o.job, Job::Assist(t) if t == who)) {
             if !matches!(self.commander(o.id), "job" | "lab") {
                 continue;
@@ -366,8 +409,8 @@ impl Brain {
             let Some(w) = self.def(def) else { continue };
             let left = (1.0 - done.clamp(0.0, 1.0)).max(f32::EPSILON);
             let key = rank(vpm, left, w.mobile);
-            let row = work.entry((def, key.to_bits())).or_insert((key, 0.0, w.cost_e * left));
-            row.1 += w.cost_e * b.build_speed / w.build_time.max(f32::EPSILON);
+            let row = work.entry((def, key.to_bits())).or_insert((key, 0.0, cost(w) * left, w.mobile));
+            row.1 += cost(w) * b.build_speed / w.build_time.max(f32::EPSILON);
         }
         work.into_values().collect()
     }

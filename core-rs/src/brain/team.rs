@@ -17,6 +17,13 @@ pub struct Need {
     room: [f32; 2],
     /// what allies have sent it since
     sent: [f32; 2],
+    /// the energy a second its idle metal needs to be spent (`energy_wanted`), and the store it is paid into
+    wants_e: f32,
+    e_sto: f32,
+    /// the metal of its army, and of what it can still make before theirs is here (`can_make`)
+    holds: f32,
+    /// the energy a second it sends each ally until it says otherwise (`streams`)
+    gives: Vec<(i32, f32)>,
 }
 
 crate::books! {
@@ -833,16 +840,26 @@ pub fn grows(ally: i32, team: i32, frame: i32, secs: f32, h: f32, home: [f32; 2]
     })
 }
 
-/// Whether a unit of this `cost` may be made by who grows: a fighter only of the metal its forecast would throw away (`spill`), as the
-/// grower's army is its allies'; anything else as ever
-pub fn grower_makes(fighter: bool, cost: f32, spill: f32) -> bool {
-    !fighter || spill >= cost
+/// Whether a unit of this `cost` may be made by who grows: a fighter only of metal it has no work for, what is thrown away in the forecast (`spill`)
+/// or what it holds beyond what the buildings begun still take (`held`, `owed`); anything else as ever. By the forecast alone every metal
+/// held had a job to come: v1a269's grower stood with two Advanced Fusion Reactors, 41,597 of 41,600 metal and 1,780 metal of army
+/// against 80,000 (35:00; owner: "will you start printing units with the two afus?")
+pub fn grower_makes(fighter: bool, cost: f32, spill: f32, held: f32, owed: f32) -> bool {
+    !fighter || spill.max(held - owed) >= cost
+}
+
+/// Whether an idle lab can go back into metal as far as its units say: one that only waits for energy makes units again as soon as that is
+/// there. v1a269 24:46: the Experimental Gantry, done 2.5 s before, could pay no unit's energy that moment, was told worth nothing and
+/// reclaimed by its own builder, 7,900 metal, while 12,400 energy a second were ten minutes off
+pub fn lab_useless(refused_for_energy: bool) -> bool {
+    !refused_for_energy
 }
 
 /// What who grows loses by eating a lab of `cost` none of whose units is worth making: nothing where the store has `room` for all of
 /// it, else it is not eaten yet. What the lab would make fed in full isn't lost: that is fighters, and those are its guards' to make
-pub fn grower_eats(cost: f32, room: f32) -> f32 {
-    if room >= cost { 0.0 } else { f32::INFINITY }
+/// Nor while our side wouldn't hold without what the lab could make in time (`makes`, `margin`)
+pub fn grower_eats(cost: f32, room: f32, makes: f32, margin: f32) -> f32 {
+    if room >= cost && margin >= makes { 0.0 } else { f32::INFINITY }
 }
 
 /// The part of an ally's building at `at` that one of the `n` guards of the base `grower` counts as its own to lose: an equal share of what stands
@@ -874,11 +891,25 @@ mod grows_tests {
         assert_eq!(guard_share(None, at(5000.0), at(300.0)), 0.0);
     }
 
+    /// v1a269 at 35:00: a full store is fighters, whatever is planned with it; what a reactor begun still takes is not
+    #[test]
+    fn a_growers_full_store_becomes_fighters() {
+        assert!(super::grower_makes(true, 650.0, 0.0, 41_597.0, 9_700.0));
+        assert!(!super::grower_makes(true, 650.0, 0.0, 5_000.0, 9_700.0));
+    }
+
+    /// v1a269 24:46: the Gantry refused for energy stays; the opposite: one whose units are all worth less than they cost may go
+    #[test]
+    fn a_lab_waiting_for_energy_is_not_eaten() {
+        assert!(!super::lab_useless(true) && super::lab_useless(false));
+    }
+
     /// es_gr_1: 30 Construction Bots worth nothing, one by one. The lab goes back into metal; with no room for it, it waits
     #[test]
     fn a_growers_useless_lab_is_eaten_when_there_is_room() {
-        assert_eq!(grower_eats(500.0, 1600.0), 0.0);
-        assert!(grower_eats(500.0, 499.0).is_infinite());
+        assert_eq!(grower_eats(500.0, 1600.0, 800.0, 900.0), 0.0);
+        assert!(grower_eats(500.0, 499.0, 800.0, 900.0).is_infinite());
+        assert!(grower_eats(500.0, 1600.0, 800.0, 700.0).is_infinite(), "we wouldn't hold without it");
     }
 
     /// Fallendell 3v3, 2027-01-01: our three made the same army each and nobody grew. One does, the farthest from the enemy
@@ -902,7 +933,7 @@ mod grows_tests {
     #[test]
     fn alone_nobody_grows_and_spare_metal_arms() {
         assert!(grows(96, 1, 300, 60.0, 600.0, [0.0; 2]).is_empty() && grows(96, 1, 600, 60.0, 600.0, [0.0; 2]).is_empty());
-        assert!(!grower_makes(true, 130.0, 0.0) && grower_makes(true, 130.0, 400.0) && grower_makes(false, 130.0, 0.0));
+        assert!(!grower_makes(true, 130.0, 0.0, 900.0, 900.0) && grower_makes(true, 130.0, 400.0, 0.0, 0.0) && grower_makes(false, 130.0, 0.0, 0.0, 0.0));
     }
 }
 
@@ -1249,15 +1280,17 @@ pub fn hunted_by_allies(g: &Game) -> std::collections::BTreeSet<i32> {
     v.into_iter().map(|e| e as i32).collect()
 }
 
-/// The needs of `team`'s allies as numbers, five a team: its number, then price and lack of metal and of energy. A need
-/// from a later frame is an earlier game's
+/// The needs of `team`'s allies as numbers, nine a team, the last its army and what it can add in time: its number, then price and lack of metal and of energy, the energy a second
+/// its idle metal wants, its energy store, and the energy a second it sends `team`. A need from a later frame is an earlier game's
 pub fn needs(ally: i32, team: i32, frame: i32) -> Vec<f64> {
     NEEDS.with(|n| {
         n.borrow()
             .iter()
             .filter(|x| x.ally == ally && x.team != team && x.frame <= frame)
             .flat_map(|x| {
-                [x.team as f32, x.price[0], x.lacks(0, frame), x.price[1], x.lacks(1, frame)].map(|v| v as f64)
+                // (one that told nothing for so long has died, or has no more to say: nothing comes from it)
+                let gives = if frame - x.frame > SILENT { 0.0 } else { x.gives.iter().filter(|s| s.0 == team).map(|s| s.1).sum() };
+                [x.team as f32, x.price[0], x.lacks(0, frame), x.price[1], x.lacks(1, frame), x.wants_e, x.e_sto, gives, x.holds].map(|v| v as f64)
             })
             .collect()
     })
@@ -1281,6 +1314,51 @@ fn one_leader() -> bool {
 /// Commanders stay at their own starts, it only says from which start the side is led
 fn leader(team_ally: impl IntoIterator<Item = (i32, i32)>, ally: i32) -> Option<i32> {
     team_ally.into_iter().filter(|x| x.1 == ally).map(|x| x.0).min()
+}
+
+/// The metal of fighters a player can still make in the `secs` their army needs to us: what its store and income hold of metal and of energy
+/// (`has`: metal, energy), and no more than the build `power` of its labs and turrets puts in, a fighter taking `per` build time and
+/// energy for each metal. Without a lab or a turret a full store makes nothing: v1a269's grower held 41,597 metal and lost with it
+pub fn can_make(has: [f32; 2], power: f32, secs: f32, per: [f32; 2]) -> f32 {
+    let built = power * secs / per[0].max(f32::EPSILON);
+    let paid = if per[1] > 0.0 { has[1] / per[1] } else { f32::INFINITY };
+    has[0].min(built).min(paid).max(0.0)
+}
+
+/// What a store (`cur`, `inc` a second) pays for in `secs` when units come first: all of it but what stands must draw (`upkeep`), as every
+/// building job can wait. Taken as what our jobs leave over, it was nothing at every look: the grower read `can=0` with 600 build power
+/// beside it, armed at 1:54 and changed its mind every ten seconds from 13:20 (practice game el_ql_1)
+fn in_time(cur: f32, inc: f32, upkeep: f32, secs: f32) -> f32 {
+    (cur + (inc - upkeep) * secs).max(0.0)
+}
+
+/// By how much our side holds their army (`theirs`): every player's fighters and what each can add before they are here. At 0 or more who
+/// grows puts all into its economy, which makes more units later; under 0 it makes units until the gap is closed. Owner, 2027-01-02:
+/// "the economy is never big enough... but you need to decide well when to go full eco and when to make units". v1a269: the three
+/// guards had 3,137 against 1,599 at 4:00, 8,206 against 17,783 at 12:00, and the grower made none at either
+pub fn hold_margin(ours: impl IntoIterator<Item = f32>, theirs: f32) -> f32 {
+    ours.into_iter().sum::<f32>() - theirs
+}
+
+/// The energy a second a player wants from its allies, or under 0 what it can send them, never both: what its idle metal (`idle_m`, no job of its forecast takes it in `span` seconds)
+/// costs to spend at `e_per_m`, the energy for each metal of what it has built so far, less what it has over itself (`over`); what it is
+/// sent already (`given`) is in its forecast and so still wanted. The forecast's own shortage never said it: a job refused for energy is
+/// in no forecast. v1a269 at 35:00: T1 with 33,011 of 33,100 metal told a lack of 57 energy, while T0 had 41,599 to spare.
+/// Asked and sent by two sums, the poorest paid the richest: T2 with 20 energy a second of its own sent T0 50 to 142 while T0 sent it 12 to
+/// 64 (practice game el_qk_4, 24:00 to 25:00)
+pub fn energy_wanted(idle_m: f32, e_per_m: f32, span: f32, given: f32, over: f32) -> f32 {
+    idle_m * e_per_m / span.max(1.0) + given - over
+}
+
+/// Who gets how much a second of the energy we have over (`over`): each what it wants, and where that is more than there is, all the
+/// same part of it
+pub fn streams(over: f32, wants: &[(i32, f32)]) -> Vec<(i32, f32)> {
+    let all: f32 = wants.iter().map(|w| w.1).sum();
+    if all <= 0.0 || over <= 0.0 {
+        return Vec::new();
+    }
+    let part = (over / all).min(1.0);
+    wants.iter().filter(|w| w.1 > 0.0).map(|w| (w.0, w.1 * part)).collect()
 }
 
 /// Who gets how much of what we can spare: the ally to whom one more is worth the most, if that is more than it is worth
@@ -1628,6 +1706,25 @@ impl Brain {
         let secs = secs.min(army::REDECIDE_FRAMES as f32 / FPS);
         let have = [g.current(g.res_m).min(draw[0] * secs), g.current(g.res_e).min(draw[1] * secs)];
         self.pay(g, have);
+    }
+
+    /// Sends the allies their streams (`streams`): half its store a time, so none runs dry between two, once a second at the most. Only
+    /// down to what our own jobs take of our store. Sent once a round instead, ten seconds, a store of 2,450 took 245 a second at best
+    pub(crate) fn stream_on(&mut self, g: &Game) {
+        let Some(every) = self.giving.iter().map(|s| s.2 / (2.0 * s.1).max(1.0)).reduce(f32::min) else { return };
+        let round = army::REDECIDE_FRAMES as f32 / FPS;
+        let secs = self.streamed_at.map_or(1.0, |f| (g.frame - f) as f32 / FPS).min(round);
+        if secs < every.clamp(1.0, round) {
+            return;
+        }
+        self.streamed_at = Some(g.frame);
+        let mut have = (g.current(g.res_e) - self.give_floor).max(0.0);
+        for &(to, rate, _) in &self.giving {
+            let x = (rate * secs).min(have).floor();
+            if x >= 1.0 && g.send_resource(g.res_e, x, to) {
+                have -= x;
+            }
+        }
     }
 
     /// In a test game with one leader (`one_leader`), whether we are one of the others: each second we give the leader every
@@ -2015,6 +2112,28 @@ impl Brain {
         let eco = self.eco(g);
         let span = eco.run_plan.max(1.0) as usize;
         let first = |v: &[f32]| v.iter().take(span).copied().collect::<Vec<f32>>();
+        // what we have over a second: thrown away in the forecast, and what of the store no job takes
+        let over = (eco.e_thrown.iter().take(span).sum::<f32>() + eco.spare[1]) / span as f32;
+        let built = self.world.own.values().filter_map(|o| self.def(o.def)).fold([0.0f32; 2], |a, d| [a[0] + d.cost_m, a[1] + d.cost_e]);
+        // our army, and what our labs and turrets add to it before theirs is here
+        let (mut power, mut sum, mut kinds) = (0.0f32, [0.0f32; 2], 0.0f32);
+        let mut army = 0.0;
+        for d in self.world.own.values().filter(|o| o.done).filter_map(|o| self.def(o.def)) {
+            if self.is_fighter(d) && d.mobile {
+                army += d.cost_m;
+            } else if !d.mobile && d.build_speed > 0.0 {
+                power += d.build_speed;
+                for f in d.options.iter().filter_map(|&f| self.def(f)).filter(|f| d.factory && f.mobile && self.is_fighter(f)) {
+                    sum = [sum[0] + f.build_time / f.cost_m.max(1.0), sum[1] + f.cost_e / f.cost_m.max(1.0)];
+                    kinds += 1.0;
+                }
+            }
+        }
+        let warn = self.meet_secs().min(self.h);
+        let has = [in_time(eco.m_cur, eco.m_inc, 0.0, warn), in_time(eco.e_cur, eco.e_inc, eco.e_upkeep, warn)];
+        self.can_make = if kinds > 0.0 { can_make(has, power, warn, [sum[0] / kinds, sum[1] / kinds]) } else { 0.0 };
+        let holds = army + self.can_make;
+        let wants_e = energy_wanted(eco.spare[0], built[1] / built[0].max(1.0), span as f32, self.given_e, over);
         let mine = Need {
             ally: g.ally,
             team: g.team,
@@ -2023,6 +2142,10 @@ impl Brain {
             gap: [first(&eco.gap_m), first(&eco.gap_e)],
             room: [(eco.m_sto - eco.m_cur).max(0.0), (eco.e_sto - eco.e_cur).max(0.0)],
             sent: [0.0; 2],
+            wants_e: wants_e.max(0.0),
+            e_sto: eco.e_sto,
+            holds,
+            gives: self.giving.iter().map(|s| (s.0, s.1)).collect(),
         };
         NEEDS.with(|n| {
             let mut n = n.borrow_mut();
@@ -2048,11 +2171,6 @@ impl Brain {
             [_, x, z, n] => (0.0, Some((Vec3 { x: x as f32, y: 0.0, z: z as f32 }, n as f32))),
             _ => (0.0, None),
         };
-        let it = told.first() == Some(&1.0);
-        if it != self.grower {
-            self.grower = it;
-            g.log(&format!("[ANV-ROLE] f={frame} {} secs={secs:.0} guards_h={:.0}", if it { "grows" } else { "guards" }, self.guard_h));
-        }
         // read as the allies' starts are, inside a world read: outside one, the replay told it as a question asked out of
         // turn and parted from the game (the check game of 77475d4)
         let seen = {
@@ -2060,7 +2178,45 @@ impl Brain {
             crate::tape::shared(g.id, &format!("Anv_allyNeeds {ally}"), || needs(ally, team, frame))
         };
         // the energy a second they miss, over the time we plan for: what overflows here goes to them (`outdated`)
-        self.allies_lack_e = seen.as_chunks::<5>().0.iter().map(|c| c[4] as f32).sum::<f32>() / eco.run_plan.max(1.0);
+        let rows = seen.as_chunks::<9>().0;
+        // it grows only while we hold, decided again each time its economy has news: units while we don't (`hold_margin`)
+        let named = told.first() == Some(&1.0);
+        let theirs = self.enemy_ctx().budget_m;
+        self.hold_margin = hold_margin(rows.iter().map(|c| c[8] as f32).chain([holds]), theirs);
+        let role = match (named, self.hold_margin >= 0.0) {
+            (true, true) => "grows",
+            (true, false) => "arms",
+            _ => "guards",
+        };
+        if role != self.role {
+            self.role = role;
+            self.grower = role == "grows";
+            g.log(&format!(
+                "[ANV-ROLE] f={frame} {role} secs={secs:.0} guards_h={:.0} margin={:.0} theirs={theirs:.0} army={army:.0} can={:.0} power={power:.0}",
+                self.guard_h, self.hold_margin, self.can_make
+            ));
+        }
+        self.allies_lack_e = rows.iter().map(|c| c[4] as f32 / eco.run_plan.max(1.0) + c[5] as f32).sum::<f32>();
+        // what they send us is income like our own (`Eco::e_inc`, the forecast's `e_make`)
+        self.given_e = rows.iter().map(|c| c[7] as f32).sum();
+        // and what we have over goes to those whose metal stands idle for want of it, as it is made (`stream_on`)
+        let wants: Vec<(i32, f32)> = rows.iter().map(|c| (c[0] as i32, c[5] as f32)).collect();
+        let was: Vec<i32> = self.giving.iter().map(|s| s.0).collect();
+        self.giving = streams(-wants_e, &wants)
+            .into_iter()
+            .map(|(to, e)| (to, e, rows.iter().find(|c| c[0] as i32 == to).map_or(0.0, |c| c[6] as f32)))
+            .collect();
+        self.give_floor = eco.e_cur - eco.spare[1];
+        let gives: Vec<(i32, f32)> = self.giving.iter().map(|s| (s.0, s.1)).collect();
+        if !gives.is_empty() || !was.is_empty() {
+            let told: String = gives.iter().map(|s| format!("{:.0}/s to={} ", s.1, s.0)).collect();
+            g.log(&format!("[ANV-TEAM] f={frame} stream e={told}over={over:.0} given={:.0} wants={wants_e:.0}", self.given_e));
+        }
+        NEEDS.with(|n| {
+            for a in n.borrow_mut().iter_mut().filter(|a| (a.ally, a.team) == (ally, team)) {
+                a.gives.clone_from(&gives);
+            }
+        });
         self.tell_wish(g, &eco);
         self.buy(g, &eco);
         // what pays an ally's lab this round is not given away as well
@@ -2069,7 +2225,7 @@ impl Brain {
         }
         for (r, (res, ours)) in [(g.res_m, eco.p_m), (g.res_e, eco.p_e)].into_iter().enumerate() {
             let allies: Vec<(i32, f32, f32)> = seen
-                .as_chunks::<5>()
+                .as_chunks::<9>()
                 .0
                 .iter()
                 .map(|c| (c[0] as i32, c[1 + 2 * r] as f32, c[2 + 2 * r] as f32))
@@ -2380,6 +2536,50 @@ mod team_tests {
         assert_eq!(trips(0, 0, 1500), [900.0, 2608.0], "sent elsewhere, the first spot is free");
         forget();
         assert!(trips(0, 0, 1500).is_empty());
+    }
+
+    /// v1a269: at 4:00 the guards held and growing was right, at 12:00 they didn't and it makes units; what can still be made in time lets
+    /// it grow longer, and that hangs on the build power as much as on the metal
+    #[test]
+    fn the_grower_arms_when_its_side_does_not_hold() {
+        assert!(hold_margin([3_137.0, 0.0], 1_599.0) > 0.0);
+        assert!(hold_margin([8_206.0, 0.0], 17_783.0) < 0.0);
+        let can = |power| can_make([41_597.0, 900_000.0], power, 70.0, [20.0, 12.0]);
+        assert_eq!(can(0.0), 0.0, "a full store alone is no army");
+        assert_eq!(can(3_000.0), 10_500.0);
+        assert!(hold_margin([8_206.0, can(3_000.0)], 17_783.0) > 0.0);
+        // el_ql_1 at 1:54: 150 build power, 73 s, its jobs taking all its energy: it can still make what the 90 short needs. Nothing to pay with,
+        // nothing made
+        let has = [in_time(100.0, 8.0, 0.0, 73.0), in_time(300.0, 110.0, 10.0, 73.0)];
+        assert!(can_make(has, 150.0, 73.0, [20.0, 12.0]) > 500.0);
+        assert_eq!(in_time(0.0, 20.0, 80.0, 73.0), 0.0);
+        assert_eq!(can_make([41_597.0, 1_200.0], 3_000.0, 70.0, [20.0, 12.0]), 100.0, "nor without the energy");
+    }
+
+    /// v1a269 at 35:00: 33,000 metal idle beside an ally throwing 12,000 energy a second away. The opposite: one that spends its metal, or
+    /// has the energy itself, wants none, and what is short is shared alike
+    #[test]
+    fn idle_metal_asks_for_the_energy_to_spend_it() {
+        let w = energy_wanted(33_000.0, 12.0, 60.0, 0.0, 0.0);
+        assert!((w - 6600.0).abs() < 1.0, "{w}");
+        assert_eq!(streams(12_000.0, &[(1, w), (2, 0.0)]), [(1, w)]);
+        assert_eq!(energy_wanted(0.0, 12.0, 60.0, 0.0, 0.0), 0.0);
+        assert_eq!(energy_wanted(33_000.0, 12.0, 60.0, 0.0, 7_000.0), -400.0, "it has enough itself, and 400 to send");
+        // el_qk_4, T2: 183 given, 325 over in its forecast, its own idle metal unpaid: it sends nothing
+        assert!(streams(-energy_wanted(2_900.0, 8.8, 60.0, 183.0, 325.0), &[(0, 1_100.0)]).is_empty());
+        assert_eq!(streams(300.0, &[(1, 400.0), (2, 200.0)]), [(1, 200.0), (2, 100.0)]);
+        assert!(streams(0.0, &[(1, 400.0)]).is_empty());
+    }
+
+    /// What one sends is told to who gets it, not to the others, and no longer once the sender is silent
+    #[test]
+    fn a_stream_is_told_to_who_gets_it() {
+        forget();
+        NEEDS.with(|n| n.borrow_mut().push(Need { ally: 0, team: 0, frame: 900, gives: vec![(1, 500.0)], ..Default::default() }));
+        assert_eq!(needs(0, 1, 930)[7], 500.0);
+        assert_eq!(needs(0, 2, 930)[7], 0.0);
+        assert_eq!(needs(0, 1, 901 + SILENT)[7], 0.0);
+        forget();
     }
 
     // a need is met once, and ends with the seconds it was forecast for (a team that died asks for nothing)
