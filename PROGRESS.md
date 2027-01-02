@@ -7,6 +7,21 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: WHY THE WINNING ARMY STOOD: 282 UNITS WAITED FOR THEIR LAST ONES AND NEVER WENT (v1a273 25:30)
+
+Owner: "you aolso need to learn to turn pressure into continous pressure advantage with the reclaims". Traced from the ground won and not followed up (entry below).
+
+- At 27:00 of v1a273 our four armies were 100,494 metal, BARb's 33,179 (`army_m`). Player 2's attack of 282 units, 160 of them allies', sent at 25:30 and told 40,285 strong against 10,691, stood at its first stop for
+  80 s, walked on, and stood at the next, 2,700 short, from 27:30 to 29:35 with nine in ten of them there. Then it was called off for a smaller goal. 74,000 metal of ours stood there with 135-650 of theirs near.
+- **Cause:** a party leaves its stop when the last member is there, and when the time given is over it is given more as long as anyone still comes on. With allies' units in it, who fight and hunt meanwhile, that is never.
+  No other attack is allowed meanwhile (`goal_cost`, `held=inf` in 607 of 1,829 searches of v1a272 and v1a273).
+- **Changed (`rg`, work in progress, not installed):** it goes on as soon as those there win alone and what they lose more than all together would is less than the party's time until the rest come is worth (`enough_there`); the
+  rest walk straight to the next stop. An even fight still waits for everyone. Test seen failing without; 61 lines added, 7 removed. `[ANV-GATHER]` tells `enough=` and `late=`. Its practice games are to come.
+- **Corrected:** "after 108 fights whose ground we won, the army went on once" is true but not all standing: in v1a273 about half of the metal that stood on ground we won with three times theirs was dead three minutes later, 21 %
+  was nearer to them and 19 % farther.
+- **A lead on why `rf` plays worse:** in six 20-minute games it sent four attacks of 30 and more, all four beaten where they stood, one told 14,331 against 14,275; `rb` sent none of that size. Not explained yet.
+- `attacks.py` read player 0's log alone in real games: it told 6 of v1a273's attacks and not the one above. It reads all four players' now (test `AttacksOfAll`).
+
 ## 2027-01-02: PRESSURE IS NOT KEPT UP: AFTER 108 FIGHTS WHOSE GROUND WE WON, WE WENT ON ONCE
 
 Owner: "you aolso need to learn to turn pressure into continous pressure advantage with the reclaims" (and 2026-12-31: "when youre moving the frontline forward and winning, all the metal can be safely reclaimed using

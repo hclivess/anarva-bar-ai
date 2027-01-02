@@ -3152,6 +3152,26 @@ class EngineToolsClearTheField(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+class AttacksOfAll(unittest.TestCase):
+    """The attacks of a real game are all four players', not player 0's alone (v1a273's largest, 282 units, was left out)"""
+
+    def test_the_log_of_all_players_is_read_where_there_is_one(self):
+        import tempfile
+        import attacks
+        was = os.getcwd()
+        with tempfile.TemporaryDirectory() as d:
+            os.chdir(d)
+            try:
+                for r, names in (("a", ("infolog.txt", "infolog_all.txt")), ("b", ("infolog.txt",))):
+                    os.makedirs(f"runs/{r}/g00")
+                    for n in names:
+                        open(f"runs/{r}/g00/{n}", "w").close()
+                self.assertEqual(os.path.basename(attacks.log_of("a")), "infolog_all.txt")
+                self.assertEqual(os.path.basename(attacks.log_of("b")), "infolog.txt")
+            finally:
+                os.chdir(was)
+
+
 class Press(unittest.TestCase):
     """Ground won and what came of it (owner, 2027-01-02: "turn pressure into continous pressure advantage with the reclaims")"""
 

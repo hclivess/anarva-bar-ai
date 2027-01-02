@@ -105,8 +105,12 @@ def truth(run, attacks, path):
 
 
 def log_of(p):
-    """The infolog of a run's name, or the path itself"""
-    return p if os.path.isfile(p) else os.path.join("runs", p, "g00", "infolog.txt")
+    """The infolog of a run's name, all our players' where there is one, or the path itself. Player 0's alone told 6 of v1a273's attacks and none
+    of the largest, 282 units of player 1's at 25:30"""
+    if os.path.isfile(p):
+        return p
+    at = os.path.join("runs", p, "g00")
+    return next((q for q in (os.path.join(at, "infolog_all.txt"),) if os.path.isfile(q)), os.path.join(at, "infolog.txt"))
 
 
 def main(paths):
