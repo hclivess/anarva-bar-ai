@@ -185,16 +185,16 @@ class AirRaid(unittest.TestCase):
         import argparse
         import scenarios
         import run_match
-        a = argparse.Namespace(air="250,60,20,30,120", nukes="", snipers="", n0=4, n1=4, side1="Cortex")
+        a = argparse.Namespace(air="250,60,20,30,120", nukes="", snipers="", hills="", n0=4, n1=4, side1="Cortex")
         self.assertIn("[team8]\n{\nallyteam=1;", run_match.air_seat(a))
         self.assertIn("AirBombers = 60\n", run_match.air_settings(a))
         self.assertIn("AirBomber = corhurc\n", run_match.air_settings(a))
-        self.assertEqual(run_match.air_seat(argparse.Namespace(air="", nukes="", snipers="", n0=4, n1=4, side1="Cortex")), "")
-        n = argparse.Namespace(air="", nukes="8,20,30,30", snipers="", n0=4, n1=4, side1="Legion")
+        self.assertEqual(run_match.air_seat(argparse.Namespace(air="", nukes="", snipers="", hills="", n0=4, n1=4, side1="Cortex")), "")
+        n = argparse.Namespace(air="", nukes="8,20,30,30", snipers="", hills="", n0=4, n1=4, side1="Legion")
         self.assertIn("[team8]", run_match.air_seat(n))
         self.assertIn("AirSilos = 8\n", run_match.air_settings(n))
         self.assertIn("AirSilo = legsilo\n", run_match.air_settings(n))
-        n = argparse.Namespace(air="", nukes="", snipers="20,15,180", n0=4, n1=4, side1="Cortex")
+        n = argparse.Namespace(air="", nukes="", snipers="20,15,180", hills="", n0=4, n1=4, side1="Cortex")
         self.assertEqual(run_match.air_settings(n), "AirSnipers = 20\nAirFrom = 15\nAirEvery = 180\nAirSeat = 8\n")
         with tempfile.TemporaryDirectory() as d:
             log = os.path.join(d, "infolog.txt")
@@ -223,6 +223,21 @@ class AirRaid(unittest.TestCase):
                 f.write("[x] [AIR] party=1 f=27000 snipers=20 new=20\n[x] [AIR] hit f=27900 kind=corthud m=140 by=armsnipe run=1\n[x] [AIR] lost f=28000 kind=armsnipe by=corak run=1\n")
             got = scenarios.air_report(log)
         self.assertIn("party 1 at 15:00: 20 Sharpshooters | we killed 1 (by corak 1) | we lost 140 metal: corthud 1", got)
+
+    def test_hills(self):
+        import argparse
+        import run_match
+        import scenarios
+        a = argparse.Namespace(air="", nukes="", snipers="", hills="6,3,20,180", n0=4, n1=4, side1="Cortex")
+        self.assertIn("[team8]", run_match.air_seat(a))
+        self.assertEqual(run_match.air_settings(a), "AirFatboys = 6\nAirVanguards = 3\nAirFrom = 20\nAirEvery = 180\nAirSeat = 8\n")
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "infolog.txt")
+            with open(log, "w") as f:
+                f.write("[x] [AIR] hills=1 f=36000 fatboys=0 vanguards=0 new=9 tops=80 at=armvang@1,2+90\n[x] [AIR] hit f=36900 kind=armfus m=3350 by=armvang run=1\n"
+                        "[x] [AIR] lost f=37000 kind=armfboy by=corhurc run=1\n")
+            got = scenarios.air_report(log)
+        self.assertIn("hills 1 at 20:00: 0 Fatboys and 0 Vanguards still up, 9 new | we killed armfboy 1 (by corhurc 1) | we lost 3350 metal: armfus 1", got)
 
 
 class TapeWrappers(unittest.TestCase):
@@ -3303,6 +3318,16 @@ class CopiesOnlyGetFewer(unittest.TestCase):
         with open("tools/same_sum.txt", encoding="utf8") as fh:
             most = [int(x) for x in fh.read().split()[:2]]
         self.assertIsNone(same_sum.over(same_sum.copies(same_sum.read("core-rs/src"), 30), most))
+
+
+class SamePlay(unittest.TestCase):
+    """Two versions are told the same only where every decision is: clocks and line numbers aside"""
+
+    def test_same_and_not(self):
+        import same_play
+        a = same_play.lines("[ANV-GO] f=1 u=2 v=3 ~econ.rs:10\nreplayed in 39.8 s\n[ANV-GO] f=2 u=2 v=4\n")
+        self.assertEqual(same_play.differ(a, same_play.lines("[ANV-GO] f=1 u=2 v=3 ~econ.rs:99\nreplayed in 40.4 s\n[ANV-GO] f=2 u=2 v=4\n")), [])
+        self.assertEqual(len(same_play.differ(a, same_play.lines("[ANV-GO] f=1 u=2 v=3.1 ~econ.rs:10\n"))), 2)
 
 
 class Press(unittest.TestCase):

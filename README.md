@@ -392,6 +392,8 @@ A scenario is one hard situation that Anarvā has to get through, again and agai
 | 2 | **Hit and Heal:** Gunslingers that shoot, leave, heal and come back | | being built |
 | 3 | **Air raid:** 250 fighters and 60 bombers that fly at our most valuable buildings every two minutes from 30:00, in a 4v4 | the real game | can be played |
 | 4 | **Eight nuclear silos, fully charged:** 80 missiles in all; from 30:00 the eight fire together every 30 seconds at our most valuable places, in a 4v4 | the real game | can be played |
+| 5 | **20 snipers:** cloaked Sharpshooters from 15:00 that shoot our dearest units, step back, and are made whole again every three minutes, in a 4v4 | the real game | can be played |
+| 6 | **Guns on the hills:** 6 Fatboys and 3 Vanguards, set sneakily on hilltops we don't see, from 20:00; they shoot our dearest buildings in reach, and the lost come back on other hills every three minutes, in a 4v4 | the real game | can be played |
 
 ```
 python -I tools/scenarios.py run pawns --exe <play.exe>
@@ -851,7 +853,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>Gates and tests</b> (15)</summary>
+<details><summary><b>Gates and tests</b> (16)</summary>
 
 - [`calls_gate`](tools/calls_gate.py): No part and no question 390 times a game minute, on a large late game, before anything else is played
 - [`comment_gate`](tools/comment_gate.py): The comment gate: every part of the Brain's decision tree carries a comment
@@ -864,6 +866,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 - [`line_gate`](tools/line_gate.py): The line gate, in the source: no trip in the Brain is timed along the straight line
 - [`perf_check`](tools/perf_check.py): The AI's time at scale, offline
 - [`prove_test`](tools/prove_test.py): Proves that a test catches its fault: takes the fix out, sees the test fail, puts the fix back, sees it pass
+- [`same_play`](tools/same_play.py): Whether two versions decide the same on a recorded game
 - [`same_sum`](tools/same_sum.py): The same calculation written in more than one place of the AI's code
 - [`stop_gates`](tools/stop_gates.py): The owner's stop gates: each one alone fails the game and stops it at once
 - [`tool_tests`](tools/tool_tests.py): Tests of the analysis tools: a tool's fixed failure stays fixed

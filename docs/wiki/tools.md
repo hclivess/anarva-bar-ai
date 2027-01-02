@@ -103,6 +103,11 @@ free energy, no repairs, no terrain, no retreat; what a unit costs in build time
 `python -I -X utf8 tools/same_sum.py [--src <dir>] [--least 30] [--top 25] [--count]` finds calculations of the AI that are written in more than one function, whatever their variables are called, the most repeated words first. How many there may
 be stands in `tools/same_sum.txt` (copies, words) and only goes down: `tool_tests.py CopiesOnlyGetFewer` fails on more. It can't see one question answered by two different formulas.
 
+### `same_play.py`: do two versions decide the same?
+
+`python -I -X utf8 tools/same_play.py <old> <new> [--run v1a275] [--teams 0,3] [--to 16:00]` replays a recorded game with two builds (`runs/sim/bin/decide_<name>.exe`) and compares every line of their logs but clocks, counts of calls and line
+numbers: the proof after functions are made one (*One function, one version*) that nothing plays differently.
+
 ### `standing.py`: when does the stronger army stand about?
 
 `python -P -X utf8 tools/standing.py <run>... [--all]` goes through the minutes in which we had the larger army: both sides' fighters in metal, how much stood without an order, unmoved and with no foe in sight or reach, where
@@ -994,6 +999,12 @@ the bombers are queued at our five dearest buildings (any player's of ours), the
 `--air` is fighters, bombers, first minute, full minute, seconds between runs. The report tells each run: who flew, what fell and to what, and the metal of ours that fell to them.
 Not in it: the planes cost their side nothing (55,000 metal for Cortex's Vamps and Hurricanes), that seat makes nothing else and its Commander stands idle, and bombers are all sent at
 one target first, where a player may split them.
+
+### `scenarios.py hills`: Fatboys and Vanguards on hilltops
+
+`python -I -X utf8 tools/scenarios.py hills runs/<name> [--we ..] [--they ..] [--map ..] [--hills 6,3,20,180]` (owner, 2027-01-02: "add a new scenario sneakily placed fatboys on hilltops and sneakily placed vanguards on hills"): a seat
+without an AI on their side gets Fatboys and Vanguards (how many of each, from which minute, after how many seconds the lost come back). A hilltop is a place with nothing higher within 200 that stands at least 40 over the land 400 round it; each gun takes the
+one we don't see whose reach holds the most of our buildings no other of its kind reaches. They stay there and shoot our dearest building in reach. Told by round: what we killed and with what, what we lost.
 
 ### `firing_range.py`: every weapon against every target, in the engine
 A headless game with cheats where each attacker fires on each target (still and moving, near and far), and the damage

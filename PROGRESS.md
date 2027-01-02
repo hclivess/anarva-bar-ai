@@ -7,6 +7,23 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02, 18:15: why our labs have no turrets: one raider took every site's whole worth (not installed yet)
+
+Owner: "again you keep changing these formulas every other game, isnt there one central point where these caluclations are made?", "27? disgusting amount of upkeep", "can you unify other functions too so there is no repetition and no
+room for error?", "can you add a rule in claude.md to only keep one fucking iteration of a function?" (now in CLAUDE.md, *One function, one version*).
+
+- **Made one (branch, `ri`, `rj`, `rk`):** "how much metal is free" had five sums, three counting the cost of frames twice; "how much still has a use" four. Now `Eco::free_m` and `Eco::room_m`. Then, from the list of the new
+  `tools/same_sum.py`, the size of a building (`Def::foot`, over 50 places), its tier, a unit's kind, power and place, and 20 more: 214 copies became 153. `tools/same_play.py` replayed v1a275 players 1 and 4 to 16:00: every decision the same.
+- **Disproved: the free-metal sum was not why turrets come late.** Six practice games: 2.5 turrets a team by 10:00 (median) before and after. Winning 4v4 teams in the replays: 11.5.
+- **The cause:** `frame_risk`. A raider within reach of a site was taken to come for it for certain, for every site at once, and the job's whole worth went with the frame: v1a275 player 1 at 5:39 a turret worth 13,200 less 12,902 for one Grunt and
+  one Whirlwind; player 4 at 5:52 12,333 less 11,902.
+- **The forecast closed** (`runs/kept/frame_truth.py 15 v1a272 v1a273 v1a275`, 1,758 sites). Told lost 96%: a given building there died in 17% (any in 25%); told 59%: 15%; told 36%: 10%; told 4%: 6%. With a raider there already 22%, seconds away 8 to 19%.
+- **`rl`:** each forecast is kept by the building beside the site and closed (`Sites`, est/hold.rs): the share that came true this game scales the next. Replayed v1a275 to 11:00, all four players: turrets begun 3 to 8, labs and plants 15 to 7.
+  Practice games still to be played. Left: sites told safe (4%) fall a little more often (6%) than told; a building near is the yardstick, not the frame itself.
+
+**New scenario: guns on the hills** (owner: "add a new scenario sneakily placed fatboys on hilltops and sneakily placed vanguards on hills"): `scenarios.py hills`, 6 Fatboys and 3 Vanguards from 20:00 on hilltops we don't see. In its first
+game (runs/hill0) some tops stood +0 to +12 over the land round them: no hills; now at least 40.
+
 ## 2027-01-02: v1a275 LOST AT 34:30; A TRUE CHANGE UNCOVERED THAT OUR LABS HAVE NO TURRETS
 
 4v4, Salt Reef, Armada against BARb hard_aggressive as Cortex, +0 %, commit 58beff4 (the stack qt..rg). Report: [v1a275](docs/spectator/v1a275.md). Behind from about 9:00: 54,697 metal made by 14:00 against 68,902, 38 finished

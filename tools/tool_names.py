@@ -25,7 +25,7 @@ GROUPS = [
     ("Comparing versions", "versions score same replay_orders vs_winners winprob analyst"),
     ("Learning from players", "fetch_replays fetch_leaderboard fetch_vsbots run_replay replay_db replay_deep replay_view replaylib build_library cluster_replays analyze_* chat_study strategy "
      "viz_replays viz_units"),
-    ("Gates and tests", "gate same_sum gates gates_back stop_gates decision_gate issue_gates calls_gate perf_check comment_gate decider_gate line_gate world_gate prove_test tool_tests"),
+    ("Gates and tests", "gate same_sum same_play gates gates_back stop_gates decision_gate issue_gates calls_gate perf_check comment_gate decider_gate line_gate world_gate prove_test tool_tests"),
     ("Keeping the project in order", "push_main land remark prune_sims tool_names wiki_page wiki_refs rapid_extract gen_bindings gen_tape model_mids map_picture make_live_gif make_sim_gif"),
 ]
 
