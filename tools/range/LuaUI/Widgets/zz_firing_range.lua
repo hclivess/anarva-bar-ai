@@ -64,18 +64,28 @@ table.sort(attackers, function(a, b) return UnitDefs[a].name < UnitDefs[b].name 
 table.sort(targets, function(a, b) return UnitDefs[a].name < UnitDefs[b].name end)
 
 -- every attacker against every mobile target of the other faction, at each range share, still and moving
+-- (`RangeAtt`, `RangeTgt`: only these kinds, of whatever faction; the chat command "remove" took nobody off: the map filled to
+-- 2,000 units and 6,331 bouts failed, runs/range_t2)
+local function only(key)
+	local s, set = Spring.GetConfigString(key, ""), {}
+	for n in s:gmatch("[%w_]+") do set[n] = true end
+	return next(set) and set
+end
+local onlyAtt, onlyTgt = only("RangeAtt"), only("RangeTgt")
 local jobs = {}
 local maxRange = 0
 for _, a in ipairs(attackers) do
 	local ua = UnitDefs[a]
+	if not onlyAtt or onlyAtt[ua.name] then
 	for _, w in ipairs(autoWeapons(ua)) do maxRange = math.max(maxRange, w.wd.range) end
 	for _, t in ipairs(targets) do
-		if faction(UnitDefs[t]) ~= faction(ua) then
+		if (onlyTgt and onlyTgt[UnitDefs[t].name]) or (not onlyTgt and faction(UnitDefs[t]) ~= faction(ua)) then
 			for _, fr in ipairs(FRACS) do
 				jobs[#jobs + 1] = { a = a, t = t, frac = fr, move = 0 }
 				if UnitDefs[t].speed > 0 then jobs[#jobs + 1] = { a = a, t = t, frac = fr, move = 1 } end
 			end
 		end
+	end
 	end
 end
 
@@ -330,7 +340,15 @@ function widget:GameFrame(n)
 			for _, t in ipairs({ 0, 1 }) do
 				for _, u in ipairs(Spring.GetTeamUnits(t) or {}) do ids[#ids + 1] = u end
 			end
-			if #ids > 0 then Spring.SendCommands("remove " .. table.concat(ids, " ")) end
+			if #ids > 0 then Spring.SendLuaRulesMsg(DEV .. "removeunits " .. table.concat(ids, " ")) end
+		elseif n == 15 then
+			-- the energy their guns draw, in the far corners: with none no laser ever fired (Sumo, Mammoth: runs/range_six)
+			for t = 0, 1 do
+				local z = t == 0 and 150 or Game.mapSizeZ - 150
+				for _, g in ipairs({ { "armafus", 2, 200 }, { "armestor", 2, Game.mapSizeX - 150 } }) do
+					Spring.SendCommands(string.format("give %d %s %d @%d,%d,%d", g[2], g[1], t, g[3], Spring.GetGroundHeight(g[3], z), z))
+				end
+			end
 		elseif n == 30 then
 			Spring.Echo(string.format("[RANGE-PLAN] attackers=%d targets=%d jobs=%d maxrange=%.0f secs=%d",
 				#attackers, #targets, #jobs, maxRange, SECS))
@@ -378,7 +396,7 @@ function widget:GameFrame(n)
 				if j.tu then ids[#ids + 1] = j.tu end
 			end
 			for _, u in ipairs(pending) do ids[#ids + 1] = u end
-			if #ids > 0 then Spring.SendCommands("remove " .. table.concat(ids, " ")) end
+			if #ids > 0 then Spring.SendLuaRulesMsg(DEV .. "removeunits " .. table.concat(ids, " ")) end
 			phase, phaseFrame = "clear", n
 		end
 	elseif phase == "clear" and n - phaseFrame >= 15 then

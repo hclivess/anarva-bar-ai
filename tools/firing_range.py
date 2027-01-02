@@ -1,6 +1,6 @@
 """Firing range: every weapon against every target, measured in the engine (tools/range/LuaUI/Widgets/zz_firing_range.lua).
 
-    python tools/firing_range.py run  runs/range1 [--tech 1] [--secs 12] [--map "Full Metal Plate 1.7"]
+    python tools/firing_range.py run  runs/range1 [--tech 1] [--secs 12] [--att a,b] [--tgt a,b] [--map "Full Metal Plate 1.7"]
     python tools/firing_range.py show runs/range1 [--att armpw] [--tgt corak] [--weapon emg]
 
 `run` plays one headless game: a spectator with cheats and god mode commands team 0 (the attackers) and team 1, neither run by an AI (the targets, holding fire, their
@@ -81,7 +81,7 @@ def run(a):
     os.makedirs(out, exist_ok=True)
     shutil.copytree(os.path.join(HERE, "range"), out, dirs_exist_ok=True)
     with open(os.path.join(out, "springsettings.cfg"), "a") as f:
-        f.write(f"RangeSecs = {a.secs}\nRangeTech = {a.tech}\n")
+        f.write(f"RangeSecs = {a.secs}\nRangeTech = {a.tech}\nRangeAtt = {a.att or ''}\nRangeTgt = {a.tgt or ''}\n")
     path = os.path.join(out, "script.txt")
     with open(path, "w") as f:
         f.write(script(a.map))
@@ -156,6 +156,8 @@ def main():
     r.add_argument("out")
     r.add_argument("--tech", type=int, default=1)
     r.add_argument("--secs", type=int, default=12)
+    r.add_argument("--att", help="only these attackers, a,b,...")
+    r.add_argument("--tgt", help="only these targets, a,b,... (of whatever faction)")
     r.add_argument("--map", default="Full Metal Plate 1.7")
     r.add_argument("--minutes", type=float, default=60)
     s = sub.add_parser("show")

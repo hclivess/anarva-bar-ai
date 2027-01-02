@@ -3142,6 +3142,16 @@ class ArmyScale(unittest.TestCase):
         self.assertEqual(len(army_scale.table([r])), 2)
 
 
+class EngineToolsClearTheField(unittest.TestCase):
+    """The chat command "remove" takes no unit off: the firing range filled its map to 2,000 units and 6,331 bouts failed (runs/range_t2), and a
+    duel's last round shot on in the next (runs/duel_sm3). The game's own message "removeunits" does"""
+
+    def test_no_widget_of_ours_trusts_the_chat_command(self):
+        import glob
+        bad = [p for p in glob.glob("tools/*/LuaUI/Widgets/*.lua") if 'SendCommands("remove ' in open(p, encoding="utf8", errors="replace").read()]
+        self.assertEqual(bad, [])
+
+
 class Duel(unittest.TestCase):
     """Equal metal fights it out with no AI (owner, 2027-01-02: "yes but you still get more sheldons per one mammoth")"""
 

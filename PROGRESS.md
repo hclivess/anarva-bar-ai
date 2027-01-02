@@ -7,6 +7,18 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: THE FIRING RANGE HAD TWO FAULTS; MENDED, IT SHOWS THE SUMO'S LASER IS TOLD TOO WEAK
+
+- **Fault 1:** it took no unit off the map between its bouts (the chat command "remove" does nothing; the duels had it too). The map filled to the limit of 2,000 units and 6,331 bouts of runs/range_t2 failed.
+  **Fault 2:** it gave no energy, so no laser of the Sumo or the Mammoth ever fired. Both mended; `--att a,b --tgt a,b` tests only the kinds named. Test: `EngineToolsClearTheField`.
+  Figures of the range from before are in doubt for guns that draw energy.
+- **Share of the gun's full damage that lands, single targets** (runs/range_six2; half the reach still / running across, then 0.9 of the reach still / running): Sumo 0.85 / 0.85, 0.66 / 0.65; Fiend 0.93 / 0.99,
+  1.01 / 0.81; Sheldon 1.09 / 0.60, 1.00 / 0.32; Tzar 1.20 / 1.06, 1.29 / 0.93; Fatboy 1.00 / 0.91, 2.00 / 1.48 (over 1: more than one hit counted for a shot, not looked into).
+- **The Sumo is told 0.54 of its laser** (181-194 of 344 a second, `decide --duel`) where the range saw 0.65-0.85 and our games 0.65: the sum takes the laser as weak as it is at its farthest reach. Set right it would
+  be 1.2 to 1.5 times stronger; the Mammoth duel needs 1.5, the Fiend's 2.6, so there it is not all. Not changed yet.
+- **The Fiend's flames are not weak on one target:** so what it is told too much (306 a second on many Sumos) lies in hits on several at once or in 44 of them not all getting near. Not measured yet.
+- The Mammoth's second weapon still fires nothing in 24 bouts: open.
+
 ## 2027-01-02: THE LABS' FIGHT SUM AGAINST THE DUELS: RIGHT SIDE IN 8 OF 11; THE SUMO IS TOLD TOO WEAK, THE FIEND'S FLAMES TOO STRONG
 
 Each two of six kinds at equal metal, as the labs' real code sums it (`decide --duel`, work in progress `rg`, not on main) beside the duels in the engine, marching at each other (`runs/kept/duel_forecast.py`).
