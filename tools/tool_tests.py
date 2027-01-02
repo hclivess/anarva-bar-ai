@@ -3068,6 +3068,10 @@ class VersionsSideBySide(unittest.TestCase):
         self.assertEqual(versions.row(stats, roles, {}, 18, 2), (900.0, 4001.0, 65.0, 0, 0))
         self.assertIsNone(versions.row(stats, roles, {}, 24, 2), "the game isn't there yet")
 
+    def test_roles_are_told_with_their_times(self):
+        import versions
+        self.assertEqual(versions.spans([(0.5, 1, "grows"), (2.0, 1, "arms"), (3.25, 1, "grows")], 20), "T1 grows 0:30-2:00, arms 2:00-3:15, grows 3:15-20:00")
+
 
 class PageWarm(unittest.TestCase):
     """The page's first look at a game (owner, 2027-01-01: "the page is so slow")."""

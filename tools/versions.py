@@ -36,6 +36,15 @@ def row(stats, roles, store, m, half):
             min(a[1] for a in ours), sum(store.get((t, m), 0) for t in range(half)))
 
 
+def spans(roles, last):
+    """Each player's roles one after another, `T0 grows 0:10-1:53, arms 1:53-3:31`, the last up to minute `last`"""
+    by = {}
+    for m, t, w in roles:
+        by.setdefault(t, []).append((m, w))
+    clock = lambda m: f"{int(m)}:{int(round(m * 60)) % 60:02d}"  # noqa: E731
+    return "; ".join(f"T{t} " + ", ".join(f"{w} {clock(m)}-{clock(n)}" for (m, w), (n, _) in zip(r, r[1:] + [(last, "")])) for t, r in sorted(by.items()))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("versions", nargs="+")
@@ -59,7 +68,7 @@ def main():
                     print(f"{seed:>5} {m:3} {v:>7} | {r[0]:7.0f} v {r[1]:<7.0f} | {r[2]:5.0f} ({HIS[m][0] if m in HIS else '-'}) | {r[3]:4.0f} | {r[4]:6}")
         for v, (stats, roles, _) in games.items():
             last = max((m for _, m in stats), default=0)
-            print(f"{seed:>5}     {v:>7} : {sum(w != 'guards' for _, _, w in roles)} roles told, " + ("ended" if last >= end else f"runs, at {last} min"))
+            print(f"{seed:>5}     {v:>7} : " + ("ended" if last >= end else f"runs, at {last} min") + f" | {spans(roles, last)}")
 
 
 if __name__ == "__main__":

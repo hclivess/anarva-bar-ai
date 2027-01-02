@@ -61,8 +61,8 @@ the first `n` that never were. `reclaimed for nothing` counts those whose ground
 ### `versions.py`: versions side by side on the same starts
 
 `python -P -X utf8 tools/versions.py ha qk ql --late [--seeds 1,3,4,5] [--at 8,12,18,24]`: for each start and minute our side's army against
-theirs, the growing player's metal a second (Liduric's beside it), the poorest player's, the metal lying in our stores and how often the
-growing player changed its role. It reads games still running too and marks them `runs`; no verdict, that is `score.py`'s once all have ended.
+theirs, the growing player's metal a second (Liduric's beside it), the poorest player's, the metal lying in our stores and the growing
+player's roles one after another with their times (`spans`). It reads games still running too and marks them `runs`; no verdict, that is `score.py`'s once all have ended.
 
 ### `vs_grower.py`: our players beside a winner who grew
 
