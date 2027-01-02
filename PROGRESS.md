@@ -183,6 +183,12 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **WHAT v1a274 SHOWS WHILE IT PLAYS, not fixed yet** (4v4 Salt Reef, Legion v Cortex, +0 %, version `qs`):
+  - Army 113,043 v 42,705 at 32:00 (v1a271, same factions: 88,127 v 68,433), 70,604 v 54,456 at 36:00.
+  - The attack of 284 sent at 32:52 (told 68,692 v 29,105) lost 74,058 metal before it left its first stop, (5039,4265), at 37:16, by then with 43 held back and a handful there. It was
+    84,098 metal, half of it within 1,688 of its middle and 80 % within 2,991; 1-15 % had a mobile foe in range in the first 2:20, and 35-65 % no order. 66 % of it fell to units, 33 % to towers;
+    53 % of it within 1,000 of the stop, 31 % over 2,000 away (`runs/kept/attack_body.py <run> <sent frame>`).
+  - So the forecast of one fight of all was never carried out: the stop lies where they shoot at it, and ours come there one by one. The same in v1a273 (283 units sent 29:38): likely.
 - **`qs` IN PRACTICE, and the labs a grower eats** (2027-01-02):
   - Four 4v4s to 20:00, seeds 1, 3, 4, 5: score 48.9 (`qr` 48.6, `ha` 50.0), can't tell. Three of the four are the same game as `qr`'s: larger attacks take over mostly after 20:00, so these
     don't judge it. Larger goals barred more often: 269 of 1,124 looks (`qr` 135 of 1,058).
