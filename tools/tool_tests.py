@@ -3142,6 +3142,24 @@ class ArmyScale(unittest.TestCase):
         self.assertEqual(len(army_scale.table([r])), 2)
 
 
+class Duel(unittest.TestCase):
+    """Equal metal fights it out with no AI (owner, 2027-01-02: "yes but you still get more sheldons per one mammoth")"""
+
+    def test_armies_are_of_equal_metal(self):
+        import duel
+        cost = {"cormort": 400, "corsumo": 2200}
+        self.assertEqual(duel.army(["cormort"], 8800, cost), {"cormort": 22})
+        self.assertEqual(duel.army(["cormort", "corsumo"], 8800, cost), {"cormort": 11, "corsumo": 2})
+
+    def test_a_duel_with_the_sides_changed_is_read_back(self):
+        """The second round has the pair's second army on the left: its share is still its own"""
+        import duel
+        plan = duel.plan(["S", "M"], 2)
+        self.assertEqual(len(plan), 4)
+        got = duel.results(["[DUEL] id=0 style=march secs=35 over=1 a=0.000 b=0.640", "[DUEL] id=1 style=march secs=35 over=0 a=0.600 b=0.000"], plan)
+        self.assertEqual(got, {(("S", "M"), "march"): [(0.0, 0.64, True), (0.0, 0.6, False)]})
+
+
 class PriceClose(unittest.TestCase):
     """The labs' price of a fighter is closed against what the kind did (CLAUDE.md, *every forecast is validated or invalidated*)"""
 

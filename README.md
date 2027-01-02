@@ -143,7 +143,9 @@ Good players know what is special about each unit, and play it that way. The Aca
    ([`tools/price_close.py`](tools/price_close.py)), and what it takes to build against the build power we have
    ([`tools/army_scale.py`](tools/army_scale.py)): a Mammoth holds a lab nine times as long as a Sheldon, so an army grows with Construction Turrets as an
    economy grows with energy.
-4. **Practise.** It becomes a scenario that Anarvā has to play from both sides: against the unit, and with it.
+4. **Let them fight.** [`tools/duel.py`](tools/duel.py) has groups of equal metal fight in the real game, with no AI on either side. First lesson: 22 Sheldons
+   lose to 4 Mammoths when they walk into them, and beat them with 97 % left when they keep their distance.
+5. **Practise.** It becomes a scenario that Anarvā has to play from both sides: against the unit, and with it.
 
 **First lesson: Hit and Heal.** The Gunslinger repairs itself by 50 health a second, even in a fight, and reaches farther as it gains experience. It outranges
 and outruns a Commander. So it shoots from its longest reach, leaves before it dies, heals and comes back. Anarvā does not play this yet: its forecast of a fight
@@ -673,12 +675,13 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>The Academy: knowing the units</b> (28)</summary>
+<details><summary><b>The Academy: knowing the units</b> (29)</summary>
 
 - [`academy`](tools/academy.py): The Academy: what is special about every unit, read from the game's own unit files, and which of it our AI ...
 - [`ballistics`](tools/ballistics.py): The ballistics of a game: what each gun's shell does on its way, how much of its fire really lands, and whom ...
 - [`composition`](tools/composition.py): Unit composition: ours against the players who won 1v1 on the same map, window by window
 - [`did_close`](tools/did_close.py): Closes the record the labs weigh each kind of fighter by with who really killed whom
+- [`duel`](tools/duel.py): Duels: groups of equal metal fight it out in the real engine, with no AI on either side: what a unit is worth ...
 - [`hands`](tools/hands.py): The same unit kind in our hands and in theirs: metal destroyed and lost per metal fielded, pooled over games
 - [`hands_chase`](tools/hands_chase.py): A ground fighter first under 75% health that turned away within 4 s: what follows it
 - [`hands_damage`](tools/hands_damage.py): Damage dealt per metal-minute with a target in reach, and kills by order held and by moving or standing

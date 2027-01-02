@@ -7,6 +7,36 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: DUELS OF EQUAL METAL: HOW SHELDONS FIGHT DECIDES, NOT HOW MANY; THE MAMMOTH IS NO BARGAIN; TZAR AND FATBOY ARE
+
+Owner: "yes but you still get more sheldons per one mammoth"; "sheldons have a hard time penetrating heavy armor". New tool `tools/duel.py`: the real engine, no AI, 8,000-8,960 metal a side, flat open ground,
+free energy. Share of its metal each side has left, the mean of the rounds (runs/duel_sm6, 4 rounds; runs/duel_h2, 2 rounds).
+
+| | march | kite |
+|---|---|---|
+| 22 Sheldons v 4 Mammoths | 0 % v 62 % | **97 % v 0 %** |
+| 22 Sheldons v 11 Sheldons + 2 Mammoths | 28 % v 4 % | 0 % v 33 % |
+| 4 Mammoths v 11 Sheldons + 2 Mammoths | 45 % v 0 % | 0 % v 54 % |
+| 4 Mammoths v 6 Fatboys | 0 % v 22 % | 0 % v 30 % |
+| 4 Mammoths v 44 Fiends | 42 % v 0 % | 20 % v 3 % |
+| 4 Mammoths v 16 Sumos | 0 % v 42 % | 0 % v 43 % |
+| 4 Mammoths v 4 Tzars | 0 % v 16 % | 8 % v 12 % |
+| 6 Fatboys v 44 Fiends | 97 % v 0 % | 93 % v 0 % |
+| 6 Fatboys v 16 Sumos | 86 % v 0 % | 92 % v 0 % |
+| 6 Fatboys v 4 Tzars | 12 % v 8 % | 1 % v 1 % |
+| 44 Fiends v 16 Sumos | 0 % v 62 % | 0 % v 63 % |
+| 44 Fiends v 4 Tzars | 0 % v 100 % | 0 % v 99 % |
+| 16 Sumos v 4 Tzars | 0 % v 97 % | 0 % v 100 % |
+
+- **Keeping the distance is worth more than any choice of unit here:** the same 22 Sheldons go from nothing left to 97 %. They reach 850 and walk 50, a Mammoth 650 and 23. Whether ours do it in a game: not
+  looked into; they kill 0.46 for each metal lost, BARb's 0.76.
+- **The Mammoth loses at equal metal to Fatboys, Sumos and, more narrowly, Tzars.** So "more heavy units" is not the aim. The Tzar and the Fatboy are strong, the Fiend loses to all four it met while the labs are told
+  1.64 for it, the most of any kind in three replays (`price_close.py`).
+- **Sheldon and heavy armour:** the game has no armour to get through: a Mammoth is of the class "standard" and takes the shell's whole 105, and more of their shells land on units over 9,000 health (82 % of 499
+  shots) than on smaller ones (45 %). What makes it feel so is its health: 149 hits, seven volleys of 22 Sheldons if every shell lands.
+- **Against the mix** the same pairing came out 28 v 4, 7 v 20 and 0 v 29 in three runs of four rounds (march): too close to call.
+- Faults of the tool on the way, each now a stop: units of the last round stayed and shot in the next (a mix read 95 % whole), a round began before its units were there, the engine cut a long setting off.
+
 ## 2027-01-02: WHY NO HEAVY UNITS, FIRST LOCK: A KIND JUST BUILT READ AS A WONDER (WIP `rf`, not on main, not installed)
 
 - **Found:** v1a272 and v1a273, 15:00-32:00: 224 lab picks with a Mammoth, Tzar, Karganeth, Starlight, Banisher or Shiva on offer, a heavy taken 0 times. Against the light fighter chosen the heavy was worth MORE for

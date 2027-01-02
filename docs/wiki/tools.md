@@ -91,6 +91,13 @@ the build power at one, the build power that went into fighters, their metal, it
 Sheldon --power 600` tells what a unit takes, by the owner's equation: resource a second = cost x build power / build time. Owner, 2027-01-02: "same problem as with scaling energy is
 scaling the army". Blind: a turret counts for every lab it reaches, also while it builds something else.
 
+### `duel.py`: equal metal fights it out
+
+`python -P -X utf8 tools/duel.py Sheldon Mammoth Sheldon+Mammoth [--metal 8800] [--rounds 4] --out runs/<new>` has every army named meet every other in the real engine with no AI on either
+side, in two styles: "march" (both walk at each other and shoot) and "kite" (a unit that reaches farther and is faster than every foe left keeps its distance). It tells what share of its
+metal each has left. Owner, 2027-01-02: "yes but you still get more sheldons per one mammoth". About a minute or two a run. A run that is not whole says so. Blind: flat open ground, all seen,
+free energy, no repairs, no terrain, no retreat; what a unit costs in build time is `army_scale.py units`.
+
 ### `price_close.py`: does the labs' price of a fighter come true?
 
 `python -P -X utf8 tools/price_close.py v1a272 [more]` (in `overview.py`) sets what `[ANV-FAC]` told each kind is worth in a fight for its cost against what the kind truly killed for each
