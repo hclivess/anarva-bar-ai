@@ -7,6 +7,16 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: WHERE FIGHTERS DIE: NOT OUTNUMBERED MORE OFTEN THAN BARb's, NOT UNDER TOWERS
+
+`runs/kept/where_lost.py` over v1a268, 270, 271, 272, 273 (4v4 Salt Reef, from 15:00): the finished fighters and armed buildings of both sides within 1,200 of every fighter's death, by metal lost.
+
+- Ours: 6,586 deaths, 2,352,084 metal. BARb's: 2,791 deaths, 1,401,974 metal.
+- **Outnumbered is not the difference:** 51 % of our loss falls with fewer fighters of our own near than of theirs, 49 % of BARb's. Under half of theirs: 25 % and 23 %. Over twice theirs: 25 % and 32 %.
+- **Towers are not either:** 9 % of our loss is killed by a tower, 13 % of BARb's. We even die with more of our own towers near (64 % of the loss, BARb 42 %).
+- Left to test, none shown yet: which kinds meet which, the range fights are held at, who shoots first, healing, units that stand without firing. Blind: who is near is taken up to 5 s before the death, and
+  near is not the same as firing.
+
 ## 2027-01-02: THE EIGHT SILOS, BASELINE OF THE INSTALLED VERSION (`qs`, runs/nuke2, 4v4 Salt Reef, Armada v Cortex)
 
 80 missiles in 16 salvos from 30:04: 216,794 metal of ours fell (776 units, by Armada kinds; BARb lost 7,644 of its own to the same blasts, which the report counted as ours until now). We had 1 to 3
