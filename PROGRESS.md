@@ -183,11 +183,16 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **`qs` IN PRACTICE, and the labs a grower eats** (2027-01-02):
+  - Four 4v4s to 20:00, seeds 1, 3, 4, 5: score 48.9 (`qr` 48.6, `ha` 50.0), can't tell. Three of the four are the same game as `qr`'s: larger attacks take over mostly after 20:00, so these
+    don't judge it. Larger goals barred more often: 269 of 1,124 looks (`qr` 135 of 1,058).
+  - OPEN: 12 advanced labs were eaten in v1a271-273 (31,700 metal), and 10 of them built again by the same player within ten minutes (`grower_eats`). Not changed yet: the owner wants idle
+    labs eaten (2026-12-06) and none eaten that will be used (2026-12-19), so what tells the two apart comes first.
 - **v1a273, 4v4 Salt Reef, Cortex v Armada, +0 %: LOST 64:32** (docs/spectator/v1a273.md; v1a270, same factions, 48:24).
   - Army 101,483 v 40,755 at 28:00, level by 34:00. Fighters made: 51,611 metal 20:00-24:00, then 33,268 26:00-34:00 (theirs 73,433); six idle advanced labs taken down and each built again.
   - Reactor chains cost 168,887 metal in eight seconds. They raised 160 units (79,620), up to 36 resurrectors on one wreck; we 15 (1,713). Energy felled: 180 metal all game.
   - Their pace, believed for true: 0.59 at 42:00, 0.60 at 48:00, 0.51 at 54:00 (v1a272: 0.36, 0.27, 0.26); too high at 12:00 and 18:00 (1.6-1.7).
-  - IN WORK, `qs`, in practice, not installed: an attack out is replaced only by one done no later (`goal_cost`). It would have barred 22 of the 29 called off in v1a269-273. Its danger: a
+  - `qs`, installed with v1a274: an attack out is replaced only by one done no later (`goal_cost`). It would have barred 22 of the 29 called off in v1a269-273. Its danger: a
     running attack bars larger goals, their energy field too; in v1a273 that field was barred at all 249 looks already without it.
 - **WHAT v1a273 SHOWED WHILE IT PLAYED, not fixed yet** (4v4 Salt Reef, Cortex v Armada, +0 %, version `qr`):
   - Army 91,557 v 40,986 at 30:00, 54,848 v 70,307 at 36:00. Player 1's attack was called off for a larger one at 23:08, 25:30, 29:35 and 29:38 (92, 139, 282, 87 units) and never came within

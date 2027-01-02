@@ -13625,12 +13625,16 @@ fn stands_for(hp: f32, health: f32) -> f32 {
 /// larger attack: it ends its own first. 145 parties were called off in v1a258, T3's 80 for 82 after 1 s at 29:10. Told by whether most of the
 /// new one was the old, an army that doubled passed: in v1a271 from 21:02 to 29:51 eight attacks in a row, 25 to 80 strong, were called off for
 /// another with half of the same units, and none came within 2,700 of its goal; seven of the new ones won by 12 to 34 % with them, and not without
+/// Nor does one take its place that is done later than it: the army grows, so a larger one that wins is always found before the
+/// last is there. In v1a273 92, 139, 282 and 87 units were called off from 23:08 to 29:38 for one done 49 to 254 s later, twice theirs by
+/// 30:00, and none was ever at its goal; 22 of the 29 called off in v1a269-273 were. What is done no later can't put the arrival off
 fn goal_cost(ids: &[i32], out: Option<&Party>, t: f32, f: i32, alone: bool) -> f32 {
     let Some(p) = out else { return 0.0 };
-    if !alone && ids.iter().any(|&u| p.has(u)) {
+    let left = (p.raid_pays.1 - f) as f32 / FPS;
+    if t > left || !alone && ids.iter().any(|&u| p.has(u)) {
         return f32::INFINITY;
     }
-    p.raid_pays.0.max(0.0) * t / ((p.raid_pays.1 - f) as f32 / FPS).max(1.0 / FPS)
+    p.raid_pays.0.max(0.0) * t / left.max(1.0 / FPS)
 }
 
 /// Whether a hunt weighed again keeps its hunters from another raider: unless what came there since (`came`) is worth more
@@ -14807,6 +14811,7 @@ mod hunt_tests {
     #[test]
     fn a_larger_goal_calls_off_a_small_one_but_not_one_about_to_arrive() {
         let mut p = super::Party { raid_pays: (300.0, 12_000), ..Default::default() };
+        // (400 s left at frame 0, and the new one takes 400)
         p.raid.extend((1..=4).map(|u| (u, Vec3::default())));
         p.raid_allies.insert(5, (7, Vec3::default()));
         let mut army = super::Army::default();
@@ -14816,7 +14821,9 @@ mod hunt_tests {
         let cost = |ids: &[i32], f| super::goal_cost(ids, Some(&army.goal), 400.0, f, true).round();
         let needs = |ids: &[i32]| super::goal_cost(ids, Some(&army.goal), 400.0, 0, false);
         assert_eq!((cost(&[1, 2, 5, 9, 10, 11, 12], 0), cost(&[5, 9], 0), super::goal_cost(&[9], None, 400.0, 0, false)), (300.0, 300.0, 0.0));
-        assert_eq!(cost(&[1, 9], 11_880), 30_000.0);
+        // done later than the one out, it waits, however much it brings (v1a273 T1 23:08: 154 s left, the new one needs 269)
+        assert_eq!(cost(&[1, 9], 11_880), f32::INFINITY);
+        assert_eq!(cost(&[9, 10], 3), f32::INFINITY);
         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 9], 0), 400.0) > 0.0);
         assert!(super::goal_pays(true, 9000.0, 1000.0, cost(&[1, 9], 11_880), 400.0) < 0.0);
         // v1a257: the same units with a farther goal are no larger attack, nor are they with one more (v1a258 29:10, 80 and 2)
