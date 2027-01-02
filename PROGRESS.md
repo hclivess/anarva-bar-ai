@@ -7,6 +7,19 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: DOES AN ARMY OF ONE KIND COST US FIGHTS? NOT MEASURABLY; AT EQUAL ARMIES BARb TRADES 2.3x BETTER
+
+Owner: "will zou work on the armz cmomposition or is having k metal in one unit type ok?"
+
+- **Why the labs pick Fatboys** (runs/air2, tape of player 1, WIP `re`): by fight, raid and siege for its cost the Hound is ahead of it (medians 0.50/0.22/0.64 v 0.34/0.12/0.35). What lifts it is its
+  record of the game (`did_rel`): 1.81 at 22:43, 2.32 at 27:35, where a Recluse has 0.67-0.85. Once (29:49) its raids were told at 11,995 where no other kind was over 12: not looked into.
+- **Disproved: that the record flatters dear kinds, whose losses come late** (`runs/kept/record_lag.py`, 7 real 4v4s, 679 cases). Every record is over what the next ten minutes bring, by about the same:
+  log2 +0.85 for kinds worth under 500, +0.69 for 1,000-2,500, the Fatboy +0.78 (1.74 told, 1.14 after). Set against each other the kinds rank as told.
+- **One kind or many** (`runs/kept/one_kind.py`, 8 real 4v4s, both sides every 5 minutes, 144 looks): the share of an army in its largest kind shows no effect on its trade in the next 5 minutes (+0.16 +-0.77
+  in logs). Ours alone: 0.72 killed a metal lost with the largest kind at 20-30 %, 0.60 at 30-45 %, 0.68 over 45 %. Blind: BARb's armies are nearly always mixed and ours hardly ever, so the two sides can't
+  be told apart from their mixes; the kinds' fit to what they meet is not in it.
+- **What it does show:** at the same ratio of armies and the same share of dear units, BARb's side trades 2.3 times better than ours (+0.82 +-0.22). The next work on trading is to find what that is.
+
 ## 2027-01-02: NOTHING BUT FATBOYS: A WIDE BLAST WAS PRICED AS HITTING A CROWD; README PICTURES
 
 Owner: "now you have nothing but fatboys". In runs/air2 (installed `qs`, Armada) Fatboys were 35 % of our army's metal at 25:40 and 68 % at 35:40; over v1a260-274 they killed 0.94 of
