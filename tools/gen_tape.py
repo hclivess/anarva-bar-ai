@@ -55,8 +55,8 @@ def main():
             t = " ".join(t.split())
             if t in SCALAR:
                 key.append(f"tape::kn(&mut k, {n} as u8 as f64);" if t == "bool" else f"tape::kn(&mut k, {n} as f64);")
-            elif t in ("*mut c_float", "*mut c_int") and n.endswith("_out"):
-                ty = "f32" if "float" in t else "i32"
+            elif t in ("*mut c_float", "*mut c_int", "*mut c_short") and n.endswith("_out"):
+                ty = "f32" if "float" in t else "i16" if "short" in t else "i32"
                 rec.append(f"a.arr_{ty}({n}, 3);")
                 # a miss leaves the out array as it is: a position asked about is its own neutral answer (a site query the
                 # game never made read (0,0) - rs183 decide, `lab@0,0 w=73` for a lab by the water). The miss is still listed
@@ -171,8 +171,8 @@ def read_defs(dump):
             elif t == "*mut *const c_char":
                 pre.append(f"let mut b_{n} = vec![std::ptr::null::<c_char>(); c];")
                 first.append("std::ptr::null_mut()"); second.append(f"b_{n}.as_mut_ptr()")
-            elif t in ("*mut c_float", "*mut c_int") and n.endswith("_out"):
-                ty = "f32" if "float" in t else "i32"
+            elif t in ("*mut c_float", "*mut c_int", "*mut c_short") and n.endswith("_out"):
+                ty = "f32" if "float" in t else "i16" if "short" in t else "i32"
                 pre.append(f"let mut b_{n} = [0{ty}; 3];")
                 first.append(f"b_{n}.as_mut_ptr()"); second.append(f"b_{n}.as_mut_ptr()")
             else:

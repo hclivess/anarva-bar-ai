@@ -2273,12 +2273,10 @@ impl Game {
     }
 
     /// Team `t`'s colour as the computer that hosts us shows it (red, green, blue): BAR's own colours are set there before the AIs are made
-    /// (`game_autocolors.lua`), by that player's colour settings. Nothing (0, 0, 0) in a recorded game: the tape doesn't keep it
+    /// (`game_autocolors.lua`), by that player's colour settings. Nothing (0, 0, 0) in a game recorded before 2027-01-02: its tape doesn't keep it
     pub fn team_color(&self, t: c_int) -> [i32; 3] {
         let mut c = [0i16; 3];
-        if let Some(ask) = self.cb.Game_getTeamColor {
-            crate::seat::call(self.cb, || unsafe { ask(self.id, t, c.as_mut_ptr()) });
-        }
+        cb!(self, Game_getTeamColor, t, c.as_mut_ptr());
         c.map(|x| x as i32 & 255)
     }
 

@@ -207,7 +207,7 @@ pub fn colour([r, g, b]: [i32; 3]) -> Option<String> {
         h if h < 70.0 => "yellow",
         h if h < 160.0 => "green",
         h if h < 200.0 => "turquoise",
-        h if h < 255.0 => "blue",
+        h if h < 240.0 => "blue",
         h if h < 295.0 => "purple",
         _ => "pink",
     };
@@ -340,7 +340,7 @@ mod tests {
         use super::{colour, greeting};
         let name = |c: i32| colour([c >> 16, c >> 8 & 255, c & 255]).unwrap();
         let named = [(0x004DFF, "blue"), (0xFF1005, "red"), (0x0CE908, "green"), (0xFFD200, "yellow"), (0xF80889, "pink"), (0x09F5F5, "turquoise"),
-            (0x097E1C, "dark green"), (0x773A01, "brown"), (0x6809A1, "purple"), (0xFF6B00, "orange"), (0xF190B3, "pink"), (0x7CA1FF, "blue")];
+            (0x097E1C, "dark green"), (0x773A01, "brown"), (0x6809A1, "purple"), (0xFF6B00, "orange"), (0xF190B3, "pink"), (0x7CA1FF, "blue"), (0x0B3EF3, "blue"), (0x6941F2, "purple")];
         for (c, n) in named {
             assert!(name(c).ends_with(n), "{c:06x}: {} for {n}", name(c));
         }

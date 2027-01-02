@@ -1160,6 +1160,10 @@ impl Ans {
         };
         self.0.push(F::A(v));
     }
+    /// The `n` numbers at `p` (a colour's three), as they were answered; none where `p` is null
+    pub unsafe fn arr_i16(&mut self, p: *mut i16, n: usize) {
+        self.0.push(F::A(if p.is_null() { Vec::new() } else { std::slice::from_raw_parts(p, n).iter().map(|x| *x as f64).collect() }));
+    }
     pub unsafe fn arr_i32(&mut self, p: *mut c_int, n: usize) {
         let v = if p.is_null() {
             Vec::new()

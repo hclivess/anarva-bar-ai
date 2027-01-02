@@ -517,6 +517,21 @@ unsafe extern "C" fn w_Game_getTeamSide(id: c_int, otherTeamId: c_int) -> *const
     }
 }
 
+unsafe extern "C" fn w_Game_getTeamColor(id: c_int, otherTeamId: c_int, return_colorS3_out: *mut c_short) {
+    let mut k = String::from("Game_getTeamColor");
+    tape::kn(&mut k, otherTeamId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().Game_getTeamColor.expect("Game_getTeamColor"))(id, otherTeamId, return_colorS3_out));
+        let mut a = Ans::default();
+        a.arr_i16(return_colorS3_out, 3);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "Game_getTeamColor");
+        a.put_i16(&mut j, return_colorS3_out, 3);
+    }
+}
+
 unsafe extern "C" fn w_Game_getTeamIncomeMultiplier(id: c_int, otherTeamId: c_int) -> c_float {
     let mut k = String::from("Game_getTeamIncomeMultiplier");
     tape::kn(&mut k, otherTeamId as f64);
@@ -6388,6 +6403,21 @@ unsafe extern "C" fn w_Map_Point_getPosition(id: c_int, pointId: c_int, return_p
     }
 }
 
+unsafe extern "C" fn w_Map_Point_getColor(id: c_int, pointId: c_int, return_colorS3_out: *mut c_short) {
+    let mut k = String::from("Map_Point_getColor");
+    tape::kn(&mut k, pointId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().Map_Point_getColor.expect("Map_Point_getColor"))(id, pointId, return_colorS3_out));
+        let mut a = Ans::default();
+        a.arr_i16(return_colorS3_out, 3);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "Map_Point_getColor");
+        a.put_i16(&mut j, return_colorS3_out, 3);
+    }
+}
+
 unsafe extern "C" fn w_Map_Point_getLabel(id: c_int, pointId: c_int) -> *const c_char {
     let mut k = String::from("Map_Point_getLabel");
     tape::kn(&mut k, pointId as f64);
@@ -6445,6 +6475,21 @@ unsafe extern "C" fn w_Map_Line_getSecondPosition(id: c_int, lineId: c_int, retu
     } else {
         let (a, mut j) = tape::answer(id, &k, "Map_Line_getSecondPosition");
         a.put_f32(&mut j, return_posF3_out, 3);
+    }
+}
+
+unsafe extern "C" fn w_Map_Line_getColor(id: c_int, lineId: c_int, return_colorS3_out: *mut c_short) {
+    let mut k = String::from("Map_Line_getColor");
+    tape::kn(&mut k, lineId as f64);
+    if tape::recording(id) {
+        let r = tape::timed(|| (tape::real().Map_Line_getColor.expect("Map_Line_getColor"))(id, lineId, return_colorS3_out));
+        let mut a = Ans::default();
+        a.arr_i16(return_colorS3_out, 3);
+        tape::record(id, &k, a);
+        r
+    } else {
+        let (a, mut j) = tape::answer(id, &k, "Map_Line_getColor");
+        a.put_i16(&mut j, return_colorS3_out, 3);
     }
 }
 
@@ -8858,6 +8903,7 @@ pub fn install(c: &mut SSkirmishAICallback) {
     c.Game_getMyTeam = Some(w_Game_getMyTeam);
     c.Game_getMyAllyTeam = Some(w_Game_getMyAllyTeam);
     c.Game_getTeamSide = Some(w_Game_getTeamSide);
+    c.Game_getTeamColor = Some(w_Game_getTeamColor);
     c.Game_getTeamResourceIncome = Some(w_Game_getTeamResourceIncome);
     c.Game_getSetupScript = Some(w_Game_getSetupScript);
     c.Game_getCategoryFlag = Some(w_Game_getCategoryFlag);
@@ -9079,6 +9125,7 @@ pub fn install_all(c: &mut SSkirmishAICallback) {
     c.Game_getPlayerTeam = Some(w_Game_getPlayerTeam);
     c.Game_getTeams = Some(w_Game_getTeams);
     c.Game_getTeamSide = Some(w_Game_getTeamSide);
+    c.Game_getTeamColor = Some(w_Game_getTeamColor);
     c.Game_getTeamIncomeMultiplier = Some(w_Game_getTeamIncomeMultiplier);
     c.Game_getTeamAllyTeam = Some(w_Game_getTeamAllyTeam);
     c.Game_getTeamResourceCurrent = Some(w_Game_getTeamResourceCurrent);
@@ -9460,10 +9507,12 @@ pub fn install_all(c: &mut SSkirmishAICallback) {
     c.Map_getSpeedModMap = Some(w_Map_getSpeedModMap);
     c.Map_getPoints = Some(w_Map_getPoints);
     c.Map_Point_getPosition = Some(w_Map_Point_getPosition);
+    c.Map_Point_getColor = Some(w_Map_Point_getColor);
     c.Map_Point_getLabel = Some(w_Map_Point_getLabel);
     c.Map_getLines = Some(w_Map_getLines);
     c.Map_Line_getFirstPosition = Some(w_Map_Line_getFirstPosition);
     c.Map_Line_getSecondPosition = Some(w_Map_Line_getSecondPosition);
+    c.Map_Line_getColor = Some(w_Map_Line_getColor);
     c.Map_isPossibleToBuildAt = Some(w_Map_isPossibleToBuildAt);
     c.Map_findClosestBuildSite = Some(w_Map_findClosestBuildSite);
     c.getFeatureDefs = Some(w_getFeatureDefs);
