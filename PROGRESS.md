@@ -7,6 +7,31 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: THE LABS' FIGHT SUM AGAINST THE DUELS: RIGHT SIDE IN 8 OF 11; THE SUMO IS TOLD TOO WEAK, THE FIEND'S FLAMES TOO STRONG
+
+Each two of six kinds at equal metal, as the labs' real code sums it (`decide --duel`, work in progress `rg`, not on main) beside the duels in the engine, marching at each other (`runs/kept/duel_forecast.py`).
+
+| | left in the engine | told |
+|---|---|---|
+| Sheldon v Mammoth | 0 / 62 | 0 / 46 |
+| Mammoth v Fatboy | 0 / 22 | 0 / 39 |
+| Mammoth v Fiend | 42 / 0 | 20 / 0 |
+| **Mammoth v Sumo** | 0 / 42 | **45 / 0** |
+| Mammoth v Tzar | 0 / 16 | 0 / 47 |
+| Fatboy v Fiend | 97 / 0 | 95 / 0 |
+| Fatboy v Sumo | 86 / 0 | 88 / 0 |
+| **Fatboy v Tzar** | 12 / 8 | **0 / 57** |
+| **Fiend v Sumo** | 0 / 62 | **61 / 0** |
+| Fiend v Tzar | 0 / 100 | 0 / 95 |
+| Sumo v Tzar | 0 / 97 | 0 / 89 |
+
+- **Two of the three misses are the Sumo, told too weak;** the third is near even in the engine and told for the Tzar.
+- The Fiend is told 306 damage a second on Sumos standing together; 161 of it was measured landing in our games. Why its flames land less is not known yet: the firing range in the engine is running (runs/range_t2).
+- **A claim of mine corrected:** "the Fiend loses to all four it met while the labs rate it highest" read as if the sum had it wrong throughout. It has it right against the Mammoth, the Fatboy and the Tzar, and wrong
+  against the Sumo. What made the labs take it must also lie in who it is weighed against and in what comes after the fight (the record, the lab's time): not looked into.
+- A quick table of mine without blasts among several got 6 of 22: not the labs' sum, thrown away.
+- Blind: the duels' style "kite" has no counterpart in the sum, which has no one keeping their distance: 22 Sheldons kiting keep 97 % where it tells 0 %.
+
 ## 2027-01-02: DUELS OF EQUAL METAL: HOW SHELDONS FIGHT DECIDES, NOT HOW MANY; THE MAMMOTH IS NO BARGAIN; TZAR AND FATBOY ARE
 
 Owner: "yes but you still get more sheldons per one mammoth"; "sheldons have a hard time penetrating heavy armor". New tool `tools/duel.py`: the real engine, no AI, 8,000-8,960 metal a side, flat open ground,
