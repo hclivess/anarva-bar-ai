@@ -95,6 +95,11 @@ An in-memory game is checked after every step.
 
 ## Between allied teams
 
+**Strategy is a coordination of roles** (owner, 2027-01-02: "strategy is a coordination of roles (for example communism 11 minute nuke
+launch)"): one aim for the side, each player's part in it, and when it is due. Today there is only the part of it in `team::grows` (one grows or, while
+the side doesn't hold, makes units; the others guard) and the sharing of energy; no aim is shared with a time, and no roles of BAR's own (front, tech, air, sea) are read.
+
+
 Each of our allied teams has its own Brain, and all run in one process. What they tell each other is in `brain/team.rs`: at
 the end of an economy round each writes down what its jobs lack of metal and energy (from its own forecast) and what one
 more is worth to it. A team whose forecast never touches part of its store sends that to the ally with the highest price

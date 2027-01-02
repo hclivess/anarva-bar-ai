@@ -168,6 +168,17 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- STRATEGY IS A COORDINATION OF ROLES (owner, 2027-01-02: "for example communism 11 minute nuke launch"; in CLAUDE.md too). One aim for the side, each player's part,
+  a time it is due. To look for in the replays: teams that pool their metal and energy for one player's nuke silo, when it was launched, who held meanwhile. Not
+  looked up yet. After v1a270.
+- INSTALLED FOR v1a270 (`qm` = `ql` + `in_time`; owner: "dont do new roles now lets play first"). `ql`'s role flipped because what could still be made in time
+  read 0 at every look (`can=0` with 600-750 build power): only energy our jobs left over was counted. Now all but the upkeep. In three practice games stopped
+  at 10:00-11:00 for the real game the role stayed `grows`, where `ql` armed at 1:29-1:54. 772 tests, comment gate; no practice game of it was ended and none
+  scored; `gate.py`, `perf_check`, `calls_gate`, `speed1.py` not run.
+- BAR'S OWN ROLES (owner: "there already are official roles such as air on Isthmus"): a match gets them packed in the mod option `mapmetadata_startpos` (base64, zlib,
+  JSON: positions and, by players a team, each start's role); the game's texts: front (ground units and the Commander forward to a strong central position), tech
+  (economy to a tier 2 factory, tier 2 constructors to the team, high tier units), air (scout, transports for allies, air dominance, bomb, help against
+  raids), sea. `tech` is our growing player. To be taken up after v1a270 in place of names of our own.
 - NEW TOOL `versions.py` (owner: "great approach, do you have it tooled?"): versions beside each other on the same starts. Its first use showed what my table
   by hand had not: on start 1 the old `ha` led 43,273 v 22,589 at 24:00 where `ql` stood 38,905 v 40,872, its growing player at 34 metal a second against 181.
   Starts 3 and 4, games not ended: `ql` 34,027 v 37,197 and 43,623 v 34,797, `qk` 9,896 v 47,438 and 17,977 v 37,884. Still to fix in `ql`: the role flips

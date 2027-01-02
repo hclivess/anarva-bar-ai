@@ -118,6 +118,18 @@ Owner, 2026-11-25 / 2026-12-01: "ALWAYS COMPARE YOURSELF TO PLAYERS, NOT BARB".
 - BARb is only the opponent: say the result (win or loss, and when). Beating it is a gate, not the measure.
 - An army that neither trades nor holds ground costs expansion. Scouting decides between expanding, army and attack.
 
+## Strategy is a coordination of roles
+
+Owner, 2027-01-02: "strategy is a coordination of roles (for example communism 11 minute nuke launch)" / "conditions change, those
+roles must be adaptive" / "there already are official roles such as air on Isthmus" / "the economy is never big enough... but you
+need to decide well when to go full eco and when to make units".
+
+- A strategy is one aim the whole side works to, each player with its role in it and the time it is due. In the owner's example
+  the team pools what it makes ("communism") so that one of them launches a nuke at 11 minutes, while the others hold.
+- The roles are BAR's own: front, tech, air, sea (the mod option `mapmetadata_startpos`). A role says what the side gets from that
+  player, and by when.
+- Roles are adaptive: weighed again when something changes, and never held by a fixed minute or size of economy.
+
 ## DOCTRINE: their energy first, then their build power
 
 Owner, 2027-01-01: "i need you to set priority 1 to destroyng energy production and priority 2 destruction of build power
