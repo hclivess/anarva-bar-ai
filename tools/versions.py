@@ -1,0 +1,66 @@
+"""Versions of Anarva side by side on the same starts, minute by minute, also while the games still run.
+
+python -P -X utf8 tools/versions.py ha qk ql [--late] [--seeds 1,3,4,5] [--at 8,12,18,24]
+
+For each start and minute: our side's army against theirs, what the player named to grow makes a second (Liduric's beside it), the poorest
+of our players' income, the metal our side has lying in store, and how often the growing player changed its role. Practice games
+`runs/sim/es_<version>_<seed>` (20 minutes), with --late `el_...` (38 minutes). It gives no verdict: a game not at its end is marked
+`runs`, and versions are judged by `score.py` once all have ended.
+"""
+import argparse, glob, os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from vs_grower import HIS, read  # noqa: E402
+
+STORE = re.compile(r"\[HARNESS\] stats f=(\d+) .*?team=(\d+) .*? m=(-?\d+)/")
+
+
+def stored(run):
+    """{(team, minute): metal in store} of a run"""
+    out = {}
+    with open(os.path.join(run, "g00", "infolog.txt"), encoding="utf8", errors="replace") as f:
+        for line in f:
+            if "[HARNESS] stats" in line and (m := STORE.search(line)):
+                out[int(m[2]), round(int(m[1]) / 1800)] = int(m[3])
+    return out
+
+
+def row(stats, roles, store, m, half):
+    """(our army, theirs, the grower's income, the poorest's, metal in our stores) at minute `m`, or None where the game isn't there.
+    A player with no line at that minute has fallen: it counts as nothing"""
+    at = {t: stats[t, m] for t in range(2 * half) if (t, m) in stats}
+    if not at:
+        return None
+    grower = next((t for _, t, w in roles if w == "grows"), 0)
+    ours = [at.get(t, (0, 0, 0)) for t in range(half)]
+    return (sum(a[0] for a in ours), sum(at.get(t, (0, 0, 0))[0] for t in range(half, 2 * half)), ours[grower][1],
+            min(a[1] for a in ours), sum(store.get((t, m), 0) for t in range(half)))
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("versions", nargs="+")
+    p.add_argument("--late", action="store_true")
+    p.add_argument("--seeds", default="1,3,4,5")
+    p.add_argument("--at", default="")
+    a = p.parse_args()
+    end = 38 if a.late else 20
+    at = [int(x) for x in a.at.split(",")] if a.at else ([8, 12, 18, 24, 30, 36] if a.late else [8, 12, 16, 20])
+    print("start min version | army ours v theirs | grower m/s (Liduric) | poorest m/s | metal in store")
+    for seed in a.seeds.split(","):
+        games = {}
+        for v in a.versions:
+            run = f"runs/sim/{'el' if a.late else 'es'}_{v}_{seed}"
+            if glob.glob(run + "/g00/infolog.txt"):
+                games[v] = (*read(run), stored(run))
+        for m in at:
+            for v, (stats, roles, store) in games.items():
+                half = (max(t for t, _ in stats) + 1) // 2 if stats else 0
+                if half and (r := row(stats, roles, store, m, half)):
+                    print(f"{seed:>5} {m:3} {v:>7} | {r[0]:7.0f} v {r[1]:<7.0f} | {r[2]:5.0f} ({HIS[m][0] if m in HIS else '-'}) | {r[3]:4.0f} | {r[4]:6}")
+        for v, (stats, roles, _) in games.items():
+            last = max((m for _, m in stats), default=0)
+            print(f"{seed:>5}     {v:>7} : {sum(w != 'guards' for _, _, w in roles)} roles told, " + ("ended" if last >= end else f"runs, at {last} min"))
+
+
+if __name__ == "__main__":
+    main()

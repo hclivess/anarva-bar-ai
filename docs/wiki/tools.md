@@ -58,6 +58,12 @@ the first `n` that never were. `reclaimed for nothing` counts those whose ground
 - `scale_close.py <run>`: how each player of ours scales its energy, against 201 recorded players: first Advanced Solar and Fusion Reactor, small generators before it, generators reclaimed while
   others went up, minutes with a Fusion Reactor's metal lying. Exit code 1 with any fault.
 
+### `versions.py`: versions side by side on the same starts
+
+`python -P -X utf8 tools/versions.py ha qk ql --late [--seeds 1,3,4,5] [--at 8,12,18,24]`: for each start and minute our side's army against
+theirs, the growing player's metal a second (Liduric's beside it), the poorest player's, the metal lying in our stores and how often the
+growing player changed its role. It reads games still running too and marks them `runs`; no verdict, that is `score.py`'s once all have ended.
+
 ### `vs_grower.py`: our players beside a winner who grew
 
 `python -I -X utf8 tools/vs_grower.py runs/sim/es_ha_1 [...]`: metal and energy a second of each of ours at 2:00 to 40:00 beside the player who grew behind two allies in the

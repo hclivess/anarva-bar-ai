@@ -168,6 +168,17 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- NEW TOOL `versions.py` (owner: "great approach, do you have it tooled?"): versions beside each other on the same starts. Its first use showed what my table
+  by hand had not: on start 1 the old `ha` led 43,273 v 22,589 at 24:00 where `ql` stood 38,905 v 40,872, its growing player at 34 metal a second against 181.
+  Starts 3 and 4, games not ended: `ql` 34,027 v 37,197 and 43,623 v 34,797, `qk` 9,896 v 47,438 and 17,977 v 37,884. Still to fix in `ql`: the role flips
+  every 10 s at times, and it makes units from 1:29-1:53 to 2:46-3:31, when growing matters most.
+- FORWARD LABS (next after `ql`, owner: "do you take unit movement time as a penalty? im asking whether youd ever build a forward lab", then "yes" to doing it).
+  What is there: a lab's fighters count only from when they reach the fights (`lab_output_now`, `present`), but the walk is taken from our START
+  (`start::map_reach`), the same for every site, and the only site offered is about home (jobs/lab.rs, `lab_homes`). So no site ever gains by being nearer.
+  Real players (deep replays, both formats): 110 of 504 later labs stood over 2,000 from their first, 57 of 256 players; where the front was is not measured.
+  To build whole, before any practice game: (1) the walk from the lab's own site to where the fights are (our fighters' deaths, `World::deaths`);
+  (2) a second site offered where we hold ground nearest the fights, with Construction Turrets in reach; (3) the chance it falls there, not priced for
+  labs today (rs163: the corner lab, 1,150 from home, died at 2:32); (4) the walk to an ally in `can_make`. Key of `fight_of_cache` needs the site's walk.
 - VERSION `ql` (practice running, NOT installed): `qk` and the one named to grow makes units while our side doesn't hold (`team::hold_margin`, `can_make`;
   `[ANV-ROLE] arms`): every player tells its fighters and what its labs, turrets, metal and energy can add before their army is here, against their army as
   each of ours reckons it (v1a269 12:00: guards reckoned 18,024-19,917, true 17,783). Only the named one switches; hunting and front line are not roles yet,

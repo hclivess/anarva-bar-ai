@@ -3056,6 +3056,19 @@ class WhoseFault(unittest.TestCase):
         self.assertEqual(practice.whose_fault(0, err), "")
 
 
+class VersionsSideBySide(unittest.TestCase):
+    """Practice games of several versions read by a tool, not by hand (owner, 2027-01-02: "great approach, do you have it tooled?")."""
+
+    def test_a_row_names_the_grower_the_poorest_and_who_fell(self):
+        import versions
+        stats = {(0, 18): (100.0, 27.0, 500.0), (1, 18): (900.0, 65.0, 900.0), (2, 18): (4000.0, 50.0, 9.0), (3, 18): (1.0, 40.0, 9.0)}
+        roles = [(0.2, 1, "grows"), (2.0, 1, "arms")]
+        self.assertEqual(versions.row(stats, roles, {(0, 18): 30, (1, 18): 12}, 18, 2), (1000.0, 4001.0, 65.0, 27.0, 42))
+        del stats[0, 18]   # it fell: nothing of it, and it is the poorest
+        self.assertEqual(versions.row(stats, roles, {}, 18, 2), (900.0, 4001.0, 65.0, 0, 0))
+        self.assertIsNone(versions.row(stats, roles, {}, 24, 2), "the game isn't there yet")
+
+
 class PageWarm(unittest.TestCase):
     """The page's first look at a game (owner, 2027-01-01: "the page is so slow")."""
 
