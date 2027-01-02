@@ -168,6 +168,15 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- VERSION `ql` (practice running, NOT installed): `qk` and the one named to grow makes units while our side doesn't hold (`team::hold_margin`, `can_make`;
+  `[ANV-ROLE] arms`): every player tells its fighters and what its labs, turrets, metal and energy can add before their army is here, against their army as
+  each of ours reckons it (v1a269 12:00: guards reckoned 18,024-19,917, true 17,783). Only the named one switches; hunting and front line are not roles yet,
+  and who is named still changes only when it falls. Towers are not counted. `qk` was stopped at 25:00, unfinished: two players sent each other energy at
+  once, the poorer one more (el_qk_4, 24:00-25:00), fixed: one signed number, asked or given. 772 tests pass, the arming one proven.
+- WHEN TO GROW AND WHEN TO MAKE UNITS (design, written as `ql`). Owner: "the economy is never big enough... but you need to decide well when to go full eco
+  and when to make units". So no switch at a size of economy, as I had proposed. The question is time: can what we have, plus what we can still make before
+  they can be here, hold what they can bring? Yes: all into the economy, as it makes more units later. No: units now, as many as close the gap, then back.
+  v1a269, guards against all four of theirs: 3,137 v 1,599 at 4:00, 4,720 v 8,019 at 8:00, 8,206 v 17,783 at 12:00, the growing player 0-120 all along.
 - SPENDING WHAT WE MAKE (version `qk`, NOT installed, practice games running): three causes read in v1a269 and changed together with the
   one-building-at-a-time work (`qj`).
   1. The growing player finished its Experimental Gantry at 24:44; 2.5 s later no unit's energy could be paid, so the lab was told worth nothing and its own

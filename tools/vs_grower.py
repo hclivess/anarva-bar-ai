@@ -9,7 +9,7 @@ import glob, os, re, sys
 HIS = {2: (8, 187), 4: (15, 225), 6: (19, 292), 8: (37, 462), 10: (31, 716), 12: (39, 769), 14: (46, 1597), 16: (66, 1877), 18: (83, 3161),
        20: (107, 4819), 24: (139, 8233), 28: (471, 17432), 32: (405, 25733), 36: (569, 45283), 40: (894, 83560)}
 STAT = re.compile(r"\[HARNESS\] stats f=(\d+) dead=(\w+) team=(\d+) .*?army_m=([\d.-]+) .*?m_inc=([\d.-]+) e_inc=([\d.-]+)")
-ROLE = re.compile(r"\[ANV-ROLE\] f=(\d+) (grows|guards)")
+ROLE = re.compile(r"\[ANV-ROLE\] f=(\d+) (grows|arms|guards)")
 
 
 def read(run):

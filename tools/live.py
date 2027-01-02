@@ -2846,8 +2846,8 @@ def chosen(L):
     for f, u, code, x, z, v, t, team in L.all(r"\[ANV-GO\] f=(\d+) u=(\d+) (\w+)@(-?\d+),(-?\d+) v=(-?\d+) t=([\d.]+)" + who, "ANV-GO"):
         rows.append([int(f) / 30, int(team), "build", int(x), int(z), None, None, 1, code, int(v), None, round(float(t)), None, "",
                      build_why(weighed.get(u, []), int(f), f"{code}@{x},{z}")])
-    for f, what, team in L.all(r"\[ANV-ROLE\] f=(\d+) (grows|guards)" + who, "ANV-ROLE"):
-        rows.append([int(f) / 30, int(team), "grow" if what == "grows" else "guard", None, None, None, None, None, "", None, None, None, None, "", []])
+    for f, what, team in L.all(r"\[ANV-ROLE\] f=(\d+) (grows|arms|guards)" + who, "ANV-ROLE"):
+        rows.append([int(f) / 30, int(team), {"grows": "grow", "arms": "arm"}.get(what, "guard"), None, None, None, None, None, "", None, None, None, None, "", []])
     for r in rows:
         r[8] = hum(r[8]) if r[8] and " " not in r[8] else r[8]
     return sorted(rows, key=lambda r: r[0])
