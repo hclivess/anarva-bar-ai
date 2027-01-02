@@ -7,6 +7,20 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: WHY NO HEAVY UNITS, FIRST LOCK: A KIND JUST BUILT READ AS A WONDER (WIP `rf`, not on main, not installed)
+
+- **Found:** v1a272 and v1a273, 15:00-32:00: 224 lab picks with a Mammoth, Tzar, Karganeth, Starlight, Banisher or Shiva on offer, a heavy taken 0 times. Against the light fighter chosen the heavy was worth MORE for
+  its cost in the fight (0.61 / 0.47), the raid (0.37 / 0.24) and the siege (0.58 / 0.52). What turned it round is the kind's record of the game (`did_rel`): 4.56 for the chosen (median; Sheldons up to 14.70),
+  1.00 for a heavy never built.
+- **Why it lied:** the record is destroyed over lost. Units just made have kills and no losses yet. Over 9 real 4v4s (`runs/kept/record_base.py`, 529 cases) records over 2 told 3.11; what the kind's next units
+  did was 1.05 of the army's.
+- **Disproved:** destroyed over all BUILT: it ranks the kinds worse (0.38 for 0.56).
+- **Fixed:** what still stands of a kind counts at the army's rate (`trade_rel`, one term in the same formula). Ranks as before (0.57), median miss of records over 2 from 2.67 to 1.35 times, of kinds over 1,000
+  metal from 2.35 to 1.42; the same on both halves of the games. Test `a_kind_that_still_stands_has_not_proven_itself` PROVEN; 795 tests pass; comment gate passes.
+- **Replayed** (v1a273, players 0 and 1, 15:00-36:00, choices only): the chosen kind's record 1.01 (at most 1.35) where `re` had 4.05 (9.84). Picks with a heavy on offer: 69 before, 25 now, and still no heavy.
+- **The second lock is the lab's time, as the owner said:** at 20:45 a Mammoth is worth 1.39 and a Sheldon 1.37 for their cost, but a second of the lab brings 26.7 with the Mammoth and 52.8 with the Sheldon. Next:
+  what a Construction Turret at the lab is priced at. Also open: the Fiend, told 1.64 and truly 0.38, now ties with the Sheldon for the most picks (9 of 25).
+
 ## 2027-01-02: TWO TOOLS: `army_scale.py` AND `price_close.py`; THE PRICE RANKS UNITS WEAKLY, NOT BACKWARDS
 
 Owner: "note it down everywhere and turn it into a tool". Both run after every game (`overview.py`); tests ArmyScale (3), PriceClose (2). They replace the loose scripts `lab_power.py`, `when_big.py`,
