@@ -168,6 +168,31 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- SPENDING WHAT WE MAKE (version `qk`, NOT installed, practice games running): three causes read in v1a269 and changed together with the
+  one-building-at-a-time work (`qj`).
+  1. The growing player finished its Experimental Gantry at 24:44; 2.5 s later no unit's energy could be paid, so the lab was told worth nothing and its own
+     builder reclaimed it, 7,900 metal. A lab that only waits for energy is no longer eaten (`team::lab_useless`).
+  2. It made fighters only of metal its forecast threw away, and every metal held had some job to come. Now also of what it holds beyond what the
+     buildings begun still take (`grower_makes`).
+  3. An ally asked only for the shortage in its forecast, and a job refused for energy is in no forecast: T1 told a lack of 57 with 33,000 idle metal, T0 had
+     41,599 energy to spare. Now idle metal asks for the energy to spend it (`energy_wanted`), who has energy over sends it as a steady stream
+     (`streams`, `stream_on`, half the receiver's store a time), and the receiver counts it as income. `[ANV-TEAM] stream`.
+  Tests: 771 pass; not yet shown failing without the fix.
+- v1a269 LOST 52:01 (Salt Reef, Armada v Cortex, +0 %). Spectator: stores 21,292 at 20:00, 78,857 at 35:00; the 5:27 attack gathered on their ground, nine
+  came one by one and died; one small army ran between bases, and they fell in turn. Roles: owner "conditions change, those roles must be adaptive" - today
+  only grower and guard exist, and the grower named at 0:11 keeps it till it dies. Next.
+- v1a269, THE WORST FAULT: FULL STORES AND NO ARMY (owner, watching: "will you start printing units with the two afus?" / "he is missing consruction
+  turrets not more ... labs" / "so you will die to resource mismanagement"). At 35:00 the growing player had 41,597 of 41,600 metal stored and 12,400 energy a
+  second, T1 33,011 of 33,100; their four stood at 0-1,000. Our army 11,600 at 34:00, theirs 80,000. T1 refused Construction Turrets for energy
+  (52 `[ANV-EHOLD]` and 36 `[ANV-EWAIT]` lines name one, 25:00-33:20), with 1 of 2,455 energy at 23:00, 10 Metal Storages and 2 turrets, while T0's energy store was
+  full: it sent T1 23,601 energy from 20:00 to 30:00, 39 a second. The ally's need (`needs`) is its forecast shortage, and what it
+  refused for energy isn't in its forecast, so it never asks. I had first said "more factories": wrong, the owner corrected it.
+- THEY RAISE OUR DEAD (owner: "i think he revived your whole dead army against you"): theirs held 42-52 units of Armada kinds from 19:24 on in v1a269, themselves
+  Cortex. Still owed: raise, else reclaim, else shoot the wrecks.
+- UPGRADES ONE AT A TIME (owner: "are you ... upgrading more mexes at once?"; `mex_at_once.py`): yes. The growing player has 2-4 under way at most looks
+  (8:00-20:00), up to 8 (`qh` start 7), 70-128 s each in the median; v1a268 2-3. Liduric's seven on the record: never two at once, 32 s each in
+  the median. The metal is the limit, so the eighth begun only delays the seven before it. To be built: what a new start takes from those
+  under way is part of its price, and builders go to the one under way. Not in v1a269.
 - THE DEEPER FAULT BOTH VERSIONS SHARE (owner: "no it is not noise but it points to a deeper issue obviously" / "you cant tell a good feature
   discovering underlaying issues from a bad patch"; `early_split.py`, ten starts, `ha` against `qh`, the growing player): `qh` earns less metal in 9 of 10 at
   12:00, 16:00 and 20:00 (38 to 51, 73 to 102, 115 to 161), its energy is behind at 8:00 in 9 of 10, before its losses differ. By 12:00 it has 6.3
