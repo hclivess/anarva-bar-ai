@@ -183,6 +183,12 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **SIX TIMES THEIR ARMY AND NO END (v1a274, still playing at 91:00)** (2027-01-02):
+  - Army 1,420,543 v 230,364 at 88:00, 511,839 metal unused, all four of their Commanders alive. At 88:38, 25 % of our army had moved under 200 in the last minute; 61 % of it is Astraeus.
+  - From 66:00 a larger goal read `held=inf` at 348 of 474 looks with an attack out (100 to 170 fighters free, median by player); in 141 the one out was overdue. This is the danger of `qs`, in part: one
+    over its time barred nearly all before `qs` too (its cost divided by next to nothing).
+  - In `qt`: an attack over its time costs nothing to call off (`goal_cost`). Test seen failing without it. NOT solved: one attack at a time for each player, sent by a hair (89 of 661 free at
+    36,279 v 35,924), while the whole front could walk.
 - **WHERE AN ATTACK GATHERS, `qt`, built, not installed, no practice game yet** (2027-01-02):
   - Cause, shown: a party gathered at the one of it nearest to the goal (`foremost`), in v1a274 at 32:52 where 2,070 metal of ours stood and 9,250 of theirs reached.
   - Now where most of it stands (`musters`). Over the 38 attacks of 20 and more of v1a271, 273, 274, at the two places: ours within 600 31 % (16 %), theirs in reach for 0.12 of our metal
