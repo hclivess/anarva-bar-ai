@@ -12,20 +12,21 @@ Every choice is worked out from the game in front of it.
 *The live page, which shows what Anarvā sees and why it acts. This is a win on the map Angel Crossing, 25 December 2026.*
 
 **On this page:** [How good is it?](#how-good-is-it) · [Install](#install) · [How it decides](#how-it-decides) ·
-[Watch a game live](#watch-a-game-live) · [How it is developed](#how-it-is-developed) · [Read more](#read-more)
+[The Academy](#the-academy) · [Watch a game live](#watch-a-game-live) · [How it is developed](#how-it-is-developed) · [Read more](#read-more)
 
 ## How good is it?
 
-**Not good enough yet: it does not reliably beat the AI that comes with the game.** (As of 25 December 2026.)
+**Not good enough yet: it has never won a four against four against the AI that comes with the game.** (As of 2 January 2027.)
 
-- **One against one:** it wins some and loses some against BARb, the game's built-in AI, on its "hard aggressive"
-  setting. The latest win took 26 minutes. In two of the earlier wins BARb hardly developed, so they prove little.
-- **One against two:** no win yet.
-- **Four against four:** the first game against four BARbs was lost after 28 minutes.
-- **Against people:** its last three team games, on 24 December, were all lost.
+Measured against BARb, the game's built-in AI, on its "hard aggressive" setting and without any bonus:
 
-**What is being worked on now:** team games, four against four. The four Anarvās should share one advanced lab and the
-units it makes, claim more metal, and upgrade their metal extractors early.
+- **One against one:** three of the last four games won, in 8, 17 and 25 minutes.
+- **Four against four:** all of the last fourteen lost. In the latest, its army was the larger one from minute 20 to 30, and it
+  took no ground with it.
+- **Against people:** its two latest team games were lost, after 17 and 40 minutes.
+
+**What is being worked on now:** fights. It sends units into battles where they are outnumbered, and loses far more than it destroys.
+It is also learning to work as a team with [roles](#roles), and to know its units in [the Academy](#the-academy).
 
 Every game, with what went wrong in it, is in the [progress log](PROGRESS.md).
 
@@ -95,9 +96,32 @@ flowchart LR
 - **It learns reasons from people, not numbers.** We study recordings of top players to find out *why* they do
   something. Anarvā then makes that decision from the live game, and never copies their build order.
 
+### Roles
+
+A strategy is one aim for the whole team, with a role for each player and a time by which it is due. Today one of four Anarvās is the
+one that grows the economy, and the others guard. Roles change with the game: when the team can no longer hold what the enemy has, the growing player makes
+units too, and goes back to growing once it is safe. The live page shows who does what, and why.
+
+Next come the game's own roles: front, tech, air and sea. The Hunter, who wears down enemy armies and Commanders, is planned.
+
 It is one library written in Rust, in [`core-rs/`](core-rs), and uses no code from BARb.
 The details are in [how it decides](docs/wiki/how-it-decides.md), and every single decision is in
 [the decision tree](docs/wiki/index.md).
+
+## The Academy
+
+Good players know what is special about each unit, and play it that way. The Academy is how Anarvā is taught the same.
+
+1. **Study.** [`tools/academy.py`](tools/academy.py) reads the game's own file of every unit, lists what is special about it, and says whether
+   anything in Anarvā decides with it.
+2. **Understand why.** What makes it strong is worked out from those facts, and checked against recordings of players.
+3. **Practise.** It becomes a scenario that Anarvā has to play from both sides: against the unit, and with it.
+
+**First lesson: Hit and Heal.** The Gunslinger repairs itself by 50 health a second, even in a fight, and reaches farther as it gains experience. It outranges
+and outruns a Commander. So it shoots from its longest reach, leaves before it dies, heals and comes back. Anarvā does not play this yet: its forecast of a fight
+does not count the healing. The scenario is being built.
+
+Stuns, burning ground, chain lightning, drones and units that radar can't see are known to nobody in Anarvā's decisions either. They are the next lessons.
 
 ## Watch a game live
 

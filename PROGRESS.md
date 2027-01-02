@@ -168,6 +168,13 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- THE ACADEMY (owner: "you need to learn all of this about every unit" / "we need to name this approach something too" / "academy maybe"): `tools/academy.py` reads all three
+  factions' unit files (650 with the variants; the game of 2026-12-30). No part of the Brain decides with: healing in a fight, stuns, burning ground, chain lightning, drones, being unseen
+  by radar, arcs over hills, homing shots, impulse. Memory games don't play: reach growing with experience, burning ground, chain lightning, drones, shields, impulse.
+  The first search told "no healing" of memory games too, by wrong names; corrected before it was written down. Lesson one is Hit and Heal (the Gunslinger).
+- THE TOOLS REVIEWED, so far (owner: "review all existing tooling with your amazing tonights insight"): 195 tools; no real game from v1a240 to v1a269 has the output of the
+  55 per-game tools, and none after v1a94 a deep capture (owner: "deep capture dropped? why"): `next_game.py` passed `--no-post`, and the tools hung behind the capture. Both mended,
+  with a test. Open: the 33 tools that read our own log alone.
 - v1a270 LOST at 48:24 (4v4 Salt Reef, Cortex v Armada, +0 %). Army 2,598 v 1,503 at 4:00 and 10,156 v 21,490 at 12:00; from 8:00 to 16:00 we lost 26,600
   metal and they 5,900. Owner: "yeah it is lost because you traded badly in the beginning - the gunslinger micro learning could help you with that".
 - GUNSLINGER, WHY IT IS THE META (owner: "army hunting with proper micro on gunslingers is a meta now so you should understand why and write it as a scenario" / "a

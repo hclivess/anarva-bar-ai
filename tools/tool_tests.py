@@ -3056,6 +3056,26 @@ class WhoseFault(unittest.TestCase):
         self.assertEqual(practice.whose_fault(0, err), "")
 
 
+class Academy(unittest.TestCase):
+    """What is special about every unit, from its own file (owner, 2027-01-02: "you need to learn all of this about every unit" / "academy maybe")."""
+
+    def test_a_unit_file_is_read(self):
+        import academy
+        t = academy.lua_table("""-- a note
+            return { armmav = { autoheal = 50, health = 1800, speed = 50, customparams = { rangexpscale = "0.6", },
+              weapondefs = { gun = { range = 365, damage = { default = 300 }, paralyzer = true, paralyzetime = 5 }, spare = { interceptor = 1 } },
+              weapons = { [1] = { def = "GUN", onlytargetcategory = "NOTSUB" } } } }""")
+        got = academy.traits(t["armmav"])
+        self.assertEqual(got["heals itself in a fight"], "50 a second, whole again in 36 s")
+        self.assertEqual((got["reach grows with experience"], got["stuns"]), ("up to 60 % farther", "5 s"))
+        self.assertNotIn("shoots missiles down", got)      # a weapon in the file it doesn't carry
+
+    def test_free_hits_need_both_reach_and_speed(self):
+        import academy
+        facts = [("mav", 50, 365), ("com", 37.5, 300), ("pawn", 87, 180), ("rocket", 51, 475)]
+        self.assertEqual(academy.hunts(facts, "mav"), (["com"], ["rocket"]))      # the Pawn catches it: no free prey
+
+
 class NothingLeftOutAfterAGame(unittest.TestCase):
     """Every real game keeps its full record (owner, 2027-01-02: "deep capture dropped? why :'((("): it was skipped untold for 30 games."""
 

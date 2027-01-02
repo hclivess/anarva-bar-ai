@@ -66,6 +66,13 @@ player's roles one after another with their times (`spans`). It reads games stil
 
 Real games too, by their names: `tools/versions.py v1a269 v1a270`, every four minutes, with what each side has lost.
 
+### `academy.py`: what is special about every unit
+
+`python -P -X utf8 tools/academy.py` lists each trait (healing in a fight, reach growing with experience, stuns, burning ground, chain lightning, drones, cloak, unseen by
+radar, ...), who has it, which files of the Brain decide with it and whether memory games play it; with codes (`armmav corak`) it prints a unit's page, with whom it hits for free
+(reaching farther and faster) and who hits it so. It reads the game's own unit files under `runs/game_units`, taken from the installed game by `rapid_extract.py` (the command stands at
+the top of the tool). "Decides with it" is a search of our source for the trait's names: a hit says it is read somewhere, not that it is used well.
+
 ### `attacks.py`: each attack's story
 
 `python -P -X utf8 tools/attacks.py v1a270` (in `overview.py`): when each attack was sent, how many units, at what, our fighting strength against theirs there as
