@@ -263,13 +263,14 @@ def duels():
 CLASSES = ((200, "under 200"), (500, "200 to 500"), (1500, "500 to 1,500"), (math.inf, "over 1,500"))
 
 
-def duel_lines(code, games, cost, name):
-    """What `code` killed and what killed it, ours and theirs apart: in metal by the foe's cost, then the foes that cost most. `cost`: {kind: metal}"""
+def duel_lines(code, games, cost, fights, name):
+    """What `code` killed and what killed it, ours and theirs apart: in metal by the foe's cost, then the foes that cost most. `cost`: {kind: metal};
+    `fights`: the kinds that move and shoot, the only ones counted as killed: with the buildings in, the winner's razing of a base read as a better trade (the Fatboy 4 times, runs of 2027-01-02)"""
     out = []
     for who, foe in (("ours", "theirs"), ("theirs", "ours")):
         kills, by, n = collections.Counter(), collections.Counter(), 0
         for g in games.values():
-            a = {v: k for v, k in g[who].get(code, {}).items() if v in cost}
+            a = {v: k for v, k in g[who].get(code, {}).items() if v in fights and v in cost}
             b = {k: v[code] for k, v in g[foe].items() if code in v and k in cost}
             kills.update(a)
             by.update(b)
@@ -278,7 +279,7 @@ def duel_lines(code, games, cost, name):
             continue
         took, lost = sum(cost[v] * k for v, k in kills.items()), sum(by.values()) * cost[code]
         label = "ours" if who == "ours" else "BARb's"
-        out.append(f"{label}, {n} games: killed {took:,.0f} metal, {sum(by.values())} lost = {lost:,.0f} metal" + (f", {took / lost:.2f} for each metal lost" if lost else ""))
+        out.append(f"{label}, {n} games: killed {took:,.0f} metal of fighters, {sum(by.values())} lost = {lost:,.0f} metal" + (f", {took / lost:.2f} for each metal lost" if lost else ""))
         low = 0
         for top, said in CLASSES:
             k, b = ({v: c for v, c in q.items() if low <= cost[v] < top} for q in (kills, by))
@@ -409,13 +410,14 @@ def main(argv):
         return
     if argv:
         real, games, cost = landed(), duels(), dict(db.execute("SELECT name, cost_m FROM unitdefs"))
+        fights = {r[0] for r in db.execute("SELECT name FROM unitdefs WHERE armed = 1 AND speed > 0") if "com" not in r[0][3:6]}
         for n in (c for w in argv for c in find(w, U, name)):
             print(f"{name(n)} ({n})")
             for k, v in traits(U[n]).items():
                 print(f"  {k}: {v}")
             for _, _, line in shot_rows(n, U[n], real):
                 print(f"  shoots: {line}")
-            for line in duel_lines(n, games, cost, name):
+            for line in duel_lines(n, games, cost, fights, name):
                 print(f"  {line}")
             if any(f[0] == n for f in F):
                 prey, by = hunts(F, n)

@@ -7,12 +7,25 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: THE SMALLER UNIT LOSES: 79 % OF WHAT WE LOSE TO FIGHTERS IS UNITS UNDER 1,500 METAL, 54 % OF BARb's
+
+Owner's goal: "keep optimizing trading (this includes unit composition and tier)". `runs/kept/class_duels.py`, `runs/kept/same_unit.py`: ground fighters killed by ground fighters, 75 real games, kills to the last shot.
+
+- **Correction:** "BARb's Fatboys trade 4 times better" counted buildings, and BARb razes bases in the games it wins. Fighters alone: ours 0.57 killed a metal lost, BARb's 2.47. All ground fighters together: BARb
+  trades 1.47 times better (14.7 million metal against 10.0). That alone sets the same unit about 2.2 apart between the two sides; the median over 65 kinds is 2.8. The Academy page now counts fighters only.
+- **By size** (killed by us / by them, thousand metal): our units over 1,500 metal 5,231 / 3,021 = **1.73**; 500-1,500: 1,847 / 3,524 = 0.52; 200-500: 1,961 / 4,633 = 0.42; under 200: 950 / 3,555 = 0.27.
+- **36 % of our loss is units under 1,500 killed by units over 1,500** (5.35 of 14.7 million), for 1.43 million killed the other way.
+- At the same size we still lose: 0.56, 0.61, 0.55 in the three smaller classes, but 1.37 over 1,500.
+- Not shown: that dear units CAUSE it. They come late and to the side that is already rich, and a swarm's damage is hidden by the last shot. Next: at the same minute and income, what share of our metal goes into which
+  size, and what the labs' price says of a dear unit against the same metal in small ones.
+
 ## 2027-01-02: THE ACADEMY IS A TOOL: WHO KILLED WHOM, BY UNIT; BARb's FATBOYS TRADE 4 TIMES BETTER THAN OURS
 
 Owner: "turn academy into a tool"; "fatboy projectile is slow and dodgeable, and spam can overwhelm them due to low firing rate - but you surely know that already due to academy".
 
 - `academy.py Fatboy` takes a unit's name in the game and tells, beside traits and shots, how often it shoots and what it killed and was killed by in our real games, ours and BARb's apart. `refresh` reads each
   new game once; `next_game.py` runs it after every game. Tests: Academy (4), NextGame, EveryToolIsNamed.
+- **CORRECTED (see the entry above): the 4 times was mostly BARb razing bases in games it won; fighters alone 0.57 and 2.47.**
 - **The same unit, two results:** our Fatboys killed 0.73 metal for each metal lost (328 lost, 12 games), BARb's 2.95 (139 lost, 25 games). So it is how and against what they fight, more than the unit.
 - **Slow and dodgeable:** known. One shell every 7.0 s, 2.3 s in the air at full reach, 64 % of the paper damage lands (6,888 shots). The price reads it in WIP `rd`/`re`, not installed.
 - **Overwhelmed by spam:** not seen in our games by the last shot: units under 200 metal killed 4 of our 328, those over 1,500 killed 234 (Juggernaut 49, Behemoth 28, Catapult 24). Blind: the last shot hides a

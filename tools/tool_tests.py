@@ -3137,11 +3137,11 @@ class Academy(unittest.TestCase):
         """Owner, 2027-01-02: "turn academy into a tool". Each side's kills apart; a unit its own side killed is no duel"""
         import academy
         dead = lambda ours, kind, by, killer: (900, 7, ours, 0, kind, 0, 0, 100, by, killer)  # noqa: E731
-        game = academy.duels_in([dead(False, "corak", "1", "armfboy"), dead(False, "corak", "1", "armfboy"), dead(True, "armfboy", "2", "corkorg"),
+        game = academy.duels_in([dead(False, "corak", "1", "armfboy"), dead(False, "corak", "1", "armfboy"), dead(False, "corafus", "1", "armfboy"), dead(True, "armfboy", "2", "corkorg"),
                                  dead(True, "armpw", "1", "armfboy"), dead(True, "armpw", "9", "-")], {"1": True, "2": False}.get)
-        self.assertEqual(game, {"ours": {"armfboy": {"corak": 2}}, "theirs": {"corkorg": {"armfboy": 1}}})
-        said = academy.duel_lines("armfboy", {"v1a1": game}, {"armfboy": 1400, "corak": 50, "corkorg": 29000}, str)
-        self.assertEqual(said[0], "ours, 1 games: killed 100 metal, 1 lost = 1,400 metal, 0.07 for each metal lost")
+        self.assertEqual(game, {"ours": {"armfboy": {"corak": 2, "corafus": 1}}, "theirs": {"corkorg": {"armfboy": 1}}})
+        said = academy.duel_lines("armfboy", {"v1a1": game}, {"armfboy": 1400, "corak": 50, "corkorg": 29000, "corafus": 9700}, {"armfboy", "corak", "corkorg"}, str)
+        self.assertEqual(said[0], "ours, 1 games: killed 100 metal of fighters, 1 lost = 1,400 metal, 0.07 for each metal lost")
         self.assertIn("  against what costs under 200: killed 2 (100 metal), lost 0 (0)", said)
         self.assertEqual(said[-1], "  killed by: corkorg 1")
         U = {"armfboy": {}, "corak": {}}
