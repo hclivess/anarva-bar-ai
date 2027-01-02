@@ -168,6 +168,19 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   37 games (`lab_idle.py`); it doesn't go with the income at 14:00.
 - THE STANDING FRONT WITH ROLES IS OUT (version `og`, four starts: 46.6 for 50.5 of `ng`, -3.9 +-2.7, worse). Army at 20:00 18,210 / 18,080 / 13,836 for 31,193 / 18,903 / 29,409 installed (seeds 1, 3, 4). Code kept in
   `runs/kept/front_og.patch`. No seventh rule on top of it: what holds a front has to come from elsewhere than places given to single guards.
+- v1a270 LOST at 48:24 (4v4 Salt Reef, Cortex v Armada, +0 %). Army 2,598 v 1,503 at 4:00 and 10,156 v 21,490 at 12:00; from 8:00 to 16:00 we lost 26,600
+  metal and they 5,900. Owner: "yeah it is lost because you traded badly in the beginning - the gunslinger micro learning could help you with that".
+- GUNSLINGER, WHY IT IS THE META (owner: "army hunting with proper micro on gunslingers is a meta now so you should understand why and write it as a scenario" / "a
+  gunslinger can hunt a commander down or an army of any t1 units at reasonable size"). From its def (`armmav`, 650 metal, 1,800 health): it heals 50 health a second,
+  in a fight too, so 36 s bring it back from nothing and each retreat is a repair for free; none of the Welder, Sprinter, Fatboy, Bull, Sharpshooter, Sumo or Pawn
+  has any such healing. 300 damage a shot, one a second, to 365. Its reach grows with experience (`rangexpscale` 0.6; `unit_xp_range_bonus.lua`: x 1 + 0.6 * 3e / (1 + 3e)),
+  to 474 at e = 0.33 and under 584 at most. A Commander (3,700 health, speed 37.5, reach 300) neither reaches it nor catches it (speed 50): 13 hits. So
+  who pulls it out in time keeps it, and it only gets better; who trades it loses 650 metal.
+  Replays, few yet: 3 in which its kills are recorded, one of them against bots; 2.82 metal destroyed for each spent, over the three. d092e96a (4v4 Centerrock): 4 built, a
+  Commander, Arbiters and others fell to them for 2,600 lost; c382036b (1v1 Canis River): 5 built, 3,710 of Blitzes and Pincers for 2,600 lost.
+  OURS, BLIND TO IT: the Brain's fight forecast counts no healing (`auto_heal` is read only to guess an unseen unit's health), and memory games have the healing but
+  not the reach that grows. SCENARIO TO BUILD, both ways round, equal metal: (1) Gunslingers played properly hunt our tier 1 army, and our Commander; (2) we have the
+  Gunslingers. Judged by metal lost on each side and whether the Commander lives.
 - HOW OUR ATTACKS REALLY END (owner: "very sharp again please add tooling for this too"): `attacks.py` reads from the recorder what became of those sent.
   CORRECTION of the entry below: v1a270's attack of 25:36 was not called off with 59 of 79 alive. That log figure counts joiners; 5 of the 79 lived. It
   stood about a minute and a half at home, walked from 27:36, and at 28:36 was told to wait 122 s at (3904,3400) for 74 more (`party_joined` has the party stop
