@@ -192,6 +192,10 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - CORRECTED: "89 of 661 free at 36,279 v 35,924" was no choice of a small attack. A barred goal is worth the same at every size (`v=-inf`), and the smallest that wins is printed.
   - Attacks are slow to start: Player 1's 190 (299,255 metal), sent 83:21, left its first stop at 90:03; its middle had come 1,048 nearer to the goal in the first 5:20.
   - 98:00: army 2,181,972 v 154,128, their Commanders alive. 96:12: Player 4 sends 719 units.
+  - Player 4's 719 (124,755 metal, half of them Satyrs at the second sending) walked the map's top edge as one clump: 589 dead by 103:39, 95,975 metal, 298 of them in one half second at 102:29 near
+    (5000,0), killer not recorded. One blast; an Apocalypse's missile fits (they have two), a Juggernaut's own death too (it killed 34 there half a second before). Not settled.
+    Our 15 Aegis stand in our bases; whether one covered that place was not looked at.
+  - 108:00: 2,989,112 v 150,048. BARb 1's Commander fell between 103:45 and 108:40. 659,726 metal unused.
 - **WHERE AN ATTACK GATHERS, `qt`, built, not installed, no practice game yet** (2027-01-02):
   - Cause, shown: a party gathered at the one of it nearest to the goal (`foremost`), in v1a274 at 32:52 where 2,070 metal of ours stood and 9,250 of theirs reached.
   - Now where most of it stands (`musters`). Over the 38 attacks of 20 and more of v1a271, 273, 274, at the two places: ours within 600 31 % (16 %), theirs in reach for 0.12 of our metal
