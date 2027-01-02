@@ -98,6 +98,12 @@ side, in two styles: "march" (both walk at each other and shoot) and "kite" (a u
 metal each has left. Owner, 2027-01-02: "yes but you still get more sheldons per one mammoth". About a minute or two a run. A run that is not whole says so. Blind: flat open ground, all seen,
 free energy, no repairs, no terrain, no retreat; what a unit costs in build time is `army_scale.py units`.
 
+### `press.py`: is pressure kept up?
+
+`python -P -X utf8 tools/press.py <real run>...` takes every fight of 2,000 metal and more, gives its ground to the side with more fighters there a minute after, and tells for both sides what came of it in three
+minutes: held or not, a reclaimer there and how soon, the fighters gone on towards the other side or not. Owner, 2027-01-02: "you aolso need to learn to turn pressure into continous pressure advantage with the
+reclaims". Blind: what was taken from each wreck is not recorded. Some minutes a game.
+
 ### `why_worse.py`: why does a version play worse?
 
 `python -P -X utf8 tools/why_worse.py <until min> <runs of A> <runs of B>` sets two versions' games from the same starts side by side: fighters made, lost and killed each 4 minutes and the stretch where B

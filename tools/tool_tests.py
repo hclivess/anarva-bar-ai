@@ -3152,6 +3152,15 @@ class EngineToolsClearTheField(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+class Press(unittest.TestCase):
+    """Ground won and what came of it (owner, 2027-01-02: "turn pressure into continous pressure advantage with the reclaims")"""
+
+    def test_a_fight_is_told_once_and_a_skirmish_not_at_all(self):
+        import press
+        fell = [(0, 0, 0, True, 1500), (900, 100, 0, False, 1500), (950, 9000, 0, True, 500), (9000, 0, 0, True, 2500)]
+        self.assertEqual([(f[0], f[3], f[4]) for f in press.fights(fell)], [(900, 1500, 1500), (9000, 2500, 0)])
+
+
 class WhyWorse(unittest.TestCase):
     """Two versions beside each other, and where the worse one loses (owner, 2027-01-02: "you need to always ask yourself why it plays worse")"""
 

@@ -675,7 +675,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>The Academy: knowing the units</b> (34)</summary>
+<details><summary><b>The Academy: knowing the units</b> (35)</summary>
 
 - [`academy`](tools/academy.py): The Academy: what is special about every unit, read from the game's own unit files, and which of it our AI ...
 - [`ballistics`](tools/ballistics.py): The ballistics of a game: what each gun's shell does on its way, how much of its fire really lands, and whom ...
@@ -702,6 +702,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 - [`local_mix`](tools/local_mix.py): Army composition in its local context, from the deep capture
 - [`mix`](tools/mix.py): What the winners of real players' 4v4s finished beside our own games, up to a minute
 - [`mix_ab`](tools/mix_ab.py): What the fighters of two versions were and how they fared, side by side
+- [`press`](tools/press.py): Is pressure kept up
 - [`price_close`](tools/price_close.py): Does the labs' price of a fighter come true
 - [`range_use`](tools/range_use.py): Whether each side uses its longer guns, 2:00-14:00, every 2 s
 - [`real_fire`](tools/real_fire.py): What each weapon of ours really did in real games, by kind and weapon

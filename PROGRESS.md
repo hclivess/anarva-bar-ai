@@ -7,6 +7,24 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: PRESSURE IS NOT KEPT UP: AFTER 108 FIGHTS WHOSE GROUND WE WON, WE WENT ON ONCE
+
+Owner: "you aolso need to learn to turn pressure into continous pressure advantage with the reclaims" (and 2026-12-31: "when youre moving the frontline forward and winning, all the metal can be safely reclaimed using
+rezbots"). New tool `tools/press.py`, v1a272 and v1a273 (4v4 Salt Reef, +0 %, both lost):
+
+| in the three minutes after | ours | BARb's |
+|---|---|---|
+| fights whose ground was won | 108 | 124 |
+| metal of the fighters fallen there | 1,079,604 | 1,363,978 |
+| the ground held | 61 % | 73 % |
+| a unit that reclaims came within 500 (of the metal) | 73 % | 89 % |
+| most of the fighters there 1,000 further on | **1 %** | 3 % |
+
+- The ground is won and the army stands or leaves. BARb hardly goes on either, so this is no gap to BARb but to what a player does; not yet set beside players' games.
+- A reclaimer comes to most of it, and soon (median 20 s), so the larger fault is what the fighters do next, not the wrecks. All game we reclaim more than BARb (v1a274 60:00: 164,564 v 103,271 metal), our own old
+  buildings counted in.
+- Blind: what was taken from which wreck; "went on" asks for more than half of the fighters' metal to be alive and 1,000 nearer, so a fight won by the last few who then fell counts as not gone on.
+
 ## 2027-01-02: `rf` PLAYS WORSE THAN `rb` IN PRACTICE; WHAT LOOKED LIKE 18,000 METAL LOST IN 20 s WAS MACES SHOT AS THEY WERE BEGUN
 
 - **Practice of `rf`** (38-minute 4v4s, starts 1, 3, 4; start 5 left no whole game): against `rb` from the same starts its army at 20:00 is 27,294 / 21,577 / 26,034 v 33,539 / 36,349 / 36,377 and it had lost
