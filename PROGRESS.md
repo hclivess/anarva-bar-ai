@@ -28,8 +28,10 @@ free energy. Share of its metal each side has left, the mean of the rounds (runs
 | 44 Fiends v 4 Tzars | 0 % v 100 % | 0 % v 99 % |
 | 16 Sumos v 4 Tzars | 0 % v 97 % | 0 % v 100 % |
 
-- **Keeping the distance is worth more than any choice of unit here:** the same 22 Sheldons go from nothing left to 97 %. They reach 850 and walk 50, a Mammoth 650 and 23. Whether ours do it in a game: not
-  looked into; they kill 0.46 for each metal lost, BARb's 0.76.
+- **Keeping the distance is worth more than any choice of unit here:** the same 22 Sheldons go from nothing left to 97 %. They reach 850 and walk 50, a Mammoth 650 and 23. In our
+  games ours mostly do so already (`runs/kept/keeps_distance.py`, 5 games, 2,695 looks at a slower foe of shorter reach within 850): inside that foe's reach in 12 %, BARb's in 19 %; once inside, 43 % go nearer
+  and 38 % back off. **So this is not what loses our Sheldons.** Of the 519 whose killer is known, 53 % fell to what outreaches them (Starlight 80, Thor, Ambassador, Sharpshooter), 20 % to faster units,
+  12 % to towers, 13 % to slower ones of shorter reach they could have kept off. They kill 0.46 for each metal lost, BARb's 0.76.
 - **The Mammoth loses at equal metal to Fatboys, Sumos and, more narrowly, Tzars.** So "more heavy units" is not the aim. The Tzar and the Fatboy are strong, the Fiend loses to all four it met while the labs are told
   1.64 for it, the most of any kind in three replays (`price_close.py`).
 - **Sheldon and heavy armour:** the game has no armour to get through: a Mammoth is of the class "standard" and takes the shell's whole 105, and more of their shells land on units over 9,000 health (82 % of 499
