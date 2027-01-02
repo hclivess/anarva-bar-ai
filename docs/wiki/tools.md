@@ -98,6 +98,12 @@ side, in two styles: "march" (both walk at each other and shoot) and "kite" (a u
 metal each has left. Owner, 2027-01-02: "yes but you still get more sheldons per one mammoth". About a minute or two a run. A run that is not whole says so. Blind: flat open ground, all seen,
 free energy, no repairs, no terrain, no retreat; what a unit costs in build time is `army_scale.py units`.
 
+### `why_worse.py`: why does a version play worse?
+
+`python -P -X utf8 tools/why_worse.py <until min> <runs of A> <runs of B>` sets two versions' games from the same starts side by side: fighters made, lost and killed each 4 minutes and the stretch where B
+begins to trade worse; what it lost at home and out; its largest losses by place and minute, to what; what its attacks were told to lose and lost. It shows where to look; the cause is read in the logs at the
+minute it names. Owner, 2027-01-02: "you need to always ask yourself why it plays worse not jsut reverse it".
+
 ### `duel_told.py`, `mix_ab.py`, `base_fight.py`, `keeps_distance.py`: who wins, who was built, who came, who keeps off
 
 - `python -I -X utf8 tools/duel_told.py <told.txt> <duel.py's output>...`: the labs' own fight sum (`decide --duel a,b,c`) beside the duels in the engine, and where it tells the wrong side.

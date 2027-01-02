@@ -675,7 +675,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 
 </details>
 
-<details><summary><b>The Academy: knowing the units</b> (33)</summary>
+<details><summary><b>The Academy: knowing the units</b> (34)</summary>
 
 - [`academy`](tools/academy.py): The Academy: what is special about every unit, read from the game's own unit files, and which of it our AI ...
 - [`ballistics`](tools/ballistics.py): The ballistics of a game: what each gun's shell does on its way, how much of its fire really lands, and whom ...
@@ -710,6 +710,7 @@ Every tool of the project, by what it is for. How to use each one is in [tools](
 - [`tower_worth`](tools/tower_worth.py): What small towers bring: for each side the ground towers finished by the end minute by kind, their metal, the ...
 - [`unit_close`](tools/unit_close.py): The labs' forecast of each kind of fighter, closed with what the kind then did
 - [`unit_trades`](tools/unit_trades.py): What each kind of unit killed for what was lost of it, over many games and both sides, by metal and by last ...
+- [`why_worse`](tools/why_worse.py): Why does a version play worse
 
 </details>
 

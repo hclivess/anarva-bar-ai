@@ -3152,6 +3152,27 @@ class EngineToolsClearTheField(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+class WhyWorse(unittest.TestCase):
+    """Two versions beside each other, and where the worse one loses (owner, 2027-01-02: "you need to always ask yourself why it plays worse")"""
+
+    def test_the_first_stretch_it_trades_worse_is_named(self):
+        import why_worse as w
+        same = [[1000.0, 1000.0]] * 3
+        self.assertIsNone(w.parted(same, same))
+        self.assertEqual(w.parted(same, [[1000.0, 1000.0], [6000.0, 1000.0], [1000.0, 1000.0]]), 1)
+        self.assertIsNone(w.parted(same, [[0.0, 1000.0]] * 3))  # the better one is not told worse
+
+    def test_a_death_is_told_in_one_place_only(self):
+        import why_worse as w
+        lost = [(0, 0, 0, 0, 100, "a"), (30, 10, 10, 0, 100, "a"), (30, 9000, 0, 1, 150, "a"), (9000, 0, 0, 0, 50, "a")]
+        self.assertEqual([s[0] for s in w.spots(lost)], [200, 150, 50])
+
+    def test_a_unit_shot_as_it_was_begun_is_no_loss(self):
+        import why_worse as w
+        deaths = [(10, 1, True, 0, "armham", 0, 0, 100, "9", "corak"), (11, 2, True, 0, "armham", 0, 0, 100, "9", "corak")]
+        self.assertEqual(len(w.losses({1: None}, deaths, {"armham": 130}, 100)), 1)
+
+
 class Duel(unittest.TestCase):
     """Equal metal fights it out with no AI (owner, 2027-01-02: "yes but you still get more sheldons per one mammoth")"""
 
