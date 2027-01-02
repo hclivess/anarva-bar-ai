@@ -183,6 +183,15 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **WHAT v1a273 SHOWED WHILE IT PLAYED, not fixed yet** (4v4 Salt Reef, Cortex v Armada, +0 %, version `qr`):
+  - Army 91,557 v 40,986 at 30:00, 54,848 v 70,307 at 36:00. Player 1's attack was called off for a larger one at 23:08, 25:30, 29:35 and 29:38 (92, 139, 282, 87 units) and never came within
+    2,988 of a goal; its middle moved from (2103,3357) at 19:00 to (3934,2890) at 29:00. The last, 283 units, lost some 40,000 metal and was beaten at 33:35.
+  - Read in the code: a larger attack takes the party's place and sends all to a new first leg, where they gather again (`goal_cost`, `raid_gather`). `goal_cost` asks only that the
+    new one wins without units of the old (`alone`), which a growing army soon does. That this is why the lead was lost is likely, not tested.
+  - In fights where we had 2:1 or more near (29:00-37:00), 14-19 % of ours had a foe in range and 39 % stood with no order. Sheldons were 37,600 of the metal lost 30:00-36:30.
+- **WHY DEAR WRECKS AREN'T RAISED (v1a272), part of it:** 211 picks of wrecks of 400 metal and more could be traced to a unit: 62 were a Lazarus's, 149 constructors', which can't raise.
+  Replayed for Player 1 and Player 3 to 50:00, the raise was weighed twice, and both times lost to the other wrecks (`raise_pays`). Why it isn't weighed for the other Lazarus picks is
+  not known: a wreck partly reclaimed is never raised (`rez_of`), not yet counted. DISPROVED: that the lone Lazarus's long work is what mostly turns the raises down.
 - **v1a272, 4v4 Salt Reef, Armada v Cortex, +0 %: LOST 70:06** (docs/spectator/v1a272.md; v1a269 52:01, v1a271 46:39). Ahead to 26:00 (army 52,282 v 34,769), level at 36:00.
   - The grower made 434,225 of our 1,004,223 metal to 49:00 and 26,391 of fighters to 50:00; 80,874 lay unspent at 52:00. Two bases blew up in a chain through reactors packed
     together (101,246 and 72,623 metal). They raised 165 units (115,766), 26 of them our Fatboys, we 13. An attack of 72 stood still from 37:30 to 44:27 while the north fell.
