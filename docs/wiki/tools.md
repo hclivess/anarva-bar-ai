@@ -74,13 +74,14 @@ Real games too, by their names: `tools/versions.py v1a269 v1a270`, every four mi
 ### `academy.py`: what is special about every unit
 
 `python -P -X utf8 tools/academy.py` lists each trait (healing in a fight, reach growing with experience, stuns, burning ground, chain lightning, drones, cloak, unseen by
-radar, ...), who has it, which files of the Brain decide with it and whether memory games play it; with codes (`armmav corak`) it prints a unit's page, with whom it hits for free
-(reaching farther and faster) and who hits it so. It reads the game's own unit files under `runs/game_units`, taken from the installed game by `rapid_extract.py` (the command stands at
+radar, ...), who has it, which files of the Brain decide with it and whether memory games play it; with names or codes (`academy.py Fatboy corak`) it prints a unit's page: its shots and
+how often they come, what it killed and what killed it in our real games (ours and BARb's apart, by the foe's cost; `runs/academy_duels.json`, a kill goes to the last shot), whom it hits
+for free (reaching farther and faster) and who hits it so. `academy.py refresh` reads the real games not read yet and writes the README's tables; `next_game.py` runs it after every game. It reads the game's own unit files under `runs/game_units`, taken from the installed game by `rapid_extract.py` (the command stands at
 the top of the tool). "Decides with it" is a search of our source for the trait's names: a hit says it is read somewhere, not that it is used well.
 
 `academy.py shots [codes]` tells every weapon's shot (owner, 2027-01-02: "projectile speeds and types need to be tracked in the academy"): its type (beam, laser bolt, shell, rocket,
 climbing or homing rocket, bomb; one or a salvo), start and top speed, seconds in the air at full reach, scatter, damage a second by the file, and the share that landed in our real
-games (`[ANV-LAND]` of our own guns, each game read once into `runs/academy_landed.json`). `academy.py readme` writes them into the README's tables; run it after new real games. Blind:
+games (`[ANV-LAND]` of our own guns, each game read once into `runs/academy_landed.json`). `academy.py readme` writes them into the README's tables. Blind:
 the share is over what we happened to shoot at, and a salvo fired at a target that dies to its first rocket counts as missed.
 
 ### `attacks.py`: each attack's story

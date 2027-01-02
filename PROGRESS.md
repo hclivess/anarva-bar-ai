@@ -7,6 +7,17 @@ their metal into advanced extractors first. No 4v4 is won yet. The yardstick for
 and [TACTICS.md](TACTICS.md).
 
 
+## 2027-01-02: THE ACADEMY IS A TOOL: WHO KILLED WHOM, BY UNIT; BARb's FATBOYS TRADE 4 TIMES BETTER THAN OURS
+
+Owner: "turn academy into a tool"; "fatboy projectile is slow and dodgeable, and spam can overwhelm them due to low firing rate - but you surely know that already due to academy".
+
+- `academy.py Fatboy` takes a unit's name in the game and tells, beside traits and shots, how often it shoots and what it killed and was killed by in our real games, ours and BARb's apart. `refresh` reads each
+  new game once; `next_game.py` runs it after every game. Tests: Academy (4), NextGame, EveryToolIsNamed.
+- **The same unit, two results:** our Fatboys killed 0.73 metal for each metal lost (328 lost, 12 games), BARb's 2.95 (139 lost, 25 games). So it is how and against what they fight, more than the unit.
+- **Slow and dodgeable:** known. One shell every 7.0 s, 2.3 s in the air at full reach, 64 % of the paper damage lands (6,888 shots). The price reads it in WIP `rd`/`re`, not installed.
+- **Overwhelmed by spam:** not seen in our games by the last shot: units under 200 metal killed 4 of our 328, those over 1,500 killed 234 (Juggernaut 49, Behemoth 28, Catapult 24). Blind: the last shot hides a
+  swarm that wore it down; and BARb sent few swarms at them, so it is no proof that spam can't do it. The six-Tick-labs scenario in the real engine, still owed, is what tests it.
+
 ## 2027-01-02: WHERE FIGHTERS DIE: NOT OUTNUMBERED MORE OFTEN THAN BARb's, NOT UNDER TOWERS
 
 `runs/kept/where_lost.py` over v1a268, 270, 271, 272, 273 (4v4 Salt Reef, from 15:00): the finished fighters and armed buildings of both sides within 1,200 of every fighter's death, by metal lost.

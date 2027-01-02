@@ -9,10 +9,14 @@ reach, leave before you die, heal, come back.
     python -P -X utf8 tools/academy.py                 each trait: who has it, and whether the Brain and memory games read it
     python -P -X utf8 tools/academy.py shots [armsptk ...]   every weapon's shot: its type, speeds, seconds in the air, scatter, and what it really landed
     python -P -X utf8 tools/academy.py readme          writes those weapons into the README's tables (after new real games)
-    python -P -X utf8 tools/academy.py armmav corak    one unit's page: its traits, whom it hunts for free and who hunts it
+    python -P -X utf8 tools/academy.py Fatboy corak    one unit's page, by its name in the game or its code: its traits, its shots and how often they come, what it
+                                                       killed and what killed it in our real games, whom it hunts for free and who hunts it
+    python -P -X utf8 tools/academy.py refresh         reads the real games not read yet and writes the README's tables; `next_game.py` runs it after every game
 
 Free to hunt: it reaches farther and is faster, by the files alone (ground fighters; no terrain, turning or sight).
-Blind: what `alldefs_post.lua` changes at load is not applied (costs and such come from `runs/replays_deep.db`), nor what Lua gadgets do beyond the traits named here."""
+Blind: what `alldefs_post.lua` changes at load is not applied (costs and such come from `runs/replays_deep.db`), nor what Lua gadgets do beyond the traits named here.
+A kill goes to who fired the last shot: a swarm that wore the unit down for another to finish is not seen."""
+import collections
 import glob
 import json
 import math
@@ -178,12 +182,12 @@ def flight(w, dist):
 
 
 def shot(w):
-    """One weapon's shot in numbers: {type, top, start (speeds), secs (in the air at full reach), scatter (degrees), reach, dps (on paper, by the file)}"""
+    """One weapon's shot in numbers: {type, top, start (speeds), secs (in the air at full reach), every (seconds between shots or salvos), scatter (degrees), reach, dps (on paper, by the file)}"""
     d = w.get("damage") if isinstance(w.get("damage"), dict) else {}
     n = max(1, num(w.get("burst"))) * max(1, num(w.get("projectiles")))
     top = num(w.get("weaponvelocity"))
     return dict(type=shot_type(w), top=top, start=num(w.get("startvelocity")) or top, secs=flight(w, num(w.get("range"))),
-                scatter=math.hypot(num(w.get("sprayangle")), num(w.get("accuracy"))) * 360 / 65536, reach=num(w.get("range")),
+                every=max(num(w.get("reloadtime")), 1 / 30), scatter=math.hypot(num(w.get("sprayangle")), num(w.get("accuracy"))) * 360 / 65536, reach=num(w.get("range")),
                 dps=(num(d.get("default")) or num(d.get("vtol"))) * n / max(num(w.get("reloadtime")), 1 / 30))
 
 
@@ -205,20 +209,102 @@ def landed_in(log, side):
     return out
 
 
-def landed():
-    """{weapon: (shots, share of its damage that landed, games)} over our real games; each game read once (runs/academy_landed.json)"""
-    book = os.path.join(ROOT, "runs", "academy_landed.json")
-    got = json.load(open(book, encoding="utf-8")) if os.path.exists(book) else {}
+def each_game(book, read):
+    """{run: what `read(run, our side)` found} over the real games of docs/wiki/real-games.md, each game read once (runs/<book>). A game `read` finds nothing for
+    (None: its record is gone) is asked again the next time"""
+    p = os.path.join(ROOT, "runs", book)
+    got = json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
+    n = len(got)
     for ln in open(os.path.join(ROOT, "docs", "wiki", "real-games.md"), encoding="utf-8"):
         c = [x.strip() for x in ln.split("|")]
         if len(c) < 9 or not re.match(r"v1a\d+$", c[1]) or c[1] in got:
             continue
         side = {"Armada": "arm", "Cortex": "cor", "Legion": "leg"}.get(c[5])
-        log = next((p for f in ("infolog_all.txt", "infolog.txt") if os.path.exists(p := os.path.join(ROOT, "runs", c[1], "g00", f))), None)
-        if side and log:
-            got[c[1]] = landed_in(log, side)
-    with open(book, "w", encoding="utf-8") as fh:
-        json.dump(got, fh)
+        found = read(c[1], side) if side else None
+        if found is not None:
+            got[c[1]] = found
+    if len(got) > n:
+        with open(p, "w", encoding="utf-8") as fh:
+            json.dump(got, fh)
+    return got
+
+
+def duels_in(deaths, side_of):
+    """{"ours" or "theirs": {killer's kind: {victim's kind: how many}}} of one game's deaths (`watch.track`). `side_of(id)` is whether the killer is ours, None where
+    it isn't known (a building): then it is the other side's. A unit its own side killed is left out"""
+    out = {"ours": {}, "theirs": {}}
+    for d in deaths:
+        ours, victim, by, kind = d[2], d[4], d[8], d[9]
+        if not kind or kind == "-" or side_of(by) == ours:
+            continue
+        to = out["theirs" if ours else "ours"].setdefault(kind, {})
+        to[victim] = to.get(victim, 0) + 1
+    return out
+
+
+def duels():
+    """`duels_in` of every real game whose record of places and deaths is kept (runs/academy_duels.json)"""
+    import watch
+
+    def read(run, _):
+        try:
+            game = watch.track(run)
+        except (OSError, ValueError, IndexError, KeyError) as e:
+            print(f"{run}: deaths not read ({e!r})", file=sys.stderr)
+            return None
+        if game is None:
+            return None
+        units, deaths = game[:2]
+        side = {str(k): u[0] for k, u in units.items()}
+        return duels_in(deaths, lambda i: side.get(str(i)))
+    return each_game("academy_duels.json", read)
+
+
+CLASSES = ((200, "under 200"), (500, "200 to 500"), (1500, "500 to 1,500"), (math.inf, "over 1,500"))
+
+
+def duel_lines(code, games, cost, name):
+    """What `code` killed and what killed it, ours and theirs apart: in metal by the foe's cost, then the foes that cost most. `cost`: {kind: metal}"""
+    out = []
+    for who, foe in (("ours", "theirs"), ("theirs", "ours")):
+        kills, by, n = collections.Counter(), collections.Counter(), 0
+        for g in games.values():
+            a = {v: k for v, k in g[who].get(code, {}).items() if v in cost}
+            b = {k: v[code] for k, v in g[foe].items() if code in v and k in cost}
+            kills.update(a)
+            by.update(b)
+            n += bool(a or b)
+        if not n:
+            continue
+        took, lost = sum(cost[v] * k for v, k in kills.items()), sum(by.values()) * cost[code]
+        label = "ours" if who == "ours" else "BARb's"
+        out.append(f"{label}, {n} games: killed {took:,.0f} metal, {sum(by.values())} lost = {lost:,.0f} metal" + (f", {took / lost:.2f} for each metal lost" if lost else ""))
+        low = 0
+        for top, said in CLASSES:
+            k, b = ({v: c for v, c in q.items() if low <= cost[v] < top} for q in (kills, by))
+            if k or b:
+                out.append(f"  against what costs {said}: killed {sum(k.values())} ({sum(cost[v] * c for v, c in k.items()):,.0f} metal), lost {sum(b.values())} ({sum(b.values()) * cost[code]:,.0f})")
+            low = top
+        out.append("  killed most: " + (", ".join(f"{name(v)} {c}" for v, c in sorted(kills.items(), key=lambda x: -cost[x[0]] * x[1])[:5]) or "nothing"))
+        out.append("  killed by: " + (", ".join(f"{name(v)} {c}" for v, c in by.most_common(5)) or "nothing"))
+    return out
+
+
+def find(word, U, name):
+    """The codes a word means: a unit's code, or its name in the game, whatever its capitals"""
+    got = [word] if word in U else [n for n in U if name(n).lower() == word.lower()]
+    if not got:
+        near = sorted({name(n) for n in U if word.lower() in name(n).lower()})[:8]
+        raise SystemExit(f"no unit is called {word}" + (f"; did you mean {', '.join(near)}?" if near else ""))
+    return got
+
+
+def landed():
+    """{weapon: (shots, share of its damage that landed, games)} over our real games (runs/academy_landed.json)"""
+    def read(run, side):
+        log = next((p for f in ("infolog_all.txt", "infolog.txt") if os.path.exists(p := os.path.join(ROOT, "runs", run, "g00", f))), None)
+        return landed_in(log, side) if log else None
+    got = each_game("academy_landed.json", read)
     out = {}
     for game in got.values():
         for w, (n, s) in game.items():
@@ -237,7 +323,7 @@ def shot_rows(code, u, real):
         s, got = shot(w), real.get(f"{code}_{name}")
         speed = "dropped" if s["type"].startswith("bomb") else "at once" if not s["secs"] else f"speed {s['start']:.0f} to {s['top']:.0f}" if s["start"] < s["top"] else f"speed {s['top']:.0f}"
         air = f", {s['secs']:.1f} s in the air at reach {s['reach']:.0f}" if s["secs"] else f", reach {s['reach']:.0f}"
-        rows.append((s, got, f"{s['type']}, {speed}{air}" + (f", scatter {s['scatter']:.1f} degrees" if s["scatter"] else "") + f"; paper {s['dps']:.0f} a second, "
+        rows.append((s, got, f"{s['type']}, {speed}{air}" + (f", scatter {s['scatter']:.1f} degrees" if s["scatter"] else "") + f", one every {s['every']:.1f} s; paper {s['dps']:.0f} a second, "
                      + (f"lands {got[1]:.0%} = {s['dps'] * got[1]:.0f} ({got[0]} shots, {got[2]} games)" if got else "not measured")))
     return rows
 
@@ -309,9 +395,11 @@ def main(argv):
     F = [r for r in db.execute("SELECT name, speed, range FROM unitdefs WHERE armed = 1 AND air = 0 AND static = 0 AND speed > 0 AND range > 0") if r[0] in U]
     name = lambda n: live.hum(n)  # noqa: E731
     if argv and argv[0] == "shots":
-        shots(U, argv[1:], name)
+        shots(U, [c for w in argv[1:] for c in find(w, U, name)], name)
         return
-    if argv == ["readme"]:
+    if argv in (["readme"], ["refresh"]):
+        if argv == ["refresh"]:
+            print(f"the Academy has the deaths of {len(duels())} real games")
         p = os.path.join(ROOT, "README.md")
         with open(p, encoding="utf-8", newline="") as fh:
             old = fh.read()
@@ -320,13 +408,15 @@ def main(argv):
             fh.write(new.replace("\n", "\r\n") if "\r\n" in old else new)
         return
     if argv:
-        real = landed()
-        for n in argv:
+        real, games, cost = landed(), duels(), dict(db.execute("SELECT name, cost_m FROM unitdefs"))
+        for n in (c for w in argv for c in find(w, U, name)):
             print(f"{name(n)} ({n})")
             for k, v in traits(U[n]).items():
                 print(f"  {k}: {v}")
             for _, _, line in shot_rows(n, U[n], real):
                 print(f"  shoots: {line}")
+            for line in duel_lines(n, games, cost, name):
+                print(f"  {line}")
             if any(f[0] == n for f in F):
                 prey, by = hunts(F, n)
                 print(f"  hits for free (farther and faster), {len(prey)}: " + ", ".join(map(name, prey)))

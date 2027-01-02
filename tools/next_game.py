@@ -126,6 +126,9 @@ def enter(run):
     with open(TABLE, "w", encoding="utf8") as f:
         f.write(entered(text, line))
     print(line, flush=True)
+    # the Academy learns from the game (owner, 2027-01-02: "turn academy into a tool"); a fault there never holds up the next game
+    got = subprocess.run([sys.executable, "-P", "-X", "utf8", os.path.join(ROOT, "tools", "academy.py"), "refresh"], cwd=ROOT, capture_output=True, text=True, encoding="utf8")
+    print(got.stdout.strip() if got.returncode == 0 else f"the Academy did not read it: {got.stderr.strip()[-300:]}", flush=True)
 
 
 def install(real, run):

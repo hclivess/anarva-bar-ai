@@ -3133,6 +3133,22 @@ class Academy(unittest.TestCase):
         self.assertEqual((got["reach grows with experience"], got["stuns"]), ("up to 60 % farther", "5 s"))
         self.assertNotIn("shoots missiles down", got)      # a weapon in the file it doesn't carry
 
+    def test_a_unit_page_tells_who_killed_whom(self):
+        """Owner, 2027-01-02: "turn academy into a tool". Each side's kills apart; a unit its own side killed is no duel"""
+        import academy
+        dead = lambda ours, kind, by, killer: (900, 7, ours, 0, kind, 0, 0, 100, by, killer)  # noqa: E731
+        game = academy.duels_in([dead(False, "corak", "1", "armfboy"), dead(False, "corak", "1", "armfboy"), dead(True, "armfboy", "2", "corkorg"),
+                                 dead(True, "armpw", "1", "armfboy"), dead(True, "armpw", "9", "-")], {"1": True, "2": False}.get)
+        self.assertEqual(game, {"ours": {"armfboy": {"corak": 2}}, "theirs": {"corkorg": {"armfboy": 1}}})
+        said = academy.duel_lines("armfboy", {"v1a1": game}, {"armfboy": 1400, "corak": 50, "corkorg": 29000}, str)
+        self.assertEqual(said[0], "ours, 1 games: killed 100 metal, 1 lost = 1,400 metal, 0.07 for each metal lost")
+        self.assertIn("  against what costs under 200: killed 2 (100 metal), lost 0 (0)", said)
+        self.assertEqual(said[-1], "  killed by: corkorg 1")
+        U = {"armfboy": {}, "corak": {}}
+        self.assertEqual(academy.find("fatboy", U, {"armfboy": "Fatboy", "corak": "Grunt"}.get), ["armfboy"])
+        with self.assertRaises(SystemExit):
+            academy.find("fat", U, {"armfboy": "Fatboy", "corak": "Grunt"}.get)
+
     def test_a_shot_is_told_by_type_and_speed(self):
         """A Recluse's three rockets start at 80: 3.1 s to their reach, not the 1.3 of their top speed, and 40 % of them landed (owner, 2027-01-02:
         "projectile speeds and types need to be tracked in the academy")"""
@@ -3145,7 +3161,7 @@ class Academy(unittest.TestCase):
         self.assertEqual(academy.shot_type(dict(weapontype="MissileLauncher", tracks=True, turnrate=100)), "homing rocket")
         self.assertEqual(academy.shot_type(dict(weapontype="Cannon")), "shell")
         u = dict(weapondefs={"r": rocket}, weapons={1: {"def": "R"}})
-        self.assertIn("speed 80 to 450, 3.1 s in the air at reach 575; paper 154 a second, lands 40% = 62 (90 shots, 2 games)",
+        self.assertIn("speed 80 to 450, 3.1 s in the air at reach 575, one every 3.9 s; paper 154 a second, lands 40% = 62 (90 shots, 2 games)",
                       academy.shot_rows("armx", u, {"armx_r": (90, 0.4, 2)})[0][2])
         t = academy.shot_tables({"armx": dict(u, speed=40)}, str.upper, {"armx_r": (900, 0.4, 2)})
         self.assertIn("| rocket salvo | 1 | 3.1 s | 40% |", t)
