@@ -183,6 +183,9 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **NO LEGION GAME COULD BE REPLAYED (since 9c1ad97), fixed in the code still in work** (2027-01-02): the question `getWeaponDefByName` (what a cluster shell's bomblets do) was never put in the replay's
+  table: `tools/gen_tape.py` was not run after it came. `decide` on v1a274 panicked for every team. The test meant for this (`TapeWrappers`) read only names that begin with a capital and passed; it now
+  reads all, and fails on main until the regenerated `tape_gen.rs` lands with `qv`. The games themselves were not touched by it: there the question goes straight to the engine.
 - **BELOW REAL TIME FROM 60:00, AND IT IS OUR THINKING (v1a274), not fixed yet** (2027-01-02):
   - Speed by ten minutes of game: 50-60 1.00x, 60-70 0.82x, 80-90 0.71x, 100-110 0.55x. Owner: "it is not acceptable for a game to slow down below 1x real time speed in 4v4".
   - One game minute (60 s) at 119:00 takes Player 1's brain 107 s of thinking, Player 3's 87, Player 2's 72, Player 4's 64. The four think side by side, so the slowest sets the pace.

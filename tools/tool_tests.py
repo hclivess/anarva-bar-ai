@@ -187,7 +187,7 @@ class TapeWrappers(unittest.TestCase):
     def missing(sources, table):
         asked = set()
         for s in sources:
-            asked |= set(re.findall(r"cb!\(\s*[\w.]+\s*,\s*([A-Z]\w+)", s))
+            asked |= set(re.findall(r"cb!\(\s*[\w.]+\s*,\s*([A-Za-z]\w+)", s))
         return sorted(asked - set(re.findall(r"c\.(\w+) = Some", table)))
 
     def test_every_question_is_wired(self):
@@ -206,6 +206,8 @@ class TapeWrappers(unittest.TestCase):
 
     def test_a_missing_one_is_told(self):
         self.assertEqual(self.missing(["cb!(g, Unit_getPos, u) + cb!(g, Unit_getDef, u)"], "c.Unit_getPos = Some(w)"), ["Unit_getDef"])
+        # one that begins small too: no Legion game could be replayed (v1a274, every team), and this passed it
+        self.assertEqual(self.missing(["cb!(g, getWeaponDefByName, c.as_ptr())"], ""), ["getWeaponDefByName"])
 
 
 class Lean(unittest.TestCase):
