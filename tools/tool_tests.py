@@ -3056,6 +3056,19 @@ class WhoseFault(unittest.TestCase):
         self.assertEqual(practice.whose_fault(0, err), "")
 
 
+class RolesOnThePage(unittest.TestCase):
+    """Each player's role, and why, on the page (owner, 2027-01-02: "yeah add roles to the live page too")."""
+
+    def test_a_role_says_why_it_changed(self):
+        import live
+        say = "[f=0001] Skirmish AI <Anarva>: [ANV-ROLE] f={} {} secs=73 guards_h=627{} @t0\n"
+        rows = live.chosen(live.as_log(say.format(300, "grows", "") + say.format(3405, "arms", " margin=-90 theirs=555 army=21 can=493 power=150")))
+        self.assertEqual([(r[0], r[1], r[2]) for r in rows], [(10, 0, "grow"), (113.5, 0, "arm")])
+        self.assertEqual(rows[0][14], [], "an older game logged no reason")
+        self.assertEqual(rows[1][14], ["their army is reckoned at 555 metal; ours with what we can still make in time is 90 short",
+                                       "this player could still make 493 metal of units in time"])
+
+
 class VersionsSideBySide(unittest.TestCase):
     """Practice games of several versions read by a tool, not by hand (owner, 2027-01-02: "great approach, do you have it tooled?")."""
 

@@ -72,6 +72,9 @@ table{border-collapse:collapse;font-variant-numeric:tabular-nums}
 .fig th:first-child{padding-left:0;text-align:left;font-weight:400;white-space:normal}
 .fig thead th{font-size:12.5px;font-weight:400;color:var(--mut);vertical-align:bottom;white-space:normal}
 .fig td{font-family:var(--disp);font-size:16px}
+.role{margin:0 0 12px}.role p{margin:0 0 4px;font-size:14px}.role .run{position:relative;display:flex;gap:2px;height:14px}.role .run i{display:block;border-radius:2px;min-width:2px}
+.role .now{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--fg)}
+.r-grow{background:var(--c6)}.r-arm{background:var(--c4)}.r-guard{background:var(--faint)}
 .fig td.w{font-size:14px;color:var(--mut)}
 .fig .bar{width:22%;min-width:52px}.fig .bar i{display:flex;height:8px;gap:2px}.fig .bar b{display:block;height:8px;background:var(--them);flex:1}.fig .bar b:first-child{background:var(--us);flex:none}
 .under{display:block;font:12px "Segoe UI",system-ui,sans-serif;color:var(--bad)}
@@ -215,6 +218,7 @@ dialog::backdrop{background:rgb(0 0 0/.35)}
   </div>
   <div>
     <section class="sec" id="now"><div class="hd"><h2 id="nowt"></h2><p id="nowwho"></p></div><div id="figs"></div></section>
+    <section class="sec" id="rolesec" hidden><div class="hd"><h2>Who does what</h2><p>each of our players' role, now and through the game</p></div><div id="roles"></div></section>
     <section class="sec" id="probs"><div class="hd"><h2>Largest problems</h2><p>by the metal each cost us, and the same count for the enemy; rows overlap</p></div><div id="problist"></div></section>
     <section class="sec" id="unitsec"><div class="hd"><h2>Units on the field</h2><p>point at a kind to find it on the map</p></div><div class="counts" id="counts" tabindex="0" role="region" aria-label="Units on the field"></div></section>
   </div>
@@ -334,7 +338,6 @@ const ST={
  killed_n:{t:'Units killed',u:'',p:'enemy units killed, by count (an enemy kill only, frozen when the game is decided)'},
  lost_n:{t:'Units lost',u:'',p:'own units killed by the enemy, by count'},
  cov:{t:'Map control',u:'%',p:'share of the map in gun range of an armed unit or tower, overlap counted once; stockpiled missiles left out'},
- fwd:{t:'Army on the other half',u:'%',p:'share of the army\'s metal past the middle between the two sides\' starts'},
  cov_u:{t:'Map control: units only',u:'%',p:'in weapon range of a mobile armed unit, overlap counted once'},
  cov_t:{t:'Map control: towers only',u:'%',p:'in weapon range of a tower, overlap counted once'},
  cov_aa:{t:'Covered: anti-air',u:'%',p:'share of the map in range of a weapon kept to aircraft, overlap counted once'},
@@ -502,13 +505,23 @@ function renderHead(){
  $('#pick').textContent=D.run+(D.map?', '+D.map:'');$('#older').disabled=i<0||i>=list.length-1;$('#newer').disabled=i<=0;
  $('#older').onclick=()=>open_(list[i+1]);$('#newer').onclick=()=>open_(list[i-1]);
  put($('#mainkey'),`<span><i class="sw us"></i>${esc(NM.us)}</span><span><i class="sw them"></i>${esc(NM.them)}</span>`+(winners().length?`<span><i class="sw win"></i>${esc(D.winners.which)}, each until it won</span>`:`<span>${esc((D.winners||{}).which||'')}</span>`)+(D.anarvas>1?'':'<span><i class="sw guess"></i>our guess of their army</span>'))}
+// what each of our players is for its side at the time shown, why, and a strip of its roles through the game (owner, 2027-01-02: "yeah add
+// roles to the live page too"). Who never logged a role has been a guard all along
+function renderRoles(){
+ const R=(D.chosen||[]).filter(r=>['grow','arm','guard'].includes(r[2])),sec=$('#rolesec');sec.hidden=!R.length||!(D.anarvas>1);if(sec.hidden)return;
+ const t=at(),end=Math.max(t,+$('#range').max||0,1),WORD={grow:'grows the economy',arm:'makes units',guard:'guards'};
+ put($('#roles'),[...Array(D.anarvas).keys()].map(k=>{
+  const mine=R.filter(r=>r[1]===k),all=(mine.length&&mine[0][0]<15?[]:[[0,k,'guard']]).concat(mine),now=all.filter(r=>r[0]<=t).pop()||all[0],why=(now[14]||[]).join('; ');
+  const run=all.map((r,i)=>{const to=i+1<all.length?all[i+1][0]:end;return`<i class="r-${r[2]}" style="flex:${Math.max(0,to-r[0]).toFixed(1)} 0 0" title="${WORD[r[2]]}, ${mm(r[0])} to ${mm(to)}"></i>`}).join('');
+  return`<div class=role><p><b>T${k} ${WORD[now[2]]}</b> since ${mm(now[0])}${why?`<span class=mut>: ${esc(why)}</span>`:''}</p><div class=run>${run}<span class=now style="left:${(100*t/end).toFixed(1)}%"></span></div></div>`}).join('')
+  +'<p class=mut><i class="sw r-grow"></i> grows the economy <i class="sw r-arm"></i> makes units <i class="sw r-guard"></i> guards</p>')}
 // ours and theirs at the time shown, and where the players who won 1v1 on this map stood at that minute
 function renderFigs(){
  const t=at(),P=D.pts||[],i=P.length?Math.max(0,P.findIndex((p,i)=>i+1>=P.length||P[i+1].t>t)):-1,p=P[i];
  $('#nowt').textContent=`At ${mm(t)}`;if(!p||p.t>t+10){put($('#figs'),'<p class=mut>No figures recorded at this time.</p>');return}
  const W=winners().filter(w=>w.seconds>=t),mex=s=>{const q=last(extractors(s),t);return q?q[1]:null};
  const rng=k=>{const v=W.map(w=>last(w.rows,t)).filter(Boolean).map(r=>r[k]).filter(v=>v!=null);return v.length?[Math.min(...v),Math.max(...v)]:null};
- const rows=[['Metal income',p.us.minc,p.them.minc,1],['Energy income',p.us.einc,p.them.einc,2],['Army',p.us.army,p.them.army,3],['Buildings',p.us.static,p.them.static],['Extractors',mex('us'),mex('them'),5],['Map control, %',p.us.cov,p.them.cov],['In radar range, %',p.us.cov_radar,p.them.cov_radar],['Hidden by jammers, %',p.us.cov_jam,p.them.cov_jam],['Army on the other half, %',p.us.fwd,p.them.fwd],['Metal killed',p.us.killed,p.them.killed]].filter(r=>r[1]!=null||r[2]!=null);
+ const rows=[['Metal income',p.us.minc,p.them.minc,1],['Energy income',p.us.einc,p.them.einc,2],['Army',p.us.army,p.them.army,3],['Buildings',p.us.static,p.them.static],['Extractors',mex('us'),mex('them'),5],['Map control, %',p.us.cov,p.them.cov],['In radar range, %',p.us.cov_radar,p.them.cov_radar],['Hidden by jammers, %',p.us.cov_jam,p.them.cov_jam],['Metal killed',p.us.killed,p.them.killed]].filter(r=>r[1]!=null||r[2]!=null);
  const any=winners().length;
  put($('#nowwho'),any?W.length?`against ${W.length===any?'the '+plural(any,'winner'):`${W.length} of ${any} winners`} on this map`+(W.length<any?'; the others had won':''):`every winner on this map had won by ${mm(Math.max(...winners().map(w=>w.seconds)))}`:esc((D.winners||{}).which||''));
  put($('#figs'),`<table class=fig><thead><tr><th></th><th><i class="sw us"></i>${esc(NM.us)}</th><th class=bar></th><th><i class="sw them"></i>${esc(NM.them)}</th>${W.length?'<th>Players who won here</th>':''}</tr></thead><tbody>`+rows.map(([n,a,b,k])=>{
@@ -525,7 +538,7 @@ function renderMoments(){const M=moments();
  $('#momnote').textContent=M.length?'the color is the side it helped; choose a time to go there':''}
 function renderCharts(){const c=(t,k,i,extra=[])=>{const s=k==='mex'?{us:extractors('us'),them:extractors('them'),guess:[]}:series(k);
   return line(t,'',[{n:NM.us,c:'var(--us)',side:'us',pts:s.us},{n:NM.them,c:'var(--them)',side:'them',pts:s.them}].concat(k==='army'&&D.anarvas<=1&&s.guess.length?[{n:'our guess of theirs',c:'var(--guess)',dash:1,wild:1,pts:s.guess}]:[],i?ourWinners(i):[]),'',{key:'main '+k,nokey:1})};
- put($('#maincharts'),c('Metal income','minc',1)+c('Army, in metal','army',3)+c('Metal killed','killed')+c('Energy income','einc',2)+c('Extractors','mex',5)+c('Map control, % of the map','cov')+c('Army on the other half, %','fwd')+c('Buildings, in metal','static'))}
+ put($('#maincharts'),c('Metal income','minc',1)+c('Army, in metal','army',3)+c('Metal killed','killed')+c('Energy income','einc',2)+c('Extractors','mex',5)+c('Map control, % of the map','cov')+c('Buildings, in metal','static'))}
 
 // ---------- the battlefield ----------
 // Every kind of unit is drawn with the game's own icon in its side's color (owner, 2026-12-24, of the shapes in twelve
@@ -919,7 +932,7 @@ const ICON={play:'<svg viewBox="0 0 14 14"><path d="M3 1v12l10-6z"/></svg>',paus
 function renderTime(){const t=at(),live=D.status==='live';put($('#clock'),`${mm(t)} <small>of ${mm(END)}</small>`);const r=$('#range');r.value=Math.round(t);r.setAttribute('aria-valuetext',mm(t));$('#ph').style.left=100*Math.min(1,t/END)+'%';
  put($('#play'),PLAY?ICON.pause:ICON.play);$('#play').setAttribute('aria-label',PLAY?'Pause':'Play');const b=$('#golive');b.hidden=T==null;b.textContent=live?'Live':'End';b.title=live?'Follow the game live':'Go to the end';
  const M=moments();$('#prevm').disabled=!M.some(m=>m.t<t-2);$('#nextm').disabled=!M.some(m=>m.t>t+2);
- renderFigs();drawMap();renderUnits();cursor();
+ renderFigs();renderRoles();drawMap();renderUnits();cursor();
  if(!PLAY||Date.now()-foldAt>1000){foldAt=Date.now();renderFolds(true)}
  clearTimeout(URLT);URLT=setTimeout(()=>{const u=new URLSearchParams({run});if(T!=null)u.set('t',mm(T));if(Q.get('theme'))u.set('theme',Q.get('theme'));history.replaceState(null,'','?'+u)},300)}
 // go to a time (null: the end, where a live game keeps moving); a moment gone to is ringed on the map

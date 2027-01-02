@@ -1020,7 +1020,7 @@ _MEMO = Kept(12)     # run -> (stamp, data): what every route of the page and th
 _BUSY = {}           # runs being worked out in the background -> (when it began, set when it is done)
 _LOCK = threading.Lock()
 WARM = 10            # the newest real games worked out ahead of the page (`warm`)
-FORM = "v17"          # the form of the kept copies: an older one is worked out again
+FORM = "v18"          # the form of the kept copies: an older one is worked out again
 
 
 def keepdir(run):
@@ -2816,6 +2816,16 @@ def build_why(looks, f, job):
     return out + ["most worth for its time; chosen over " + ", ".join(others) if others else "nothing else was worth weighing"]
 
 
+def role_why(what, k):
+    """Why a player's role changed (`[ANV-ROLE]`), in plain words: what our side holds against their army as it was reckoned. Games before
+    version `ql` logged no reckoning: nothing is said of them"""
+    if "margin" not in k or not float(k.get("theirs", 0)):
+        return []
+    margin, theirs, can = (round(float(k.get(x, 0))) for x in ("margin", "theirs", "can"))
+    return [f"their army is reckoned at {theirs} metal; ours with what we can still make in time is {abs(margin)} {'more' if margin >= 0 else 'short'}",
+            f"this player could still make {can} metal of units in time"]
+
+
 def chosen(L):
     """Every decision that has a place on the map, as it was made, for the page's *Decisions* layer: [second, our team, what (attack, defend,
     hunt, build, grow, guard), x, z, from x, from z, how many of ours, the kind aimed at or built, what it was forecast to bring, what to cost,
@@ -2846,8 +2856,8 @@ def chosen(L):
     for f, u, code, x, z, v, t, team in L.all(r"\[ANV-GO\] f=(\d+) u=(\d+) (\w+)@(-?\d+),(-?\d+) v=(-?\d+) t=([\d.]+)" + who, "ANV-GO"):
         rows.append([int(f) / 30, int(team), "build", int(x), int(z), None, None, 1, code, int(v), None, round(float(t)), None, "",
                      build_why(weighed.get(u, []), int(f), f"{code}@{x},{z}")])
-    for f, what, team in L.all(r"\[ANV-ROLE\] f=(\d+) (grows|arms|guards)" + who, "ANV-ROLE"):
-        rows.append([int(f) / 30, int(team), {"grows": "grow", "arms": "arm"}.get(what, "guard"), None, None, None, None, None, "", None, None, None, None, "", []])
+    for f, what, said, team in L.all(r"\[ANV-ROLE\] f=(\d+) (grows|arms|guards)([^\n]*?)@t(\d)", "ANV-ROLE"):
+        rows.append([int(f) / 30, int(team), {"grows": "grow", "arms": "arm"}.get(what, "guard"), None, None, None, None, None, "", None, None, None, None, "", role_why(what, kv(said))])
     for r in rows:
         r[8] = hum(r[8]) if r[8] and " " not in r[8] else r[8]
     return sorted(rows, key=lambda r: r[0])
