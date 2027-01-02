@@ -183,6 +183,11 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **THIRD SCENARIO: THE AIR RAID** (2027-01-02; owner: "i want you to add a third scenario: 250 fighters + 60 bomber runs. you are supposed to defend against that"): `scenarios.py air`, in the real
+  engine, as memory plays air badly (docs/wiki/tools.md). Read as 250 fighter planes that escort 60 bombers on repeated runs. Tried small (20 and 6 from 2:00, runs/air0): on run 2 the six took a Bot Lab, two
+  extractors and three Solars, 1,065 metal. The baseline with the installed `qs` plays now (runs/air1).
+- **ROLES: HUNTER, AIR AND THE REST ARE WAYS OF ARMS** (owner, 2027-01-02: "i think that hunter and the other stuff will be a subclass of army building, not a separate class" / "thinking air being a subclass
+  of army building"): two roles, grower and arms; front, air, sea and Hunter under arms, tech under the grower (the last is my reading). In the README; no code yet.
 - **v1a274 STOPPED AT 184:11, NO RESULT** (2027-01-02; 4v4 Salt Reef 1.1, Legion v Cortex, +0 %, da496f5; stopped with the owner's yes): at 174:00 5,349,000 metal of army against 409,000. No win: we
   were far ahead for over an hour and never finished them. Practice of `rb` (all fixes since `qs`) began at once: four 4v4s of 38 minutes.
 - **THEIR APOCALYPSES, GUESSED OFF THE MAP (v1a274), `rb`, not installed, no practice game yet** (2027-01-02)

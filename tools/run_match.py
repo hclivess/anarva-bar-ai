@@ -148,6 +148,28 @@ def ffa_sides(args, starts):
     return "".join(f"[allyteam{k}]\n{{\nnumallies=0;\n}}\n" for k in range(1 + args.n1)), "".join(players)
 
 
+# a side's fighter and bomber of the second tier (`--air`)
+AIR = {"Armada": ("armhawk", "armpnix"), "Cortex": ("corvamp", "corhurc"), "Legion": ("legvenator", "legphoenix")}
+
+
+def air_seat(args):
+    """A seat of its own on their side that no AI plays: the air raid's widget gives it planes and flies them (`--air`, tools/air_raid)"""
+    if not args.air:
+        return ""
+    k = args.n0 + args.n1
+    return f"[team{k}]\n{{\nallyteam=1;\nteamleader=0;\nside={args.side1.split(',')[0]};\nhandicap=0;\n}}\n"
+
+
+def air_settings(args):
+    """The widget's settings, lines for springsettings.cfg: `--air fighters,bombers,from,full,every` (minutes, minutes, seconds)"""
+    n = args.air.split(",")
+    side = args.side1.split(",")[0]
+    if len(n) != 5 or side not in AIR:
+        raise SystemExit("--air fighters,bombers,from minute,full at minute,seconds between runs; and --side1 a named faction")
+    keys = ["AirFighters", "AirBombers", "AirFrom", "AirFull", "AirEvery", "AirSeat", "AirFighter", "AirBomber"]
+    return "".join(f"{k} = {v}\n" for k, v in zip(keys, n + [args.n0 + args.n1, *AIR[side]]))
+
+
 def two_sides(args):
     """(the script's ally teams, its players) of a game of two sides, each in its start box"""
     # given (`--boxes l,r,t,b;l,r,t,b`), else the players' own on this map, else two corners
@@ -162,7 +184,7 @@ startrectleft={b0[0]}; startrectright={b0[1]}; startrecttop={b0[2]}; startrectbo
 {{
 startrectleft={b1[0]}; startrectright={b1[1]}; startrecttop={b1[2]}; startrectbottom={b1[3]}; numallies=0;
 }}
-""", "".join(ai_block(k, args.ai0, 0, side=args.side0, bonus=bonus_of(args.ai0)) for k in range(args.n0)) + "".join(ai_block(args.n0 + k, args.ai1, 1, side=args.side1, bonus=bonus_of(args.ai1, args.bonus1)) for k in range(args.n1))
+""", "".join(ai_block(k, args.ai0, 0, side=args.side0, bonus=bonus_of(args.ai0)) for k in range(args.n0)) + "".join(ai_block(args.n0 + k, args.ai1, 1, side=args.side1, bonus=bonus_of(args.ai1, args.bonus1)) for k in range(args.n1)) + air_seat(args)
 
 
 def make_script(args):
@@ -259,13 +281,17 @@ def main():
     ap.add_argument("--speed", type=float, default=60.0, help="times real time at most; 1: as a person plays it, where late orders show (seat.rs `STAY`)")
     ap.add_argument("--bonus1", type=int, default=None, help="the lobby's bonus for ai1 in percent, 0-100; left out: `bonus_of`")
     ap.add_argument("--startpostype", type=int, default=2, help="0 fixed, 2 choose in game (every 1v1 replay)")
+    ap.add_argument("--air", default="", help="the air raid scenario: fighters,bombers,from minute,full at minute,seconds between runs")
     args = ap.parse_args()
     args.out = os.path.abspath(args.out)  # the engine runs inside out/, so a relative script path breaks
 
     os.makedirs(args.out, exist_ok=True)
     harness = os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness")
     shutil.copytree(harness, args.out, dirs_exist_ok=True)
+    if args.air:
+        shutil.copytree(os.path.join(os.path.dirname(harness), "air_raid"), args.out, dirs_exist_ok=True)
     with open(os.path.join(args.out, "springsettings.cfg"), "a") as f:
+        f.write(air_settings(args) if args.air else "")
         f.write("HarnessMaxFrames = %d\n" % int(args.game_minutes * 60 * 30))
         f.write("HarnessSpeed = %g\n" % args.speed)
         # BAR turns off "the user widget most likely to blame" at 80% of LuaUI's memory, and only user widgets can be

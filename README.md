@@ -113,15 +113,17 @@ You can decide it for them in chat, as their teammate:
 
 They answer in ally chat. Opponents and spectators are not listened to.
 
-| Role | What the team gets from it | |
-|---|---|---|
-| **Grower** | the economy that wins the later game | plays today |
-| **Arms** | makes units: holds the line, keeps the grower alive, attacks | plays today |
-| **Front** | ground units and the Commander forward, a strong place in the middle | next |
-| **Tech** | advanced constructors and strong units for everyone | next |
-| **Air** | scouting, transport, bombing, help against raids | next |
-| **Sea** | the navy | next |
-| **Hunter** | wears down armies and Commanders by [Hit and Heal](#the-academy) | planned |
+There are two roles, and each has its own ways to play it. A player has one role at a time, and can play it in more than one way.
+
+| Role | Way | What the team gets from it | |
+|---|---|---|---|
+| **Grower** | | the economy that wins the later game | plays today |
+| | **Tech** | advanced constructors and strong units for everyone, early | next |
+| **Arms** | | makes units: holds the line, keeps the grower alive, attacks | plays today |
+| | **Front** | ground units and the Commander forward, a strong place in the middle | next |
+| | **Air** | scouting, transport, bombing, help against raids | next |
+| | **Sea** | the navy | next |
+| | **Hunter** | wears down armies and Commanders by [Hit and Heal](#the-academy) | planned |
 
 Front, tech, air and sea are the game's own roles, as its maps give them to players.
 

@@ -914,6 +914,20 @@ meanwhile, how far behind the target it still hits. (2) The share of its fire th
 fell on others. (3) Landed by the target's place in a walking group, each kind of gun against itself, with a 90 % range. Not covered: shots that were
 never fired read as misses; slopes and cliffs.
 
+### `scenarios.py air`: 250 fighters and 60 bombers, in the engine
+
+Owner, 2027-01-02: "i want you to add a third scenario: 250 fighters + 60 bomber runs. you are supposed to defend against that".
+
+    python -I tools/scenarios.py air runs/air1 [--we Armada] [--they Cortex] [--map "Salt Reef 1.1"] [--air 250,60,20,30,120]
+    python -I tools/scenarios.py air-report runs/air1
+
+A 4v4 of the installed Anarvā v BARb hard_aggressive at the bonus in force, with a fifth seat on their side that no AI plays (`run_match.py --air`). Its widget
+(`tools/air_raid`) gives it second-tier planes evenly from 20:00 to 30:00, parked at its start where a scout can see them. From 30:00 all of them set off every 120 s:
+the bombers are queued at our five dearest buildings (any player's of ours), the fighters fight their way to the same places, then all fly home. What is lost is not replaced.
+`--air` is fighters, bombers, first minute, full minute, seconds between runs. The report tells each run: who flew, what fell and to what, and the metal of ours that fell to them.
+Not in it: the planes cost their side nothing (55,000 metal for Cortex's Vamps and Hurricanes), that seat makes nothing else and its Commander stands idle, and bombers are all sent at
+one target first, where a player may split them.
+
 ### `firing_range.py`: every weapon against every target, in the engine
 A headless game with cheats where each attacker fires on each target (still and moving, near and far), and the damage
 landed is set against what `Defs::dps_reach` assumes. `python tools/firing_range.py run runs/range1`, then `show`.

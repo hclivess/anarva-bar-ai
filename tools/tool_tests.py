@@ -178,6 +178,28 @@ class WorldStandsAlone(unittest.TestCase):
         self.assertEqual(self.leans("    /// as `crate::defs::Shut`\n    shut: Option<Shut>,\n"), [])
 
 
+class AirRaid(unittest.TestCase):
+    """The air raid scenario (owner, 2027-01-02: "a third scenario: 250 fighters + 60 bomber runs"): its seat is on their side with no AI of its own, and
+    its report tells each run's planes, what shot them down and our metal lost. The opposite: a game without `--air` has no such seat"""
+    def test_the_seat_and_the_report(self):
+        import argparse
+        import scenarios
+        import run_match
+        a = argparse.Namespace(air="250,60,20,30,120", n0=4, n1=4, side1="Cortex")
+        self.assertIn("[team8]\n{\nallyteam=1;", run_match.air_seat(a))
+        self.assertIn("AirBombers = 60\n", run_match.air_settings(a))
+        self.assertIn("AirBomber = corhurc\n", run_match.air_settings(a))
+        self.assertEqual(run_match.air_seat(argparse.Namespace(air="", n0=4, n1=4, side1="Cortex")), "")
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "infolog.txt")
+            with open(log, "w") as f:
+                f.write("[x] [AIR] run=1 f=54090 fighters=250 bombers=60 first=armafus at=1,2\n[x] [AIR] lost f=54300 kind=corhurc by=armmercury run=1\n"
+                        "[x] [AIR] hit f=54310 kind=armafus m=9700 by=corhurc run=1\n[x] [AIR] over f=57600 fighters=200 bombers=0\n")
+            got = scenarios.air_report(log)
+        self.assertIn("run 1 at 30:03: 250 fighters, 60 bombers at armafus | shot down corhurc 1 (by armmercury 1) | we lost 9700 metal: armafus 1", got)
+        self.assertIn("no bomber left at 32:00", got)
+
+
 class TapeWrappers(unittest.TestCase):
     """Every engine question the core asks is wired in the replay's table (`tools/gen_tape.py` run after the change).
     `WeaponDef_getHighTrajectory` was asked and not wired: every replay and all 8 memory games of a version ended at their
