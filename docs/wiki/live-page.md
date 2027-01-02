@@ -73,7 +73,7 @@ and held every other answer up. Sqlite is not what takes the time: 0.5 s of 19.7
     and what its units would bring elsewhere; a hunt's raider, what it would take if left alone; a building's metal a second, how sure it is
     to be kept, the builder's risk and what it was chosen over (`build_why`, from `[ANV-PICK]`; missing for about one order in five, whose
     weighing isn't logged, and said so). Below the map: how many of each, and who grows while the others guard it (`[ANV-ROLE]`).
-    Beside the map, *Who does what*: each player's role at the time shown, since when and why (`role_why`), and a strip of its roles through the game. `chosen` in `data.json` and
+    Beside the map, *Who does what*: each player's role at the time shown, since when and why (`role_why`), and a strip of its roles through the game. Every base on the map carries its player's name: ours Player 1 to 4 (T0 to T3 in the logs), theirs BARb 1 to 4. `chosen` in `data.json` and
     `/api/view/chosen`, from `chosen()` in `tools/live.py`. Not drawn: what a lab chose, and what was weighed and not done.
   - *Movement*: an arrow for each group walking the same way (fighters solid, wider with their metal; builders dashed), what
     each of our teams set out to do with how many (`T3 intercept, 14`), and each side's fighters walking and in place.

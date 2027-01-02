@@ -259,6 +259,8 @@ const kf=v=>{const a=Math.abs(v);return a>=1e6?+(v/1e6).toFixed(a>=1e7?0:1)+'M':
 // ticks on a nice top (1, 2 or 5 x 10^n): five steps (20 -> 4s, 50 -> 10s, never 12.5 shown as 13); a small whole top, one a unit
 const TK=m=>m>=1&&m<5?Math.round(m):5,TL=v=>v<10&&v%1?v.toFixed(1):v>=1e4?kf(v):Math.round(v).toLocaleString('en');
 function nice(m){if(m<=0)return 1;const e=10**Math.floor(Math.log10(m)),f=m/e;return (f<=1?1:f<=2?2:f<=5?5:10)*e}
+// our players by number, as on the map at their bases (owner, 2027-01-02: "i dont see which is T1 T2 T3 T4"); the logs count them from T0
+const PL=k=>`Player ${+k+1}`;
 const plural=(n,w)=>`${n.toLocaleString('en')} ${w}${n===1?'':'s'}`;
 const sideOf=t=>(D.of&&D.of[t])||(t==0?'us':'them');
 const nameOf=c=>(D.names&&D.names[c])||c;
@@ -513,7 +515,7 @@ function renderRoles(){
  put($('#roles'),[...Array(D.anarvas).keys()].map(k=>{
   const mine=R.filter(r=>r[1]===k),all=(mine.length&&mine[0][0]<15?[]:[[0,k,'guard']]).concat(mine),now=all.filter(r=>r[0]<=t).pop()||all[0],why=(now[14]||[]).join('; ');
   const run=all.map((r,i)=>{const to=i+1<all.length?all[i+1][0]:end;return`<i class="r-${r[2]}" style="flex:${Math.max(0,to-r[0]).toFixed(1)} 0 0" title="${WORD[r[2]]}, ${mm(r[0])} to ${mm(to)}"></i>`}).join('');
-  return`<div class=role><p><b>T${k} ${WORD[now[2]]}</b> since ${mm(now[0])}${why?`<span class=mut>: ${esc(why)}</span>`:''}</p><div class=run>${run}<span class=now style="left:${(100*t/end).toFixed(1)}%"></span></div></div>`}).join('')
+  return`<div class=role><p><b>${PL(k)} ${WORD[now[2]]}</b> since ${mm(now[0])}${why?`<span class=mut>: ${esc(why)}</span>`:''}</p><div class=run>${run}<span class=now style="left:${(100*t/end).toFixed(1)}%"></span></div></div>`}).join('')
   +'<p class=mut><i class="sw r-grow"></i> grows the economy <i class="sw r-arm"></i> makes units <i class="sw r-guard"></i> guards</p>')}
 // ours and theirs at the time shown, and where the players who won 1v1 on this map stood at that minute
 function renderFigs(){
@@ -620,7 +622,7 @@ function drawMap(){if(!D||!MAP)return;ground();if(MAP.h)picture();const I=ink(),
   c.globalAlpha=1;const near={us:[],them:[]};
   for(const [tm,p] of S){const sd=sideOf(tm),m=S.filter(o=>o[0]!==tm&&sideOf(o[0])===sd).map(o=>[far(p,o[1]),o[1]]).sort((a,b)=>a[0]-b[0])[0];
    if(m){near[sd].push(m[0]);c.strokeStyle=I[sd];c.lineWidth=2;c.globalAlpha=.7;c.beginPath();c.moveTo(X(p[0]),Z(p[1]));c.lineTo(X(m[1][0]),Z(m[1][1]));c.stroke();c.globalAlpha=1}}
-  for(const [tm,[x,z]] of S){const sd=sideOf(tm),m=S.filter(o=>o[0]!==tm&&sideOf(o[0])===sd).map(o=>far([x,z],o[1])).sort((a,b)=>a-b)[0];tag(X(x),Z(z),'T'+tm,sd);hit(X(x),Z(z),12,`<b>Team ${tm}</b> of ${esc(NM[sd])} started here${m?`<br>nearest teammate ${fmt(m)} away`:''}`)}
+  for(const [tm,[x,z]] of S){const sd=sideOf(tm),m=S.filter(o=>o[0]!==tm&&sideOf(o[0])===sd).map(o=>far([x,z],o[1])).sort((a,b)=>a-b)[0];tag(X(x),Z(z),sd==='us'?PL(tm):'T'+tm,sd);hit(X(x),Z(z),12,`<b>Team ${tm}</b> of ${esc(NM[sd])} started here${m?`<br>nearest teammate ${fmt(m)} away`:''}`)}
   SAY.push(both('Starts',sd=>{const P=S.filter(o=>sideOf(o[0])===sd).map(o=>o[1]),b=(D.boxes||{})[sd];if(P.length<2)return'one team';
    const long=b&&((b[2]-b[0])*MAP.x>(b[3]-b[1])*MAP.z?0:1),v=P.map(p=>p[long||0]),used=b?Math.round(100*(Math.max(...v)-Math.min(...v))/((b[2+long]-b[long])*(long?MAP.z:MAP.x))):null;
    return`${used!=null?`spread over ${used}% of the box, `:''}nearest teammates ${fmt(near[sd].reduce((a,b)=>a+b,0)/near[sd].length)} apart`}))}
@@ -643,21 +645,23 @@ function drawMap(){if(!D||!MAP)return;ground();if(MAP.h)picture();const I=ink(),
    if(dt>t-20){c.globalAlpha=1;c.lineWidth=5;c.strokeStyle=I.card;cross(px,pz,q*.7);c.lineWidth=2.4;c.strokeStyle=I[sd];cross(px,pz,q*.7)}
    hit(px,pz,Math.max(r,q),`<b>${esc(name)}</b> of ${esc(NM[sd])}, ${fmt(m)} metal<br>${by?`killed by a ${esc(by)}`:'died'} at ${mm(dt)}`)}c.globalAlpha=1;
   SAY.push(both('Lost in the last two minutes',sd=>{const n=sum[sd],top=Object.entries(n[2]).sort((a,b)=>b[1]-a[1]).slice(0,3);return n[0]?`${plural(n[0],'unit')}, ${fmt(n[1])} metal${top.length?`; most to ${top.map(([k,m])=>`${esc(k)} (${fmt(m)})`).join(', ')}`:''}`:'nothing'}))}
+ const nm=k=>sideOf(k)==='us'?PL(k):`BARb ${Object.keys(D.starts).filter(o=>sideOf(o)==='them'&&+o<=+k).length}`;
+ if(D.anarvas>1&&!layerOn('start'))for(const[k,p]of Object.entries(D.starts||{}))tag(X(p[0]),Z(p[1])-14,nm(k),sideOf(k))
  if(layerOn('chosen')){const WORD={attack:'attacks',defend:'defends its base against',hunt:'hunts',build:'builds'},now=(D.chosen||[]).filter(r=>r[0]<=t&&(r[2]==='attack'?t<(r[12]??r[0]+(r[11]||60)*2):t-r[0]<60)),cnt={},role={};
   for(const r of D.chosen||[])if(r[0]<=t&&(r[2]==='grow'||r[2]==='arm'||r[2]==='guard'))role[r[1]]=r[2];
   for(const [t0,tm,what,x,z,fx,fz,n,kind,gain,cost,secs,,why,because] of now){if(x==null)continue;cnt[what]=(cnt[what]||0)+1;const px=X(x),pz=Z(z),r=what==='attack'?q*1.8:what==='defend'?q*1.5:q*.8;
    c.globalAlpha=what==='attack'?1:1-(t-t0)/90;c.strokeStyle='#000';c.lineWidth=5;const shape=()=>{c.beginPath();if(what==='build')c.rect(px-r,pz-r,r*2,r*2);else if(what==='defend'){c.moveTo(px,pz-r);c.lineTo(px+r,pz);c.lineTo(px,pz+r);c.lineTo(px-r,pz);c.closePath()}else c.arc(px,pz,r,0,7);if(what==='attack'){c.moveTo(px-r*1.5,pz);c.lineTo(px+r*1.5,pz);c.moveTo(px,pz-r*1.5);c.lineTo(px,pz+r*1.5)}c.stroke()};
    shape();c.strokeStyle=c.fillStyle='#fff';c.lineWidth=2.2;if(fx!=null){c.setLineDash([6,4]);c.beginPath();c.moveTo(X(fx),Z(fz));c.lineTo(px,pz);c.stroke();c.setLineDash([])}shape();c.globalAlpha=1;
-   if(what==='attack'||what==='defend')tag(px,pz-r-8,`T${tm} ${what}s ${kind}, ${n}`,'us');
-   hit(px,pz,r,`<b>Team ${tm} ${WORD[what]} ${esc(kind)}</b>${what==='build'?'':` with ${plural(n,'unit')}`}<br>decided at ${mm(t0)}${secs?`, expected to take ${secs} s`:''}<br>${what==='build'?`worth ${fmt(gain)}`:`expected to gain ${fmt(gain)} and lose ${fmt(cost)}`} (worth, not metal)${(because||[]).length?`<br><b>Why:</b> ${because.map(esc).join('<br>')}`:''}${why?`<br>ended: ${esc(why)}`:''}`)}
-  const who=w=>Object.keys(role).filter(k=>role[k]===w).map(k=>'T'+k).join(', '),grow=who('grow'),arm=who('arm');
+   if(what==='attack'||what==='defend')tag(px,pz-r-8,`${PL(tm)} ${what}s ${kind}, ${n}`,'us');
+   hit(px,pz,r,`<b>${PL(tm)} ${WORD[what]} ${esc(kind)}</b>${what==='build'?'':` with ${plural(n,'unit')}`}<br>decided at ${mm(t0)}${secs?`, expected to take ${secs} s`:''}<br>${what==='build'?`worth ${fmt(gain)}`:`expected to gain ${fmt(gain)} and lose ${fmt(cost)}`} (worth, not metal)${(because||[]).length?`<br><b>Why:</b> ${because.map(esc).join('<br>')}`:''}${why?`<br>ended: ${esc(why)}`:''}`)}
+  const who=w=>Object.keys(role).filter(k=>role[k]===w).map(PL).join(', '),grow=who('grow'),arm=who('arm');
   SAY.push(`<div><b>Decided in the last minute</b><span>${['attack','defend','hunt','build'].map(k=>`${cnt[k]||0} ${{attack:'attacks under way',defend:'bases defended',hunt:'raiders hunted',build:'buildings ordered'}[k]}`).join(', ')}${grow?`; ${grow} grows, the others guard it`:''}${arm?`; ${arm} makes units, our side doesn't hold`:''}</span></div>`)}
  if(layerOn('orders')){const W=walking(Math.floor(t));
   if(W){for(const sd of ['them','us'])for(const [kind,x,z,tx,tz,n,m,what] of W[sd].arrows){const a=X(x),b=Z(z),d=X(tx),e=Z(tz),len=Math.hypot(d-a,e-b);if(len<6)continue;const w=Math.max(1,Math.min(9,Math.sqrt(m)/9)),ux=(d-a)/len,uz=(e-b)/len,hd=Math.min(len*.6,5+w*1.8),fight=kind==='fight';
     const go=()=>{c.beginPath();c.moveTo(a,b);c.lineTo(d-ux*hd,e-uz*hd);c.stroke()};if(fight){c.globalAlpha=.75;c.strokeStyle=I.card;c.lineWidth=w+2.5;go()}c.globalAlpha=fight?1:.55;c.strokeStyle=c.fillStyle=I[sd];c.lineWidth=fight?w:1;c.setLineDash(fight?[]:[4,4]);go();c.setLineDash([]);c.beginPath();c.moveTo(d,e);c.lineTo(d-ux*hd-uz*hd*.5,e-uz*hd+ux*hd*.5);c.lineTo(d-ux*hd+uz*hd*.5,e-uz*hd-ux*hd*.5);c.fill();
     hit(a,b,q,`${esc(NM[sd])}, ${plural(n,'unit')} walking, ${fmt(m)} metal<br>${esc(what)}`)}c.globalAlpha=1}
   const G={};for(const a of D.armyd||[])if(a[0]<=t&&a[0]>t-120)G[a[9]||0]=a;
-  for(const [tm,a] of Object.entries(G)){c.strokeStyle=I.fg;c.lineWidth=2;c.beginPath();c.arc(X(a[2]),Z(a[3]),q*2,0,7);c.stroke();tag(X(a[2]),Z(a[3])-q*2-8,`T${tm} ${a[1]}, ${a[4]}`,'us');hit(X(a[2]),Z(a[3]),q*2,`<b>Team ${tm}: ${esc(a[1])}</b> with ${plural(a[4],'unit')}<br>decided at ${mm(a[0])}`)}
+  for(const [tm,a] of Object.entries(G)){c.strokeStyle=I.fg;c.lineWidth=2;c.beginPath();c.arc(X(a[2]),Z(a[3]),q*2,0,7);c.stroke();tag(X(a[2]),Z(a[3])-q*2-8,`${PL(tm)} ${a[1]}, ${a[4]}`,'us');hit(X(a[2]),Z(a[3]),q*2,`<b>Team ${tm}: ${esc(a[1])}</b> with ${plural(a[4],'unit')}<br>decided at ${mm(a[0])}`)}
   for(const [st,x,z] of (D.scouts||[]).filter(a=>a[0]<=t&&a[0]>t-120)){c.lineWidth=1.5;c.strokeStyle=I.fg;c.beginPath();c.arc(X(x),Z(z),q*.6,0,7);c.stroke();hit(X(x),Z(z),q,`Our scout was sent here at ${mm(st)}`)}
   SAY.push(W?both('Fighters',sd=>{const v=W[sd];return`${fmt(v.moving)} walking (${fmt(v.moving_m)} metal), ${fmt(v.standing)} in place (${fmt(v.standing_m)} metal)`}):`<div><b>Fighters</b><span>${walkBusy?'reading where they walk':esc(WALK.w&&WALK.w.why||'no look at the units near this time')}</span></div>`)}
  put($('#mapsay'),SAY.join(''));
