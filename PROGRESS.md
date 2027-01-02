@@ -183,13 +183,24 @@ Owner: "resolve the brain freeze you get in matches against real players" / "it 
   - Trading fix of the night before (`into_fights`): not proven. To 21:00 22,199 lost for 25,282 (v1a270: 33,007 for 23,408), but no more of ours had a foe
     in reach, and it counts only the foes in sight at the spot: 6 where 36 stood. OPEN, and so are the attack replaced by a larger one eight times over,
     the only advanced lab taken down by the growing player, and energy sent to a player with one unit left.
+- **22 AEGIS AT HOME, 29 NUKES ON OUR ARMIES (v1a274), `ra`, not installed, no practice game yet** (2027-01-02; owner: "oh yeah nuke is coming up", "lets just hope you dont get nuked lol")
+  - Shown: an anti-nuke was weighed on what of ours the missiles kill, the army too, but always sited at the middle of our buildings; at 170:00 none of the 22 stood past x=2,368 (cover 2,000), the
+    missiles fell at 3,905 to 6,005. And each player counted its own anti-nukes only.
+  - Now it is sited where it covers the whole blast of the first missile, aimed past the anti-nukes standing and on their way, back toward our buildings' middle as far as that allows (`aim`,
+    `stands_back`), and allies' count (one of theirs still going up counts as done). PROVEN: `an_anti_nuke_stands_where_the_missile_falls`.
+  - Replay of v1a274 to 97:00 (`runs/kept/aegis_pick.py`): Player 3 orders one past x=2,370 five times from 33:00 to 58:00, as (3408,3008); Player 4 finds some worth it from 67:00, orders none (a replay shows choices, not effects).
+  - Not in it: what the Aegis itself may lose at the front, allies' units beside ours under one missile, an army that walks out of the cover, and an attack on the Apocalypses.
+- **THINKING IN THE LATE MINUTES, real game v its replay with the new code (`ra`, v1a274)**: seconds a game minute for one brain, 80:00-90:00 Player 3 45.8 -> 19.0, Player 4 41.1 -> 17.8; 90:00-97:00
+  55.6 -> 23.9 and 61.2 -> 25.0. Part of it is that the engine and two more brains weren't running beside the replay, so what it gives in a real game is still to be seen.
 - **AN ATTACK THAT NEVER CAME DUE, AND LARGE ONES GIVEN UP FOR SMALL (v1a271-274), `qz`, not installed, no practice game yet** (2027-01-02)
   - Shown: each time units joined an attack, the time it was to be done by was put off by their walk (`party_joined`), so it kept its claim on the army. Player 3's of 90:45 was joined 18 times to 166:45.
   - Counted (`runs/kept/off_size.py`): of 32 attacks "called off for a larger one" in v1a271, 273 and 274, 9 went for one with fewer units: 742 for 280, 534 for 426, 532 for 20, 36 for 21.
   - Now the due time stays as told when it was sent (one line out), and while an attack is in its time none worth less than what is left of it takes its place (`goal_cost`). Overdue, it still bars nobody.
     The log says "called off for another". Both tests PROVEN: `a_larger_goal_calls_off_a_small_one_but_not_one_about_to_arrive`, `an_attack_joined_is_due_when_it_was`.
-  - Not fixed by it: where the joined ones meet. Player 3's meeting place went from (4599,3197) back to (1624,3773); the cause is not measured (their guns' reach, `waits_out`, or the middle of a group that
-    counts the joiners still at home). Of 57 to 78 joined each time the group was 23 to 61 strong at the next: most left or died.
+  - Not fixed by it: where the joined ones meet. Player 3's meeting place went from (4599,3197) back to (1624,3773); their guns' reach (`waits_out`) moved 3 of the 18. The member nearest the group's mean
+    place is taken, and stragglers draw that back: at 99:05 half of the 61 stood within 2,602 of the goal, the last at 7,487, and they met at 3,275.
+  - **DISPROVED: meeting where most of its metal stands (`musters`).** Over the 8 joins of v1a271-274 whose whole group is known (`runs/kept/join_meet.py`) 27 % of the metal would walk back 600 or more,
+    against 21 % now, with a mean walk of 1,133 against 1,084. Not built.
 - **WHAT v1a274's SPECTATOR SAW, to 163:05, the game still on** (2027-01-02, docs/spectator/v1a274.md): 5,186,922 v 363,390 of army at 162:00 and no end.
   - **Nukes:** 29 hits into our gathering heaps, 1,155,000 metal, 1,690 units. At the eleven measured the nearest Aegis stood 2,050 to 3,950 away. No attack was ever sent at either Apocalypse. This settles the
     blast of 102:29 left open below.
